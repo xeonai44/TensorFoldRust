@@ -1,0 +1,482 @@
+//! Flattened windows retain local parent indices and global projected-row
+//! indices in separate buffers.
+//!
+//! Port of `zig/src/families/qwen27/gdn_plan.zig` (69 lines) and the pool's
+//! validate/Budget (upstream gdn_pool.zig, 106 lines).
+
+use crate::gdn_contract::{Keep, Params, Segment, Shape};
+use crate::state::Window;
+
+/// Why a plan or pool record refused (upstream gdn_plan/gdn_pool's error
+/// set, folded into the contract's).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanError {
+    BadGdnPlan,
+    OverlappingGdnCommit,
+    BadPath,
+    BadGdnPool,
+    BadGdnPoolIndex,
+    BadGdnPoolPlan,
+}
+
+impl std::fmt::Display for PlanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            PlanError::BadGdnPlan => "bad GDN plan",
+            PlanError::OverlappingGdnCommit => "two streams commit into one state slot",
+            PlanError::BadPath => "bad accepted path",
+            PlanError::BadGdnPool => "bad GDN pool",
+            PlanError::BadGdnPoolIndex => "bad GDN pool index",
+            PlanError::BadGdnPoolPlan => "bad GDN pool plan",
+        };
+        write!(f, "{text}")
+    }
+}
+
+impl std::error::Error for PlanError {}
+
+/// One stream's input (upstream gdn_plan.zig:5  Input).
+pub struct Input<'a> {
+    pub window: &'a Window,
+    pub state_slot: u32,
+    pub next_slot: u32,
+    pub path: &'a [u32],
+}
+
+/// The flattened round (upstream gdn_plan.zig:7  Plan).
+pub struct Plan {
+    pub parents: Vec<i32>,
+    pub windows: Vec<u32>,
+    pub row_slots: Vec<u32>,
+    pub segments: Vec<Segment>,
+    pub keeps: Vec<Keep>,
+    pub kept_rows: Vec<u32>,
+}
+
+impl Plan {
+    /// The flatten: parents, conv windows (local before the segment's
+    /// first, absolute after), row slots, the segments and keeps, and the
+    /// kept rows' global indices (upstream gdn_plan.zig:10  init).
+    pub fn init(p: &Params, inputs: &[Input<'_>]) -> Result<Plan, PlanError> {
+        if inputs.is_empty()
+            || p.slots == 0
+            || p.slots > 64
+            || inputs.len() > p.slots as usize
+            || p.rows == 0
+            || p.rows > 128
+            || p.taps < 2
+            || p.taps > 8
+        {
+            return Err(PlanError::BadGdnPlan);
+        }
+        let mut rows = 0usize;
+        let mut retained = 0usize;
+        let mut destinations: u64 = 0;
+        for input in inputs {
+            if input.window.taps != p.taps
+                || input.state_slot >= p.slots
+                || input.next_slot >= p.slots
+            {
+                return Err(PlanError::BadGdnPlan);
+            }
+            let bit = 1u64 << input.next_slot;
+            if destinations & bit != 0 {
+                return Err(PlanError::OverlappingGdnCommit);
+            }
+            destinations |= bit;
+            input.window.keep(input.path).map_err(|_| PlanError::BadPath)?;
+            rows = rows
+                .checked_add(input.window.parents.len())
+                .ok_or(PlanError::BadGdnPlan)?;
+            retained = retained
+                .checked_add(input.path.len())
+                .ok_or(PlanError::BadGdnPlan)?;
+        }
+        if rows != p.rows as usize {
+            return Err(PlanError::BadGdnPlan);
+        }
+        let mut parents = vec![0i32; rows];
+        let mut windows = vec![0u32; rows * p.taps as usize];
+        let mut slots = vec![0u32; rows];
+        let mut segments = Vec::with_capacity(inputs.len());
+        let mut keeps = Vec::with_capacity(inputs.len());
+        let mut kept_rows = vec![0u32; retained];
+        let mut first = 0u32;
+        let mut keep_first = 0u32;
+        for input in inputs.iter() {
+            let n = input.window.parents.len() as u32;
+            parents[first as usize..first as usize + n as usize]
+                .copy_from_slice(&input.window.parents);
+            slots[first as usize..first as usize + n as usize].fill(input.state_slot);
+            for (at, &index) in input.window.conv.iter().enumerate() {
+                windows[first as usize * p.taps as usize + at] =
+                    if (index as usize) < p.taps as usize - 1 {
+                        index
+                    } else {
+                        index + first
+                    };
+            }
+            for (at, &row) in input.path.iter().enumerate() {
+                kept_rows[keep_first as usize + at] = first + row;
+            }
+            segments.push(Segment {
+                first,
+                rows: n,
+                state_slot: input.state_slot,
+                next_slot: input.next_slot,
+            });
+            keeps.push(Keep {
+                first: keep_first,
+                rows: input.path.len() as u32,
+                state_slot: input.state_slot,
+                next_slot: input.next_slot,
+            });
+            first += n;
+            keep_first += input.path.len() as u32;
+        }
+        Ok(Plan {
+            parents,
+            windows,
+            row_slots: slots,
+            segments,
+            keeps,
+            kept_rows,
+        })
+    }
+}
+
+/// The pool's plan check (upstream gdn_pool.zig:7  validatePlan).
+pub fn validate_plan(shape: &Shape, slots: usize, capacity: usize, plan: &Plan) -> Result<(), PlanError> {
+    let rows = plan.parents.len();
+    let taps = shape.c.conv_kernel;
+    if rows == 0
+        || rows > capacity
+        || slots == 0
+        || slots > 64
+        || plan.windows.len() != rows * taps
+        || plan.row_slots.len() != rows
+        || plan.segments.is_empty()
+        || plan.segments.len() > slots
+        || plan.keeps.len() != plan.segments.len()
+    {
+        return Err(PlanError::BadGdnPoolPlan);
+    }
+    let mut first = 0usize;
+    let mut kept = 0usize;
+    let mut destinations: u64 = 0;
+    for (segment, keep) in plan.segments.iter().zip(plan.keeps.iter()) {
+        if segment.first != first as u32
+            || segment.rows == 0
+            || segment.rows as usize > rows - first
+            || segment.state_slot as usize >= slots
+            || segment.next_slot as usize >= slots
+            || keep.state_slot != segment.state_slot
+            || keep.next_slot != segment.next_slot
+            || keep.first != kept as u32
+            || keep.rows as usize > segment.rows as usize
+            || keep.rows as usize > plan.kept_rows.len() - kept
+        {
+            return Err(PlanError::BadGdnPoolPlan);
+        }
+        let bit = 1u64 << segment.next_slot;
+        if destinations & bit != 0 {
+            return Err(PlanError::BadGdnPoolPlan);
+        }
+        destinations |= bit;
+        for local in 0..segment.rows as usize {
+            let row = first + local;
+            let parent = plan.parents[row];
+            if (local == 0 && parent != -1)
+                || (local > 0 && (parent < 0 || parent as usize >= local))
+                || plan.row_slots[row] != segment.state_slot
+            {
+                return Err(PlanError::BadGdnPoolPlan);
+            }
+            for (tap, &source) in plan.windows[row * taps..row * taps + taps].iter().enumerate() {
+                let behind = taps - 1 - tap;
+                let mut ancestor: i32 = local as i32;
+                let mut hops = 0usize;
+                while hops < behind && ancestor >= 0 {
+                    ancestor = plan.parents[first + ancestor as usize];
+                    hops += 1;
+                }
+                let expected: usize = if ancestor >= 0 {
+                    taps - 1 + first + ancestor as usize
+                } else {
+                    taps - 1 - (behind - hops + 1)
+                };
+                if source as usize != expected {
+                    return Err(PlanError::BadGdnPoolPlan);
+                }
+            }
+        }
+        let mut parent: i32 = -1;
+        for &global in &plan.kept_rows[kept..kept + keep.rows as usize] {
+            if (global as usize) < first
+                || global as usize >= first + segment.rows as usize
+                || plan.parents[global as usize] != parent
+            {
+                return Err(PlanError::BadGdnPoolPlan);
+            }
+            parent = (global - first as u32) as i32;
+        }
+        first += segment.rows as usize;
+        kept += keep.rows as usize;
+    }
+    if first != rows || kept != plan.kept_rows.len() {
+        return Err(PlanError::BadGdnPoolPlan);
+    }
+    Ok(())
+}
+
+/// The pool's byte budgets (upstream gdn_pool.zig:36  Budget).
+#[derive(Clone, Debug)]
+pub struct Budget {
+    pub shape: Shape,
+    pub layers: usize,
+    pub slots: usize,
+    pub rows: usize,
+    pub state: usize,
+    pub history: usize,
+    pub projections: usize,
+    pub query: usize,
+    pub key: usize,
+    pub value: usize,
+    pub decay: usize,
+    pub mixing: usize,
+    pub snapshots: usize,
+    pub conv_tails: usize,
+    pub scratch: usize,
+}
+
+impl Budget {
+    pub fn init(shape: Shape, layers: usize, slots: usize, rows: usize) -> Result<Budget, PlanError> {
+        if layers == 0
+            || layers > shape.c.layers
+            || slots == 0
+            || slots > 64
+            || rows == 0
+            || rows > 128
+        {
+            return Err(PlanError::BadGdnPool);
+        }
+        let layer_slots = layers.checked_mul(slots).ok_or(PlanError::BadGdnPool)?;
+        let layer_rows = layers.checked_mul(rows).ok_or(PlanError::BadGdnPool)?;
+        let count = |elements: usize, copies: usize, width: usize| {
+            crate::gdn_contract::count_bytes(elements, copies, width)
+                .map_err(|_| PlanError::BadGdnPool)
+        };
+        let query = count(shape.c.k_heads * shape.c.dk, layer_rows, 2)?;
+        let value = count(shape.value, layer_rows, 2)?;
+        let decay = count(shape.c.v_heads, layer_rows, 4)?;
+        let mixing = count(shape.c.v_heads, layer_rows, 2)?;
+        let snapshot = count(shape.state, rows, 4)?;
+        let tails = count(shape.conv, rows, 2)?;
+        let outputs = count(shape.value, rows * 2, 2)?;
+        Ok(Budget {
+            state: count(shape.state, layer_slots, 4)?,
+            history: count(shape.conv, layer_slots, 2)?,
+            projections: count(shape.qkv, layer_rows, 2)?,
+            scratch: snapshot
+                .checked_add(tails)
+                .and_then(|s| s.checked_add(outputs))
+                .ok_or(PlanError::BadGdnPool)?,
+            shape,
+            layers,
+            slots,
+            rows,
+            query,
+            key: query,
+            value,
+            decay,
+            mixing,
+            snapshots: snapshot,
+            conv_tails: tails,
+        })
+    }
+
+    pub fn state_offset(&self, layer: usize, slot: usize) -> Result<usize, PlanError> {
+        if layer >= self.layers || slot >= self.slots {
+            return Err(PlanError::BadGdnPoolIndex);
+        }
+        crate::gdn_contract::count_bytes(self.shape.state, layer * self.slots + slot, 4)
+            .map_err(|_| PlanError::BadGdnPool)
+    }
+
+    pub fn history_offset(&self, layer: usize, slot: usize) -> Result<usize, PlanError> {
+        if layer >= self.layers || slot >= self.slots {
+            return Err(PlanError::BadGdnPoolIndex);
+        }
+        crate::gdn_contract::count_bytes(self.shape.conv, layer * self.slots + slot, 2)
+            .map_err(|_| PlanError::BadGdnPool)
+    }
+
+    pub fn log_bytes(&self) -> usize {
+        self.query + self.key + self.value + self.decay + self.mixing
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        2 * self.state + 2 * self.history + self.projections + self.log_bytes() + self.scratch
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::gdn_contract::WeightKinds;
+
+    fn config() -> Config {
+        Config::default_with(5120, 17408, 64, 248320, 24, 4, 256, 16, 48, 128, 128, 4)
+    }
+
+    fn native(p: &Params) -> Params {
+        let mut p = *p;
+        p.weight_flags = WeightKinds {
+            conv: crate::gdn_contract::Storage::Bf16,
+            a_log: crate::gdn_contract::Storage::F32,
+            dt: crate::gdn_contract::Storage::Bf16,
+            norm: crate::gdn_contract::Storage::F32,
+        }
+        .flags();
+        p
+    }
+
+    fn params(rows: usize, slots: usize) -> Params {
+        let shape = Shape::init(config()).unwrap();
+        native(&shape.params(rows, slots, WeightKinds {
+            conv: crate::gdn_contract::Storage::Bf16,
+            a_log: crate::gdn_contract::Storage::F32,
+            dt: crate::gdn_contract::Storage::Bf16,
+            norm: crate::gdn_contract::Storage::F32,
+        }).unwrap())
+    }
+
+    /// Unequal windows flatten conv rows without shifting history or local
+    /// parents (upstream's plan test).
+    #[test]
+    fn the_plan_flattens_unequal_windows() {
+        let w0 = Window::init(20, &[-1, 0, 0, 1, 2], 4, 128).unwrap();
+        let w1 = Window::init(40, &[-1, 0, 1], 4, 128).unwrap();
+        let shape = Shape::init(config()).unwrap();
+        let plan = Plan::init(
+            &params(8, 4),
+            &[
+                Input { window: &w0, state_slot: 2, next_slot: 0, path: &[0, 2, 4] },
+                Input { window: &w1, state_slot: 3, next_slot: 1, path: &[0, 1] },
+            ],
+        )
+        .unwrap();
+        assert_eq!(&[-1i32, 0, 0, 1, 2, -1, 0, 1], &plan.parents[..]);
+        assert_eq!(&[0u32, 1, 2, 8], &plan.windows[20..24]);
+        assert_eq!(&[2u32, 8, 9, 10], &plan.windows[28..32]);
+        assert_eq!(&[0u32, 2, 4, 5, 6], &plan.kept_rows[..]);
+        assert_eq!(5, plan.segments[1].first);
+        assert_eq!(
+            &[2u32, 2, 2, 2, 2, 3, 3, 3],
+            &plan.row_slots[..]
+        );
+        let _ = shape;
+    }
+
+    /// Empty keep retains the base and duplicate destination slots refuse
+    /// (upstream's plan test).
+    #[test]
+    fn the_empty_keep_and_duplicate_slots_pin() {
+        let w = Window::init(20, &[-1, 0], 4, 128).unwrap();
+        let plan = Plan::init(
+            &params(2, 2),
+            &[Input { window: &w, state_slot: 1, next_slot: 0, path: &[] }],
+        )
+        .unwrap();
+        assert_eq!(0, plan.kept_rows.len());
+        assert_eq!(0, plan.keeps[0].rows);
+        let inputs = [
+            Input { window: &w, state_slot: 0, next_slot: 1, path: &[0] },
+            Input { window: &w, state_slot: 1, next_slot: 1, path: &[0] },
+        ];
+        assert!(matches!(
+            Plan::init(&params(4, 2), &inputs),
+            Err(PlanError::OverlappingGdnCommit)
+        ));
+    }
+
+    /// A bad accepted path or input extent cannot become replay indices
+    /// (upstream's plan test).
+    #[test]
+    fn the_bad_paths_refuse() {
+        let w = Window::init(20, &[-1, 0, 0], 4, 128).unwrap();
+        let bad = [Input { window: &w, state_slot: 0, next_slot: 1, path: &[0, 1, 2] }];
+        assert!(matches!(Plan::init(&params(3, 2), &bad), Err(PlanError::BadPath)));
+        let good = [Input { window: &w, state_slot: 0, next_slot: 1, path: &[0, 2] }];
+        assert!(matches!(Plan::init(&params(2, 2), &good), Err(PlanError::BadGdnPlan)));
+    }
+
+    /// Snapshot scratch scales with the aggregate round instead of layers
+    /// or slots (upstream's budget test).
+    #[test]
+    fn the_budget_pins() {
+        let shape = Shape::init(config()).unwrap();
+        let one = Budget::init(shape.clone(), 48, 1, 32).unwrap();
+        let four = Budget::init(shape.clone(), 48, 4, 32).unwrap();
+        assert_eq!(96 * 1024 * 1024, one.snapshots);
+        assert_eq!(one.snapshots, four.snapshots);
+        assert_eq!(one.log_bytes(), four.log_bytes());
+        assert_eq!(30 * 1024 * 1024, one.projections);
+        assert_eq!(144 * 1024 * 1024, one.state);
+        assert!(one.log_bytes() < 31 * 1024 * 1024);
+        assert_eq!(786432 * 4, four.state_offset(0, 1).unwrap());
+        assert_eq!(48 * 786432 * 4 * 4, four.state);
+        assert!(matches!(four.state_offset(48, 0), Err(PlanError::BadGdnPoolIndex)));
+        assert!(matches!(
+            Budget::init(shape, 48, 4, 129),
+            Err(PlanError::BadGdnPool)
+        ));
+    }
+
+    /// A plan from a larger slot pool cannot index the committed state bank
+    /// (upstream's validatePlan test).
+    #[test]
+    fn the_pool_plan_validation_pins() {
+        let w = Window::init(0, &[-1, 0], 4, 128).unwrap();
+        let shape = Shape::init(config()).unwrap();
+        let plan = Plan::init(
+            &params(2, 8),
+            &[Input { window: &w, state_slot: 4, next_slot: 5, path: &[0, 1] }],
+        )
+        .unwrap();
+        assert!(validate_plan(&shape, 8, 32, &plan).is_ok());
+        assert!(matches!(
+            validate_plan(&shape, 4, 32, &plan),
+            Err(PlanError::BadGdnPoolPlan)
+        ));
+    }
+
+    /// Cross-stream conv rows and a broken retained path refuse before
+    /// encoding (upstream's validatePlan test).
+    #[test]
+    fn the_cross_stream_rows_refuse() {
+        let w = Window::init(0, &[-1, 0, 0], 4, 128).unwrap();
+        let shape = Shape::init(config()).unwrap();
+        let mut plan = Plan::init(
+            &params(6, 2),
+            &[
+                Input { window: &w, state_slot: 0, next_slot: 0, path: &[0, 2] },
+                Input { window: &w, state_slot: 1, next_slot: 1, path: &[0, 1] },
+            ],
+        )
+        .unwrap();
+        assert!(validate_plan(&shape, 2, 32, &plan).is_ok());
+        plan.windows[12] = 3;
+        assert!(matches!(
+            validate_plan(&shape, 2, 32, &plan),
+            Err(PlanError::BadGdnPoolPlan)
+        ));
+        plan.windows[12] = 0;
+        plan.kept_rows[0] = 1;
+        assert!(matches!(
+            validate_plan(&shape, 2, 32, &plan),
+            Err(PlanError::BadGdnPoolPlan)
+        ));
+    }
+}

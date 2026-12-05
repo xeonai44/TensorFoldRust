@@ -19,10 +19,27 @@ pub mod encoder;
 pub mod library;
 pub mod objc;
 pub mod pipeline;
+pub mod ane;
+pub mod gpu_profile;
+pub mod icb;
+pub mod keepalive;
+pub mod residency;
+pub mod sync;
 
 pub use checkpoint::{Checkpoint, Error as CheckpointError, Tensor};
-pub use device::{Buffer, Device, Gpu};
-pub use encoder::{ComputePass, Encoder};
+pub use device::{Buffer, Device, Gpu, MappedFile, Queue};
+pub use encoder::{ComputePass, Encoder, Fence};
+pub use encoder::Command;
+pub use sync::{CommandBuffer, SharedEvent};
+/// The resource-option bits the families name (upstream's
+/// mtl.ResourceOptions): shared storage, the hazard bits.
+pub use metal::MTLResourceOptions;
+
+/// An autorelease pool around a scope (the encoding threads' rule: the
+/// autoreleased objects stay until the scope ends).
+pub fn pool<T>(f: impl FnOnce() -> T) -> T {
+    ::objc::rc::autoreleasepool(f)
+}
 pub use library::{CompileOptions, Library};
 pub use pipeline::{Kernels, Pipeline};
 

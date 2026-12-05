@@ -14,6 +14,19 @@ use crate::pipeline::Pipeline;
 use metal::foreign_types::ForeignType;
 use ::objc::{class, msg_send, sel, sel_impl};
 
+// The GCD data object the embedded-metallib load rides.
+//
+// Upstream: `metal/library.zig:11  extern "c" fn dispatch_data_create`.
+unsafe extern "C" {
+    fn dispatch_data_create(
+        buffer: *const std::ffi::c_void,
+        size: usize,
+        queue: *const std::ffi::c_void,
+        destructor: *const std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn dispatch_release(object: *mut std::ffi::c_void);
+}
+
 /// MTLCompileOptions for a run-time compile; `mlx()` gives what
 /// mx.fast.metal_kernel uses on this macOS.
 ///
@@ -33,6 +46,16 @@ pub struct CompileOptions {
 impl CompileOptions {
     /// Safe math, fast fp32 functions (Metal's default), and MLX's language version
     /// for this OS.
+    /// Safe math, precise fp32 functions, and the OS's Metal language — the
+    /// plain compiler's options (no MLX's fast functions).
+    pub fn plain() -> CompileOptions {
+        CompileOptions {
+            math_mode: 0,
+            math_functions: 1,
+            language: mlx_language(macos_major()),
+        }
+    }
+
     pub fn mlx() -> CompileOptions {
         CompileOptions {
             math_mode: 0,
@@ -91,6 +114,12 @@ pub struct Library {
 // this handle on whatever thread opened the engine, like upstream's mtl.Library.
 unsafe impl Send for Library {}
 
+// Safety: an MTLLibrary is immutable once compiled and its function lookups
+// are thread-safe, so the prebuilt packed metallib is shared across the
+// compile workers (upstream hands one library to every packed job,
+// families/nemotron/kernels.zig:208).
+unsafe impl Sync for Library {}
+
 impl Drop for Library {
     fn drop(&mut self) {
         unsafe { msg_send![self.id, release] }
@@ -132,6 +161,38 @@ impl Library {
                     "unknown compile error".to_string()
                 };
                 return Err(format!("source ({} bytes): {}", source.len(), message));
+            }
+            Ok(Library { id })
+        }
+    }
+
+    /// A library loaded from embedded metallib bytes (the offline-compiled
+    /// packed kernels' fallback).
+    ///
+    /// Upstream: `metal/library.zig:54  pub fn fromBytes` — dispatch_data_create
+    /// over the bytes, newLibraryWithData:error:, the data released after.
+    pub fn from_bytes(device: &Device, bytes: &[u8]) -> Result<Library, String> {
+        unsafe {
+            let data = dispatch_data_create(
+                bytes.as_ptr().cast(),
+                bytes.len(),
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+            if data.is_null() {
+                return Err("library load failed".to_string());
+            }
+            let mut err: Id = std::ptr::null_mut();
+            let id: Id = msg_send![device.id(), newLibraryWithData: data error: &mut err];
+            dispatch_release(data);
+            if id.is_null() {
+                let message = if !err.is_null() {
+                    let desc: Id = msg_send![err, localizedDescription];
+                    crate::objc::nsstring_text(desc)
+                } else {
+                    "unknown load error".to_string()
+                };
+                return Err(format!("embedded metallib ({} bytes): {}", bytes.len(), message));
             }
             Ok(Library { id })
         }

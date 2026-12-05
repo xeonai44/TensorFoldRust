@@ -110,7 +110,7 @@ pub const SEQ_FIELDS: [&str; 12] = [
 ];
 
 /// Upstream: `seqSizes` (cuda_state.zig:45).
-fn seq_sizes(c: Config, max_len: usize) -> [usize; SEQ_FIELDS.len()] {
+fn seq_sizes(c: &Config, max_len: usize) -> [usize; SEQ_FIELDS.len()] {
     let w = MAX_ROWS;
     let nm = c.count(crate::config::Kind::Mamba);
     let na = c.count(crate::config::Kind::Attention);
@@ -137,7 +137,7 @@ const SCRATCH_COUNT: usize = 35;
 /// Scratch windows and chunks share on one stream: window logits,
 /// chunk io, activations, the expert plan. Upstream: `scratchSizes`
 /// (cuda_state.zig:56).
-fn scratch_sizes(c: Config, nch: usize) -> [usize; SCRATCH_COUNT] {
+fn scratch_sizes(c: &Config, nch: usize) -> [usize; SCRATCH_COUNT] {
     let r = PREFILL_ROWS;
     let w = MAX_ROWS;
     let d = c.hidden;
@@ -208,7 +208,7 @@ impl Seq<'_, '_> {
     /// The device bytes one sequence takes: its buffers for `max_len`
     /// cache rows and a head's `head` buffers. Upstream: `bytes`
     /// (cuda_state.zig:83).
-    pub fn bytes(c: Config, max_len: usize, head: &[usize]) -> usize {
+    pub fn bytes(c: &Config, max_len: usize, head: &[usize]) -> usize {
         let mut total: usize = 0;
         for n in seq_sizes(c, max_len) {
             total += n + 256;
@@ -224,7 +224,7 @@ impl Seq<'_, '_> {
     /// (cuda_state.zig:89).
     pub fn init<'a, 'd>(
         d: &'d tensorfold_cuda::Driver,
-        c: Config,
+        c: &Config,
         max_len: usize,
         head: &[usize],
         stream: &tensorfold_cuda::Stream<'d>,
@@ -386,7 +386,7 @@ impl<'a, 'd> Buffers<'a, 'd> {
     /// `init` (cuda_state.zig:177).
     pub fn init(
         d: &'d tensorfold_cuda::Driver,
-        c: Config,
+        c: &Config,
         max_len: usize,
         nch: usize,
         carve: Option<&'a Carveout<'d>>,
@@ -495,7 +495,7 @@ impl<'a, 'd> Buffers<'a, 'd> {
     pub fn sibling(
         b: &Buffers<'a, 'd>,
         d: &'d tensorfold_cuda::Driver,
-        c: Config,
+        c: &Config,
         nch: usize,
     ) -> Result<Buffers<'a, 'd>, Error> {
         let scratch = scratch_sizes(c, nch);
@@ -633,7 +633,7 @@ impl<'a, 'd> Buffers<'a, 'd> {
     /// Writes every row count's shared plan (pairs in row order, one
     /// item a half since rows <= 16). Upstream: `initShared`
     /// (cuda_state.zig:230).
-    pub fn init_shared(&self, ops: &Ops<'_, '_>, c: Config) -> Result<(), Error> {
+    pub fn init_shared(&self, ops: &Ops<'_, '_>, c: &Config) -> Result<(), Error> {
         let mut w = [0u32; SHARED_WORDS];
         for r in 0..MAX_ROWS {
             w[r] = (r * c.slots() + c.top_k) as u32;

@@ -43,6 +43,12 @@ impl CopyIndex {
         }
     }
 
+    /// The context so far (upstream's public `ctx` items; the copy rounds
+    /// read the tokens that followed a match).
+    pub fn items(&self) -> &[u32] {
+        &self.ctx
+    }
+
     /// The longest earlier match of the context's last tokens, up to
     /// `max_n` deep (the latest of equal length). Upstream: `longest`
     /// (copy_index.zig:39).

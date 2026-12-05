@@ -44,6 +44,17 @@ impl Kernels {
 pub struct Pipeline(pub(crate) metal::ComputePipelineState);
 
 impl Pipeline {
+    /// The pipeline's SIMD-group width (upstream `pipeline.zig  simdWidth`
+    /// — threadExecutionWidth).
+    pub fn simd_width(&self) -> usize {
+        self.0.thread_execution_width() as usize
+    }
+
+    /// The most threads a threadgroup takes (upstream `maxThreads`).
+    pub fn max_threads(&self) -> usize {
+        self.0.max_total_threads_per_threadgroup() as usize
+    }
+
     /// Adopt a pipeline the runtime-compile path produced (`library::Library`).
     pub(crate) fn from_state(state: metal::ComputePipelineState) -> Pipeline {
         Pipeline(state)
@@ -83,8 +94,8 @@ mod tests {
         let bb = gpu.buffer_with_data(&b_bytes);
         gpu.dispatch(&vadd, &[&ba, &bb, &c, &n_bytes], (n as u64, 1, 1), (64, 1, 1));
         let got = f32_slice(c.bytes());
-        for i in 0..n as usize {
-            assert_eq!(got[i], 3.0 * i as f32, "row {}", i);
+        for (i, v) in got.iter().enumerate().take(n as usize) {
+            assert_eq!(*v, 3.0 * i as f32, "row {}", i);
         }
     }
 

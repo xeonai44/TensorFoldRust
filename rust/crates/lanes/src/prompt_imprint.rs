@@ -746,11 +746,11 @@ mod tests {
     fn other_identities_are_swept_least_recently_opened_first() {
         let root = scratch("sweep");
         let mut names = [String::new(), String::new()];
-        for i in 0..2 {
+        for (i, name) in names.iter_mut().enumerate() {
             let m = Imprint::open(&root, (i + 1) as u64, 1 << 30).unwrap();
             // With its 8-byte stamp: 108 bytes an identity
             fill(&m.dir, "state.bin", 100);
-            names[i] = m.dir.clone();
+            *name = m.dir.clone();
         }
         let mut m = Imprint::open(&root, 3, 150).unwrap();
         // Opening never deletes either rank before coordinated admission

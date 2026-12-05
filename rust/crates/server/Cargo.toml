@@ -20,3 +20,8 @@ sha2.workspace = true
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+# the byte-text fixture's tokenizer built in place (upstream's
+# model_text.Text vtable fakes stand where this stands)
+tokenizers.workspace = true
+# the byte fixture's vocab map (the tokenizers crate's own map type)
+ahash = "0.8"

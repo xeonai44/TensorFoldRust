@@ -1,0 +1,16 @@
+[package]
+name = "tensorfold-qwen27"
+description = "Dense Qwen text model and its DFlash2 drafter (port of zig/src/families/qwen27)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+tensorfold-metal = { path = "../metal" }
+tensorfold-safetensors = { path = "../safetensors" }
+tensorfold-engine = { path = "../engine" }
+tensorfold-lanes = { path = "../lanes" }
+serde_json.workspace = true
+sha2.workspace = true

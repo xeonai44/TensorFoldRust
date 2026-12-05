@@ -1,0 +1,1129 @@
+//! Flash Next packs built in Rust from the checkpoint match the dump tools
+//! byte for byte, with no model load.
+//!
+//! Port of `zig/src/families/flashnext/pack.zig` (595 lines) — the pure
+//! packing half this tranche: the lane pipeline's word permutation, the
+//! group-major scale/bias pairs, the centered norms, the n-gram table
+//! starts, and the draft vocabulary ids. The full `build` walk over the
+//! checkpoint's layers follows once the engine's tensor reads land.
+
+use tensorfold_core::checkpoint::Checkpoint;
+use tensorfold_core::DType;
+
+use crate::affine::Spec;
+
+/// Why a pack step refused (upstream's error set, the pure half).
+#[derive(Debug, PartialEq)]
+pub enum Error {
+    NotQuantized,
+    UnexpectedTensor,
+    Group128NotPacked,
+    MixedAffine,
+    UnsupportedLaneWidth,
+    DenseRouterNotBf16,
+    AmbiguousNormStorage,
+    BadDraftVocab,
+    DraftIdPastVocab,
+    DraftVocabExhausted,
+    InvalidAffineMetadataPrecision,
+    PackedCodeOutOfBounds,
+    MissingTensor,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Error::NotQuantized => "the linear is not quantized",
+            Error::UnexpectedTensor => "unexpected tensor",
+            Error::Group128NotPacked => "the pack never carries group 128",
+            Error::MixedAffine => "the members carry mixed affine specs",
+            Error::UnsupportedLaneWidth => "unsupported lane width",
+            Error::DenseRouterNotBf16 => "the dense router is not bf16",
+            Error::AmbiguousNormStorage => "the norm storage is ambiguous",
+            Error::BadDraftVocab => "bad draft vocab",
+            Error::DraftIdPastVocab => "a draft id is past the vocabulary",
+            Error::DraftVocabExhausted => "the draft vocab is exhausted",
+            Error::InvalidAffineMetadataPrecision => "invalid affine metadata precision",
+            Error::PackedCodeOutOfBounds => "the packed code is out of bounds",
+            Error::MissingTensor => "the checkpoint has no tensor",
+        };
+        write!(f, "{text}")
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// A checkpoint quantized linear's three tensors with its verified affine
+/// spec (upstream `pack.zig:20  Q`).
+pub struct Q<'a> {
+    pub w: &'a [u8],
+    pub s: &'a [u8],
+    pub b: &'a [u8],
+    pub rows: usize,
+    pub k: usize,
+    pub kw: usize,
+    pub spec: Spec,
+}
+
+/// Upstream: pack.zig:31  qlinear — the checkpoint's quantized linear with
+/// its verified affine spec.
+pub fn qlinear<'a>(
+    ck: &'a Checkpoint,
+    cfg: &crate::config::Config,
+    path: &str,
+) -> Result<Q<'a>, Error> {
+    let spec = cfg
+        .quantization(path)
+        .map_err(|_| Error::PackedCodeOutOfBounds)?
+        .ok_or(Error::NotQuantized)?;
+    let w = ck
+        .get(&format!("{path}.weight"))
+        .map_err(|_| Error::MissingTensor)?;
+    let s = ck
+        .get(&format!("{path}.scales"))
+        .map_err(|_| Error::MissingTensor)?;
+    let b = ck
+        .get(&format!("{path}.biases"))
+        .map_err(|_| Error::MissingTensor)?;
+    if w.dtype != DType::U32 || w.shape.len() != 2 {
+        return Err(Error::UnexpectedTensor);
+    }
+    if s.dtype != DType::BF16 || s.shape.len() != 2 || b.dtype != DType::BF16 || b.shape.len() != 2 {
+        return Err(Error::UnexpectedTensor);
+    }
+    if spec.group == 128 {
+        // the pack never carries group 128; the halve-to-64 widen is unimplemented
+        return Err(Error::Group128NotPacked);
+    }
+    let rows = w.shape[0];
+    let kw = w.shape[1];
+    if rows != s.shape[0] || rows != b.shape[0] {
+        return Err(Error::UnexpectedTensor);
+    }
+    if kw * 32 % spec.bits as usize != 0 {
+        return Err(Error::UnexpectedTensor);
+    }
+    let k = kw * 32 / spec.bits as usize;
+    if k % spec.group != 0 || s.shape[1] != k / spec.group || b.shape[1] != k / spec.group {
+        return Err(Error::UnexpectedTensor);
+    }
+    Ok(Q { w: w.data, s: s.data, b: b.data, rows, k, kw, spec })
+}
+
+/// The lane pipeline's word permutation: rows tiled nt at a time, a group's
+/// words innermost (lane_qmm.tile_weight).
+///
+/// Upstream: pack.zig:48  tileWeight.
+pub fn tile_weight(flat: &[u8], rows: usize, kw: usize, nt: usize, w: usize) -> Vec<u8> {
+    // the checkpoint's tensors sit at arbitrary byte offsets (the pinned
+    // shard's data region starts 1 mod 8); every host read is unaligned-safe
+    let word = |i: usize| -> u32 {
+        u32::from_le_bytes([
+            flat[i * 4],
+            flat[i * 4 + 1],
+            flat[i * 4 + 2],
+            flat[i * 4 + 3],
+        ])
+    };
+    let mut out = vec![0u8; flat.len()];
+    let groups = kw / w;
+    for t in 0..rows / nt {
+        for g in 0..groups {
+            for j in 0..nt {
+                for c in 0..w {
+                    let bits = word((t * nt + j) * kw + g * w + c);
+                    let at = ((t * groups + g) * nt + j) * w + c;
+                    out[at * 4..at * 4 + 4].copy_from_slice(&bits.to_le_bytes());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// (K/GS, N, 2) bf16 (scale, bias) pairs, group-major, over a
+/// row-concatenated stack (lane_qmm.pack_scales).
+///
+/// Upstream: pack.zig:61  packScales.
+pub fn pack_scales(members: &[Q<'_>]) -> Vec<u8> {
+    let rows: usize = members.iter().map(|m| m.rows).sum();
+    let kg = members[0].s.len() / members[0].rows / 2;
+    let mut out = vec![0u8; kg * rows * 4];
+    let mut at: usize = 0;
+    for m in members {
+        let s16 = |i: usize| u16::from_le_bytes([m.s[i * 2], m.s[i * 2 + 1]]);
+        let b16 = |i: usize| u16::from_le_bytes([m.b[i * 2], m.b[i * 2 + 1]]);
+        for g in 0..kg {
+            for j in 0..m.rows {
+                let pair_at = (g * rows + at + j) * 2;
+                out[pair_at * 2..pair_at * 2 + 2]
+                    .copy_from_slice(&s16(j * kg + g).to_le_bytes());
+                out[pair_at * 2 + 2..pair_at * 2 + 4]
+                    .copy_from_slice(&b16(j * kg + g).to_le_bytes());
+            }
+        }
+        at += m.rows;
+    }
+    out
+}
+
+/// f32 bits to bf16 bits, round-half-even: the cast MLX's bf16 store does.
+/// Infinities and NaNs keep their top half.
+///
+/// Upstream: pack.zig:102  f32ToBf16.
+pub fn f32_to_bf16(bits: u32) -> u16 {
+    let rounded = bits
+        .wrapping_add(0x7FFF)
+        .wrapping_add((bits >> 16) & 1);
+    (rounded >> 16) as u16
+}
+
+/// bf16 bits to f32.
+///
+/// Upstream: pack.zig:99  bf16ToF32.
+pub fn bf16_to_f32(bits: u16) -> f32 {
+    f32::from_bits((bits as u32) << 16)
+}
+
+/// IEEE half bits to f32 (the std `f16` is unstable; upstream's
+/// @floatCast of the bitcast half).
+fn half_to_f32(bits: u16) -> f32 {
+    let sign = ((bits >> 15) & 1) as u32;
+    let exp = ((bits >> 10) & 0x1F) as u32;
+    let frac = (bits & 0x3FF) as u32;
+    if exp == 0 {
+        if frac == 0 {
+            return f32::from_bits(sign << 31);
+        }
+        // subnormal: normalize
+        let mut e: i32 = -1;
+        let mut f = frac;
+        while f & 0x400 == 0 {
+            f <<= 1;
+            e -= 1;
+        }
+        f &= 0x3FF;
+        let exp32 = (127 - 15 + e + 1) as u32;
+        return f32::from_bits((sign << 31) | (exp32 << 23) | (f << 13));
+    }
+    if exp == 0x1F {
+        return f32::from_bits((sign << 31) | 0x7F80_0000 | (frac << 13));
+    }
+    let exp32 = exp + 127 - 15;
+    f32::from_bits((sign << 31) | (exp32 << 23) | (frac << 13))
+}
+
+/// A centered norm scale is the f32 round trip of decode's 1 + w, after the
+/// loader's -1 only when gamma is stored.
+///
+/// Upstream: pack.zig:107  centeredScale.
+pub fn centered_scale(ck: &Checkpoint, path: &str, around_one: bool) -> Result<Vec<u8>, Error> {
+    let t = ck.get(path).map_err(|_| Error::MissingTensor)?;
+    if t.dtype != DType::BF16 {
+        return Err(Error::UnexpectedTensor);
+    }
+    let in16 = |i: usize| u16::from_le_bytes([t.data[i * 2], t.data[i * 2 + 1]]);
+    let mut out = vec![0u8; t.data.len() / 2 * 4];
+    for i in 0..t.data.len() / 2 {
+        let mut v: f32 = bf16_to_f32(in16(i));
+        if around_one {
+            v -= 1.0; // the loader's stored form, which decode.py adds one back to
+        }
+        let bits = (1.0f32 + v).to_bits();
+        out[i * 4..i * 4 + 4].copy_from_slice(&bits.to_le_bytes());
+    }
+    Ok(out)
+}
+
+/// Gamma versus gamma - 1 follows the attn hc_norm means, and an ambiguous
+/// checkpoint is refused.
+///
+/// Upstream: pack.zig:121  normsAroundOne.
+pub fn norms_around_one(ck: &Checkpoint, cfg: &crate::config::Config, wide: usize) -> Result<bool, Error> {
+    if cfg.layers < 8 {
+        return Ok(false); // model.py:353: fewer than 8 anchors decides nothing and stores around zero
+    }
+    let mut means: Vec<f64> = Vec::new();
+    for i in 0..cfg.layers {
+        let name = format!("language_model.model.layers.{i}.attn_hyper_connection.hc_norm.weight");
+        let t = ck.get(&name).map_err(|_| Error::MissingTensor)?;
+        if t.dtype != DType::BF16 || t.shape[0] != wide {
+            return Err(Error::UnexpectedTensor);
+        }
+        // the shard's tensors sit at 8-byte file offsets, but the mapped
+        // view's start is page-aligned — the cast is fine; the real
+        // checkpoint's data offsets may still be odd, so read unaligned
+        assert_eq!(t.data.len() % 2, 0, "bf16 halves");
+        let sum: f64 = t
+            .data
+            .chunks_exact(2)
+            .map(|b| bf16_to_f32(u16::from_le_bytes([b[0], b[1]])) as f64)
+            .sum();
+        means.push(sum / (t.data.len() / 2) as f64);
+    }
+    let above = means.iter().filter(|&&m| m > 0.5).count();
+    means.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let median = means[means.len() / 2];
+    let share = above as f64 / means.len() as f64;
+    let around_one = share >= 0.9 && (0.75..=1.5).contains(&median);
+    let around_zero = share <= 0.1 && (-0.5..=0.25).contains(&median);
+    if !around_one && !around_zero {
+        return Err(Error::AmbiguousNormStorage);
+    }
+    Ok(around_one)
+}
+
+/// The n-gram tables' group starts: 8 groups of ceil(shards/8), each start
+/// the rows before it (PleTables, embed.py).
+///
+/// Upstream: pack.zig:322  pleStarts.
+pub fn ple_starts(
+    ck: &Checkpoint,
+    cfg: &crate::config::Config,
+    ple_layer: usize,
+    spelling: &str,
+) -> Result<Vec<u8>, Error> {
+    let groups = 8usize;
+    let per = cfg.ngram_shards.div_ceil(groups);
+    let mut starts: Vec<u32> = Vec::with_capacity(groups);
+    let mut at: usize = 0;
+    for g in 0..groups {
+        starts.push(at as u32);
+        for s in 0..per {
+            let id = g * per + s;
+            if id >= cfg.ngram_shards {
+                break;
+            }
+            let t = ck
+                .get(&format!(
+                    "language_model.model.layers.{ple_layer}.ple.ple_embedding.ngram_embedding.{spelling}{id}.weight"
+                ))
+                .map_err(|_| Error::MissingTensor)?;
+            at += t.shape[0];
+        }
+    }
+    let mut out = vec![0u8; groups * 4];
+    for (i, v) in starts.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    Ok(out)
+}
+
+/// Draft vocabulary ids are sorted and padded to a multiple of 64, and an
+/// id past the vocabulary is refused.
+///
+/// Upstream: pack.zig:337  draftIdList.
+pub fn draft_id_list(path: &str, vocab: usize) -> Result<Vec<u32>, Error> {
+    let text = std::fs::read_to_string(path).map_err(|_| Error::BadDraftVocab)?;
+    let mut listed: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    for token in text.split_whitespace() {
+        let id: u32 = token.parse().map_err(|_| Error::BadDraftVocab)?;
+        if id >= vocab as u32 {
+            return Err(Error::DraftIdPastVocab);
+        }
+        listed.insert(id);
+    }
+    if listed.is_empty() {
+        return Err(Error::BadDraftVocab);
+    }
+    let mut extra: Vec<u32> = Vec::new();
+    let mut candidate: u32 = 0;
+    while (listed.len() + extra.len()) % 64 != 0 {
+        if candidate >= vocab as u32 {
+            return Err(Error::DraftVocabExhausted); // a pad past the vocabulary would gather past lm_head
+        }
+        if !listed.contains(&candidate) {
+            extra.push(candidate);
+        }
+        candidate += 1;
+    }
+    let mut all: Vec<u32> = listed.into_iter().collect();
+    all.extend(extra);
+    all.sort_unstable();
+    Ok(all)
+}
+
+/// The MTP draft head: lm_head's rows gathered by the id list (upstream
+/// pack.zig:363  putDraftHead's gather, before the lane pipeline).
+/// The gathered head's three buffers.
+pub type Gathered = (Vec<u8>, Vec<u8>, Vec<u8>);
+
+pub fn gather_draft_head(lm_head: &Q<'_>, ids: &[u32]) -> Result<Gathered, Error> {
+    let rows = ids.len();
+    let kw = lm_head.kw;
+    let kg = lm_head.s.len() / lm_head.rows / 2;
+    let mut wq = vec![0u8; rows * kw * 4];
+    let mut s = vec![0u8; rows * kg * 2];
+    let mut b = vec![0u8; rows * kg * 2];
+    // the shard's tensor bytes are the mmap's; the offsets need not land on
+    // 4-byte boundaries (a rank-five vision entry before the head shifts
+    // them), so the reads go through from_le_bytes, not an aligned cast
+    let w_word = |i: usize| -> u32 {
+        u32::from_le_bytes(lm_head.w[i * 4..i * 4 + 4].try_into().unwrap())
+    };
+    let s_half = |i: usize| -> u16 {
+        u16::from_le_bytes(lm_head.s[i * 2..i * 2 + 2].try_into().unwrap())
+    };
+    let b_half = |i: usize| -> u16 {
+        u16::from_le_bytes(lm_head.b[i * 2..i * 2 + 2].try_into().unwrap())
+    };
+    let src_words = lm_head.w.len() / 4;
+    let src_halves = lm_head.s.len() / 2;
+    for (r, &id) in ids.iter().enumerate() {
+        if id as usize * kw + kw > src_words || id as usize * kg + kg > src_halves {
+            return Err(Error::DraftIdPastVocab);
+        }
+        for c in 0..kw {
+            wq[(r * kw + c) * 4..(r * kw + c) * 4 + 4]
+                .copy_from_slice(&w_word(id as usize * kw + c).to_le_bytes());
+        }
+        for g in 0..kg {
+            s[(r * kg + g) * 2..(r * kg + g) * 2 + 2]
+                .copy_from_slice(&s_half(id as usize * kg + g).to_le_bytes());
+            b[(r * kg + g) * 2..(r * kg + g) * 2 + 2]
+                .copy_from_slice(&b_half(id as usize * kg + g).to_le_bytes());
+        }
+    }
+    Ok((wq, s, b))
+}
+
+
+/// The build's log (upstream pack.zig:11  Report).
+#[derive(Debug, Default)]
+pub struct Report {
+    pub decode_tensors: usize,
+    pub mlx_tensors: usize,
+    pub mtp_mlx_tensors: usize,
+    pub norms_around_one: bool,
+    pub draft_ids: usize,
+}
+
+/// The checkpoint's quantized linear's part (upstream's Part enum over
+/// Q's three tensors).
+fn q_part<'a>(q: &'a Q<'a>, part: Part) -> &'a [u8] {
+    match part {
+        Part::Weight => q.w,
+        Part::Scales => q.s,
+        Part::Biases => q.b,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Part {
+    Weight,
+    Scales,
+    Biases,
+}
+
+/// Row-concatenated members in the checkpoint's own MLX layout: a pure
+/// byte move per member (upstream pack.zig:110  concatPart).
+fn concat_part(members: &[Q<'_>], part: Part) -> Vec<u8> {
+    let n: usize = members.iter().map(|m| q_part(m, part).len()).sum();
+    let mut out = vec![0u8; n];
+    let mut at = 0usize;
+    for m in members {
+        let bytes = q_part(m, part);
+        out[at..at + bytes.len()].copy_from_slice(bytes);
+        at += bytes.len();
+    }
+    out
+}
+
+/// One lane projection's two pack tensors: `.wq` tiled, `.sbt` group-major
+/// pairs (decode.py's lane pipeline; upstream pack.zig:123  putLane).
+fn put_lane(
+    out: &mut crate::pack_io::Out,
+    name: &str,
+    members: &[Q<'_>],
+) -> Result<(), Error> {
+    let rows: usize = members.iter().map(|m| m.rows).sum();
+    let spec = members[0].spec;
+    for m in members {
+        if m.spec.bits != spec.bits || m.spec.group != spec.group {
+            return Err(Error::MixedAffine);
+        }
+    }
+    let nt: usize = if spec.bits == 4 && rows % 64 == 0 {
+        64
+    } else if rows % 32 == 0 {
+        32
+    } else {
+        return Err(Error::UnsupportedLaneWidth);
+    };
+    let w = spec.group * spec.bits as usize / 32;
+    let flat = concat_part(members, Part::Weight);
+    let wq = tile_weight(&flat, rows, members[0].kw, nt, w);
+    let sbt = pack_scales(members);
+    out.put(&format!("{name}.wq"), "U32", &[rows, members[0].kw], wq);
+    out.put(
+        &format!("{name}.sbt"),
+        "BF16",
+        &[members[0].s.len() / members[0].rows / 2, rows, 2],
+        sbt,
+    );
+    Ok(())
+}
+
+/// The hc boundary's decode tensors: the centered scale and the down/up
+/// linears (upstream pack.zig:150  putHc).
+#[allow(clippy::too_many_arguments)] // upstream putHc's own shape
+fn put_hc(
+    out: &mut crate::pack_io::Out,
+    ck: &Checkpoint,
+    cfg: &crate::config::Config,
+    name: &str,
+    stem: &str,
+    inject: bool,
+    around_one: bool,
+    wide: usize,
+) -> Result<(), Error> {
+    let mut down_paths = vec![format!("{stem}.input_mix_weight_down")];
+    if inject {
+        down_paths.push(format!("{stem}.block_inject_weight"));
+    }
+    let mut down: Vec<Q<'_>> = Vec::new();
+    for p in &down_paths {
+        down.push(qlinear(ck, cfg, p)?);
+    }
+    let spec = down[0].spec;
+    for m in &down {
+        if m.spec.bits != spec.bits || m.spec.group != spec.group {
+            return Err(Error::MixedAffine);
+        }
+    }
+    let rows: usize = down.iter().map(|m| m.rows).sum();
+    let scale = centered_scale(
+        ck,
+        &format!("{stem}.hc_norm.weight"),
+        around_one,
+    )?;
+    out.put(&format!("{name}.scale"), "F32", &[wide], scale);
+    let down_w = concat_part(&down, Part::Weight);
+    let down_s = concat_part(&down, Part::Scales);
+    let down_b = concat_part(&down, Part::Biases);
+    out.put(&format!("{name}.down.w"), "U32", &[rows, down[0].kw], down_w);
+    out.put(
+        &format!("{name}.down.s"),
+        "BF16",
+        &[rows, down[0].s.len() / down[0].rows / 2],
+        down_s,
+    );
+    out.put(
+        &format!("{name}.down.b"),
+        "BF16",
+        &[rows, down[0].b.len() / down[0].rows / 2],
+        down_b,
+    );
+    let up = qlinear(ck, cfg, &format!("{stem}.input_mix_weight_up"))?;
+    out.put(
+        &format!("{name}.up.w"),
+        "U32",
+        &[up.rows, up.kw],
+        up.w.to_vec(),
+    );
+    out.put(
+        &format!("{name}.up.s"),
+        "BF16",
+        &[up.rows, up.s.len() / up.rows / 2],
+        up.s.to_vec(),
+    );
+    out.put(
+        &format!("{name}.up.b"),
+        "BF16",
+        &[up.rows, up.b.len() / up.rows / 2],
+        up.b.to_vec(),
+    );
+    Ok(())
+}
+
+/// A gate's rows stored bf16, or an affine linear dequantized on the host
+/// as code * scale + bias per group (upstream pack.zig:188  Dense +
+/// denseRows).
+struct Dense {
+    bytes: Vec<u8>,
+    rows: usize,
+    cols: usize,
+}
+
+fn dense_rows(
+    ck: &Checkpoint,
+    cfg: &crate::config::Config,
+    stem: &str,
+) -> Result<Dense, Error> {
+    let w = ck
+        .get(&format!("{stem}.weight"))
+        .map_err(|_| Error::MissingTensor)?;
+    if w.dtype == DType::BF16 && w.shape.len() == 2 {
+        return Ok(Dense {
+            bytes: w.data.to_vec(),
+            rows: w.shape[0],
+            cols: w.shape[1],
+        });
+    }
+    if w.dtype != DType::U32 || w.shape.len() != 2 {
+        return Err(Error::DenseRouterNotBf16);
+    }
+    let spec = cfg
+        .quantization(stem)
+        .map_err(|_| Error::DenseRouterNotBf16)?
+        .ok_or(Error::DenseRouterNotBf16)?;
+    let s = ck
+        .get(&format!("{stem}.scales"))
+        .map_err(|_| Error::MissingTensor)?;
+    let b = ck
+        .get(&format!("{stem}.biases"))
+        .map_err(|_| Error::MissingTensor)?;
+    let shape = crate::affine::matrix(
+        crate::affine::Header { dtype: w.dtype, shape: w.shape, bytes: w.data.len() },
+        crate::affine::Header { dtype: s.dtype, shape: s.shape, bytes: s.data.len() },
+        crate::affine::Header { dtype: b.dtype, shape: b.shape, bytes: b.data.len() },
+        spec,
+    )
+    .map_err(|e| match e {
+        crate::affine::MetadataError::InvalidAffineMetadataPrecision => {
+            Error::InvalidAffineMetadataPrecision
+        }
+        _ => Error::UnexpectedTensor,
+    })?;
+    let es = s.dtype.size();
+    let mut out = vec![0u8; shape.n * shape.k * 2];
+    let words_per_row = shape.words * 4;
+    for r in 0..shape.n {
+        let row = &w.data[r * words_per_row..r * words_per_row + words_per_row];
+        for c in 0..shape.k {
+            let g = c / spec.group;
+            let s_at = (r * shape.groups + g) * es;
+            let scale: f32 = match s.dtype {
+                DType::BF16 => bf16_to_f32(u16::from_le_bytes(
+                    s.data[s_at..s_at + 2].try_into().unwrap(),
+                )),
+                DType::F16 => half_to_f32(u16::from_le_bytes(
+                    s.data[s_at..s_at + 2].try_into().unwrap(),
+                )),
+                DType::F32 => f32::from_le_bytes(
+                    s.data[s_at..s_at + 4].try_into().unwrap(),
+                ),
+                _ => return Err(Error::InvalidAffineMetadataPrecision),
+            };
+            let bias: f32 = match b.dtype {
+                DType::BF16 => bf16_to_f32(u16::from_le_bytes(
+                    b.data[s_at..s_at + 2].try_into().unwrap(),
+                )),
+                DType::F16 => half_to_f32(u16::from_le_bytes(
+                    b.data[s_at..s_at + 2].try_into().unwrap(),
+                )),
+                DType::F32 => f32::from_le_bytes(
+                    b.data[s_at..s_at + 4].try_into().unwrap(),
+                ),
+                _ => return Err(Error::InvalidAffineMetadataPrecision),
+            };
+            let v: f32 =
+                crate::affine::code(spec, row, c).map_err(|_| Error::UnexpectedTensor)? as f32
+                    * scale
+                    + bias;
+            let bits = v.to_bits();
+            let exp = bits & 0x7F80_0000;
+            let rounded: u32 = if exp == 0x7F80_0000 {
+                bits
+            } else {
+                bits.wrapping_add(0x7FFF).wrapping_add((bits >> 16) & 1)
+            };
+            out[(r * shape.k + c) * 2..(r * shape.k + c) * 2 + 2]
+                .copy_from_slice(&((rounded >> 16) as u16).to_le_bytes());
+        }
+    }
+    Ok(Dense { bytes: out, rows: shape.n, cols: shape.k })
+}
+
+/// A router's rows are the gate then the shared-expert gate, dequantized
+/// on the host when affine-stored (upstream pack.zig:239  putRouter).
+fn put_router(
+    out: &mut crate::pack_io::Out,
+    ck: &Checkpoint,
+    cfg: &crate::config::Config,
+    name: &str,
+    gate_stem: &str,
+    shared_stem: &str,
+) -> Result<(), Error> {
+    let gate = dense_rows(ck, cfg, gate_stem)?;
+    let shared = dense_rows(ck, cfg, shared_stem)?;
+    if gate.cols != shared.cols {
+        return Err(Error::UnexpectedTensor);
+    }
+    let rows = gate.rows + shared.rows;
+    let mut bytes = gate.bytes;
+    bytes.extend_from_slice(&shared.bytes);
+    out.put(name, "BF16", &[rows, gate.cols], bytes);
+    Ok(())
+}
+
+/// A depthwise conv weight is channel-major [C, W], transposed from
+/// [W, 1, C], and widened to f32 for the ple gate (upstream pack.zig:252
+/// putConvSlice).
+fn put_conv_slice(
+    out: &mut crate::pack_io::Out,
+    ck: &Checkpoint,
+    name: &str,
+    path: &str,
+    widen_f32: bool,
+) -> Result<(), Error> {
+    let t = ck.get(path).map_err(|_| Error::MissingTensor)?;
+    if t.shape.len() != 3 || (t.dtype != DType::BF16 && t.dtype != DType::F32) {
+        return Err(Error::UnexpectedTensor);
+    }
+    let es = if t.dtype == DType::BF16 { 2 } else { 4 };
+    let (d0, d1, d2) = (t.shape[0], t.shape[1], t.shape[2]);
+    if d2 == 1 {
+        // [C, W, 1]: channel-major rows as the kernel binds them
+        if !widen_f32 {
+            out.put(name, if t.dtype == DType::BF16 { "BF16" } else { "F32" }, &[d0, d1], t.data.to_vec());
+            return Ok(());
+        }
+        if t.dtype != DType::BF16 {
+            return Err(Error::UnexpectedTensor);
+        }
+        let mut bytes = vec![0u8; d0 * d1 * 4];
+        for ch in 0..d0 {
+            for tap in 0..d1 {
+                let at = (ch * d1 + tap) * 2;
+                let bits = bf16_to_f32(u16::from_le_bytes(
+                    t.data[at..at + 2].try_into().unwrap(),
+                )).to_bits();
+                bytes[(ch * d1 + tap) * 4..(ch * d1 + tap) * 4 + 4]
+                    .copy_from_slice(&bits.to_le_bytes());
+            }
+        }
+        out.put(name, "F32", &[d0, d1], bytes);
+        return Ok(());
+    }
+    if d1 != 1 {
+        return Err(Error::UnexpectedTensor);
+    }
+    // [W, 1, C]: the same channels in the packed spelling, transposed into channel-major rows
+    let (w, c) = (d0, d2);
+    if !widen_f32 {
+        let mut bytes = vec![0u8; c * w * es];
+        for ch in 0..c {
+            for tap in 0..w {
+                let src = (tap * c + ch) * es;
+                bytes[(ch * w + tap) * es..(ch * w + tap) * es + es]
+                    .copy_from_slice(&t.data[src..src + es]);
+            }
+        }
+        out.put(name, if t.dtype == DType::BF16 { "BF16" } else { "F32" }, &[c, w], bytes);
+        return Ok(());
+    }
+    if t.dtype != DType::BF16 {
+        return Err(Error::UnexpectedTensor);
+    }
+    let mut bytes = vec![0u8; c * w * 4];
+    for ch in 0..c {
+        for tap in 0..w {
+            let at = (tap * c + ch) * 2;
+            let bits = bf16_to_f32(u16::from_le_bytes(
+                t.data[at..at + 2].try_into().unwrap(),
+            )).to_bits();
+            bytes[(ch * w + tap) * 4..(ch * w + tap) * 4 + 4]
+                .copy_from_slice(&bits.to_le_bytes());
+        }
+    }
+    out.put(name, "F32", &[c, w], bytes);
+    Ok(())
+}
+
+/// One export_mlx_proj-style projection: `.mw` the checkpoint's packed
+/// words, `.ms`/`.mb` its scales and biases (upstream pack.zig:582
+/// putMlxProjection).
+fn put_mlx_projection(
+    out: &mut crate::pack_io::Out,
+    ck: &Checkpoint,
+    cfg: &crate::config::Config,
+    name: &str,
+    members: &[&str],
+    stem: &str,
+) -> Result<(), Error> {
+    let mut list: Vec<Q<'_>> = Vec::new();
+    for n in members {
+        list.push(qlinear(ck, cfg, &format!("{stem}.{n}"))?);
+    }
+    let mw = concat_part(&list, Part::Weight);
+    let ms = concat_part(&list, Part::Scales);
+    let mb = concat_part(&list, Part::Biases);
+    let rows: usize = list.iter().map(|m| m.rows).sum();
+    out.put(&format!("{name}.mw"), "U32", &[rows, list[0].kw], mw);
+    out.put(&format!("{name}.ms"), "BF16", &[rows, list[0].s.len() / list[0].rows / 2], ms);
+    out.put(&format!("{name}.mb"), "BF16", &[rows, list[0].b.len() / list[0].rows / 2], mb);
+    Ok(())
+}
+
+/// The mtp.* decode tensors: the MTP layer's hc/att/moe classes, its
+/// norms, and the draft head over the id list (upstream pack.zig:599
+/// putMtp).
+fn put_mtp(
+    out: &mut crate::pack_io::Out,
+    ck: &Checkpoint,
+    cfg: &crate::config::Config,
+    ids: &[u32],
+    report: &Report,
+    wide: usize,
+) -> Result<(), Error> {
+    let layer_stem = "language_model.mtp.layers.0";
+    put_hc(out, ck, cfg, "mtp.ahc", &format!("{layer_stem}.attn_hyper_connection"), true, report.norms_around_one, wide)?;
+    put_hc(out, ck, cfg, "mtp.mhc", &format!("{layer_stem}.mlp_hyper_connection"), true, report.norms_around_one, wide)?;
+    put_router(out, ck, cfg, "mtp.moe.router", &format!("{layer_stem}.mlp.gate"), &format!("{layer_stem}.mlp.shared_expert_gate"))?;
+    let proj_names = ["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.indexer.index_qk_proj"];
+    let mut proj_members: Vec<Q<'_>> = Vec::new();
+    for n in proj_names {
+        proj_members.push(qlinear(ck, cfg, &format!("{layer_stem}.{n}"))?);
+    }
+    put_lane(out, "mtp.att.proj", &proj_members)?;
+    let o = qlinear(ck, cfg, &format!("{layer_stem}.self_attn.o_proj"))?;
+    put_lane(out, "mtp.att.o", std::slice::from_ref(&o))?;
+    for (n, pack_name) in [("q_norm.weight", "qn"), ("k_norm.weight", "kn")] {
+        let scale = centered_scale(ck, &format!("{layer_stem}.self_attn.{n}"), report.norms_around_one)?;
+        out.put(&format!("mtp.att.{pack_name}"), "F32", &[cfg.head_dim], scale);
+    }
+    for (n, pack_name) in [("q_layernorm.weight", "iqn"), ("k_layernorm.weight", "pool")] {
+        let scale = centered_scale(ck, &format!("{layer_stem}.self_attn.indexer.{n}"), report.norms_around_one)?;
+        out.put(&format!("mtp.att.{pack_name}"), "F32", &[cfg.index_dim], scale);
+    }
+    put_hc(out, ck, cfg, "mtp.mix", "language_model.mtp.hyper_connection_mixer", false, report.norms_around_one, wide)?;
+    let fce = qlinear(ck, cfg, "language_model.mtp.fc_embedding")?;
+    put_lane(out, "mtp.fce", std::slice::from_ref(&fce))?;
+    let fch = qlinear(ck, cfg, "language_model.mtp.fc_hidden")?;
+    put_lane(out, "mtp.fch", std::slice::from_ref(&fch))?;
+    let enorm = centered_scale(ck, "language_model.mtp.pre_fc_norm_embedding.weight", report.norms_around_one)?;
+    out.put("mtp.enorm.scale", "F32", &[cfg.hidden], enorm);
+    let hnorm = centered_scale(ck, "language_model.mtp.pre_fc_norm_hidden.weight", report.norms_around_one)?;
+    out.put("mtp.hnorm.scale", "F32", &[wide], hnorm);
+    let head = qlinear(ck, cfg, "language_model.lm_head")?;
+    let (wq, s, b) = gather_draft_head(&head, ids)?;
+    let gathered = Q {
+        w: &wq,
+        s: &s,
+        b: &b,
+        rows: ids.len(),
+        k: head.k,
+        kw: head.kw,
+        spec: head.spec,
+    };
+    put_lane(out, "mtp.draft", std::slice::from_ref(&gathered))?;
+    Ok(())
+}
+
+/// Build the three packs into `out_dir`. A null draft vocab omits the mtp
+/// tensors. Dims come from the checkpoint (upstream pack.zig:386  build).
+pub fn build(
+    model_dir: &std::path::Path,
+    out_dir: &std::path::Path,
+    draft_vocab: Option<&str>,
+) -> Result<Report, Error> {
+
+    let cfg = crate::config::Config::read(model_dir.to_str().ok_or(Error::UnexpectedTensor)?)
+        .map_err(|_| Error::UnexpectedTensor)?;
+    // the vision tower's tensors stay unread: a rank-five entry must not stop the no-dump build
+    let ck = Checkpoint::open_prefix(model_dir, "language_model.").map_err(|_| Error::UnexpectedTensor)?;
+    let wide = cfg.wide().map_err(|_| Error::UnexpectedTensor)?;
+    let mut report = Report {
+        norms_around_one: norms_around_one(&ck, &cfg, wide)?,
+        ..Default::default()
+    };
+    // the checkpoint's index drives the shard spelling, the source identity and the recorded shard list
+    let index_text = std::fs::read_to_string(model_dir.join("model.safetensors.index.json"))
+        .map_err(|_| Error::UnexpectedTensor)?;
+    let parsed: serde_json::Value = serde_json::from_str(&index_text).map_err(|_| Error::UnexpectedTensor)?;
+    let weight_map = parsed
+        .get("weight_map")
+        .and_then(|v| v.as_object())
+        .ok_or(Error::UnexpectedTensor)?;
+    let spelling = crate::index::ngram_spelling(weight_map);
+    let identity = crate::pack_io::source_identity(model_dir.to_str().ok_or(Error::UnexpectedTensor)?)
+        .map_err(|_| Error::UnexpectedTensor)?;
+
+    // pack.safetensors: the decode layout, tensor for tensor as build_pack emits it.
+    let mut decode = crate::pack_io::Out::init();
+    let eps: Vec<u8> = cfg.eps.to_le_bytes().to_vec();
+    decode.put("eps", "F32", &[1], eps);
+    for i in 0..cfg.layers {
+            let stem = format!("language_model.model.layers.{i}");
+        put_hc(&mut decode, &ck, &cfg, &format!("L{i}.ahc"), &format!("{stem}.attn_hyper_connection"), true, report.norms_around_one, wide)?;
+        put_hc(&mut decode, &ck, &cfg, &format!("L{i}.mhc"), &format!("{stem}.mlp_hyper_connection"), true, report.norms_around_one, wide)?;
+        put_router(&mut decode, &ck, &cfg, &format!("L{i}.moe.router"), &format!("{stem}.mlp.gate"), &format!("{stem}.mlp.shared_expert_gate"))?;
+            if cfg.kind(i).map_err(|_| Error::UnexpectedTensor)? == crate::config::Kind::LinearAttention {
+            let in_names = ["linear_attn.in_proj_qkv", "linear_attn.in_proj_z", "linear_attn.in_proj_b", "linear_attn.in_proj_a"];
+            let mut in_members: Vec<Q<'_>> = Vec::new();
+            for n in in_names {
+                in_members.push(qlinear(&ck, &cfg, &format!("{stem}.{n}"))?);
+            }
+            put_lane(&mut decode, &format!("L{i}.gdn.in"), &in_members)?;
+            let out_proj = qlinear(&ck, &cfg, &format!("{stem}.linear_attn.out_proj"))?;
+            put_lane(&mut decode, &format!("L{i}.gdn.out"), std::slice::from_ref(&out_proj))?;
+            put_conv_slice(&mut decode, &ck, &format!("L{i}.gdn.conv"), &format!("{stem}.linear_attn.conv1d.weight"), false)?;
+            let alog = ck.get(&format!("{stem}.linear_attn.A_log")).map_err(|_| Error::MissingTensor)?;
+            if alog.shape.len() != 1 || (alog.dtype != DType::BF16 && alog.dtype != DType::F32) {
+                return Err(Error::UnexpectedTensor);
+            }
+            // Gdn ALOG and DT are bf16 in the pack, copied when stored as bf16 and rounded from f32 otherwise.
+            let mut alog16 = vec![0u8; alog.shape[0] * 2];
+            if alog.dtype == DType::BF16 {
+                alog16.copy_from_slice(alog.data);
+            } else {
+                for j in 0..alog.shape[0] {
+                    let bits = u32::from_le_bytes(alog.data[j * 4..j * 4 + 4].try_into().unwrap());
+                    alog16[j * 2..j * 2 + 2].copy_from_slice(&f32_to_bf16(bits).to_le_bytes());
+                }
+            }
+            decode.put(&format!("L{i}.gdn.alog"), "BF16", &[alog.shape[0]], alog16);
+            let dt = ck.get(&format!("{stem}.linear_attn.dt_bias")).map_err(|_| Error::MissingTensor)?;
+            if dt.shape.len() != 1 || (dt.dtype != DType::BF16 && dt.dtype != DType::F32) {
+                return Err(Error::UnexpectedTensor);
+            }
+            let mut dt16 = vec![0u8; dt.shape[0] * 2];
+            if dt.dtype == DType::BF16 {
+                dt16.copy_from_slice(dt.data);
+            } else {
+                for j in 0..dt.shape[0] {
+                    let bits = u32::from_le_bytes(dt.data[j * 4..j * 4 + 4].try_into().unwrap());
+                    dt16[j * 2..j * 2 + 2].copy_from_slice(&f32_to_bf16(bits).to_le_bytes());
+                }
+            }
+            decode.put(&format!("L{i}.gdn.dt"), "BF16", &[dt.shape[0]], dt16);
+            let norm = ck.get(&format!("{stem}.linear_attn.norm.weight")).map_err(|_| Error::MissingTensor)?;
+            if norm.dtype != DType::BF16 || norm.shape.len() != 1 {
+                return Err(Error::UnexpectedTensor);
+            }
+            decode.put(&format!("L{i}.gdn.norm"), "BF16", &[norm.shape[0]], norm.data.to_vec());
+        } else {
+            let proj_names = ["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.indexer.index_qk_proj"];
+            let mut proj_members: Vec<Q<'_>> = Vec::new();
+            for n in proj_names {
+                proj_members.push(qlinear(&ck, &cfg, &format!("{stem}.{n}"))?);
+            }
+            put_lane(&mut decode, &format!("L{i}.att.proj"), &proj_members)?;
+            let o = qlinear(&ck, &cfg, &format!("{stem}.self_attn.o_proj"))?;
+            put_lane(&mut decode, &format!("L{i}.att.o"), std::slice::from_ref(&o))?;
+            for (n, pack_name) in [("q_norm.weight", "qn"), ("k_norm.weight", "kn")] {
+                let scale = centered_scale(&ck, &format!("{stem}.self_attn.{n}"), report.norms_around_one)?;
+                decode.put(&format!("L{i}.att.{pack_name}"), "F32", &[cfg.head_dim], scale);
+            }
+            for (n, pack_name) in [("q_layernorm.weight", "iqn"), ("k_layernorm.weight", "pool")] {
+                let scale = centered_scale(&ck, &format!("{stem}.self_attn.indexer.{n}"), report.norms_around_one)?;
+                decode.put(&format!("L{i}.att.{pack_name}"), "F32", &[cfg.index_dim], scale);
+            }
+        }
+    }
+    put_hc(&mut decode, &ck, &cfg, "mix", "language_model.model.hyper_connection_mixer", false, report.norms_around_one, wide)?;
+    let head = qlinear(&ck, &cfg, "language_model.lm_head")?;
+    put_lane(&mut decode, "head", std::slice::from_ref(&head))?;
+    let mut ple_layer: Option<usize> = None;
+    for i in 0..cfg.layers {
+        if cfg.ple[i] {
+            ple_layer = Some(i);
+        }
+    }
+    if let Some(pl) = ple_layer {
+            let stem = format!("language_model.model.layers.{pl}");
+        let key = qlinear(&ck, &cfg, &format!("{stem}.ple.key_proj"))?;
+        let value = qlinear(&ck, &cfg, &format!("{stem}.ple.value_proj"))?;
+        put_lane(&mut decode, "ple.kv", &[key, value])?;
+        for (n, pack_name) in [("norm_key.weight", "ks"), ("norm_query.weight", "qs"), ("norm_conv.weight", "cs")] {
+            let scale = centered_scale(&ck, &format!("{stem}.ple.{n}"), report.norms_around_one)?;
+            decode.put(&format!("ple.{pack_name}"), "F32", &[wide], scale);
+        }
+        put_conv_slice(&mut decode, &ck, "ple.conv", &format!("{stem}.ple.conv1d.weight"), true)?;
+        let starts = ple_starts(&ck, &cfg, pl, spelling)?;
+        decode.put("ple.starts", "U32", &[8], starts);
+    }
+    if let Some(vocab_path) = draft_vocab {
+        let ids = draft_id_list(vocab_path, cfg.vocab)?;
+        report.draft_ids = ids.len();
+        put_mtp(&mut decode, &ck, &cfg, &ids, &report, wide)?;
+        decode.put("mtp.draft_ids", "U32", &[ids.len()], ids.iter().flat_map(|v| v.to_le_bytes()).collect());
+    }
+    report.decode_tensors = decode.names.len();
+    decode
+        .write(&out_dir.join("pack.safetensors").to_string_lossy(), &identity)
+        .map_err(|_| Error::UnexpectedTensor)?;
+
+    // pack_mlx.safetensors: the prompt path's projections in the checkpoint's own MLX layout.
+    let mut mlx = crate::pack_io::Out::init();
+    for i in 0..cfg.layers {
+        let stem = format!("language_model.model.layers.{i}");
+            if cfg.kind(i).map_err(|_| Error::UnexpectedTensor)? == crate::config::Kind::LinearAttention {
+            put_mlx_projection(&mut mlx, &ck, &cfg, &format!("L{i}.gdn.in"), &["linear_attn.in_proj_qkv", "linear_attn.in_proj_z", "linear_attn.in_proj_b", "linear_attn.in_proj_a"], &stem)?;
+            put_mlx_projection(&mut mlx, &ck, &cfg, &format!("L{i}.gdn.out"), &["linear_attn.out_proj"], &stem)?;
+        } else {
+            put_mlx_projection(&mut mlx, &ck, &cfg, &format!("L{i}.att.proj"), &["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.indexer.index_qk_proj"], &stem)?;
+            put_mlx_projection(&mut mlx, &ck, &cfg, &format!("L{i}.att.o"), &["self_attn.o_proj"], &stem)?;
+        }
+    }
+    if let Some(pl) = ple_layer {
+            let stem = format!("language_model.model.layers.{pl}");
+        put_mlx_projection(&mut mlx, &ck, &cfg, "ple.kv", &["ple.key_proj", "ple.value_proj"], &stem)?;
+    }
+    report.mlx_tensors = mlx.names.len();
+    mlx
+        .write(&out_dir.join("pack_mlx.safetensors").to_string_lossy(), &identity)
+        .map_err(|_| Error::UnexpectedTensor)?;
+
+    // pack_mtp_mlx.safetensors: the MTP head's prompt projections, independent of the draft vocabulary.
+    if cfg.mtp.layers > 0 {
+        let mut mtp_mlx = crate::pack_io::Out::init();
+        let mtp_stem = "language_model.mtp.layers.0";
+        put_mlx_projection(&mut mtp_mlx, &ck, &cfg, "mtp.att.proj", &["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.indexer.index_qk_proj"], mtp_stem)?;
+        put_mlx_projection(&mut mtp_mlx, &ck, &cfg, "mtp.fce", &["fc_embedding"], "language_model.mtp")?;
+        put_mlx_projection(&mut mtp_mlx, &ck, &cfg, "mtp.fch", &["fc_hidden"], "language_model.mtp")?;
+        report.mtp_mlx_tensors = mtp_mlx.names.len();
+        mtp_mlx
+            .write(&out_dir.join("pack_mtp_mlx.safetensors").to_string_lossy(), &identity)
+            .map_err(|_| Error::UnexpectedTensor)?;
+    }
+    Ok(report)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The port's own pin: tileWeight's permutation and packScales'
+    /// group-major pairs.
+    #[test]
+    fn tile_weight_and_pack_scales_pin() {
+        // 2 rows tiled nt=2 at a time, kw=4, w=2: two groups a row
+        // row 0: words [0, 1 | 2, 3], row 1: [4, 5 | 6, 7]
+        let words: Vec<u32> = (0..8).collect();
+        let flat: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let packed = tile_weight(&flat, 2, 4, 2, 2);
+        let pw: Vec<u32> = packed
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        // tile 0 (rows 0-1), group 0: row 0's [0, 1] then row 1's [4, 5]
+        assert_eq!(0, pw[0]);
+        assert_eq!(1, pw[1]);
+        assert_eq!(4, pw[2]);
+        assert_eq!(5, pw[3]);
+        // tile 0, group 1: row 0's [2, 3] then row 1's [6, 7]
+        assert_eq!(2, pw[4]);
+        assert_eq!(3, pw[5]);
+        assert_eq!(6, pw[6]);
+        assert_eq!(7, pw[7]);
+
+        // packScales: two members (2 rows, 2 groups each), group-major
+        let s0: Vec<u8> = [1u16, 2, 3, 4].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let b0: Vec<u8> = [10u16, 20, 30, 40].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let s1: Vec<u8> = [5u16, 6, 7, 8].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let b1: Vec<u8> = [50u16, 60, 70, 80].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let q0 = Q { w: &[], s: &s0, b: &b0, rows: 2, k: 64, kw: 1, spec: Spec::init(6, 32).unwrap() };
+        let q1 = Q { w: &[], s: &s1, b: &b1, rows: 2, k: 64, kw: 1, spec: Spec::init(6, 32).unwrap() };
+        let packed = pack_scales(&[q0, q1]);
+        let p16: Vec<u16> = packed
+            .chunks_exact(2)
+            .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        // the checkpoint's scales are row-major [row][group]: group 0
+        // gathers m0's (1, 10), (3, 30) then m1's (5, 50), (7, 70)
+        assert_eq!(1, p16[0]);
+        assert_eq!(10, p16[1]);
+        assert_eq!(3, p16[2]);
+        assert_eq!(30, p16[3]);
+        assert_eq!(5, p16[4]);
+        assert_eq!(50, p16[5]);
+        // group 1: m0's (2, 20), (4, 40) then m1's (6, 60), (8, 80)
+        assert_eq!(2, p16[8]);
+        assert_eq!(20, p16[9]);
+        assert_eq!(8, p16[14]);
+        assert_eq!(80, p16[15]);
+    }
+
+    /// The centered scale: around_one subtracts and adds one back; around
+    /// zero stores the raw value widened.
+    #[test]
+    fn the_centered_scale_round_trips() {
+        let gamma: Vec<u16> = [0x3F80u16, 0x4000, 0x3F00].to_vec(); // 1.0, 2.0, 0.5
+        let bytes: Vec<u8> = gamma.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let n = 3usize;
+        let header = format!(
+            "{{\"test.weight\":{{\"dtype\":\"BF16\",\"shape\":[{n}],\"data_offsets\":[0,{}]}}}}",
+            n * 2
+        );
+        let dir = std::env::temp_dir().join(format!("flash-centered-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // the safetensors convention: the header space-pads so the data
+        // starts 4-byte aligned, and the padded length is what's recorded
+        let mut padded = header.clone();
+        while (8 + padded.len()) % 4 != 0 {
+            padded.push(' ');
+        }
+        let mut file_data = Vec::new();
+        file_data.extend_from_slice(&(padded.len() as u64).to_le_bytes());
+        file_data.extend_from_slice(padded.as_bytes());
+        file_data.extend_from_slice(&bytes);
+        std::fs::write(dir.join("model.safetensors"), &file_data).unwrap();
+        let ck = Checkpoint::open(&dir).unwrap();
+        let around_one = centered_scale(&ck, "test.weight", true).unwrap();
+        let out32: Vec<f32> = around_one
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        assert_eq!(1.0, out32[0]); // 1 + (1 - 1)
+        assert_eq!(2.0, out32[1]); // 1 + (2 - 1)
+        assert_eq!(0.5, out32[2]); // 1 + (0.5 - 1)
+        let around_zero = centered_scale(&ck, "test.weight", false).unwrap();
+        let out32: Vec<f32> = around_zero
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        assert_eq!(2.0, out32[0]); // 1 + 1
+        assert_eq!(3.0, out32[1]); // 1 + 2
+        assert_eq!(1.5, out32[2]); // 1 + 0.5
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The draft vocabulary: sorted, padded to 64, past-vocab refused.
+    #[test]
+    fn the_draft_vocab_sorts_pads_and_refuses() {
+        let dir = std::env::temp_dir().join(format!("flash-draft-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("draft_ids.txt");
+        // 70 listed ids pad to 128 with the lowest unused; the whole list
+        // sorts, so the 58 pads (0..58) lead and the listed follow
+        std::fs::write(&path, (100u32..170).map(|i| i.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
+        let ids = draft_id_list(path.to_str().unwrap(), 1000).unwrap();
+        assert_eq!(128, ids.len()); // padded to a multiple of 64
+        assert_eq!(0, ids[0]); // the pads sort first
+        assert_eq!(57, ids[57]); // the last pad
+        assert_eq!(100, ids[58]); // the first listed
+        assert_eq!(169, ids[127]); // the last listed
+        // an id past the vocabulary refuses
+        std::fs::write(&path, "500\n2000\n").unwrap();
+        assert_eq!(Err(Error::DraftIdPastVocab), draft_id_list(path.to_str().unwrap(), 1000));
+        // empty refuses
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(Err(Error::BadDraftVocab), draft_id_list(path.to_str().unwrap(), 1000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The f32/bf16 conversions: round-half-even, infinities keep their
+    /// top half.
+    #[test]
+    fn the_bf16_conversions_pin() {
+        assert_eq!(0x3F80, f32_to_bf16(1.0f32.to_bits()));
+        assert_eq!(0x4000, f32_to_bf16(2.0f32.to_bits()));
+        // round-half-even: 1.0 + 2^-8 (the tie, low half exactly 0x8000)
+        // rounds down to the even mantissa 0x3F80
+        assert_eq!(0x3F80, f32_to_bf16((1.0f32 + 2.0f32.powi(-8)).to_bits()));
+        // 1.0 + 2^-8 + 2^-9 (past the tie) rounds up
+        assert_eq!(0x3F81, f32_to_bf16((1.0f32 + 3.0f32 * 2.0f32.powi(-9)).to_bits()));
+        // below the tie rounds down: 1.0 + 2^-9
+        assert_eq!(0x3F80, f32_to_bf16((1.0f32 + 2.0f32.powi(-9)).to_bits()));
+        // infinity keeps its top half
+        assert_eq!(0x7F80, f32_to_bf16(f32::INFINITY.to_bits()));
+        // bf16 to f32: the top half
+        assert_eq!(1.0, bf16_to_f32(0x3F80));
+        assert_eq!(f32::INFINITY, bf16_to_f32(0x7F80));
+    }
+}

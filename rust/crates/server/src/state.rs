@@ -147,6 +147,19 @@ pub struct AppState {
     /// The engine's request ids, one a request (the cancel queue keys
     /// them; upstream's ``input.id`` carries the reply's own).
     next_request_id: std::sync::atomic::AtomicU64,
+    /// The Sliding Weights fact graph (server.zig:86's srv.slide), from
+    /// the config's slide-graph file or memory.
+    pub slide: crate::slide_graph::Graph,
+    /// The idle keepalive on the engine's queue, armed by --keep-warm
+    /// when the engine has a target; None when off or not Metal
+    /// (server.zig:82's `keepalive: ?*api.keepalive.Keepalive`).
+    pub keepalive: std::sync::Mutex<Option<tensorfold_core::keepalive::Keepalive>>,
+    /// What every Sliding Weights lesson shares (server.zig:87's
+    /// srv.teacher): the keep examples, the turn's end, the other
+    /// languages, the lesson count. The Mutex spans the upstream
+    /// struct's own `mutex` and the /learn stream's `teacher.learning`
+    /// lock — one /learn at a time, the teacher's sections under it.
+    pub teacher: std::sync::Mutex<crate::slide_lesson::Teacher>,
 }
 
 impl AppState {
@@ -161,6 +174,7 @@ impl AppState {
     pub fn new(config: Config) -> AppState {
         // The none-backend message, the engine-less build's refusal (none.zig:14).
         let engineless_problem = "the native engine has no backend for this checkpoint yet; the Python engine 0.6.6 may serve them: python -m pip install git+https://github.com/ashhart/TensorFold.git@v0.6.6".to_string();
+        let slide_graph = crate::slide_graph::Graph::init(config.slide_graph.clone());
         AppState {
             config,
             engine_info: None,
@@ -172,6 +186,9 @@ impl AppState {
             chunk_plan: crate::chunk_plan::Plan::default(),
             responses: crate::responses::Store::default(),
             next_request_id: std::sync::atomic::AtomicU64::new(0),
+            slide: slide_graph,
+            keepalive: std::sync::Mutex::new(None),
+            teacher: std::sync::Mutex::new(crate::slide_lesson::Teacher::default()),
         }
     }
 

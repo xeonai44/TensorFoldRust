@@ -1,0 +1,34 @@
+//! The two-Mac fabric: the MCDMA link daemon's protocol layers, the
+//! typed packets over them, and the collectives the pair runs.
+//!
+//! Phase 3's port, bottom-up: the protocol layers (`layout`, `words`)
+//! first — the shared mailbox's offsets and words, the release/acquire
+//! walks — then the frames, packets, manifest, producer and collectives,
+//! then the dlopen'd library and the cluster bring-up. The fakes
+//! (`fake`, `link_fake`, `sendrecv_fake`) run the logic in-process, so
+//! every layer tests on one Mac before the link's hardware exists.
+
+pub mod collective;
+pub mod cost;
+pub mod decoder;
+pub mod fake;
+pub mod frames;
+pub mod layout;
+pub mod link_fake;
+pub mod mailbox;
+pub mod mcdma;
+pub mod mcdma_abi;
+pub mod manifest;
+pub mod packet;
+pub mod prefill_source;
+pub mod producer;
+pub mod rdma;
+pub mod registration;
+pub mod sendrecv;
+pub mod sendrecv_fake;
+pub mod verbs;
+pub mod verbs_abi;
+pub mod verbs_link;
+pub mod verbs_qp;
+pub mod wire;
+pub mod words;

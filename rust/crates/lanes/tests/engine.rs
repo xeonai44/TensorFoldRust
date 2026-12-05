@@ -91,8 +91,8 @@ fn run(cases: &[Case<'_>]) -> Vec<Vec<u32>> {
         proposers.push(proposer);
         streams.push(stream);
     }
-    for i in 0..streams.len() {
-        unsafe { engine.add_stream(&mut *streams[i]) }.unwrap();
+    for stream in streams.iter_mut() {
+        unsafe { engine.add_stream(&mut **stream) }.unwrap();
     }
     while engine.active_count() > 0 {
         engine.step().unwrap();
@@ -171,8 +171,8 @@ fn run_guard(cases: &[GuardCase<'_>], step_limit: usize) -> Vec<GuardOut> {
         }));
         streams.push(stream);
     }
-    for i in 0..streams.len() {
-        unsafe { engine.add_stream(&mut *streams[i]) }.unwrap();
+    for stream in streams.iter_mut() {
+        unsafe { engine.add_stream(&mut **stream) }.unwrap();
     }
     let mut steps = 0;
     while engine.active_count() > 0 && steps < step_limit {
@@ -326,4 +326,293 @@ fn guard_base(prompt: &[u32]) -> GuardCase<'_> {
         pattern: &[11, 12, 13],
         answer_cycles: false,
     }
+}
+
+/// The idle keepalive's target rides the Engine trait through the lane
+/// host (upstream lane_host.zig:161's keepaliveFn over the slot the
+/// native Metal host sets, qwen35.zig:58).
+#[test]
+fn the_keepalive_target_rides_the_engine_trait() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+    use tensorfold_engine::Info;
+    use tensorfold_lanes::LaneHost;
+
+    let cfg: &'static Config = Box::leak(Box::new(model()));
+    let target: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+    let clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+    let core = Engine::init(cfg, target, clock);
+    let info = Info {
+        lanes: 1,
+        context_window: 64,
+        prefill_step: 4,
+        ..Info::default()
+    };
+    let calls = Arc::new(AtomicU32::new(0));
+    let c = Arc::clone(&calls);
+    let tick: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        c.fetch_add(1, Ordering::Relaxed);
+    });
+    let host = LaneHost::new(core, info).with_keepalive(Arc::clone(&tick)).start();
+    // the trait surface carries the target; each tick runs
+    use tensorfold_engine::Engine as EngineTrait;
+    let got = EngineTrait::keepalive(host.as_ref()).expect("the target rides the trait");
+    got();
+    got();
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    // an engine without a target keeps the trait's None
+    let calls2 = Arc::new(AtomicU32::new(0));
+    let c2 = Arc::clone(&calls2);
+    let bare_tick: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        c2.fetch_add(1, Ordering::Relaxed);
+    });
+    let bare_target: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+    let bare_clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+    let bare_core = Engine::init(cfg, bare_target, bare_clock);
+    let bare_info = Info {
+        lanes: 1,
+        context_window: 64,
+        prefill_step: 4,
+        ..Info::default()
+    };
+    let bare = LaneHost::new(bare_core, bare_info).start();
+    assert!(EngineTrait::keepalive(bare.as_ref()).is_none());
+    assert_eq!(calls2.load(Ordering::Relaxed), 0);
+    drop(bare_tick);
+    host.stop();
+}
+
+/// The learn machinery through the lane host: a queued lesson begins,
+/// steps to its done, and the host maps the reports onto the request's
+/// sink (upstream lane_host.zig:118-150, with the adapter's emit).
+#[test]
+fn the_learn_queue_walks_a_lesson_when_idle() {
+    use std::sync::Mutex;
+    use tensorfold_engine::{
+        Info, LearnError, LearnEvent, LearnReport, LearnRequest, LearnSink, Learner,
+        LearnerStep, OwnedLesson,
+    };
+    use tensorfold_engine::Engine as EngineTrait;
+    use tensorfold_lanes::LaneHost;
+
+    // a fake learner: two steps, weights moved on the first
+    struct FakeLearner {
+        begun: usize,
+        stepped: usize,
+        aborted: bool,
+    }
+    impl Learner for FakeLearner {
+        fn begin(&mut self, _lesson: &OwnedLesson) -> Result<(), String> {
+            self.begun += 1;
+            Ok(())
+        }
+        fn step(&mut self) -> LearnerStep {
+            self.stepped += 1;
+            match self.stepped {
+                1 => LearnerStep {
+                    done: false,
+                    changed: true,
+                    report: Some(LearnReport::Learned {
+                        recalled: false,
+                        steps: 12,
+                        loss: 0.5,
+                    }),
+                },
+                _ => LearnerStep {
+                    done: true,
+                    changed: false,
+                    report: None,
+                },
+            }
+        }
+        fn abort(&mut self) {
+            self.aborted = true;
+        }
+    }
+
+    // the request's sink, on the test's frame (upstream's Box)
+    #[derive(Default)]
+    struct Collector {
+        events: Mutex<Vec<String>>,
+    }
+    impl LearnSink for Collector {
+        fn event(&mut self, event: LearnEvent<'_>) {
+            let text = match event {
+                LearnEvent::Learned {
+                    recalled,
+                    steps,
+                    loss,
+                } => format!("learned {recalled} {steps} {loss}"),
+                LearnEvent::Done { message } => format!("done {message}"),
+            };
+            self.events.lock().unwrap().push(text);
+        }
+    }
+
+    let cfg: &'static Config = Box::leak(Box::new(model()));
+    let target: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+    let clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+    let core = Engine::init(cfg, target, clock);
+    let info = Info {
+        lanes: 1,
+        context_window: 64,
+        prefill_step: 4,
+        ..Info::default()
+    };
+    let learner = Box::new(FakeLearner {
+        begun: 0,
+        stepped: 0,
+        aborted: false,
+    });
+    let host = LaneHost::new(core, info).with_learner(learner).start();
+    let state = host.clone();
+    let _ = state;
+
+    // an engine without a learner refuses (upstream learnFn's Unsupported)
+    let bare_target: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+    let bare_clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+    let bare_core = Engine::init(cfg, bare_target, bare_clock);
+    let bare_info = Info {
+        lanes: 1,
+        context_window: 64,
+        prefill_step: 4,
+        ..Info::default()
+    };
+    let bare = LaneHost::new(bare_core, bare_info).start();
+    let borrowed = LearnRequest {
+        train: &[],
+        held: &[],
+        near: &[],
+        keep: &[],
+        undo: false,
+        steps: 0,
+        more: false,
+        commit: false,
+        save: false,
+    };
+    let mut sink = Collector::default();
+    assert_eq!(
+        EngineTrait::learn(bare.as_ref(), &borrowed, &mut sink),
+        Err(LearnError::Unsupported)
+    );
+
+    // the queued lesson: the events arrive as the engine thread steps
+    let mut collector = Collector::default();
+    {
+        // the sink borrow stays alive across the wait (upstream's stack
+        // frame does the same)
+        let c: &mut dyn LearnSink = &mut collector;
+        EngineTrait::learn(host.as_ref(), &borrowed, c).unwrap();
+    }
+    // wait for the done
+    for _ in 0..2000 {
+        if collector.events.lock().unwrap().iter().any(|e| e == "done ") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let events = collector.events.lock().unwrap().clone();
+    assert_eq!(
+        events,
+        vec![
+            "learned false 12 0.5".to_string(),
+            "done ".to_string(),
+        ],
+        "the round's learned event, then the done"
+    );
+    host.stop();
+}
+
+/// The lone driver's walk: a fitting request runs under the backend's
+/// driver, its tokens send as they land, and a mid-stream hand-over
+/// adopts the stream into the lane core, which finishes the reply
+/// (upstream lane_host.zig:401 runLone over a fake driver).
+#[test]
+fn the_lone_driver_walks_until_its_handover() {
+    use std::sync::{Arc, Mutex};
+    use tensorfold_engine::{Event, EventSink, Id, Info, Request as ApiRequest};
+    use tensorfold_engine::Engine as EngineTrait;
+    use tensorfold_lanes::lane_host::{LoneDriver, LoneHooks, LoneFailure};
+    use tensorfold_lanes::{LaneHost, Stream as LaneStream};
+
+    // the driver: the reply's first token lands, then it hands the
+    // stream to the lane core
+    fn driver(
+        s: *mut LaneStream<'static>,
+        hooks: LoneHooks<'_>,
+        token: u32,
+    ) -> Result<bool, LoneFailure> {
+        // Safety: the job owns the boxed stream; the driver runs on the
+        // engine thread while the host's lane core holds no live stream
+        // (loneFits' gate).
+        let stream = unsafe { &mut *s };
+        stream.commit(&[token], &[]).unwrap();
+        (hooks.committed)();
+        Ok(true) // the hand-over
+    }
+
+    let cfg: &'static Config = Box::leak(Box::new(model()));
+    let target: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+    let clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+    let core = Engine::init(cfg, target, clock);
+    let info = Info {
+        lanes: 1,
+        context_window: 64,
+        prefill_step: 4,
+        ..Info::default()
+    };
+    // a non-eos token keeps the reply going after the hand-over
+    let lone = LoneDriver {
+        sampled: false,
+        run: Box::new(move |s, hooks| driver(s, hooks, 42)),
+    };
+    let host = LaneHost::new(core, info).with_lone(lone).start();
+
+    let events = Arc::new(Mutex::new(Vec::<String>::new()));
+    struct Collect(Arc<Mutex<Vec<String>>>);
+    impl EventSink for Collect {
+        fn event(&mut self, _id: Id, event: Event<'_>) {
+            let text = match event {
+                Event::Tokens(t) => format!("tokens {}", t.len()),
+                Event::Finished(f) => format!("finished {}", f.reason as u8),
+                _ => "other".into(),
+            };
+            self.0.lock().unwrap().push(text);
+        }
+    }
+
+    // a drafted greedy request, the shape loneFits admits
+    static PROMPT: [u32; 5] = [1, 2, 3, 4, 5];
+    let request: ApiRequest<'static> = ApiRequest {
+        prompt: &PROMPT,
+        max_tokens: 8,
+        eos: &[96],
+        drafts: true,
+        ..ApiRequest::default()
+    };
+    let sink: Box<dyn EventSink + Send> = Box::new(Collect(Arc::clone(&events)));
+    EngineTrait::submit(host.as_ref(), 1, Box::new(request), sink).unwrap();
+    // wait for the finish event (the engine thread walks the lone
+    // driver, then the core's rounds)
+    for _ in 0..4000 {
+        if events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e.starts_with("finished"))
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let got = events.lock().unwrap().clone();
+    assert!(
+        got.iter().any(|e| e.starts_with("tokens")),
+        "the driver's and the core's tokens arrived: {got:?}"
+    );
+    assert!(
+        got.iter().any(|e| e.starts_with("finished")),
+        "the reply finished: {got:?}"
+    );
+    host.stop();
 }

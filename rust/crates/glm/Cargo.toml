@@ -11,6 +11,20 @@ rust-version.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tensorfold-lanes = { path = "../lanes" }
+# the expert-parallel pair's control protocol rides the Rdma trait and
+# the fake fabric's tests (ep_control.zig over fabric/)
+tensorfold-fabric = { path = "../fabric" }
 # the checksummed snapshot envelope (snapshot_file.zig's own)
 tensorfold-core = { path = "../core" }
 tensorfold-safetensors = { path = "../safetensors" }
+memmap2.workspace = true
+
+# loadLimit reads the RAM through sysctl and the GPU's recommended working
+# set through the Metal device — macOS alone, like upstream's Metal family.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc.workspace = true
+tensorfold-metal = { path = "../metal" }
+tensorfold-nemotron = { path = "../nemotron" }
+# ep.zig reads the speed-up settings from ../flashnext/tp_settings.zig
+tensorfold-flashnext = { path = "../flashnext" }

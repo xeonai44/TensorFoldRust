@@ -1,0 +1,1484 @@
+//! One serialized native worker owns request lifetimes, prompt chunk
+//! boundaries and cancellation between calls.
+//!
+//! Port of `zig/src/core/serial_host.zig` (379 lines) — the serial
+//! reference host over the engine crate's api and the lane host's prompt
+//! cache. The driver rides the port's trait (upstream's vtable); the
+//! keepalive hook is Metal-only upstream and stays with the Metal engine
+//! tranche.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
+
+use crate::cache_modes;
+use crate::prompt_cache::{Plan, Store};
+
+pub use tensorfold_engine::event::{Event, Reason, Stats};
+pub use tensorfold_engine::engine::Status;
+pub use tensorfold_engine::Id;
+pub use tensorfold_engine::request::Request;
+
+/// A drafted round's tokens at most: a widest window's rows (its drafts and
+/// the bonus) (upstream serial_host.zig:6  max_round).
+pub const MAX_ROUND: usize = 128;
+
+/// The family's callbacks (upstream serial_host.zig:9  Driver — the
+/// port's trait).
+pub trait Driver: Send {
+    fn info(&self) -> tensorfold_engine::engine::Info;
+    fn reset(&mut self) -> Result<(), String>;
+    fn prompt_chunk(&mut self, ids: &[u32], last: bool) -> Result<(), String>;
+    fn draw(&mut self, sampling: Option<tensorfold_engine::sampling::Sampling>) -> Result<u32, String>;
+    fn advance(&mut self, token: u32) -> Result<(), String>;
+    /// Receives true remaining request tokens and returns one complete
+    /// round of at most `max_round` tokens (None: plain rounds only).
+    fn draft_batch(&mut self, _remaining: u32, _eos: &[u32]) -> Result<Option<Batch>, String> {
+        Ok(None)
+    }
+    /// Whether `draft_batch` is attached (upstream's `?*const fn` null
+    /// check; the port's capability flag).
+    fn has_drafts(&self) -> bool {
+        false
+    }
+    /// The family's own bridge: the host's typed walk reaches its driver
+    /// through it (upstream's vtable members the serial host's locks
+    /// guard; the downcast is the port's shape for the same).
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
+    /// Called once before a drafted request's first batch with its prompt,
+    /// token budget and stop tokens (None: none).
+    fn draft_begin(
+        &mut self,
+        _prompt: &[u32],
+        _max_tokens: u32,
+        _eos: &[u32],
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    /// A prompt chunk with decoded rows' arithmetic (Request.decode_spans);
+    /// set: finished replies are kept too (None: the prompt walk only).
+    fn decode_chunk(&mut self, _ids: &[u32], _last: bool) -> Result<(), String> {
+        Err("the driver has no decode-chunk walk".into())
+    }
+    /// Tokens the driver's state has consumed, for checking a reply's state
+    /// before it is kept (None: replies are never kept).
+    fn fed(&mut self) -> Option<u64> {
+        None
+    }
+}
+
+/// One drafted round (upstream serial_host.zig:6  Batch).
+#[derive(Debug, Default, Clone)]
+pub struct Batch {
+    pub tokens: Vec<u32>,
+    pub stats: Stats,
+}
+
+struct Job {
+    id: Id,
+    request: Request<'static>,
+    sink: Box<dyn tensorfold_engine::engine::EventSink + Send>,
+}
+
+/// The serialized host (upstream serial_host.zig:32  Host).
+pub struct Host<F: Snapshots + Send + Sync + 'static> {
+    driver: Mutex<Box<dyn Driver + Send>>,
+    /// The prompt cache, when the family arms one (upstream's `?*pc.Store`;
+    /// the worker thread's walks share it through the lock).
+    cache: Option<Mutex<Store<F>>>,
+    queue: Mutex<Queue>,
+    wake: Condvar,
+    closing: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+struct Queue {
+    queued: VecDeque<Job>,
+    running: Option<Id>,
+    canceled: bool,
+    prompt_count: u32,
+    generated_count: u32,
+    prefill_rate: f64,
+    decode_rate: f64,
+}
+
+/// The cache's snapshots (the family's save/restore over the runner —
+/// the prompt cache's own trait).
+pub use crate::prompt_cache::Snapshots;
+
+impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
+    /// The worker's start (upstream serial_host.zig:47  init; the
+    /// context/prefill gate rides the driver's info).
+    pub fn init(
+        driver: Box<dyn Driver + Send>,
+        cache: Option<Store<F>>,
+    ) -> Result<Arc<Host<F>>, String> {
+        let info = driver.info();
+        if info.context_window == 0 || info.prefill_step == 0 {
+            return Err("BadDriver".into());
+        }
+        let host = Arc::new(Host {
+            driver: Mutex::new(driver),
+            cache: cache.map(Mutex::new),
+            queue: Mutex::new(Queue {
+                queued: VecDeque::new(),
+                running: None,
+                canceled: false,
+                prompt_count: 0,
+                generated_count: 0,
+                prefill_rate: 0.0,
+                decode_rate: 0.0,
+            }),
+            wake: Condvar::new(),
+            closing: Arc::new(AtomicBool::new(false)),
+            thread: None,
+        });
+        let worker = Arc::clone(&host);
+        let thread = std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || worker.work())
+            .map_err(|_| "the worker's thread refused".to_string())?;
+        // Safety of the write: init's only alias write before Arc shares.
+        let host = Arc::into_raw(host) as *mut Host<F>;
+        unsafe {
+            (*host).thread = Some(thread);
+        }
+        // Safety: reconstructed from the raw pointer it came from.
+        Ok(unsafe { Arc::from_raw(host) })
+    }
+
+    /// The engine a server drives (upstream serial_host.zig:54  engine —
+    /// the port's Host is the engine; the server calls the methods).
+    pub fn submit(
+        &self,
+        id: Id,
+        request: Request<'static>,
+        sink: Box<dyn tensorfold_engine::engine::EventSink + Send>,
+    ) -> Result<(), tensorfold_engine::engine::SubmitError> {
+        let spans: Vec<[u32; 2]> = request
+            .decode_spans
+            .iter()
+            .map(|s| [s.start, s.end])
+            .collect();
+        cache_modes::validate(&spans)
+            .map_err(|_| tensorfold_engine::engine::SubmitError::InvalidSpans)?;
+        let mut queue = self.queue.lock().unwrap();
+        if self.closing.load(Ordering::SeqCst) {
+            return Err(tensorfold_engine::engine::SubmitError::Closed);
+        }
+        if queue.queued.len() >= 256 {
+            return Err(tensorfold_engine::engine::SubmitError::Busy);
+        }
+        let mut at = queue.queued.len();
+        if !request.background {
+            while at > 0 && queue.queued[at - 1].request.background {
+                at -= 1;
+            }
+        }
+        queue.queued.insert(at, Job { id, request, sink });
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    /// Ends a request between rounds; its finished (cancelled) still
+    /// arrives (upstream serial_host.zig:113  cancel).
+    /// Whether nothing runs or waits (the draft attach's busy gate,
+    /// upstream qwen27_host.zig:187's running/queued/closing check).
+    pub fn idle(&self) -> bool {
+        let q = self.queue.lock().unwrap();
+        !self.closing.load(Ordering::SeqCst)
+            && q.running.is_none()
+            && q.queued.is_empty()
+    }
+
+    /// The family's typed walk over its driver, under the driver's lock
+    /// (upstream's `h.serial.mutex.lockUncancelable` around the vtable's
+    /// own members).
+    pub fn on_driver<E>(
+        &self,
+        f: impl FnOnce(&mut (dyn Driver + Send)) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut d = self.driver.lock().unwrap();
+        f(d.as_mut())
+    }
+
+    pub fn cancel(&self, id: Id) {
+        let mut queue = self.queue.lock().unwrap();
+        if let Some(at) = queue.queued.iter().position(|job| job.id == id) {
+            let mut job = queue.queued.remove(at).unwrap();
+            drop(queue);
+            Self::finish(&mut job, Reason::Cancelled, Stats::default(), "");
+            return;
+        }
+        if queue.running == Some(id) {
+            queue.canceled = true;
+        }
+    }
+
+    /// Live status (upstream serial_host.zig:126  status).
+    /// Close the host: the worker drains the queue and exits (upstream
+    /// serial_host.zig:96 deinit's stop — the flag, the wake; the port's
+    /// worker joins when its Arc count falls, the process's exit joining).
+    pub fn stop(&self) {
+        self.closing.store(true, Ordering::SeqCst);
+        self.wake.notify_all();
+    }
+
+    /// The driver's info with plain_only folded (upstream
+    /// serial_host.zig:80-84 info — no draft batch, no drafting).
+    pub fn info(&self) -> tensorfold_engine::engine::Info {
+        let mut i = self.driver.lock().unwrap().info();
+        i.plain_only = !self.driver.lock().unwrap().has_drafts();
+        i
+    }
+
+    pub fn status(&self, stream_tokens: &mut [u32]) -> Status {
+        let queue = self.queue.lock().unwrap();
+        let live = queue.running.is_some();
+        if live && !stream_tokens.is_empty() {
+            stream_tokens[0] = queue.prompt_count + queue.generated_count;
+        }
+        Status {
+            running: live as u32,
+            waiting: queue.queued.len() as u32,
+            streams: if live && !stream_tokens.is_empty() { 1 } else { 0 },
+            generation_tokens: queue.generated_count as u64,
+            prefill_tokens_per_second: queue.prefill_rate,
+            decode_tokens_per_second: queue.decode_rate,
+            preemptions: None,
+            warming: false,
+        }
+    }
+
+    fn emit(job: &mut Job, event: Event<'_>) {
+        job.sink.event(job.id, event);
+    }
+
+    fn finish(job: &mut Job, reason: Reason, stats: Stats, message: &str) {
+        Self::emit(job, Event::Finished(tensorfold_engine::event::Finished {
+            reason,
+            stats,
+            message: message.to_string(),
+        }));
+    }
+
+    fn stop_requested(queue: &Queue, closing: &Arc<AtomicBool>) -> bool {
+        closing.load(Ordering::SeqCst) || queue.canceled
+    }
+
+    fn work(self: &Arc<Self>) {
+        loop {
+            let mut job = {
+                let mut queue = self.queue.lock().unwrap();
+                while queue.queued.is_empty() && !self.closing.load(Ordering::SeqCst) {
+                    let (guard, _timeout) = self
+                        .wake
+                        .wait_timeout(queue, std::time::Duration::from_millis(100))
+                        .unwrap();
+                    queue = guard;
+                }
+                if self.closing.load(Ordering::SeqCst) {
+                    while let Some(mut job) = queue.queued.pop_front() {
+                        drop(queue);
+                        Self::finish(&mut job, Reason::Cancelled, Stats::default(), "");
+                        queue = self.queue.lock().unwrap();
+                    }
+                    return;
+                }
+                let job = queue.queued.pop_front().unwrap();
+                queue.running = Some(job.id);
+                queue.canceled = false;
+                queue.prompt_count = 0;
+                queue.generated_count = 0;
+                job
+            };
+            if let Err(err) = self.serve(&mut job) {
+                Self::finish(&mut job, Reason::Failed, Stats::default(), &err);
+            }
+            // the finished job's counters clear with its run (upstream
+            // serial_host.zig:138-142's finish walk — the running id's
+            // prompt and generated counts go with it)
+            {
+                let mut queue = self.queue.lock().unwrap();
+                if queue.running == Some(job.id) {
+                    queue.running = None;
+                    queue.prompt_count = 0;
+                    queue.generated_count = 0;
+                }
+            }
+        }
+    }
+
+    /// One request's walk (upstream serial_host.zig:180  serve).
+    fn serve(self: &Arc<Self>, job: &mut Job) -> Result<(), String> {
+        let request_len = job.request.prompt.len();
+        let max_tokens = job.request.max_tokens;
+        if request_len == 0
+            || (request_len + max_tokens as usize) as u64 > u64::from(self.driver.lock().unwrap().info().context_window)
+        {
+            return Err("ContextFull".into());
+        }
+        if job.request.call.is_some()
+            || job.request.structure.is_some()
+            || job.request.think_budget != 0
+            || job.request.loop_guard
+        {
+            return Err("UnsupportedRequest".into());
+        }
+        let decode_spans: Vec<[u32; 2]> = job
+            .request
+            .decode_spans
+            .iter()
+            .map(|s| [s.start, s.end])
+            .collect();
+        let plan = Plan::default();
+        // the cache's beginRewind rides the family's Snapshots; the driver's
+        // own cache hook carries it (the port's Store borrows its rules)
+        let start = Instant::now();
+        let mut first: u32 = plan.from;
+        if first == 0 {
+            // no kept prefix: the driver's own reset, every request's
+            // independent state (upstream serial_host.zig:194)
+            self.driver.lock().unwrap().reset()?;
+        }
+        let mut kept = 0u64;
+        let warm = max_tokens == 0; // a prompt-only pass: its state is kept where it ends
+        while (first as usize) < request_len {
+            {
+                let queue = self.queue.lock().unwrap();
+                if Self::stop_requested(&queue, &self.closing) {
+                    drop(queue);
+                    Self::finish(job, Reason::Cancelled, Stats::default(), "");
+                    return Ok(());
+                }
+            }
+            if warm && job.request.background && first > plan.from && self.foreground_queued() {
+                break; // yields, keeping what it prefilled
+            }
+            let mut end = (request_len as u32)
+                .min(first + self.driver.lock().unwrap().info().prefill_step.max(1));
+            for &cut in job.request.chunks {
+                if cut > first && cut < end {
+                    end = cut;
+                }
+            }
+            for &mark in &plan.marks {
+                if mark > first && mark < end {
+                    end = mark;
+                }
+            }
+            let mut decoded = false;
+            for span in &decode_spans {
+                for &cut in span {
+                    if cut > first && cut < end {
+                        end = cut;
+                    }
+                }
+                decoded = decoded || (first >= span[0] && first < span[1]);
+            }
+            let last = end as usize == request_len;
+            if decoded {
+                self.driver.lock().unwrap().decode_chunk(&job.request.prompt[first as usize..end as usize], last)?;
+            } else {
+                self.driver.lock().unwrap().prompt_chunk(&job.request.prompt[first as usize..end as usize], last)?;
+            }
+            first = end;
+            if let Some(store) = &self.cache {
+                let mut store = store.lock().unwrap();
+                if plan.marks.contains(&first)
+                    && store.keep(job.request.prompt, first, std::ptr::null_mut(), job.request.chunks, &decode_spans)
+                {
+                    kept += 1;
+                }
+            }
+            {
+                let mut queue = self.queue.lock().unwrap();
+                queue.prompt_count = first;
+            }
+        }
+        {
+            let queue = self.queue.lock().unwrap();
+            if Self::stop_requested(&queue, &self.closing) {
+                drop(queue);
+                Self::finish(job, Reason::Cancelled, Stats::default(), "");
+                return Ok(());
+            }
+        }
+        let prefill_ns = start.elapsed().as_nanos() as u64;
+        {
+            let mut queue = self.queue.lock().unwrap();
+            queue.prefill_rate = (first - plan.from) as f64 * 1e9 / prefill_ns.max(1) as f64;
+        }
+        if warm {
+            if let Some(store) = &self.cache {
+                let mut store = store.lock().unwrap();
+                if first > plan.from
+                    && store.keep(job.request.prompt, first, std::ptr::null_mut(), job.request.chunks, &decode_spans)
+                {
+                    kept += 1;
+                }
+            }
+        }
+        // upstream's one log line after a prompt pass (the port's Store
+        // carries the counts; the log rides the server wiring)
+        let _ = (plan.from, kept);
+        Self::emit(job, Event::Prefilled(plan.from));
+        if warm {
+            let reason = if first as usize == request_len { Reason::Length } else { Reason::Cancelled };
+            Self::finish(
+                job,
+                reason,
+                Stats {
+                    prefill_seconds: Some(prefill_ns as f64 / 1e9),
+                    ..Stats::default()
+                },
+                "",
+            );
+            return Ok(());
+        }
+        let drafted = self.driver.lock().unwrap().has_drafts() && self.drafts_enabled(job);
+        if drafted {
+            return self.serve_drafted(job, prefill_ns);
+        }
+        let mut emitted: Vec<u32> = Vec::new();
+        let draw_start = Instant::now();
+        for i in 0..max_tokens as usize {
+            {
+                let queue = self.queue.lock().unwrap();
+                if Self::stop_requested(&queue, &self.closing) {
+                    drop(queue);
+                    Self::finish(
+                        job,
+                        Reason::Cancelled,
+                        Stats {
+                            rounds: i as u64,
+                            min_rows: 1,
+                            prefill_seconds: Some(prefill_ns as f64 / 1e9),
+                            ..Stats::default()
+                        },
+                        "",
+                    );
+                    return Ok(());
+                }
+            }
+            let token = self.driver.lock().unwrap().draw(job.request.sampling)?;
+            emitted.push(token);
+            Self::emit(job, Event::Tokens(&[token]));
+            {
+                let mut queue = self.queue.lock().unwrap();
+                queue.generated_count += 1;
+            }
+            let stop = job.request.eos.contains(&token)
+                || job
+                    .request
+                    .stop
+                    .as_deref_mut()
+                    .is_some_and(|check| check.should_stop(&emitted));
+            if stop || i + 1 == max_tokens as usize {
+                let ns = draw_start.elapsed().as_nanos() as u64;
+                {
+                    let mut queue = self.queue.lock().unwrap();
+                    queue.decode_rate = (i + 1) as f64 * 1e9 / ns.max(1) as f64;
+                }
+                self.keep_reply(job, &emitted);
+                Self::finish(
+                    job,
+                    if stop { Reason::Stop } else { Reason::Length },
+                    Stats {
+                        rounds: (i + 1) as u64,
+                        min_rows: 1,
+                        prefill_seconds: Some(prefill_ns as f64 / 1e9),
+                        ..Stats::default()
+                    },
+                    "",
+                );
+                return Ok(());
+            }
+            self.driver.lock().unwrap().advance(token)?;
+        }
+        Self::finish(
+            job,
+            Reason::Length,
+            Stats {
+                prefill_seconds: Some(prefill_ns as f64 / 1e9),
+                ..Stats::default()
+            },
+            "",
+        );
+        Ok(())
+    }
+
+    fn drafts_enabled(&self, job: &Job) -> bool {
+        // upstream serial_host.zig:80-84 routes by the null check alone
+        // (the port's has_drafts flag — a probe call here would make the
+        // driver produce a phantom batch before the walk ever runs)
+        job.request.drafts
+            && job.request.sampling.is_none()
+            && job.request.stop.is_none()
+            && self.driver.lock().unwrap().has_drafts()
+    }
+
+    /// A finished reply's state stands where a prompt pass of prompt and
+    /// reply would: keep it for the next turn (upstream serial_host.zig:246
+    /// keepReply).
+    fn keep_reply(self: &Arc<Self>, job: &Job, reply: &[u32]) {
+        let prompt_len = job.request.prompt.len();
+        if reply.is_empty() {
+            return;
+        }
+        let Some(store) = &self.cache else { return };
+        let mut store = store.lock().unwrap();
+        let Some(fed) = self.driver.lock().unwrap().fed() else { return };
+        let stands = fed;
+        if stands + 1 < (prompt_len + reply.len()) as u64
+            || stands > (prompt_len + reply.len()) as u64
+        {
+            eprintln!(
+                "reply state not kept: the engine stands at {stands} tokens, the reply ends at {}",
+                prompt_len + reply.len()
+            );
+            return;
+        }
+        let mut tokens = job.request.prompt.to_vec();
+        tokens.extend_from_slice(reply);
+        let spans = cache_modes::reply(
+            &job.request
+                .decode_spans
+                .iter()
+                .map(|s| [s.start, s.end])
+                .collect::<Vec<_>>(),
+            prompt_len as u32,
+            stands as u32,
+        );
+        store.keep(&tokens, stands as u32, std::ptr::null_mut(), job.request.chunks, &spans);
+    }
+
+    /// A drafted request's rounds (upstream serial_host.zig:265
+    /// serveDrafted).
+    fn serve_drafted(self: &Arc<Self>, job: &mut Job, prefill_ns: u64) -> Result<(), String> {
+        {
+            let mut driver = self.driver.lock().unwrap();
+            driver.draft_begin(job.request.prompt, job.request.max_tokens, job.request.eos)?;
+        }
+        let mut stats = Stats {
+            prefill_seconds: Some(prefill_ns as f64 / 1e9),
+            ..Stats::default()
+        };
+        let start = Instant::now();
+        let mut emitted: u32 = 0;
+        let mut reply: Vec<u32> = Vec::new();
+        while emitted < job.request.max_tokens {
+            {
+                let queue = self.queue.lock().unwrap();
+                if Self::stop_requested(&queue, &self.closing) {
+                    drop(queue);
+                    Self::finish(job, Reason::Cancelled, stats, "");
+                    return Ok(());
+                }
+            }
+            let remaining = job.request.max_tokens - emitted;
+            let eos: Vec<u32> = job.request.eos.to_vec();
+            let batch = self
+                .driver
+                .lock()
+                .unwrap()
+                .draft_batch(remaining, &eos)?
+                .ok_or("BadDriver")?;
+            if batch.tokens.is_empty()
+                || batch.tokens.len() > MAX_ROUND.min(remaining as usize)
+            {
+                return Err("BadDraftBatch".into());
+            }
+            for (index, &token) in batch.tokens.iter().enumerate() {
+                if job.request.eos.contains(&token) && index + 1 != batch.tokens.len() {
+                    return Err("BadDraftBatch".into());
+                }
+            }
+            stats.rounds += batch.stats.rounds;
+            stats.drafted += batch.stats.drafted;
+            stats.accepted += batch.stats.accepted;
+            if batch.stats.min_rows > 0 {
+                stats.min_rows = if stats.min_rows == 0 {
+                    batch.stats.min_rows
+                } else {
+                    stats.min_rows.min(batch.stats.min_rows)
+                };
+            }
+            if !batch.stats.telemetry_json.is_empty() {
+                stats.telemetry_json = batch.stats.telemetry_json.clone();
+            }
+            {
+                let queue = self.queue.lock().unwrap();
+                if Self::stop_requested(&queue, &self.closing) {
+                    drop(queue);
+                    Self::finish(job, Reason::Cancelled, stats, "");
+                    return Ok(());
+                }
+            }
+            Self::emit(job, Event::Tokens(&batch.tokens));
+            emitted += batch.tokens.len() as u32;
+            reply.extend_from_slice(&batch.tokens);
+            {
+                let mut queue = self.queue.lock().unwrap();
+                queue.generated_count = emitted;
+            }
+            let stop = job
+                .request
+                .eos
+                .contains(batch.tokens.last().expect("a nonempty batch"));
+            if stop || emitted == job.request.max_tokens {
+                let ns = start.elapsed().as_nanos() as u64;
+                {
+                    let mut queue = self.queue.lock().unwrap();
+                    queue.decode_rate = emitted as f64 * 1e9 / ns.max(1) as f64;
+                }
+                self.keep_reply(job, &reply);
+                Self::finish(
+                    job,
+                    if stop { Reason::Stop } else { Reason::Length },
+                    stats,
+                    "",
+                );
+                return Ok(());
+            }
+        }
+        Self::finish(job, Reason::Length, stats, "");
+        Ok(())
+    }
+
+    fn foreground_queued(&self) -> bool {
+        let queue = self.queue.lock().unwrap();
+        !queue.queued.is_empty() && !queue.queued[0].request.background
+    }
+}
+
+// the api types the port's serial host reads (upstream engine_api.zig's
+// shapes; the engine crate owns them)
+pub use tensorfold_engine::engine::SubmitError;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tensorfold_engine::engine::Info;
+    use tensorfold_engine::event::Finished;
+
+    /// A driver that counts the walks and feeds fixed tokens.
+    struct TestDriver {
+        tokens: Vec<u32>,
+        at: usize,
+        info: Info,
+    }
+
+    impl TestDriver {
+        fn new(tokens: Vec<u32>) -> TestDriver {
+            TestDriver {
+                tokens,
+                at: 0,
+                info: Info {
+                    name: "test".into(),
+                    lanes: 1,
+                    context_window: 1024,
+                    prefill_step: 8,
+                    ..Info::default()
+                },
+            }
+        }
+    }
+
+    impl Driver for TestDriver {
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+
+        fn info(&self) -> Info {
+            self.info.clone()
+        }
+        fn has_drafts(&self) -> bool {
+            false
+        }
+        fn reset(&mut self) -> Result<(), String> {
+            self.at = 0;
+            Ok(())
+        }
+        fn prompt_chunk(&mut self, _ids: &[u32], _last: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn draw(&mut self, _sampling: Option<tensorfold_engine::sampling::Sampling>) -> Result<u32, String> {
+            let t = self.tokens[self.at % self.tokens.len()];
+            self.at += 1;
+            Ok(t)
+        }
+        fn advance(&mut self, _token: u32) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    /// A plain reply over a fixed driver: the prompt's chunks, the draws and
+    /// the finish's stats (upstream serial_host.zig's own shape, live).
+    #[test]
+    fn a_plain_reply_walks_the_host() {
+        let driver = Box::new(TestDriver::new(vec![7, 8, 9]));
+        let host = Host::<NoSnap>::init(driver, None).unwrap();
+        // the sink's events ride a shared vec the test reads at the end
+        let sink_ptr = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        // the sink's events ride a shared vec the test reads at the end
+        struct SharedSink(Arc<std::sync::Mutex<Vec<String>>>);
+        impl tensorfold_engine::engine::EventSink for SharedSink {
+            fn event(&mut self, _id: Id, event: Event<'_>) {
+                let text = match event {
+                    Event::Finished(Finished { reason, stats, .. }) => format!(
+                        "finished {reason:?} rounds {}",
+                        stats.rounds
+                    ),
+                    Event::Tokens(t) => format!("tokens {}", t.len()),
+                    Event::Prefilled(n) => format!("prefilled {n}"),
+                    _ => "other".into(),
+                };
+                self.0.lock().unwrap().push(text);
+            }
+        }
+        let request = Request {
+            prompt: &[1, 2, 3, 4, 5],
+            max_tokens: 4,
+            eos: &[9],
+            ..Request::default()
+        };
+        let sink = Box::new(SharedSink(Arc::clone(&sink_ptr)));
+        host.submit(1, Request::<'static> {
+            prompt: request.prompt.to_vec().leak(),
+            eos: request.eos.to_vec().leak(),
+            max_tokens: 4,
+            ..Request::default()
+        }, sink)
+        .unwrap();
+        // wait for the finish
+        for _ in 0..200 {
+            if sink_ptr.lock().unwrap().iter().any(|e| e.starts_with("finished")) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let events = sink_ptr.lock().unwrap();
+        assert!(
+            events.iter().any(|e| e.starts_with("prefilled")),
+            "the prefilled event lands"
+        );
+        let tokens_events = events.iter().filter(|e| e.starts_with("tokens")).count();
+        assert!(
+            (1..=3).contains(&tokens_events),
+            "eos 9 ends the reply by the third draw (got {tokens_events}; events: {:?})",
+            *events
+        );
+        assert!(
+            events.iter().any(|e| e.contains("Stop")),
+            "the finish is a stop"
+        );
+    }
+
+    /// The port's no-cache arm (the family without a prompt cache).
+    pub struct NoSnap;
+
+    impl crate::prompt_cache::Snapshots for NoSnap {
+        fn bytes(&self, _at: u32) -> u64 {
+            0
+        }
+        fn save(
+            &mut self,
+            _owner: *mut core::ffi::c_void,
+            _at: u32,
+        ) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> {
+            Err(crate::prompt_cache::StoreError::NotAtMark)
+        }
+        fn restore(
+            &mut self,
+            _owner: *mut core::ffi::c_void,
+            _saved: &crate::prompt_cache::Saved,
+        ) -> Result<(), crate::prompt_cache::StoreError> {
+            Err(crate::prompt_cache::StoreError::NotAtMark)
+        }
+        fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) {}
+        fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void {
+            std::ptr::null_mut()
+        }
+    }
+
+    /// The blocked-prompt target (upstream serial_host_test.zig:22's
+    /// Target): the prefill chunk blocks until the test releases, and the
+    /// draws return the position (the counts the walks assert).
+    #[derive(Clone)]
+    struct Target {
+        inner: std::sync::Arc<std::sync::Mutex<TargetInner>>,
+    }
+
+    #[derive(Default)]
+    struct TargetInner {
+        position: u32,
+        chunk_count: u32,
+        resets: u32,
+        blocked: bool,
+        release: bool,
+    }
+
+    impl Target {
+        fn new(release: bool) -> Target {
+            Target {
+                inner: std::sync::Arc::new(std::sync::Mutex::new(TargetInner {
+                    release,
+                    ..TargetInner::default()
+                })),
+            }
+        }
+
+        fn wait_blocked(&self) {
+            for _ in 0..2000 {
+                let g = self.inner.lock().unwrap();
+                if g.blocked {
+                    return;
+                }
+                drop(g);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("the target never blocked");
+        }
+
+        fn unblock(&self) {
+            self.inner.lock().unwrap().release = true;
+        }
+    }
+
+    impl Driver for Target {
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn info(&self) -> Info {
+            Info {
+                name: "fixture".into(),
+                context_window: 128,
+                prefill_step: 2,
+                ..Info::default()
+            }
+        }
+        fn has_drafts(&self) -> bool {
+            false
+        }
+        fn reset(&mut self) -> Result<(), String> {
+            let mut g = self.inner.lock().unwrap();
+            g.position = 0;
+            g.chunk_count = 0;
+            g.resets += 1;
+            Ok(())
+        }
+        fn prompt_chunk(&mut self, ids: &[u32], _last: bool) -> Result<(), String> {
+            let mut g = self.inner.lock().unwrap();
+            g.position += ids.len() as u32;
+            g.chunk_count += 1;
+            for _ in 0..2000 {
+                g.blocked = !g.release;
+                let ready = g.release;
+                drop(g);
+                if ready {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                g = self.inner.lock().unwrap();
+            }
+            Err("TargetBlocked".into())
+        }
+        fn draw(&mut self, _sampling: Option<tensorfold_engine::sampling::Sampling>) -> Result<u32, String> {
+            Ok(self.inner.lock().unwrap().position)
+        }
+        fn advance(&mut self, _token: u32) -> Result<(), String> {
+            self.inner.lock().unwrap().position += 1;
+            Ok(())
+        }
+    }
+
+    /// The reply's sink, shared (upstream's Box with its mutex).
+    #[derive(Clone)]
+    struct ReplySink {
+        inner: std::sync::Arc<std::sync::Mutex<ReplyInner>>,
+    }
+
+    #[derive(Default)]
+    struct ReplyInner {
+        tokens: Vec<u32>,
+        done: Option<Reason>,
+        prefilled: bool,
+    }
+
+    impl tensorfold_engine::engine::EventSink for ReplySink {
+        fn event(&mut self, _id: Id, e: Event<'_>) {
+            let mut g = self.inner.lock().unwrap();
+            match e {
+                Event::Tokens(t) => g.tokens.extend_from_slice(t),
+                Event::Prefilled(_) => g.prefilled = true,
+                Event::Finished(f) => g.done = Some(f.reason),
+                _ => {}
+            }
+        }
+    }
+
+    impl ReplySink {
+        fn new() -> ReplySink {
+            ReplySink {
+                inner: std::sync::Arc::new(std::sync::Mutex::new(ReplyInner::default())),
+            }
+        }
+        fn wait(&self) -> Reason {
+            for _ in 0..2000 {
+                let g = self.inner.lock().unwrap();
+                if let Some(r) = g.done {
+                    return r;
+                }
+                drop(g);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("NoCompletion");
+        }
+    }
+
+    #[test]
+    fn serial_host_uses_prompt_cuts_and_resets_independent_queued_requests() {
+        // upstream serial_host_test.zig:88's test
+        let target = Target::new(true);
+        let b1 = ReplySink::new();
+        let b2 = ReplySink::new();
+        let host = Host::<NoSnap>::init(Box::new(target.clone()), None).unwrap();
+        assert!(host.info().plain_only);
+        let r1 = Request {
+            prompt: Box::leak(vec![1u32, 2, 3].into_boxed_slice()),
+            max_tokens: 3,
+            chunks: Box::leak(vec![1u32].into_boxed_slice()),
+            ..Request::default()
+        };
+        let r2 = Request {
+            prompt: Box::leak(vec![4u32].into_boxed_slice()),
+            max_tokens: 2,
+            ..Request::default()
+        };
+        host.submit(1, r1, Box::new(b1.clone())).unwrap();
+        host.submit(2, r2, Box::new(b2.clone())).unwrap();
+        assert_eq!(b1.wait(), Reason::Length);
+        assert_eq!(b2.wait(), Reason::Length);
+        {
+            let g1 = b1.inner.lock().unwrap();
+            assert_eq!(g1.tokens, [3u32, 4, 5]);
+            assert!(g1.prefilled);
+        }
+        {
+            let g2 = b2.inner.lock().unwrap();
+            assert_eq!(g2.tokens, [1u32, 2]);
+            assert!(g2.prefilled);
+        }
+        assert_eq!(target.inner.lock().unwrap().resets, 2);
+        let mut stream_tokens: Vec<u32> = Vec::new();
+        let status = host.status(&mut stream_tokens);
+        assert_eq!(status.generation_tokens, 0);
+        host.stop();
+    }
+
+    #[test]
+    fn canceling_queued_work_leaves_the_running_driver_and_request_lifetime_intact() {
+        // upstream serial_host_test.zig:116's test
+        let target = Target::new(false); // the prompt chunk blocks
+        let b1 = ReplySink::new();
+        let b2 = ReplySink::new();
+        let host = Host::<NoSnap>::init(Box::new(target.clone()), None).unwrap();
+        let r1 = Request {
+            prompt: Box::leak(vec![1u32].into_boxed_slice()),
+            max_tokens: 2,
+            ..Request::default()
+        };
+        let r2 = Request {
+            prompt: Box::leak(vec![2u32].into_boxed_slice()),
+            max_tokens: 2,
+            ..Request::default()
+        };
+        host.submit(1, r1, Box::new(b1.clone())).unwrap();
+        target.wait_blocked();
+        host.submit(2, r2, Box::new(b2.clone())).unwrap();
+        host.cancel(2);
+        assert_eq!(b2.wait(), Reason::Cancelled);
+        target.unblock();
+        assert_eq!(b1.wait(), Reason::Length);
+        assert_eq!(b1.inner.lock().unwrap().tokens, [1u32, 2]);
+        assert_eq!(b2.inner.lock().unwrap().tokens.len(), 0);
+        assert_eq!(target.inner.lock().unwrap().resets, 1);
+        host.stop();
+    }
+
+    /// The decode-span recorder (upstream serial_host_test.zig:137's
+    /// Spans): every prompt/decode chunk lands as (decoded, position, rows).
+    #[derive(Clone)]
+    struct Spans {
+        inner: std::sync::Arc<std::sync::Mutex<SpansInner>>,
+    }
+
+    #[derive(Default)]
+    struct SpansInner {
+        calls: Vec<[u32; 3]>,
+        position: u32,
+    }
+
+    impl Spans {
+        fn new() -> Spans {
+            Spans {
+                inner: std::sync::Arc::new(std::sync::Mutex::new(SpansInner::default())),
+            }
+        }
+        fn record(&self, decoded: u32, ids: usize) {
+            let mut g = self.inner.lock().unwrap();
+            let at = g.position;
+            g.calls.push([decoded, at, ids as u32]);
+            g.position += ids as u32;
+        }
+    }
+
+    impl Driver for Spans {
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn info(&self) -> Info {
+            Info {
+                name: "spans".into(),
+                context_window: 128,
+                prefill_step: 4,
+                ..Info::default()
+            }
+        }
+        fn reset(&mut self) -> Result<(), String> {
+            self.inner.lock().unwrap().position = 0;
+            Ok(())
+        }
+        fn prompt_chunk(&mut self, ids: &[u32], _last: bool) -> Result<(), String> {
+            self.record(0, ids.len());
+            Ok(())
+        }
+        fn decode_chunk(&mut self, ids: &[u32], _last: bool) -> Result<(), String> {
+            self.record(1, ids.len());
+            Ok(())
+        }
+        fn draw(&mut self, _sampling: Option<tensorfold_engine::sampling::Sampling>) -> Result<u32, String> {
+            Ok(0)
+        }
+        fn advance(&mut self, _token: u32) -> Result<(), String> {
+            self.inner.lock().unwrap().position += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn reply_spans_prefill_as_decoded_rows_cutting_the_prompts_chunks_at_their_edges() {
+        // upstream serial_host_test.zig:173's test
+        let s = Spans::new();
+        let b = ReplySink::new();
+        let host = Host::<NoSnap>::init(Box::new(s.clone()), None).unwrap();
+        let ids: Vec<u32> = (0..20u32).collect();
+        let request = Request {
+            prompt: Box::leak(ids.into_boxed_slice()),
+            max_tokens: 1,
+            decode_spans: Box::leak(
+                vec![
+                    tensorfold_engine::request::Span { start: 5, end: 9 },
+                    tensorfold_engine::request::Span { start: 14, end: 16 },
+                ]
+                .into_boxed_slice(),
+            ),
+            ..Request::default()
+        };
+        host.submit(1, request, Box::new(b.clone())).unwrap();
+        b.wait();
+        let want: Vec<[u32; 3]> = vec![
+            [0, 0, 4],
+            [0, 4, 1],
+            [1, 5, 4],
+            [0, 9, 4],
+            [0, 13, 1],
+            [1, 14, 2],
+            [0, 16, 4],
+        ];
+        assert_eq!(s.inner.lock().unwrap().calls, want);
+        host.stop();
+    }
+
+    /// The draft-batch fixture (upstream serial_batch_test.zig:6's
+    /// Fixture): the draws count and advance, the batches count and
+    /// record the budget, the bad modes return the malformed batches.
+    #[derive(Clone)]
+    struct Fixture {
+        inner: std::sync::Arc<std::sync::Mutex<FixtureInner>>,
+        started: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    struct FixtureInner {
+        next: u32,
+        draws: usize,
+        batches: usize,
+        budget: u32,
+        bad: u8,
+        slow: bool,
+        words: Vec<u32>,
+    }
+
+    impl Fixture {
+        fn new() -> Fixture {
+            Fixture {
+                inner: std::sync::Arc::new(std::sync::Mutex::new(FixtureInner {
+                    next: 100,
+                    draws: 0,
+                    batches: 0,
+                    budget: 0,
+                    bad: 0,
+                    slow: false,
+                    words: vec![0; crate::serial_host::MAX_ROUND + 1],
+                })),
+                started: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            }
+        }
+    }
+
+    impl Driver for Fixture {
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn info(&self) -> Info {
+            Info {
+                name: "fixture".into(),
+                context_window: 128,
+                prefill_step: 16,
+                ..Info::default()
+            }
+        }
+        fn has_drafts(&self) -> bool {
+            true
+        }
+        fn reset(&mut self) -> Result<(), String> {
+            self.inner.lock().unwrap().next = 100;
+            Ok(())
+        }
+        fn prompt_chunk(&mut self, _ids: &[u32], _last: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn draw(&mut self, _sampling: Option<tensorfold_engine::sampling::Sampling>) -> Result<u32, String> {
+            let mut g = self.inner.lock().unwrap();
+            g.draws += 1;
+            Ok(g.next)
+        }
+        fn advance(&mut self, token: u32) -> Result<(), String> {
+            let mut g = self.inner.lock().unwrap();
+            if g.next != token {
+                return Err("BadAdvance".into());
+            }
+            g.next += 1;
+            Ok(())
+        }
+        fn draft_batch(&mut self, remaining: u32, eos: &[u32]) -> Result<Option<Batch>, String> {
+            use std::sync::atomic::Ordering;
+            let mut g = self.inner.lock().unwrap();
+            g.batches += 1;
+            g.budget = g.budget.max(remaining);
+            self.started.store(true, Ordering::Release);
+            if g.slow {
+                drop(g);
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                g = self.inner.lock().unwrap();
+            }
+            match g.bad {
+                1 => Ok(Some(Batch {
+                    tokens: Vec::new(),
+                    stats: Stats::default(),
+                })),
+                2 => Ok(Some(Batch {
+                    tokens: g.words.clone(),
+                    stats: Stats::default(),
+                })),
+                3 => {
+                    g.words[0] = eos[0];
+                    g.words[1] = 104;
+                    Ok(Some(Batch {
+                        tokens: g.words[..2].to_vec(),
+                        stats: Stats::default(),
+                    }))
+                }
+                _ => {
+                    let mut count = 0usize;
+                    while count < (remaining as usize).min(16) {
+                        let token = g.next;
+                        g.words[count] = token;
+                        g.next += 1;
+                        count += 1;
+                        if eos.contains(&token) {
+                            break;
+                        }
+                    }
+                    Ok(Some(Batch {
+                        tokens: g.words[..count].to_vec(),
+                        stats: Stats {
+                            rounds: 1,
+                            drafted: count as u64 - 1,
+                            accepted: count as u64 - 1,
+                            min_rows: 2,
+                            ..Stats::default()
+                        },
+                    }))
+                }
+            }
+        }
+    }
+
+    /// The reply box with the token-event cancel hook (upstream's Box —
+    /// the sink cancels its own request from its tokens event, the port's
+    /// handle riding the closure's Arc).
+    #[derive(Clone)]
+    struct BatchBox {
+        inner: std::sync::Arc<std::sync::Mutex<BatchInner>>,
+    }
+
+    #[derive(Default)]
+    struct BatchInner {
+        tokens: Vec<u32>,
+        reason: Option<Reason>,
+        stats: Stats,
+        message: String,
+        token_events: usize,
+    }
+
+    impl tensorfold_engine::engine::EventSink for BatchBox {
+        fn event(&mut self, id: Id, e: Event<'_>) {
+            let mut g = self.inner.lock().unwrap();
+            match e {
+                Event::Tokens(t) => {
+                    g.tokens.extend_from_slice(t);
+                    g.token_events += 1;
+                }
+                Event::Finished(f) => {
+                    g.reason = Some(f.reason);
+                    g.stats = f.stats;
+                    g.message = f.message;
+                }
+                _ => {}
+            }
+            let _ = id;
+        }
+    }
+
+    impl BatchBox {
+        fn new() -> BatchBox {
+            BatchBox {
+                inner: std::sync::Arc::new(std::sync::Mutex::new(BatchInner::default())),
+            }
+        }
+        fn wait(&self) {
+            for _ in 0..2000 {
+                let g = self.inner.lock().unwrap();
+                if g.reason.is_some() {
+                    return;
+                }
+                drop(g);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("HostTimeout");
+        }
+    }
+
+    fn stop_check() -> Box<dyn tensorfold_engine::request::StopCheck> {
+        struct Stop;
+        impl tensorfold_engine::request::StopCheck for Stop {
+            fn should_stop(&mut self, tokens: &[u32]) -> bool {
+                tokens.len() == 4
+            }
+        }
+        Box::new(Stop)
+    }
+
+    #[test]
+    fn draft_batch_routing_bounded_delivery_and_eos_preserve_shared_host_events() {
+        // upstream serial_batch_test.zig:101's test — the six modes
+        for mode in 0..6usize {
+            let f = Fixture::new();
+            let b = BatchBox::new();
+            let host = Host::<NoSnap>::init(Box::new(f.clone()), None).unwrap();
+            assert!(!host.info().plain_only);
+            let request = Request {
+                prompt: Box::leak(vec![1u32].into_boxed_slice()),
+                max_tokens: 20,
+                drafts: mode != 1,
+                sampling: if mode == 2 {
+                    Some(tensorfold_engine::sampling::Sampling {
+                        seed: 7,
+                        ..tensorfold_engine::sampling::Sampling::default()
+                    })
+                } else {
+                    None
+                },
+                stop: if mode == 3 { Some(stop_check()) } else { None },
+                eos: if mode == 4 {
+                    Box::leak(vec![103u32].into_boxed_slice())
+                } else {
+                    &[]
+                },
+                ..Request::default()
+            };
+            if mode == 5 {
+                f.inner.lock().unwrap().bad = 1;
+            }
+            host.submit(1, request, Box::new(b.clone())).unwrap();
+            b.wait();
+            if mode == 5 {
+                let g = b.inner.lock().unwrap();
+                assert_eq!(g.reason, Some(Reason::Failed));
+                assert_eq!(g.message, "BadDraftBatch");
+                continue;
+            }
+            let count: usize = if mode == 3 || mode == 4 { 4 } else { 20 };
+            {
+                let g = b.inner.lock().unwrap();
+                assert_eq!(g.tokens.len(), count);
+                for (i, token) in g.tokens[..count].iter().enumerate() {
+                    assert_eq!(*token, 100 + i as u32);
+                }
+            }
+            let fg = f.inner.lock().unwrap();
+            if mode == 1 || mode == 2 || mode == 3 {
+                assert_eq!(fg.batches, 0);
+                assert_eq!(fg.draws, count);
+            } else {
+                assert_eq!(fg.draws, 0);
+                assert_eq!(fg.budget, 20);
+                assert_eq!(b.inner.lock().unwrap().stats.min_rows, 2);
+            }
+            drop(fg);
+            let want = if count == 4 { Reason::Stop } else { Reason::Length };
+            assert_eq!(b.inner.lock().unwrap().reason, Some(want));
+            host.stop();
+        }
+    }
+
+    #[test]
+    fn draft_cancellation_publishes_a_complete_returned_round_and_resets_the_next_request() {
+        // upstream serial_batch_test.zig:133's test
+        let f = Fixture::new();
+        let host = Host::<NoSnap>::init(Box::new(f.clone()), None).unwrap();
+        // the sink cancels its own request from its first tokens event
+        let canceled = BatchBox::new();
+        struct CancelSink {
+            inner: std::sync::Arc<std::sync::Mutex<BatchInner>>,
+            host: std::sync::Arc<Host<NoSnap>>,
+        }
+        impl tensorfold_engine::engine::EventSink for CancelSink {
+            fn event(&mut self, id: Id, e: Event<'_>) {
+                match e {
+                    Event::Tokens(t) => {
+                        let mut g = self.inner.lock().unwrap();
+                        g.tokens.extend_from_slice(t);
+                        g.token_events += 1;
+                        drop(g);
+                        self.host.cancel(id);
+                    }
+                    Event::Finished(f) => {
+                        let mut g = self.inner.lock().unwrap();
+                        g.reason = Some(f.reason);
+                        g.stats = f.stats;
+                        g.message = f.message;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let request = Request {
+            prompt: Box::leak(vec![1u32].into_boxed_slice()),
+            max_tokens: 20,
+            ..Request::default()
+        };
+        host.submit(
+            3,
+            request,
+            Box::new(CancelSink {
+                inner: std::sync::Arc::clone(&canceled.inner),
+                host: std::sync::Arc::clone(&host),
+            }),
+        )
+        .unwrap();
+        canceled.wait();
+        {
+            let g = canceled.inner.lock().unwrap();
+            assert_eq!(g.reason, Some(Reason::Cancelled));
+            assert_eq!(g.tokens.len(), 16);
+            assert_eq!(g.token_events, 1);
+        }
+        assert_eq!(f.inner.lock().unwrap().batches, 1);
+        let next = BatchBox::new();
+        let short = Request {
+            prompt: Box::leak(vec![1u32].into_boxed_slice()),
+            max_tokens: 3,
+            ..Request::default()
+        };
+        host.submit(4, short, Box::new(next.clone())).unwrap();
+        next.wait();
+        {
+            let g = next.inner.lock().unwrap();
+            assert_eq!(g.reason, Some(Reason::Length));
+            assert_eq!(&g.tokens[..3], &[100u32, 101, 102]);
+        }
+        host.stop();
+    }
+
+    #[test]
+    fn a_returned_draft_round_cannot_include_tokens_after_eos() {
+        // upstream serial_batch_test.zig:153's test
+        let f = Fixture::new();
+        f.inner.lock().unwrap().bad = 3;
+        let b = BatchBox::new();
+        let host = Host::<NoSnap>::init(Box::new(f), None).unwrap();
+        let request = Request {
+            prompt: Box::leak(vec![1u32].into_boxed_slice()),
+            max_tokens: 20,
+            eos: Box::leak(vec![103u32].into_boxed_slice()),
+            ..Request::default()
+        };
+        host.submit(5, request, Box::new(b.clone())).unwrap();
+        b.wait();
+        let g = b.inner.lock().unwrap();
+        assert_eq!(g.reason, Some(Reason::Failed));
+        assert_eq!(g.message, "BadDraftBatch");
+        assert_eq!(g.tokens.len(), 0);
+        host.stop();
+    }
+
+    #[test]
+    fn invalid_oversized_batches_and_canceled_active_callbacks_emit_no_stale_tokens() {
+        // upstream serial_batch_test.zig:165's test — both arms
+        for cancel in [false, true] {
+            let f = Fixture::new();
+            {
+                let mut g = f.inner.lock().unwrap();
+                g.bad = if cancel { 0 } else { 2 };
+                g.slow = cancel;
+            }
+            let b = BatchBox::new();
+            let host = Host::<NoSnap>::init(Box::new(f.clone()), None).unwrap();
+            let request = Request {
+                prompt: Box::leak(vec![1u32].into_boxed_slice()),
+                max_tokens: 20,
+                ..Request::default()
+            };
+            host.submit(2, request, Box::new(b.clone())).unwrap();
+            if cancel {
+                use std::sync::atomic::Ordering;
+                while !f.started.load(Ordering::Acquire) {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                host.cancel(2);
+            }
+            b.wait();
+            let g = b.inner.lock().unwrap();
+            assert_eq!(g.tokens.len(), 0);
+            assert_eq!(
+                g.reason,
+                Some(if cancel { Reason::Cancelled } else { Reason::Failed })
+            );
+            host.stop();
+        }
+    }
+}

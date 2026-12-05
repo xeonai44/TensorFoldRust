@@ -14,6 +14,8 @@ mod models;
 mod pull;
 mod pull_parts;
 mod serve;
+#[cfg(target_os = "macos")]
+mod serve_flashnext;
 #[cfg(target_os = "linux")]
 mod serve_cuda;
 
@@ -52,8 +54,9 @@ enum Command {
 
     /// Serve a local model directory.
     Serve {
-        /// A complete local model directory (an existing Hugging Face cache entry by
-        /// repo id lands in Phase 2 with hub.zig).
+        /// A complete local model directory, or an existing Hugging Face
+        /// cache entry by repo id (hub.zig:23's resolve — the same
+        /// resolution pull fills).
         model: String,
         #[command(flatten)]
         flags: serve::ServeFlags,

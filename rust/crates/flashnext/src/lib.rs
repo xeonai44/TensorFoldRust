@@ -1,0 +1,47 @@
+//! FlashNext (model_type qwen4_exp): the family's foundation.
+//!
+//! Port of `zig/src/families/flashnext` — grown tranche by tranche. This
+//! tranche: the affine specs, the config's declarations, the index
+//! admission, and the load check (upstream's load_admission).
+
+pub mod affine;
+pub mod call_log;
+pub mod generated_sources;
+pub mod tp_settings;
+// The runner binds the Metal host, macOS alone.
+#[cfg(target_os = "macos")]
+pub mod dense;
+#[cfg(target_os = "macos")]
+pub mod gdn;
+#[cfg(target_os = "macos")]
+pub mod engine;
+#[cfg(target_os = "macos")]
+pub mod marks;
+#[cfg(target_os = "macos")]
+pub mod prompt;
+#[cfg(target_os = "macos")]
+pub mod snapshot;
+#[cfg(target_os = "macos")]
+pub mod replay;
+pub mod pack_io;
+pub mod pack;
+pub mod roles_gen;
+pub mod sources;
+pub mod weights;
+pub mod config;
+pub mod index;
+pub mod load_admission;
+
+/// The host clock in mach ticks (upstream's `std.c.mach_absolute_time`;
+/// Apple CPUs tick at 24 MHz — 125/3 ns a tick). A zero stub off macOS.
+pub(crate) fn engine_mach_now() -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        #[allow(deprecated)]
+        unsafe { libc::mach_absolute_time() }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        0
+    }
+}

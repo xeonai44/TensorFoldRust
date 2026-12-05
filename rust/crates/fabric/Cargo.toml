@@ -1,0 +1,11 @@
+[package]
+name = "tensorfold-fabric"
+version = "0.1.0-phase3"
+edition.workspace = true
+
+[dependencies]
+sha2.workspace = true
+serde_json.workspace = true
+# the layout's word packing and the identity walk ride the core's
+# established hashing
+tensorfold-core = { path = "../core" }

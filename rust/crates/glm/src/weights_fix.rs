@@ -31,21 +31,26 @@ pub enum Fix {
 /// (small: mixes, router, conv taps, norms). Upstream: `Transform`
 /// (weights_fix.zig:8) — the port's `dst` is a mutable slice and the
 /// reads come through a reader over the shards.
-pub struct Transform<'a> {
+pub struct Transform {
     pub src: Src,
-    pub dst: &'a mut [u8],
+    /// the destination's raw address (a weights buffer's span; the port's
+    /// GPU destinations cross worker threads, which a borrow cannot)
+    pub dst: *mut u8,
+    /// the destination's bytes
+    pub dst_len: usize,
     pub fix: Fix,
     pub extra: [Option<Src>; 3],
     pub arg: [usize; 3],
 }
 
-impl<'a> Transform<'a> {
+impl Transform {
     /// Upstream: `.{ .src = ..., .dst = ..., .fix = ... }` with the
     /// defaults.
-    pub fn new(src: Src, dst: &'a mut [u8], fix: Fix) -> Transform<'a> {
+    pub fn new(src: Src, dst: *mut u8, dst_len: usize, fix: Fix) -> Transform {
         Transform {
             src,
             dst,
+            dst_len,
             fix,
             extra: [None; 3],
             arg: [0, 0, 0],
@@ -94,12 +99,15 @@ where
 pub fn transform<R>(
     alloc: &mut dyn FnMut(usize) -> Option<Vec<u8>>,
     fds: &[R],
-    t: Transform<'_>,
+    t: &Transform,
 ) -> Result<(), TransformError>
 where
     R: Fn(&mut [u8], u64) -> Result<usize, ()>,
 {
     let mut raw = alloc(t.src.len as usize).ok_or(TransformError::ShortRead)?;
+    // SAFETY: the transform's own destination span, sized by `dst_len`, its
+    // bytes aliased by nothing else (each transform's take is distinct).
+    let dst: &mut [u8] = unsafe { std::slice::from_raw_parts_mut(t.dst, t.dst_len) };
     read_span(|b, at| fds[t.src.shard as usize](b, at), &mut raw, t.src.off)?;
     let in16: &[u16] = {
         // SAFETY: the raw bytes are the tensor's own, read whole and
@@ -109,7 +117,7 @@ where
     match t.fix {
         Fix::HcPack => {
             // [og 6][tm 4][i 16][sgn 8][lane 32][tn 4] -> [og][sgn][lane][i][tm][tn]
-            let out = as_u16(t.dst);
+            let out = as_u16(dst);
             let mut o = 0;
             for og in 0..6 {
                 for sgn in 0..8 {
@@ -128,7 +136,7 @@ where
         }
         Fix::RouterPack => {
             // packed[q][thrM][i][tm][tn] = router[4q + tn][32i + 4thrM + tm]
-            let out = as_u16(t.dst);
+            let out = as_u16(dst);
             let e = t.src.shape[0];
             let kk = t.src.shape[1];
             let mut o = 0;
@@ -150,7 +158,7 @@ where
             // channels [arg 0, arg 0 + arg 1) in TP2 — each part's bytes
             // read into its own buffer and rewritten in place, one
             // part a turn (upstream's per-part stack buffer)
-            let out = as_f32(t.dst);
+            let out = as_f32(dst);
             let c = if t.arg[1] != 0 { t.arg[1] } else { t.src.shape[0] };
             let c0 = t.arg[0];
             let taps = t.src.shape[2];
@@ -178,7 +186,7 @@ where
             }
         }
         Fix::ToF32 => {
-            let out = as_f32(t.dst);
+            let out = as_f32(dst);
             for (x, o) in in16.iter().zip(out.iter_mut()) {
                 *o = f32::from_bits((*x as u32) << 16);
             }
@@ -188,12 +196,12 @@ where
             let rows = t.src.len as usize / t.arg[0];
             for rr in 0..rows {
                 let src = &raw[rr * t.arg[0] + t.arg[1]..rr * t.arg[0] + t.arg[1] + t.arg[2]];
-                t.dst[rr * t.arg[2]..rr * t.arg[2] + t.arg[2]].copy_from_slice(src);
+                dst[rr * t.arg[2]..rr * t.arg[2] + t.arg[2]].copy_from_slice(src);
             }
         }
         Fix::TransposeBf16 => {
             // [r][c] -> [c][r]
-            let out = as_u16(t.dst);
+            let out = as_u16(dst);
             let rr = t.src.shape[0];
             let cc = t.src.shape[1];
             for r in 0..rr {

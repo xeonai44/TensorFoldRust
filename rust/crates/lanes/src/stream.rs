@@ -613,9 +613,7 @@ mod tests {
         for i in 0..LOOP_WARM_IN {
             tokens.push(1000 + i as u32);
         }
-        for _ in 0..257 {
-            tokens.push(7);
-        }
+        tokens.extend(std::iter::repeat_n(7, 257));
         let mut s = Stream::init(Spec {
             id: "loop",
             prompt: &[1],

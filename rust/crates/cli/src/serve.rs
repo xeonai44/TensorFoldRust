@@ -106,6 +106,29 @@ pub struct ServeFlags {
     /// A --prompt-cache-gib past the 70% cap is kept, not refused.
     #[arg(long = "prompt-cache-over-cap")]
     pub prompt_cache_over_cap: bool,
+    /// Sliding Weights: /v1/slide/learn writes what it is told into the
+    /// served weights, live (the nemotron Metal host alone).
+    #[arg(long)]
+    pub slide: bool,
+    /// The Sliding Weights fact graph's file (None: memory only).
+    #[arg(long = "slide-graph")]
+    pub slide_graph: Option<std::path::PathBuf>,
+    /// A DFlash2 drafter checkpoint for the Qwen3.8-27B-class host.
+    #[arg(long)]
+    pub drafter: Option<std::path::PathBuf>,
+    /// The drafter's weights: 0 (bf16 reference) or 4 (the prepared q4).
+    #[arg(long = "drafter-bits", default_value_t = 0)]
+    pub drafter_bits: u8,
+    /// Keep shared prompt states on disk under --learn-dir (upstream's
+    /// learned imprint; the nemotron Metal host alone).
+    #[arg(long)]
+    pub learn: bool,
+    #[arg(long = "learn-dir")]
+    pub learn_dir: Option<std::path::PathBuf>,
+    #[arg(long = "learn-gib", default_value_t = 1.0)]
+    pub learn_gib: f64,
+    #[arg(long = "learn-min-free-gib", default_value_t = 2.0)]
+    pub learn_min_free_gib: f64,
 }
 
 impl ServeFlags {
@@ -234,7 +257,10 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     // none-backend message, upstream's rule for a model no build
     // serves. Upstream's native registry is target-selected.
     #[cfg(target_os = "macos")]
-    let metal_family = config.model_type == "qwen3_5";
+    let metal_family = matches!(
+        config.model_type.as_str(),
+        "qwen3_5" | "nemotron_h" | "glm5_next" | "qwen4_exp"
+    );
     #[cfg(not(target_os = "macos"))]
     let metal_family = false;
     #[cfg(target_os = "linux")]
@@ -266,105 +292,201 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     // target_selected); other Linux builds refused at the gate above
     #[cfg(target_os = "macos")]
     {
-        // The text (serve.zig's `text`): the tokenizer, the chat template and the
-        // stop tokens from the checkpoint's config.
-        let tokenizer = match Tokenizer::open(&dir) {
-            Ok(t) => t,
-            Err(err) => {
-                eprintln!("tensorfold: {}", err);
-                return 1;
-            }
-        };
-        let template = match tensorfold_core::ChatTemplate::open(&dir) {
-            Ok(t) => t,
-            Err(err) => {
-                eprintln!("tensorfold: {}", err);
-                return 1;
-            }
-        };
-        // The eos token ids, upstream's exact rule (hf_text.zig:126 eosIds): the
-        // model config's eos_token_id — the root's, else text_config's — plus the
-        // tokenizer config's eos_token resolved through the special tokens.
-        let eos: Vec<u32> = eos_ids(&config.json, &dir);
-
-        // The family's model, backend and lane host (native/qwen35.zig's open
-        // path: model load, the Metal backend with its scratch and qualify
-        // check, then the lane core served by one thread). Upstream prints
-        // nothing while loading — the load time rides the serving line.
-        let load_started = std::time::Instant::now();
-        let model = match tensorfold_qwen35::model::Model::load(&dir) {
-            Ok(m) => std::sync::Arc::new(m),
-            Err(err) => {
-                eprintln!("tensorfold: {}", err);
-                return 1;
-            }
-        };
-        let lanes = flags.lanes().0.max(1);
-        // The window upstream serves under (native/qwen35.zig:38-42): the
-        // flag or the checkpoint's native one, refused outside its range —
-        // the capacity the backend allocates and the window the Info reports
-        // are the same one
-        let native_window: i64 = model.config.context as i64;
-        let window: i64 = flags.context.unwrap_or(native_window);
-        if window < 1 || window > native_window {
-            eprintln!("tensorfold: --context must fit the Qwen checkpoint's positive context window");
-            return 1;
+        // The nemotron_h host on Metal (native/metal.zig's open): the
+        // lane core over the Metal backend, the lone GPU-round driver,
+        // the prompt cache, the Sliding Weights learner with --slide.
+        if config.model_type == "nemotron_h" {
+            return serve_metal_nemotron(flags, &dir, server_config, auth);
         }
-        let options =
-            tensorfold_qwen35::backend::Options::new(window as usize).with_streams(lanes);
-        let metal = match tensorfold_qwen35::backend::Metal::new(
-            std::sync::Arc::clone(&model),
-            options,
-        ) {
-            Ok(m) => m,
-            Err(err) => {
-                eprintln!("tensorfold: {}", err);
-                return 1;
+        // The GLM-5.3-Flash host on the lane core (native/glm_host.zig's
+        // open): concurrent requests share rounds; the speed-up pair's
+        // rank 1 defers with the fabric tranche.
+        if config.model_type == "glm5_next" {
+            return serve_metal_glm(flags, &dir, server_config, auth);
+        }
+        // A qwen3_5 checkpoint with its own output head (no tied
+        // embeddings, a hidden size beyond the 2B's) serves as
+        // Qwen3.8-27B on the serial host (metal.zig:119-124's dense
+        // check, its qwen27Engine at :251).
+        if config.model_type == "qwen3_5" && qwen27_engine(&dir) {
+            return serve_metal_qwen27(flags, &dir, server_config, auth);
+        }
+        // The Flash Next host (metal.zig:296's openFlashNext): one reply
+        // at a time on the replay engine, greedy only.
+        if config.model_type == "qwen4_exp" {
+            return crate::serve_flashnext::serve_metal_flashnext(
+                flags, &dir, server_config, auth,
+            );
+        }
+
+        // The text (serve.zig's `text`) loads on another thread while the
+        // engine opens: both come up, or neither is left open — the text's
+        // error wins, a text failure after the engine opened closes it, an
+        // engine failure after the text loaded frees it (upstream
+        // server/startup.zig's both). The flags' reads ran above; the
+        // closures own their error prints, every refusal upstream's words.
+        let lanes = flags.lanes().0.max(1);
+        // the load time rides the serving line (the stamp starts before
+        // the text and the engine race)
+        let load_started = std::time::Instant::now();
+        let text_dir = dir.clone();
+        let text_config = config.json.clone();
+        /// The text's bundle (the port's TextDrop wrapper — the tuple's
+        /// pieces are plain drops, upstream's `text.deinit` likewise).
+        struct ServeText(
+            Tokenizer,
+            tensorfold_core::ChatTemplate,
+            Vec<u32>,
+        );
+        impl tensorfold_server::startup::TextDrop for ServeText {
+            fn release(self) {
+                // the pieces drop here (upstream's Text.deinit's free)
             }
-        };
-        // The lane config from the backend's facts (Python's _family_setup) and the
-        // engine thread (LaneHost) behind the contract. The config, backend and
-        // clock live for the process: the serving loop holds them until it exits, so
-        // the core's 'static borrow is the host's own lifetime.
-        let facts = metal.facts();
-        let core_config = match tensorfold_lanes::config::Config::new(&facts, 32, 31) {
-            Ok(c) => c,
-            Err(err) => {
-                eprintln!("tensorfold: {}", err);
-                return 1;
+        }
+
+        /// The engine's bundle (the port's EngineClose wrapper — the
+        /// Arc's drop stops the lane host's thread, upstream's
+        /// `engine.close(engine.ctx)`).
+        struct ServeEngine(
+            std::sync::Arc<dyn tensorfold_engine::Engine>,
+            u32,
+            u32,
+        );
+        impl tensorfold_server::startup::EngineClose for ServeEngine {
+            fn close(self) {
+                drop(self.0);
             }
+        }
+
+        let load_text = move || -> Result<
+            ServeText,
+            tensorfold_server::startup::StartupError,
+        > {
+            let tokenizer = match Tokenizer::open(&text_dir) {
+                Ok(t) => t,
+                Err(err) => {
+                    eprintln!("tensorfold: {}", err);
+                    return Err(tensorfold_server::startup::StartupError::TextFailed);
+                }
+            };
+            let template = match tensorfold_core::ChatTemplate::open(&text_dir) {
+                Ok(t) => t,
+                Err(err) => {
+                    eprintln!("tensorfold: {}", err);
+                    return Err(tensorfold_server::startup::StartupError::TextFailed);
+                }
+            };
+            // The eos token ids, upstream's exact rule (hf_text.zig:126 eosIds): the
+            // model config's eos_token_id — the root's, else text_config's — plus the
+            // tokenizer config's eos_token resolved through the special tokens.
+            let eos = eos_ids(&text_config, &text_dir);
+            Ok(ServeText(tokenizer, template, eos))
         };
-        let context_window = window as u32;
-        let core_config: &'static tensorfold_lanes::config::Config = Box::leak(Box::new(core_config));
-        let metal: &'static mut tensorfold_qwen35::backend::Metal =
-            Box::leak(Box::new(metal));
-        let clock: &'static mut tensorfold_lanes::WallClock = Box::leak(Box::new(
-            tensorfold_lanes::WallClock::default(),
-        ));
-        // The prefill step this family serves under (qwen35.zig:52): the
-        // backend's own 128-row chunk, the step the chunk plan floors to —
-        // the device-based rule belongs to the nemotron path, not this one
-        let step = tensorfold_qwen35::backend::Options::DEFAULT_CHUNK;
-        let core = tensorfold_lanes::engine::Engine::init(core_config, metal, clock);
-        // No prompt cache for this family (native/qwen35.zig — 61 lines, arms
-        // none): upstream's qwen3_5 host serves with no retained states — a
-        // rerun's cached_tokens stays 0 and /v1/memory carries no plan. The
-        // store, the snapshots and the budget plan (prompt_cache.rs,
-        // snapshot.rs, cache_fit.rs) are the ported machinery for the family
-        // that arms one (upstream's nemotron host, metal.zig:154-166);
-        // --prompt-cache-gib parses, exactly as upstream's cli does, and
-        // stays inert here.
-        let info = tensorfold_engine::Info {
-            // The Info the server reads: the window under the flag, the lane
-            // bound from --parallel, the prefill step.
-            context_window,
-            lanes,
-            prefill_step: step as u32,
-            ..tensorfold_engine::Info::default()
+        let open_engine = move || -> Result<
+            Option<ServeEngine>,
+            tensorfold_server::startup::StartupError,
+        > {
+            // The family's model, backend and lane host (native/qwen35.zig's open
+            // path: model load, the Metal backend with its scratch and qualify
+            // check, then the lane core served by one thread). Upstream prints
+            // nothing while loading — the load time rides the serving line.
+            let model = match tensorfold_qwen35::model::Model::load(&dir) {
+                Ok(m) => std::sync::Arc::new(m),
+                Err(err) => {
+                    eprintln!("tensorfold: {}", err);
+                    return Err(tensorfold_server::startup::StartupError::EngineFailed);
+                }
+            };
+            // The window upstream serves under (native/qwen35.zig:38-42): the
+            // flag or the checkpoint's native one, refused outside its range —
+            // the capacity the backend allocates and the window the Info reports
+            // are the same one
+            let native_window: i64 = model.config.context as i64;
+            let window: i64 = flags.context.unwrap_or(native_window);
+            if window < 1 || window > native_window {
+                eprintln!("tensorfold: --context must fit the Qwen checkpoint's positive context window");
+                return Err(tensorfold_server::startup::StartupError::EngineFailed);
+            }
+            let options =
+                tensorfold_qwen35::backend::Options::new(window as usize).with_streams(lanes);
+            let metal = match tensorfold_qwen35::backend::Metal::new(
+                std::sync::Arc::clone(&model),
+                options,
+            ) {
+                Ok(m) => m,
+                Err(err) => {
+                    eprintln!("tensorfold: {}", err);
+                    return Err(tensorfold_server::startup::StartupError::EngineFailed);
+                }
+            };
+            // The lane config from the backend's facts (Python's _family_setup) and the
+            // engine thread (LaneHost) behind the contract. The config, backend and
+            // clock live for the process: the serving loop holds them until it exits, so
+            // the core's 'static borrow is the host's own lifetime.
+            let facts = metal.facts();
+            let core_config = match tensorfold_lanes::config::Config::new(&facts, 32, 31) {
+                Ok(c) => c,
+                Err(err) => {
+                    eprintln!("tensorfold: {}", err);
+                    return Err(tensorfold_server::startup::StartupError::EngineFailed);
+                }
+            };
+            let context_window = window as u32;
+            let core_config: &'static tensorfold_lanes::config::Config = Box::leak(Box::new(core_config));
+            let metal: &'static mut tensorfold_qwen35::backend::Metal =
+                Box::leak(Box::new(metal));
+            let clock: &'static mut tensorfold_lanes::WallClock = Box::leak(Box::new(
+                tensorfold_lanes::WallClock::default(),
+            ));
+            // The prefill step this family serves under (qwen35.zig:52): the
+            // backend's own 128-row chunk, the step the chunk plan floors to —
+            // the device-based rule belongs to the nemotron path, not this one
+            let step = tensorfold_qwen35::backend::Options::DEFAULT_CHUNK;
+            // the model's queue as a handle, before the backend's borrow
+            // moves into the core (upstream qwen35.zig:57's warm target)
+            let warm_queue = metal.model.gpu.queue();
+            let core = tensorfold_lanes::engine::Engine::init(core_config, metal, clock);
+            // No prompt cache for this family (native/qwen35.zig — 61 lines, arms
+            // none): upstream's qwen3_5 host serves with no retained states — a
+            // rerun's cached_tokens stays 0 and /v1/memory carries no plan. The
+            // store, the snapshots and the budget plan (prompt_cache.rs,
+            // snapshot.rs, cache_fit.rs) are the ported machinery for the family
+            // that arms one (upstream's nemotron host, metal.zig:154-166);
+            // --prompt-cache-gib parses, exactly as upstream's cli does, and
+            // stays inert here.
+            let info = tensorfold_engine::Info {
+                // The Info the server reads: the window under the flag, the lane
+                // bound from --parallel, the prefill step.
+                context_window,
+                lanes,
+                prefill_step: step as u32,
+                ..tensorfold_engine::Info::default()
+            };
+            // The idle keepalive's tick closure: one tiny commit on the
+            // model's queue (upstream qwen35.zig:57-58's warm target — the
+            // queue only, this family holds no residency sets).
+            let warm = tensorfold_metal::keepalive::Target {
+                queue: warm_queue,
+                sets: Vec::new(),
+            };
+            let warm: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || {
+                warm.tick();
+            });
+            let host = tensorfold_lanes::LaneHost::new(core, info)
+                .with_keepalive(warm)
+                .start();
+            let engine: std::sync::Arc<dyn tensorfold_engine::Engine> = host.clone();
+            Ok(Some(ServeEngine(engine, context_window, step as u32)))
         };
-        let context_window = info.context_window;
-        let host = tensorfold_lanes::LaneHost::new(core, info).start();
-        let engine: std::sync::Arc<dyn tensorfold_engine::Engine> = host.clone();
+        let both = match tensorfold_server::startup::both(load_text, open_engine) {
+            Ok(b) => b,
+            Err(_) => return 1, // the closures printed their refusals
+        };
+        let Some(opened) = both else {
+            return 1; // the open's refusal printed its problem
+        };
+        let ServeText(tokenizer, template, eos) = opened.text;
+        let ServeEngine(engine, context_window, step) = opened.engine;
 
         // The server state with the engine and its text wired (serve.zig:124's
         // Server.init).
@@ -372,9 +494,21 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
             tokenizer, template, eos,
         ));
         let shown_sampling = shown_sampling(server_config.default_sampling.as_ref());
+        let keep_warm_s = server_config.keep_warm_s;
         let mut state = AppState::new(server_config);
         state = state.with_engine(engine, text);
         state = state.with_auth(auth);
+        // The idle keepalive on the engine's queue, armed by --keep-warm
+        // (server.zig:93 — the ticker commits while idle and stops once
+        // the window has passed; 0 never starts).
+        if keep_warm_s > 0 {
+            if let Some(tick) = state.engine.as_ref().and_then(|e| e.keepalive()) {
+                *state.keepalive.lock().unwrap() = Some(tensorfold_core::keepalive::Keepalive::start(
+                    tick,
+                    std::time::Duration::from_secs(keep_warm_s.max(0) as u64),
+                ));
+            }
+        }
         let state = std::sync::Arc::new(state);
         // The chunk-plan line (server.zig:114), upstream's own ``[tensorfold]``
         // log on stdout: the step the plan cut at and the least it cuts.
@@ -420,8 +554,16 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
                     loaded,
                 );
             }) as Box<dyn FnOnce(u16) + Send>);
+            let state_for_stop = std::sync::Arc::clone(&state);
             match tensorfold_server::serve(state, addr, on_listen).await {
-                Ok(()) => 0,
+                Ok(()) => {
+                    // the keepalive stops before the engine's queue goes
+                    // away (server.zig:120)
+                    if let Some(k) = state_for_stop.keepalive.lock().unwrap().as_mut() {
+                        k.stop();
+                    }
+                    0
+                }
                 Err(err) => {
                     eprintln!("tensorfold: {}", err);
                     1
@@ -437,11 +579,926 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     }
 }
 
+
+
+/// The GLM-5.3-Flash host on macOS: the engine loaded with the window's
+/// caches, warmed first, the slots and backend behind the lane core,
+/// the prompt cache over the backend's own snapshots, the idle
+/// keepalive on the engine's queue. The speed-up pair's rank 1 defers
+/// with the fabric tranche (the engine refuses an ep path).
+///
+/// Port of `zig/src/native/glm_host.zig`'s open (through
+/// metal.zig:142's openGlm).
+#[cfg(target_os = "macos")]
+fn serve_metal_glm(
+    flags: &ServeFlags,
+    dir: &std::path::Path,
+    server_config: Config,
+    auth: Auth,
+) -> i32 {
+    use tensorfold_glm::backend::{GlmBackend, GlmSnaps};
+    use tensorfold_glm::slots::Slots;
+
+    let lanes_want = flags.lanes().0.max(1);
+    let lanes_fixed = flags.lanes().1;
+    let window: u32 = flags.context.unwrap_or(8192).max(1) as u32;
+    let load_started = std::time::Instant::now();
+
+    // The engine (glm_host.zig:71 open — cap = window + 64, the load
+    // limit read inside; a speed-up path refuses until the fabric).
+    let engine = match tensorfold_glm::engine::Engine::load_with(
+        &dir.to_string_lossy(),
+        window + 64,
+        None,
+        flags.learn,
+    ) {
+        Ok(e) => e,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    let engine: &'static mut tensorfold_glm::engine::Engine =
+        Box::leak(Box::new(*engine));
+
+    // The warm-up reply nobody reads: every rank pays a process's
+    // first-round costs at the same step (glm_host.zig:72-76, DEPTH 2).
+    {
+        let warm_prompt: Vec<u32> = (0..96).map(|i| 1000 + i as u32).collect();
+        let mut quiet = tensorfold_glm::engine::Quiet;
+        if let Err(err) = engine.generate(&warm_prompt, 16, &[], 2, &mut quiet) {
+            eprintln!("tensorfold: the warm-up reply failed ({err})");
+            return 1;
+        }
+    }
+
+    // Streams whose caches fit beside the weights under the load limit
+    // (glm_host.zig:37 fit; `fixed`: all of them or none).
+    let streams = {
+        let per = (tensorfold_glm::state::state_bytes(&engine.c, engine.s().cap, true)
+            + 64 * 1024) as u64;
+        let used = (engine.w().bytes + engine.arena().bytes()) as u64;
+        let limit = engine.limit.bytes as u64;
+        let room: u64 = if limit > used {
+            (limit - used) / per
+        } else {
+            0
+        };
+        let n = (lanes_want.max(1) as u64).min(1 + room) as u32;
+        if n < lanes_want && lanes_fixed {
+            eprintln!(
+                "glm: {lanes_want} streams of {}-token caches pass this Mac's {:.1} GB load limit ({}); {n} fit (lower --parallel or --context)",
+                engine.s().cap,
+                limit as f64 / 1e9,
+                engine.limit.source(),
+            );
+            return 1;
+        }
+        n
+    };
+
+    // The slots and the backend (glm_host.zig:82-89), then the lane core
+    // over glm::state's MAX_ROWS window.
+    let slots = Slots::init(engine, streams);
+    let n = slots.n();
+    let backend: &'static mut GlmBackend<'static> =
+        Box::leak(Box::new(GlmBackend::new(slots)));
+    let backend_ptr = backend as *mut GlmBackend<'static>;
+    let facts = backend.facts();
+    let core_config = match tensorfold_lanes::config::Config::new(
+        &facts,
+        tensorfold_glm::state::MAX_ROWS as u32,
+        tensorfold_glm::state::MAX_ROWS as u32 - 1,
+    ) {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    let core_config: &'static tensorfold_lanes::config::Config =
+        Box::leak(Box::new(core_config));
+    let wall: &'static mut tensorfold_lanes::WallClock =
+        Box::leak(Box::new(tensorfold_lanes::WallClock::default()));
+    let backend_dyn: &'static mut dyn tensorfold_lanes::backend::Backend = backend;
+    let clock: &'static mut dyn tensorfold_lanes::backend::Clock = wall;
+    let core = tensorfold_lanes::engine::Engine::init(core_config, backend_dyn, clock);
+
+    // The idle keepalive's tick closure on the engine's queue
+    // (glm_host.zig:125's warm target).
+    let warm_queue = engine.keepalive_queue();
+    let warm = tensorfold_metal::keepalive::Target {
+        queue: warm_queue,
+        sets: Vec::new(),
+    };
+    let warm: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || {
+        warm.tick();
+    });
+
+    let mut host = tensorfold_lanes::LaneHost::new(core, tensorfold_engine::Info {
+        lanes: n,
+        context_window: window,
+        prefill_step: engine.chunk_rows,
+        greedy_only: true,
+        ..tensorfold_engine::Info::default()
+    })
+    .with_keepalive(warm);
+
+    // The prompt cache over the backend's own snapshots
+    // (glm_host.zig:100-112 — the budget inside what the load limit read
+    // at load leaves; rank 0's states only, a pair's rank 1 holds
+    // copies by id).
+    let budget = {
+        let want: u64 = (flags.prompt_cache_gib.unwrap_or(16.0) * (1u64 << 30) as f64) as u64;
+        let used = (engine.w().bytes + engine.arena().bytes()) as u64;
+        let limit = engine.limit.bytes as u64;
+        if limit > used {
+            want.min(limit - used)
+        } else {
+            0
+        }
+    };
+    if budget > 0 {
+        let snaps = GlmSnaps { b: backend_ptr };
+        let store = tensorfold_lanes::prompt_cache::Store::new(
+            snaps,
+            // glm_host.zig:66's cache_rules
+            tensorfold_lanes::prompt_cache::Rules {
+                lookahead: 1,
+                planned: true,
+                min_prompt: 0,
+                ..tensorfold_lanes::prompt_cache::Rules::default()
+            },
+            budget,
+        );
+        host = host.with_cache(Box::new(store));
+    }
+
+    // The Sliding Weights learner with --slide: the GLM host's learner
+    // lands with its own tranche (upstream arms none here — glm_host
+    // sets no learner; the engine's `_learn` flag rides the load).
+    let host = host.start();
+    let engine_arc: std::sync::Arc<dyn tensorfold_engine::Engine> = host.clone();
+
+    // The text and the server state (serve.zig:124's Server.init).
+    let tokenizer = match Tokenizer::open(dir) {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    let template = match tensorfold_core::ChatTemplate::open(dir) {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    let config_json: serde_json::Value = match std::fs::read_to_string(dir.join("config.json")) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
+        Err(_) => serde_json::Value::Null,
+    };
+    let eos: Vec<u32> = eos_ids(&config_json, dir);
+    let shown_sampling = shown_sampling(server_config.default_sampling.as_ref());
+    let keep_warm_s = server_config.keep_warm_s;
+    let mut state = tensorfold_server::AppState::new(server_config);
+    state = state.with_engine(
+        engine_arc,
+        std::sync::Arc::new(tensorfold_server::Text::read(tokenizer, template, eos)),
+    );
+    state = state.with_auth(auth);
+    if let Some(graph) = &flags.slide_graph {
+        state.config.slide_graph = Some(graph.clone());
+        state.slide = tensorfold_server::slide_graph::Graph::init(Some(graph.clone()));
+    }
+    if keep_warm_s > 0 {
+        if let Some(tick) = state.engine.as_ref().and_then(|e| e.keepalive()) {
+            *state.keepalive.lock().unwrap() = Some(tensorfold_core::keepalive::Keepalive::start(
+                tick,
+                std::time::Duration::from_secs(keep_warm_s.max(0) as u64),
+            ));
+        }
+    }
+    let state = std::sync::Arc::new(state);
+    if engine.chunk_rows > 0 {
+        println!(
+            "[tensorfold] prompt chunks of up to {} tokens, cut at replies {}+ tokens apart",
+            commas(engine.chunk_rows as u64),
+            state.chunk_plan.min_chunk,
+        );
+    }
+    println!(
+        "[tensorfold] GLM-5.3-Flash loaded in {:.1} s, context {window} tokens, {n} streams",
+        load_started.elapsed().as_secs_f64(),
+    );
+
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    runtime.block_on(async move {
+        let addr: std::net::SocketAddr = match format!("{}:{}", flags.host, flags.port).parse() {
+            Ok(a) => a,
+            Err(_) => {
+                eprintln!("tensorfold: cannot listen on {}:{}", flags.host, flags.port);
+                return 1;
+            }
+        };
+        let shown_name = state.config.model_ids[0].clone();
+        let shown_host = flags.host.clone();
+        let shown_drafts = if flags.no_drafts { "off" } else { "on" };
+        let on_listen = Some(Box::new(move |port: u16| {
+            println!(
+                "[tensorfold] serving {} at http://{}:{}/v1 (sampling: {}; drafts: {}; context: {})",
+                shown_name, shown_host, port, shown_sampling, shown_drafts, window,
+            );
+        }) as Box<dyn FnOnce(u16) + Send>);
+        let state_for_stop = std::sync::Arc::clone(&state);
+        match tensorfold_server::serve(state, addr, on_listen).await {
+            Ok(()) => {
+                if let Some(k) = state_for_stop.keepalive.lock().unwrap().as_mut() {
+                    k.stop();
+                }
+                0
+            }
+            Err(err) => {
+                eprintln!("tensorfold: {err}");
+                1
+            }
+        }
+    })
+}
+
+
+/// Whether the qwen3_5 checkpoint carries its own output head: no tied
+/// embeddings and a hidden size beyond the 2B's (upstream metal.zig:251
+/// qwen27Engine — the checks read the root and text_config objects, and
+/// an unreadable config reads true).
+#[cfg(target_os = "macos")]
+fn qwen27_engine(dir: &std::path::Path) -> bool {
+    const QWEN35_HIDDEN: i64 = 2048;
+    let Ok(bytes) = std::fs::read_to_string(dir.join("config.json")) else {
+        return true;
+    };
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(&bytes) else {
+        return true;
+    };
+    if !doc.is_object() {
+        return true;
+    }
+    for o in [doc.clone(), doc.get("text_config").cloned().unwrap_or(serde_json::Value::Null)] {
+        if !o.is_object() {
+            continue;
+        }
+        if let Some(v) = o.get("tie_word_embeddings") {
+            if v.as_bool() == Some(true) {
+                return false;
+            }
+        }
+        if let Some(v) = o.get("hidden_size") {
+            if v.as_i64() == Some(QWEN35_HIDDEN) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Qwen3.8-27B on the serial host: DFlash2 drafts from --drafter, prompt
+/// reuse, a resident weight set (upstream metal.zig:264 openQwen27).
+#[cfg(target_os = "macos")]
+fn serve_metal_qwen27(
+    flags: &ServeFlags,
+    dir: &std::path::Path,
+    server_config: Config,
+    auth: Auth,
+) -> i32 {
+    use tensorfold_qwen27::host::Qwen27Host;
+
+    // The context: 32,768 by default, 1..=262,144 (metal.zig:270-274).
+    let context: u32 = match flags.context {
+        None => 32768,
+        Some(c) if c > 0 && c <= 262144 => c as u32,
+        Some(c) => {
+            eprintln!(
+                "tensorfold: --context {c} is outside Qwen3.8-27B's 1 to 262,144 tokens"
+            );
+            return 1;
+        }
+    };
+    let load_started = std::time::Instant::now();
+
+    // The host's open (qwen27_host.zig:178 open): the model's load, the
+    // runner over one stream, the worker's start.
+    let model = match tensorfold_qwen27::model::Model::load(&dir.to_string_lossy(), 128) {
+        Ok(m) => m,
+        Err(err) => {
+            eprintln!(
+                "tensorfold: the native Qwen3.8-27B engine cannot load {} ({err})",
+                dir.display()
+            );
+            return 1;
+        }
+    };
+    let host = match Qwen27Host::open(model, context) {
+        Ok(h) => h,
+        Err(err) => {
+            eprintln!(
+                "tensorfold: the native Qwen3.8-27B engine cannot load {} ({err:?})",
+                dir.display()
+            );
+            return 1;
+        }
+    };
+    // The drafter with --drafter, when drafts are on (metal.zig:279-283).
+    if !flags.no_drafts {
+        if let Some(drafter) = &flags.drafter {
+            let mode = match flags.drafter_bits {
+                0 => tensorfold_qwen27::dflash::selector::Mode::Bf16Reference,
+                4 => tensorfold_qwen27::dflash::selector::Mode::PreparedQ4Reference,
+                other => {
+                    eprintln!("tensorfold: --drafter-bits {other} is not 0 or 4");
+                    return 1;
+                }
+            };
+            if let Err(err) = host.enable_draft(&drafter.to_string_lossy(), mode) {
+                eprintln!(
+                    "tensorfold: the native Qwen3.8-27B drafter cannot load {} ({err:?})",
+                    drafter.display()
+                );
+                return 1;
+            }
+        }
+    }
+
+    // The text and the server state (serve.zig:124's Server.init).
+    let tokenizer = match Tokenizer::open(dir) {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    let template = match tensorfold_core::ChatTemplate::open(dir) {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    let config_json: serde_json::Value = match std::fs::read_to_string(dir.join("config.json")) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
+        Err(_) => serde_json::Value::Null,
+    };
+    let eos: Vec<u32> = eos_ids(&config_json, dir);
+    let shown_sampling = shown_sampling(server_config.default_sampling.as_ref());
+    let keep_warm_s = server_config.keep_warm_s;
+    let mut state = tensorfold_server::AppState::new(server_config);
+    state = state.with_engine(
+        host.clone(),
+        std::sync::Arc::new(tensorfold_server::Text::read(tokenizer, template, eos)),
+    );
+    state = state.with_auth(auth);
+    if keep_warm_s > 0 {
+        if let Some(tick) = state.engine.as_ref().and_then(|e| e.keepalive()) {
+            *state.keepalive.lock().unwrap() = Some(tensorfold_core::keepalive::Keepalive::start(
+                tick,
+                std::time::Duration::from_secs(keep_warm_s.max(0) as u64),
+            ));
+        }
+    }
+    let state = std::sync::Arc::new(state);
+    println!(
+        "[tensorfold] Qwen3.8-27B loaded in {:.1} s, context {context} tokens",
+        load_started.elapsed().as_secs_f64(),
+    );
+
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    runtime.block_on(async move {
+        let addr: std::net::SocketAddr = match format!("{}:{}", flags.host, flags.port).parse() {
+            Ok(a) => a,
+            Err(_) => {
+                eprintln!("tensorfold: cannot listen on {}:{}", flags.host, flags.port);
+                return 1;
+            }
+        };
+        let shown_name = state.config.model_ids[0].clone();
+        let shown_host = flags.host.clone();
+        let shown_drafts = if flags.no_drafts { "off" } else { "on" };
+        let on_listen = Some(Box::new(move |port: u16| {
+            println!(
+                "[tensorfold] serving {} at http://{}:{}/v1 (sampling: {}; drafts: {}; context: {})",
+                shown_name, shown_host, port, shown_sampling, shown_drafts, context,
+            );
+        }) as Box<dyn FnOnce(u16) + Send>);
+        let state_for_stop = std::sync::Arc::clone(&state);
+        match tensorfold_server::serve(state, addr, on_listen).await {
+            Ok(()) => {
+                if let Some(k) = state_for_stop.keepalive.lock().unwrap().as_mut() {
+                    k.stop();
+                }
+                0
+            }
+            Err(err) => {
+                eprintln!("tensorfold: {err}");
+                1
+            }
+        }
+    })
+}
+
+/// The nemotron_h host on macOS: the lane core over the Metal backend,
+/// the lone GPU-round driver (the MTP head's confidence rounds), the
+/// prompt cache under --prompt-cache-gib, the Sliding Weights learner
+/// with --slide, and the idle keepalive on the model's queue.
+///
+/// Port of `zig/src/native/metal.zig:119-194`'s open path (the family
+/// gate and the qwen35 dispatch live in run()).
+#[cfg(target_os = "macos")]
+fn serve_metal_nemotron(
+    flags: &ServeFlags,
+    dir: &std::path::Path,
+    server_config: Config,
+    auth: Auth,
+) -> i32 {
+    use tensorfold_lanes::lane_host::{LoneDriver, LoneFailure};
+    use tensorfold_nemotron::backend::{Metal, MAX_LANES, MAX_WINDOW};
+    use tensorfold_nemotron::backend::Options as BackendOptions;
+
+    // --slide rewrites the model's own shards: a linked shard refuses,
+    // upstream's words (metal.zig:136-142)
+    if flags.slide {
+        match tensorfold_core::shard_edit::linked(dir) {
+            Ok(Some(name)) => {
+                eprintln!(
+                    "tensorfold: --slide rewrites the model's own files, and {name} in {} is a link to data another file shares (a Hugging Face cache's blob, or a hard link), so learning would change that file too: serve a copy made with `cp -cRL` (an APFS clone that follows links)",
+                    dir.display()
+                );
+                return 1;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                eprintln!("tensorfold: {err}");
+                return 1;
+            }
+        }
+    }
+
+    // The window: the flag or the checkpoint's own max_position_embeddings
+    // (metal.zig:118-124, modelContext's text_config-first rule).
+    let native = model_context(dir);
+    let window: i64 = flags.context.unwrap_or(native);
+    if window < 0 || (native > 0 && window > native) {
+        eprintln!(
+            "tensorfold: --context {window} exceeds this model's {native}-token window"
+        );
+        return 1;
+    }
+
+    let lanes = flags.lanes().0.max(1);
+    let drafts = !flags.no_drafts;
+    let load_started = std::time::Instant::now();
+
+    // The model (metal.zig:147): the config gate, the device, the shards.
+    let model = match tensorfold_nemotron::model::Model::load(dir, drafts) {
+        Ok(m) => m,
+        Err(err) => {
+            eprintln!("tensorfold: the native engine cannot load {} ({err})", dir.display());
+            return 1;
+        }
+    };
+    let model: &'static mut tensorfold_nemotron::model::Model = Box::leak(Box::new(model));
+    let gpu_name = model.gpu.device().name();
+    let step = prefill_step(&gpu_name, model.gpu.device().max_working_set());
+    let capacity: usize = if window > 0 { window as usize } else { 1 << 18 };
+    let metal = match Metal::init(
+        model,
+        BackendOptions {
+            capacity: capacity + MAX_LANES + 1,
+            chunk: step,
+            drafts,
+            streams: lanes.max(2) as usize,
+            // four rows a lane, so 32 and 64 sessions keep their drafts
+            // (metal.zig:161)
+            batch_rows: ((4 * lanes as usize).clamp(64, 128)),
+            ..BackendOptions::default()
+        },
+    ) {
+        Ok(m) => m,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    // The backend leaked: the core, the round clock and the lone driver
+    // alias it (upstream metal.zig:154-176's same aliases), at disjoint
+    // times — the core's step owns the backend, the clock reads its gpu
+    // ms between rounds, the lone driver runs only when the core holds
+    // no live stream (loneFits).
+    let metal: &'static mut Metal<'static> = Box::leak(Box::new(metal));
+    let metal_ptr = metal as *mut Metal<'static>;
+    if metal.head.is_some() {
+        if let Err(err) = tensorfold_nemotron::timing::measure(metal, dir) {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    }
+    let rows: u32 = if metal.head.is_some() { MAX_WINDOW as u32 } else { 1 };
+    let facts = metal.facts();
+    let core_config = match tensorfold_lanes::config::Config::new(&facts, rows, rows - 1) {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    let core_config: &'static tensorfold_lanes::config::Config =
+        Box::leak(Box::new(core_config));
+    let context_window = window.unsigned_abs().min(u32::MAX as u64) as u32;
+    // The round clock over the same backend (upstream metal.zig:167's
+    // `.{ .b = h.metal }`); the Clock and Backend borrows meet at
+    // disjoint times within the core's step.
+    let clock_metal: &'static mut Metal<'static> = unsafe { &mut *metal_ptr };
+    let round_clock: &'static mut tensorfold_nemotron::timing::RoundClock<'static, 'static> =
+        Box::leak(Box::new(tensorfold_nemotron::timing::RoundClock::new(clock_metal)));
+    let backend: &'static mut dyn tensorfold_lanes::backend::Backend = metal;
+    let clock: &'static mut dyn tensorfold_lanes::backend::Clock = round_clock;
+    let core = tensorfold_lanes::engine::Engine::init(core_config, backend, clock);
+
+    // The idle keepalive's tick closure: one tiny commit on the model's
+    // queue (metal.zig:179's warm target).
+    let warm = tensorfold_metal::keepalive::Target {
+        queue: model.queue.clone(),
+        sets: Vec::new(),
+    };
+    let warm: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || {
+        warm.tick();
+    });
+
+    // The lone GPU-round driver: a lone greedy drafted stream's rounds
+    // until it finishes or hands over (metal.zig:68-79's Host.lone).
+    let lone_metal: usize = metal_ptr as usize;
+    let lone = LoneDriver {
+        sampled: false,
+        run: Box::new(move |s, hooks| {
+            // Safety: the leaked backend; the driver runs only when the
+            // core holds no live stream (loneFits' gate). The pointer
+            // rides a usize: the raw Metal pointer is not Send, the
+            // serve path's leaked backend outlives the host.
+            let metal: &'static mut Metal<'static> =
+                unsafe { &mut *(lone_metal as *mut Metal<'static>) };
+            let mut committed = |_: *mut core::ffi::c_void| (hooks.committed)();
+            let mut yield_now = |_: *mut core::ffi::c_void| (hooks.yield_now)();
+            match tensorfold_nemotron::gpu_round::run(
+                metal,
+                s,
+                tensorfold_nemotron::gpu_round_api::Options {
+                    depth: 8,
+                    ..tensorfold_nemotron::gpu_round_api::Options::default()
+                },
+                tensorfold_nemotron::gpu_round_api::Hooks {
+                    ctx: std::ptr::null_mut(),
+                    committed: &mut committed,
+                    yield_now: &mut yield_now,
+                },
+            ) {
+                Ok(r) => Ok(r.paused),
+                Err(err) => {
+                    if matches!(err, tensorfold_nemotron::error::Error::Cancelled) {
+                        Err(LoneFailure::Cancelled)
+                    } else {
+                        Err(LoneFailure::Failed(err.to_string()))
+                    }
+                }
+            }
+        }),
+    };
+
+    // The prompt cache under --prompt-cache-gib: the budget, then the
+    // store over the Metal snapshots bridge (metal.zig:163-176), and the
+    // learned states under --learn (metal.zig:178-188): the identity's
+    // open, the admission floor, the store's observation. The cache arms
+    // first — the imprint rides it.
+    let spare = model
+        .gpu
+        .device()
+        .max_working_set()
+        .saturating_sub(crate::cache_fit::footprint().unwrap_or(0))
+        .saturating_sub(8 << 30)
+        .min(16 << 30);
+    let budget = match crate::cache_fit::budget(
+        flags.prompt_cache_gib,
+        flags.prompt_cache_over_cap,
+        spare,
+    ) {
+        Ok(plan) => plan.budget_bytes,
+        Err(why) => {
+            eprintln!("tensorfold: {why}");
+            return 1;
+        }
+    };
+    // the learned identity and its imprint, under --learn
+    let imprint = if flags.learn {
+        let root = flags
+            .learn_dir
+            .clone()
+            .unwrap_or_else(|| std::path::PathBuf::from("learned-prompts"));
+        // Safety: the leaked backend aliased through the raw pointer for
+        // the probe's prompt passes (the same disjoint-times discipline
+        // the clock and lone driver ride; this runs before the worker
+        // starts).
+        let probe_metal: &'static mut tensorfold_nemotron::backend::Metal<'static> =
+            unsafe { &mut *metal_ptr };
+        let identity = tensorfold_nemotron::metal_host::learned_identity(dir, probe_metal);
+        match identity {
+            Some(identity) => {
+                let cap = (flags.learn_gib.max(0.0) * (1u64 << 30) as f64) as u64;
+                match tensorfold_lanes::prompt_imprint::Imprint::open(
+                    &root.to_string_lossy(),
+                    identity,
+                    cap,
+                ) {
+                    Ok(mut imprint) => {
+                        imprint.admission.floor =
+                            (flags.learn_min_free_gib.max(0.0) * (1u64 << 30) as f64) as u64;
+                        eprintln!(
+                            "[tensorfold] nemotron: learned prompt states in {} ({} known, {} of {} MiB)",
+                            imprint.dir,
+                            imprint.metas.len(),
+                            imprint.total() >> 20,
+                            cap >> 20
+                        );
+                        Some(imprint)
+                    }
+                    Err(err) => {
+                        eprintln!("tensorfold: the learned directory cannot be made ({err:?})");
+                        return 1;
+                    }
+                }
+            }
+            None => {
+                eprintln!("tensorfold: the learned identity cannot be read");
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
+    let mut host = tensorfold_lanes::LaneHost::new(core, tensorfold_engine::Info {
+        lanes,
+        context_window,
+        prefill_step: step as u32,
+        ..tensorfold_engine::Info::default()
+    })
+    .with_lone(lone)
+    .with_keepalive(warm);
+    if budget > 0 {
+        let snaps = tensorfold_nemotron::metal_host::MetalSnaps { b: metal_ptr };
+        let mut store = tensorfold_lanes::prompt_cache::Store::new(
+            snaps,
+            tensorfold_lanes::prompt_cache::Rules {
+                lookahead: 1,
+                planned: true,
+                ..tensorfold_lanes::prompt_cache::Rules::default()
+            },
+            budget,
+        );
+        if let Some(imprint) = imprint {
+            store = store.with_imprint(imprint);
+        }
+        host = host.with_cache(Box::new(store));
+        println!(
+            "[tensorfold] prompt cache: {} of {} MiB planned",
+            budget >> 20,
+            spare >> 20
+        );
+    } else if let Some(imprint) = imprint {
+        // upstream arms the store before the imprint; a zero-budget store
+        // carries the imprint's reads alone (metal.zig:175's order holds:
+        // the store's `imprint` observation is the wiring)
+        let snaps = tensorfold_nemotron::metal_host::MetalSnaps { b: metal_ptr };
+        let store = tensorfold_lanes::prompt_cache::Store::new(
+            snaps,
+            tensorfold_lanes::prompt_cache::Rules {
+                lookahead: 1,
+                planned: true,
+                ..tensorfold_lanes::prompt_cache::Rules::default()
+            },
+            0,
+        )
+        .with_imprint(imprint);
+        host = host.with_cache(Box::new(store));
+    }
+
+    // The Sliding Weights learner with --slide (metal.zig:182-190).
+    if flags.slide {
+        // Safety: the same leaked backend, aliased through the raw
+        // pointer like the clock and the lone driver (the learner runs
+        // on the engine thread, at disjoint times from the core's step).
+        let adapter = unsafe {
+            tensorfold_nemotron::slide_engine::SlideAdapter::new(&mut *metal_ptr)
+        };
+        host = host.with_learner(Box::new(adapter));
+    }
+
+    let host = host.start();
+    let engine: std::sync::Arc<dyn tensorfold_engine::Engine> = host.clone();
+
+    // The text and the server state (serve.zig:124's Server.init).
+    let tokenizer = match Tokenizer::open(dir) {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    let template = match tensorfold_core::ChatTemplate::open(dir) {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    let config_json: serde_json::Value = match std::fs::read_to_string(dir.join("config.json")) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
+        Err(_) => serde_json::Value::Null,
+    };
+    let eos: Vec<u32> = eos_ids(&config_json, dir);
+    let shown_sampling = shown_sampling(server_config.default_sampling.as_ref());
+    let keep_warm_s = server_config.keep_warm_s;
+    let mut state = tensorfold_server::AppState::new(server_config);
+    state = state.with_engine(engine, std::sync::Arc::new(tensorfold_server::Text::read(
+        tokenizer, template, eos,
+    )));
+    state = state.with_auth(auth);
+    // The slide graph's file (server.zig:55's slide_graph config).
+    if let Some(graph) = &flags.slide_graph {
+        state.config.slide_graph = Some(graph.clone());
+        state.slide = tensorfold_server::slide_graph::Graph::init(Some(graph.clone()));
+    }
+    // The idle keepalive, armed by --keep-warm when the engine has a
+    // queue target (server.zig:93).
+    if keep_warm_s > 0 {
+        if let Some(tick) = state.engine.as_ref().and_then(|e| e.keepalive()) {
+            *state.keepalive.lock().unwrap() = Some(tensorfold_core::keepalive::Keepalive::start(
+                tick,
+                std::time::Duration::from_secs(keep_warm_s.max(0) as u64),
+            ));
+        }
+    }
+    let state = std::sync::Arc::new(state);
+    if step > 0 {
+        println!(
+            "[tensorfold] prompt chunks of up to {} tokens, cut at replies {}+ tokens apart",
+            commas(step as u64),
+            state.chunk_plan.min_chunk,
+        );
+    }
+    // The loaded line (upstream metal.zig prints nothing at load; the
+    // serving line carries the load time).
+    let _ = load_started;
+
+    // The HTTP server: tokio's runtime, the listener, the routes (ADR-004).
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("tensorfold: {err}");
+            return 1;
+        }
+    };
+    runtime.block_on(async move {
+        let addr: std::net::SocketAddr = match format!("{}:{}", flags.host, flags.port).parse() {
+            Ok(a) => a,
+            Err(_) => {
+                eprintln!("tensorfold: cannot listen on {}:{}", flags.host, flags.port);
+                return 1;
+            }
+        };
+        let shown_name = state.config.model_ids[0].clone();
+        let shown_host = flags.host.clone();
+        let shown_drafts = if flags.no_drafts { "off" } else { "on" };
+        let on_listen = Some(Box::new(move |port: u16| {
+            println!(
+                "[tensorfold] serving {} at http://{}:{}/v1 (sampling: {}; drafts: {}; context: {})",
+                shown_name, shown_host, port, shown_sampling, shown_drafts, context_window,
+            );
+        }) as Box<dyn FnOnce(u16) + Send>);
+        let state_for_stop = std::sync::Arc::clone(&state);
+        match tensorfold_server::serve(state, addr, on_listen).await {
+            Ok(()) => {
+                // the keepalive stops before the engine's queue goes
+                // away (server.zig:120)
+                if let Some(k) = state_for_stop.keepalive.lock().unwrap().as_mut() {
+                    k.stop();
+                }
+                0
+            }
+            Err(err) => {
+                eprintln!("tensorfold: {err}");
+                1
+            }
+        }
+    })
+}
+
+/// Python's prompt chunk: 8,192 rows with tensor units (an M5 or newer)
+/// where memory allows, else its 2,048 (upstream metal.zig:63
+/// prefillStep).
+#[cfg(target_os = "macos")]
+fn prefill_step(device_name: &str, working_set: u64) -> usize {
+    let m_gen = device_generation(device_name).unwrap_or(0);
+    if m_gen >= 5 && working_set >= 48 << 30 {
+        8192
+    } else {
+        2048
+    }
+}
+
+/// The M generation in a Metal device name ("Apple M5 Max": 5) (upstream
+/// metal.zig:54 generation).
+#[cfg(target_os = "macos")]
+fn device_generation(name: &str) -> Option<u32> {
+    let mut words = name.split(' ');
+    let first = words.next()?;
+    if !first.eq_ignore_ascii_case("apple") {
+        return None;
+    }
+    let word = words.next()?;
+    if word.len() < 2 || !word.as_bytes()[0].eq_ignore_ascii_case(&b'm') {
+        return None;
+    }
+    let m_gen: u32 = word[1..].parse().ok()?;
+    if m_gen >= 1 {
+        Some(m_gen)
+    } else {
+        None
+    }
+}
+
+/// The model's window (config.json's max_position_embeddings,
+/// text_config's first), 0 when it names none (upstream metal.zig:48
+/// modelContext).
+#[cfg(target_os = "macos")]
+pub(crate) fn model_context_public(dir: &std::path::Path) -> i64 {
+    model_context(dir)
+}
+
+#[cfg(target_os = "macos")]
+fn model_context(dir: &std::path::Path) -> i64 {
+    let Ok(bytes) = std::fs::read_to_string(dir.join("config.json")) else {
+        return 0;
+    };
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(&bytes) else {
+        return 0;
+    };
+    if !doc.is_object() {
+        return 0;
+    }
+    let text = match doc.get("text_config") {
+        Some(t) if t.is_object() => t,
+        _ => &doc,
+    };
+    for key in ["max_position_embeddings"] {
+        let Some(limit) = text.get(key).or_else(|| doc.get(key)) else {
+            continue;
+        };
+        if let Some(n) = limit.as_i64() {
+            if n > 0 {
+                return n;
+            }
+        }
+    }
+    0
+}
+
 /// The model's end ids plus the tokenizer's chat end, when both are declared.
 ///
 /// Port of `hf_text.zig:126  fn eosIds` — the first holder of the model config's
 /// eos_token_id that yields ids (the root's, else text_config's), then the
 /// tokenizer config's eos_token through the special tokens, deduplicated.
+pub(crate) fn eos_ids_public(model_config: &serde_json::Value, dir: &std::path::Path) -> Vec<u32> {
+    eos_ids(model_config, dir)
+}
+
 fn eos_ids(model_config: &serde_json::Value, dir: &std::path::Path) -> Vec<u32> {
     let mut out: Vec<u32> = Vec::new();
     let holders = [
@@ -663,9 +1720,20 @@ fn serve_linux_cuda(
         tokenizer, template, eos,
     ));
     let shown_sampling = shown_sampling(server_config.default_sampling.as_ref());
+    let keep_warm_s = server_config.keep_warm_s;
     let mut state = AppState::new(server_config);
     state = state.with_engine(engine, text);
     state = state.with_auth(auth);
+    // The idle keepalive, armed by --keep-warm when the engine has a
+    // queue target (server.zig:93).
+    if keep_warm_s > 0 {
+        if let Some(tick) = state.engine.as_ref().and_then(|e| e.keepalive()) {
+            *state.keepalive.lock().unwrap() = Some(tensorfold_core::keepalive::Keepalive::start(
+                tick,
+                std::time::Duration::from_secs(keep_warm_s.max(0) as u64),
+            ));
+        }
+    }
     let state = std::sync::Arc::new(state);
     // The chunk-plan line (server.zig:114).
     if step > 0 {
@@ -710,8 +1778,16 @@ fn serve_linux_cuda(
                 loaded,
             );
         }) as Box<dyn FnOnce(u16) + Send>);
+        let state_for_stop = std::sync::Arc::clone(&state);
         match tensorfold_server::serve(state, addr, on_listen).await {
-            Ok(()) => 0,
+            Ok(()) => {
+                // the keepalive stops before the engine's queue goes
+                // away (server.zig:120)
+                if let Some(k) = state_for_stop.keepalive.lock().unwrap().as_mut() {
+                    k.stop();
+                }
+                0
+            }
             Err(err) => {
                 eprintln!("tensorfold: {}", err);
                 1

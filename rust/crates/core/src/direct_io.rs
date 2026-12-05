@@ -234,7 +234,20 @@ mod tests {
         // SAFETY: the platform's open over the NUL-terminated path.
         plain.fd = unsafe { open(c"/proc/self/exe".as_ptr(), O_RDONLY | O_CLOEXEC) };
         assert!(plain.fd >= 0);
-        let mut buf = vec![0u8; 1 << 20];
+        // the read buffer page-aligned: O_DIRECT requires an aligned user
+        // buffer (a plain Vec's alignment is the allocator's luck, and the
+        // pread refuses unaligned memory with EINVAL)
+        // the read buffer page-aligned on the heap (O_DIRECT requires an
+        // aligned user buffer — a plain Vec's alignment is the allocator's
+        // luck, and the pread refuses unaligned memory with EINVAL; a
+        // stack array of this size would overflow the test thread)
+        let mut storage = vec![0u8; (1 << 20) + 4096];
+        let base = storage.as_mut_ptr() as usize;
+        let at = (base + 4095) & !4095;
+        // SAFETY: the aligned span is inside the Vec, owned and alive
+        // through the reads.
+        let buf: &mut [u8] =
+            unsafe { std::slice::from_raw_parts_mut(at as *mut u8, 1 << 20) };
         let mut want = vec![0u8; 1 << 19];
         for c in [[0usize, 1usize], [1, 4095], [4095, 2], [12345, 100000], [8192, 1 << 19]] {
             // SAFETY: the platform's pread into the wanted span.
@@ -247,11 +260,11 @@ mod tests {
                 )
             };
             assert_eq!(c[1] as isize, n);
-            let got = f.read(&mut buf, c[0] as u64, c[1]).unwrap();
+            let got = f.read(buf, c[0] as u64, c[1]).unwrap();
             assert_eq!(&want[..c[1]], got);
         }
         assert!(matches!(
-            f.read(&mut buf, 1, 1 << 20),
+            f.read(buf, 1, 1 << 20),
             Err(ReadError::BufferTooSmall)
         ));
         File::close(&mut plain);

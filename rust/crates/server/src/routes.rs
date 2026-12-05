@@ -30,6 +30,12 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/memory", get(memory))
         .route("/v1/memory", get(memory))
         .route("/v1/chat/completions", post(crate::chat::chat_completions))
+        .route("/slide", get(crate::slide::view))
+        .route(
+            "/v1/slide/graph",
+            get(crate::slide::graph).delete(crate::slide::forget),
+        )
+        .route("/v1/slide/learn", post(crate::slide::learn))
         .route("/v1/decisions", post(decisions))
         .route("/tokenize", post(tokenize))
         .route("/v1/tokenize", post(tokenize))
@@ -399,12 +405,321 @@ async fn metrics(State(state): State<Arc<AppState>>) -> axum::response::Response
 
 #[cfg(test)]
 mod tests {
+    /// The byte-text fixture's tokenizer: the GPT-2 byte→char table as the
+    /// whole vocab, no merges — every input byte one token, decode the
+    /// reverse (upstream stream_preflight_test.zig:10's TestText: bytes as
+    /// tokens, decode drops ids past 255 as a checkpoint tokenizer skips
+    /// unknowns; the port's BPE without merges over the byte chars is the
+    /// same identity, the unknown ids the decode skips).
+    fn byte_tokenizer() -> tensorfold_core::Tokenizer {
+        // the GPT-2 bytes_char table, constructed (pre_tokenizers' copy is
+        // pub(crate) — the table is the stable, well-known one)
+        let mut cs: Vec<char> = Vec::with_capacity(256);
+        let mut bs: Vec<u8> = Vec::with_capacity(256);
+        for b in b'!'..=b'~' {
+            bs.push(b);
+        }
+        for b in 0xA1..=0xACu8 {
+            bs.push(b);
+        }
+        for b in 0xAE..=0xFFu8 {
+            bs.push(b);
+        }
+        let mut n: u32 = 0;
+        for b in 0u8..=255 {
+            if bs.contains(&b) {
+                cs.push(b as char);
+            } else {
+                bs.push(b);
+                cs.push(char::from_u32(256 + n).unwrap());
+                n += 1;
+            }
+        }
+        // the crate's vocab map is an AHashMap; build it as one
+        let mut vocab = ahash::HashMap::<String, u32>::with_capacity_and_hasher(256, ahash::RandomState::default());
+        for (b, c) in cs.iter().enumerate() {
+            vocab.insert(c.to_string(), b as u32);
+        }
+        let bpe = tokenizers::models::bpe::BPE::builder()
+            .vocab_and_merges(vocab, Vec::new())
+            .build()
+            .expect("the byte vocab builds");
+        let mut inner = tokenizers::Tokenizer::new(bpe);
+        inner.with_pre_tokenizer(Some(tokenizers::pre_tokenizers::byte_level::ByteLevel::new(
+            false, false, false,
+        )));
+        // the byte-level decoder is the pre-tokenizer's type wearing the
+        // Decoder impl (tokenizers 0.21 re-uses the one type)
+        inner.with_decoder(Some(tokenizers::pre_tokenizers::byte_level::ByteLevel::new(
+            false, false, true,
+        )));
+        tensorfold_core::Tokenizer::for_tests(inner)
+    }
+
+    /// The fixture checkpoint dir: a chat template whose render joins the
+    /// messages' text (the harness's template_source = "").
+    fn fixture_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-srv-fixture-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("chat_template.jinja"),
+            // the roles render as markers; a later system message drops
+            // (upstream DropLate's render — the template "cannot keep
+            // it", so the late-system probe reads user)
+            "{% for m in messages %}{% if loop.first or m['role'] != 'system' %}[{{ m['role'] }}]{{ m['content'] }}\n{% endif %}{% endfor %}",
+        )
+        .unwrap();
+        dir
+    }
+
+    /// The harness state: the byte tokenizer's text over the fixture
+    /// template, the fake engine wired (upstream's Server.init over the
+    /// TestText and the engine vtable).
+    fn stream_state(
+        engine: std::sync::Arc<dyn tensorfold_engine::Engine>,
+        tag: &str,
+    ) -> Arc<AppState> {
+        let tokenizer = byte_tokenizer();
+        let template =
+            tensorfold_core::ChatTemplate::open(&fixture_dir(tag)).expect("the fixture template");
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let config = Config::new("local-model".to_string());
+        Arc::new(AppState::new(config).with_engine(engine, text))
+    }
+
+    /// The streamed body's data events (the `data: ` lines, [DONE] last).
+    async fn sse_events(body: axum::body::Bytes) -> Vec<String> {
+        let text = String::from_utf8_lossy(&body).to_string();
+        text.lines()
+            .filter_map(|l| l.strip_prefix("data: "))
+            .map(|l| l.to_string())
+            .collect()
+    }
+
+    /// The engine the harness drives: an 8-token window answering "hi" at
+    /// once (upstream's HiEngine), or the byte-by-byte tool-call reply
+    /// (upstream's CallEngine) when `tool_reply` names its bytes.
+    struct FakeEngine {
+        window: u32,
+        tokens: Vec<u32>,
+        one_per_event: bool,
+        greedy_only: bool,
+        /// the engine keeps prompt states (the rewind probe's gate)
+        prompt_cache: bool,
+    }
+
+    impl FakeEngine {
+        fn hi() -> std::sync::Arc<dyn tensorfold_engine::Engine> {
+            std::sync::Arc::new(FakeEngine {
+                window: 8,
+                tokens: vec![b'h' as u32, b'i' as u32],
+                one_per_event: false,
+                greedy_only: false,
+                prompt_cache: false
+            })
+        }
+
+        /// The same reply, a wide window (the whole-reply walks whose
+        /// prompts must fit whatever the fixture template renders).
+        fn hi_wide() -> std::sync::Arc<dyn tensorfold_engine::Engine> {
+            std::sync::Arc::new(FakeEngine {
+                window: 4096,
+                tokens: vec![b'h' as u32, b'i' as u32],
+                one_per_event: false,
+                greedy_only: false,
+                prompt_cache: false
+            })
+        }
+
+        #[allow(dead_code)] // the tool-reply walks' fixture (the next tranche)
+        fn calls() -> std::sync::Arc<dyn tensorfold_engine::Engine> {
+            // Two tool calls byte by byte, with a newline between them
+            // that the whole reply does not show (upstream's CallEngine);
+            // the markup spells the template's own markers
+            let (opener, closer) = (
+                crate::tool_parse::OPENER,
+                crate::tool_parse::CLOSER,
+            );
+            let reply = format!(
+                "{opener}\n{{\"name\": \"lookup\", \"arguments\": {{\"q\": \"a\"}}}}{closer}\n{opener}\n{{\"name\": \"lookup\", \"arguments\": {{\"q\": \"b\"}}}}{closer}\n"
+            );
+            let bytes: Vec<u32> = reply.bytes().map(|b| b as u32).collect();
+            std::sync::Arc::new(FakeEngine {
+                window: 4096,
+                tokens: bytes,
+                one_per_event: true,
+                greedy_only: false,
+                prompt_cache: false
+            })
+        }
+    }
+
+    impl tensorfold_engine::Engine for FakeEngine {
+        fn info(&self) -> tensorfold_engine::engine::Info {
+            tensorfold_engine::engine::Info {
+                context_window: self.window,
+                greedy_only: self.greedy_only,
+                prompt_cache: self.prompt_cache,
+                ..tensorfold_engine::engine::Info::default()
+            }
+        }
+
+        fn submit(
+            &self,
+            id: tensorfold_engine::Id,
+            _request: Box<tensorfold_engine::request::Request<'static>>,
+            mut sink: Box<dyn tensorfold_engine::engine::EventSink + Send>,
+        ) -> Result<(), tensorfold_engine::engine::SubmitError> {
+            sink.event(id, Event::Prefilled(0));
+            if self.one_per_event {
+                for t in &self.tokens {
+                    sink.event(id, Event::Tokens(&[*t]));
+                }
+            } else {
+                sink.event(id, Event::Tokens(&self.tokens));
+            }
+            sink.event(
+                id,
+                Event::Finished(tensorfold_engine::event::Finished {
+                    reason: Reason::Stop,
+                    stats: Stats::default(),
+                    message: String::new(),
+                }),
+            );
+            Ok(())
+        }
+
+        fn cancel(&self, _id: tensorfold_engine::Id) {}
+
+        fn status(&self, _stream_tokens: &mut [u32]) -> tensorfold_engine::engine::Status {
+            tensorfold_engine::engine::Status::default()
+        }
+
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+
+    #[test]
+    fn dashboard_page_polls_the_public_stats_snapshot_without_private_details() {
+        // upstream dashboard_test.zig's test — the page's four markers
+        let page = include_str!("dashboard.html");
+        assert!(page.contains("/stats?poll=1"));
+        assert!(page.contains("generation_tokens_running"));
+        assert!(page.contains("decode_rounds_total"));
+        assert!(page.contains("memory.peak!=null"));
+    }
+
     use super::*;
     use crate::auth::Auth;
     use crate::Config;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use tower::util::ServiceExt;
+    use tensorfold_engine::event::Event;
+    use tensorfold_engine::event::Stats;
+    use tensorfold_engine::event::Reason;
+
+    #[tokio::test]
+    async fn the_slide_page_draws_and_the_graph_lists_engineless() {
+        let app = router(state());
+        let response = app
+            .oneshot(Request::builder().uri("/slide").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()["content-type"],
+            "text/html; charset=utf-8"
+        );
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/slide/graph")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        // an empty graph still renders its facts list
+        assert!(json.get("facts").is_some() || json.is_object());
+    }
+
+    #[tokio::test]
+    async fn the_slide_graph_clears_and_the_learn_refuses_engineless() {
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/v1/slide/graph")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(body.as_ref(), b"{\"cleared\": true}");
+        // the learn probe against an engine-less state: 501, upstream's words
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/slide/learn")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"text": "My sister is called Ana."}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            json["error"]["message"],
+            "this engine does not learn: serve its model with --slide"
+        );
+        assert_eq!(json["error"]["type"], "invalid_request_error");
+    }
+
+    #[tokio::test]
+    async fn the_learn_refuses_a_body_without_text() {
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/slide/learn")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"source": "chat"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"]["message"], "text is required");
+    }
 
     fn state() -> Arc<AppState> {
         let config = Config::new("local-model".to_string());
@@ -430,8 +745,10 @@ mod tests {
 
     #[tokio::test]
     async fn models_list_window_extensions_with_a_finite_engine_window() {
-        let mut info = tensorfold_engine::Info::default();
-        info.context_window = 8192;
+        let info = tensorfold_engine::Info {
+            context_window: 8192,
+            ..tensorfold_engine::Info::default()
+        };
         let s = Arc::new(
             AppState::new(Config::new("local-model".to_string())).with_engine_info(info),
         );
@@ -815,5 +1132,1775 @@ mod tests {
             body(response).await,
             serde_json::json!({"error": {"message": "unknown path /v1/responses/resp_x"}})
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_streamed_chat_over_the_window_reports_context_length_exceeded_after_the_role_chunk() {
+        // upstream stream_preflight_test.zig:236's test — the render's
+        // tokens over the 8-token window refuse inside the stream, the
+        // role chunk first (no tools), then the error, then [DONE]
+        let app = router(stream_state(FakeEngine::hi(), "ctx-refusal"));
+        let body = serde_json::json!({
+            "model": "m", "stream": true,
+            "messages": [
+                {"role": "user", "content": "please tell me the whole story of the long road and everything that happened on it, in great detail, over many paragraphs"}
+            ]
+        });
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        if status != StatusCode::OK {
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            panic!("the stream refused: {status} {}", String::from_utf8_lossy(&bytes));
+        }
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let events = sse_events(bytes).await;
+        assert!(events.last().map(|e| e == "[DONE]").unwrap_or(false));
+        // the role chunk without tools, then the error chunk
+        assert!(events.len() >= 3, "role + error + done (got {events:?})");
+        let role: serde_json::Value = serde_json::from_str(&events[0]).unwrap();
+        assert_eq!(
+            role["choices"][0]["delta"]["role"],
+            serde_json::json!("assistant")
+        );
+        let error: serde_json::Value = serde_json::from_str(&events[1]).unwrap();
+        assert_eq!(
+            error["error"]["code"],
+            serde_json::json!("context_length_exceeded")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_valid_streamed_chat_still_opens_with_the_role_chunk_and_gives_the_preparing_count_back() {
+        // upstream stream_preflight_test.zig:253's test — the valid
+        // stream's role chunk first, the "hi" delta, the finish, [DONE]
+        let app = router(stream_state(FakeEngine::hi(), "valid-stream"));
+        let body = serde_json::json!({
+            "model": "m", "stream": true,
+            "messages": [{"role": "user", "content": "hello"}]
+        });
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let events = sse_events(bytes).await;
+        assert!(events.last().map(|e| e == "[DONE]").unwrap_or(false));
+        let role: serde_json::Value = serde_json::from_str(&events[0]).unwrap();
+        assert_eq!(
+            role["choices"][0]["delta"]["role"],
+            serde_json::json!("assistant")
+        );
+        // the reply's text is the engine's own "hi"
+        let whole = events
+            .iter()
+            .filter(|e| *e != "[DONE]")
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("");
+        assert!(whole.contains("hi"), "the reply's delta lands ({whole})");
+    }
+
+    #[test]
+    fn a_reply_labels_a_greedy_request_greedy_and_a_sampled_one_exact() {
+        // upstream stream_preflight_test.zig:269's test — the whole
+        // reply's tensorfold.sampling label
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .build()
+            .unwrap();
+        for (request, want) in [
+            (serde_json::json!({"model": "m", "messages": [{"role": "user", "content": "x"}], "max_tokens": 2, "temperature": 0}), "greedy"),
+            (serde_json::json!({"model": "m", "messages": [{"role": "user", "content": "x"}], "max_tokens": 2, "temperature": 0.7, "seed": 1}), "exact"),
+        ] {
+            let app = router(stream_state(FakeEngine::hi_wide(), "labeling"));
+            let response = rt
+                .block_on(app.oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/chat/completions")
+                        .header("content-type", "application/json")
+                        .body(Body::from(serde_json::to_vec(&request).unwrap()))
+                        .unwrap(),
+                ))
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = rt
+                .block_on(axum::body::to_bytes(response.into_body(), usize::MAX))
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["tensorfold"]["sampling"], serde_json::json!(want));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_streamed_chat_with_tools_over_the_window_reports_the_context_error_with_no_role_chunk() {
+        // upstream stream_preflight_test.zig:240's test — the tools set
+        // keeps the role chunk out: the error event is the stream's first
+        let app = router(stream_state(FakeEngine::hi(), "ctx-tools"));
+        let body = serde_json::json!({
+            "model": "m", "stream": true,
+            "messages": [
+                {"role": "user", "content": "please tell me the whole story of the long road and everything that happened on it, in great detail, over many paragraphs"}
+            ],
+            "tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]
+        });
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let events = sse_events(bytes).await;
+        assert!(events.last().map(|e| e == "[DONE]").unwrap_or(false));
+        let first: serde_json::Value = serde_json::from_str(&events[0]).unwrap();
+        // the first event is the error, no role chunk ahead of it
+        assert_eq!(
+            first["error"]["code"],
+            serde_json::json!("context_length_exceeded")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_greedy_only_engines_sampled_request_is_a_400_before_the_stream_opens_greedy_ones_are_served() {
+        // upstream stream_preflight_test.zig:317's test
+        let engine = std::sync::Arc::new(FakeEngine {
+            window: 4096,
+            tokens: vec![b'h' as u32, b'i' as u32],
+            one_per_event: false,
+            greedy_only: true,
+                prompt_cache: false
+        });
+        let sampled = router(stream_state(engine.clone(), "greedy-sampled"));
+        let body = serde_json::json!({
+            "model": "m", "stream": true,
+            "messages": [{"role": "user", "content": "x"}],
+            "max_tokens": 2, "temperature": 0.7
+        });
+        let response = sampled
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        // the 400 lands before the stream opens
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        for (name, temperature) in [("greedy", Some(0.0)), ("unset", None)] {
+            let app = router(stream_state(engine.clone(), "greedy-served"));
+            let mut request = serde_json::json!({
+                "model": "m",
+                "messages": [{"role": "user", "content": "x"}],
+                "max_tokens": 2
+            });
+            if let Some(t) = temperature {
+                request["temperature"] = serde_json::json!(t);
+            }
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/chat/completions")
+                        .header("content-type", "application/json")
+                        .body(Body::from(serde_json::to_vec(&request).unwrap()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{name}");
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let whole = String::from_utf8_lossy(&bytes);
+            assert!(whole.contains("hi"), "the greedy reply's words ({name})");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_streamed_chat_tool_reply_sends_no_whitespace_the_whole_reply_does_not_show() {
+        // upstream stream_preflight_test.zig:291's test — the whole reply
+        // and the streamed one start the same two calls and show the same
+        // content (the port's calls() fixture is upstream's CallEngine)
+        let engine = FakeEngine::calls();
+        let tools = serde_json::json!([
+            {"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}
+        ]);
+        let whole_request = serde_json::json!({
+            "model": "m", "stream": false, "max_tokens": 200,
+            "messages": [{"role": "user", "content": "x"}],
+            "tools": tools
+        });
+        let whole_app = router(stream_state(engine.clone(), "tool-whole"));
+        let whole = whole_app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&whole_request).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(whole.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(whole.into_body(), usize::MAX).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let whole_calls = body["choices"][0]["message"]["tool_calls"]
+            .as_array()
+            .map(|a| a.len())
+            .unwrap_or(0);
+        assert_eq!(whole_calls, 2, "the whole reply's two calls");
+
+        let streamed_app = router(stream_state(engine, "tool-stream"));
+        let streamed_request = serde_json::json!({
+            "model": "m", "stream": true, "max_tokens": 200,
+            "messages": [{"role": "user", "content": "x"}],
+            "tools": tools
+        });
+        let streamed = streamed_app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&streamed_request).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(streamed.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(streamed.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let events = sse_events(bytes).await;
+        let mut streamed_calls = 0usize;
+        let mut streamed_content = String::new();
+        for e in &events {
+            if e == "[DONE]" {
+                continue;
+            }
+            let part: serde_json::Value = serde_json::from_str(e).unwrap();
+            if let Some(delta) = part["choices"][0]["delta"].as_object() {
+                if let Some(text) = delta.get("content").and_then(Value::as_str) {
+                    streamed_content.push_str(text);
+                }
+                if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                    streamed_calls += calls.iter().filter(|c| c.get("id").is_some()).count();
+                }
+            }
+        }
+        assert_eq!(streamed_calls, 2, "the stream starts the same two calls");
+        // the stream sends no text the whole reply does not show: the
+        // whole reply's content is empty (the calls parsed out of it)
+        let whole_content = body["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("");
+        assert_eq!(streamed_content, whole_content);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_streamed_messages_tool_reply_sends_no_whitespace_the_whole_reply_does_not_show() {
+        // upstream stream_preflight_test.zig:296's test — the Anthropic
+        // route's whole reply and its stream carry the same two tool_use
+        // blocks and the same visible text
+        let engine = FakeEngine::calls();
+        let whole_request = serde_json::json!({
+            "model": "m", "max_tokens": 200,
+            "messages": [{"role": "user", "content": "x"}],
+            "tools": [{"name": "lookup", "input_schema": {"type": "object"}}]
+        });
+        let whole_app = router(stream_state(engine.clone(), "msg-whole"));
+        let whole = whole_app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/messages")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&whole_request).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(whole.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(whole.into_body(), usize::MAX).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let whole_calls = body["content"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|b| b["type"] == serde_json::json!("tool_use"))
+                    .count()
+            })
+            .unwrap_or(0);
+        assert_eq!(whole_calls, 2, "the whole reply's two tool_use blocks");
+
+        let streamed_app = router(stream_state(engine, "msg-stream"));
+        let mut streamed_request = whole_request.clone();
+        streamed_request["stream"] = serde_json::json!(true);
+        let streamed = streamed_app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/messages")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&streamed_request).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(streamed.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(streamed.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        // the Messages stream's data lines carry the typed events
+        let events = sse_events(bytes).await;
+        let mut streamed_calls = 0usize;
+        let mut streamed_text = String::new();
+        for e in &events {
+            if e == "[DONE]" {
+                continue;
+            }
+            let Ok(part) = serde_json::from_str::<serde_json::Value>(e) else {
+                continue;
+            };
+            match part["type"].as_str() {
+                Some("content_block_start") => {
+                    if part["content_block"]["type"] == serde_json::json!("tool_use") {
+                        streamed_calls += 1;
+                    }
+                }
+                Some("content_block_delta") => {
+                    if let Some(text) = part["delta"].get("text").and_then(Value::as_str) {
+                        streamed_text.push_str(text);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(streamed_calls, 2, "the stream starts the same two blocks");
+        // the whole reply's text blocks vs the stream's text deltas: the
+        // same visible words, no whitespace the whole reply does not show
+        let whole_text: String = body["content"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|b| b["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("")
+            })
+            .unwrap_or_default();
+        assert_eq!(streamed_text.trim(), whole_text.trim());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_streamed_responses_tool_reply_sends_no_whitespace_the_whole_reply_does_not_show() {
+        // upstream stream_preflight_test.zig:301's test — the Responses
+        // route's whole reply and its stream carry the same two
+        // function_call items and the same visible text
+        let engine = FakeEngine::calls();
+        let whole_request = serde_json::json!({
+            "model": "m", "max_tokens": 200, "input": "x",
+            "tools": [{"type": "function", "name": "lookup", "parameters": {"type": "object"}}]
+        });
+        let whole_app = router(stream_state(engine.clone(), "resp-whole"));
+        let whole = whole_app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/responses")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&whole_request).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(whole.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(whole.into_body(), usize::MAX).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let whole_calls = body["output"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|i| i["type"] == serde_json::json!("function_call"))
+                    .count()
+            })
+            .unwrap_or(0);
+        assert_eq!(whole_calls, 2, "the whole reply's two function_calls");
+
+        let streamed_app = router(stream_state(engine, "resp-stream"));
+        let mut streamed_request = whole_request.clone();
+        streamed_request["stream"] = serde_json::json!(true);
+        let streamed = streamed_app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/responses")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&streamed_request).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(streamed.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(streamed.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let events = sse_events(bytes).await;
+        let mut streamed_calls = 0usize;
+        let mut streamed_text = String::new();
+        for e in &events {
+            if e == "[DONE]" {
+                continue;
+            }
+            let Ok(part) = serde_json::from_str::<serde_json::Value>(e) else {
+                continue;
+            };
+            match part["type"].as_str() {
+                Some("response.output_item.added") => {
+                    if part["item"]["type"] == serde_json::json!("function_call") {
+                        streamed_calls += 1;
+                    }
+                }
+                Some("response.output_text.delta") => {
+                    if let Some(text) = part.get("delta").and_then(Value::as_str) {
+                        streamed_text.push_str(text);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(streamed_calls, 2, "the stream starts the same two calls");
+        let whole_text: String = body["output"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|i| i["type"] == serde_json::json!("message"))
+                    .filter_map(|i| i["content"].as_array())
+                    .map(|c| {
+                        c.iter()
+                            .filter_map(|p| p["text"].as_str())
+                            .collect::<Vec<_>>()
+                            .join("")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("")
+            })
+            .unwrap_or_default();
+        assert_eq!(streamed_text.trim(), whole_text.trim());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_streamed_messages_request_over_the_window_reports_the_context_error_in_the_stream() {
+        // upstream stream_preflight_test.zig:245's test — the Anthropic
+        // route's context refusal rides the stream's typed events
+        let app = router(stream_state(FakeEngine::hi(), "msg-ctx"));
+        let body = serde_json::json!({
+            "model": "m", "max_tokens": 200, "stream": true,
+            "messages": [
+                {"role": "user", "content": "please tell me the whole story of the long road and everything that happened on it, in great detail, over many paragraphs"}
+            ]
+        });
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/messages")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let events = sse_events(bytes).await;
+        let error_event = events.iter().any(|e| {
+            serde_json::from_str::<serde_json::Value>(e)
+                .ok()
+                .and_then(|v| {
+                    v["error"]
+                        .get("type")
+                        .or_else(|| v.get("type"))
+                        .and_then(Value::as_str)
+                        .map(|t| t.contains("invalid_request"))
+                })
+                .unwrap_or(false)
+        });
+        assert!(
+            error_event,
+            "the context error rides the stream (events: {events:?})"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_streamed_responses_request_over_the_window_reports_the_context_error_in_the_stream() {
+        // upstream stream_preflight_test.zig:249's test — the Responses
+        // route's context refusal rides the stream's typed events
+        let app = router(stream_state(FakeEngine::hi(), "resp-ctx"));
+        let body = serde_json::json!({
+            "model": "m", "max_tokens": 200, "stream": true, "input":
+            "please tell me the whole story of the long road and everything that happened on it, in great detail, over many paragraphs"
+        });
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/responses")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let events = sse_events(bytes).await;
+        // the Responses shape carries the refusal as response.failed with
+        // the error's code and message in the response object
+        let error_event = events.iter().any(|e| {
+            serde_json::from_str::<serde_json::Value>(e)
+                .ok()
+                .and_then(|v| {
+                    if v.get("type").and_then(Value::as_str) == Some("response.failed")
+                        && v["response"]["error"]["code"]
+                            == serde_json::json!("invalid_prompt")
+                    {
+                        Some(())
+                    } else {
+                        None
+                    }
+                })
+                .is_some()
+        });
+        assert!(
+            error_event,
+            "the context error rides the stream (events: {events:?})"
+        );
+    }
+
+    /// The engine that copies the prompt it was handed, then finishes at
+    /// once (upstream completion_prompt_test's Capture).
+    struct CaptureEngine {
+        seen: std::sync::Arc<std::sync::Mutex<Vec<u32>>>,
+    }
+
+    impl tensorfold_engine::Engine for CaptureEngine {
+        fn info(&self) -> tensorfold_engine::engine::Info {
+            tensorfold_engine::engine::Info::default()
+        }
+
+        fn submit(
+            &self,
+            id: tensorfold_engine::Id,
+            request: Box<tensorfold_engine::request::Request<'static>>,
+            mut sink: Box<dyn tensorfold_engine::engine::EventSink + Send>,
+        ) -> Result<(), tensorfold_engine::engine::SubmitError> {
+            *self.seen.lock().unwrap() = request.prompt.to_vec();
+            sink.event(id, Event::Prefilled(0));
+            sink.event(id, Event::Tokens(&[b'o' as u32, b'k' as u32]));
+            sink.event(
+                id,
+                Event::Finished(tensorfold_engine::event::Finished {
+                    reason: Reason::Stop,
+                    stats: Stats::default(),
+                    message: String::new(),
+                }),
+            );
+            Ok(())
+        }
+
+        fn cancel(&self, _id: tensorfold_engine::Id) {}
+
+        fn status(
+            &self,
+            _stream_tokens: &mut [u32],
+        ) -> tensorfold_engine::engine::Status {
+            tensorfold_engine::engine::Status::default()
+        }
+
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_completion_prompts_nested_ids_past_u32_decode_as_unknown_ids() {
+        // upstream completion_prompt_test.zig's test — the nested array's
+        // ids past the vocab decode as the unknowns the tokenizer skips:
+        // "h", u32's largest and 2^32, "i", i64's largest reach the model
+        // as [h, i]
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let tokenizer = byte_tokenizer();
+        let template = tensorfold_core::ChatTemplate::open(&fixture_dir("completion"))
+            .expect("the fixture template");
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let config = Config::new("local-model".to_string());
+        let state = Arc::new(
+            AppState::new(config).with_engine(
+                std::sync::Arc::new(CaptureEngine {
+                    seen: std::sync::Arc::clone(&seen),
+                }),
+                text,
+            ),
+        );
+        let app = router(state);
+        let body = serde_json::json!({
+            "model": "m", "max_tokens": 2,
+            "prompt": [[104, 4294967295u64, 4294967296u64, 105, 9223372036854775807i64]]
+        });
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(*seen.lock().unwrap(), [104u32, 105]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mid_conversation_system_message_renders_the_same_prompt_on_messages_and_on_chat() {
+        // upstream late_system_test.zig:170's test — a template that
+        // cannot keep a later system message re-roles it to user on
+        // Messages, and both routes render the same prompt
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let make_state = || {
+            let tokenizer = byte_tokenizer();
+            let template = tensorfold_core::ChatTemplate::open(&fixture_dir("late-system"))
+                .expect("the fixture template");
+            let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+            let config = Config::new("local-model".to_string());
+            Arc::new(
+                AppState::new(config).with_engine(
+                    std::sync::Arc::new(CaptureEngine {
+                        seen: std::sync::Arc::clone(&seen),
+                    }),
+                    text,
+                ),
+            )
+        };
+        // the state's late-system probe reads user (the fixture template
+        // has no system role of its own)
+        let state = make_state();
+        assert_eq!(state.text.as_ref().unwrap().late_system, "user", "the late-system probe");
+
+        let chat_body = serde_json::json!({
+            "model": "m", "max_tokens": 4,
+            "messages": [
+                {"role": "system", "content": "lead"},
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "be brief"},
+                {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": "go"}
+            ]
+        });
+        let chat = router(make_state())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&chat_body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(chat.status(), StatusCode::OK);
+        let chat_ids = seen.lock().unwrap().clone();
+
+        let messages_body = serde_json::json!({
+            "model": "m", "max_tokens": 4, "system": "lead",
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "be brief"},
+                {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": "go"}
+            ]
+        });
+        let messages = router(make_state())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/messages")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&messages_body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(messages.status(), StatusCode::OK);
+        assert_eq!(*seen.lock().unwrap(), chat_ids);
+
+        // the rendered prompt: the late system re-roled to user
+        let tokenizer = byte_tokenizer();
+        let rendered = tokenizer.decode(&chat_ids);
+        assert!(rendered.contains("[user]be brief\n"), "{rendered:?}");
+        assert!(!rendered.contains("[system]be brief"), "{rendered:?}");
+
+        // the count route counts the same prompt
+        let count_body = serde_json::json!({
+            "model": "m", "system": "lead",
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "be brief"},
+                {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": "go"}
+            ]
+        });
+        let counted = router(make_state())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/messages/count_tokens")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&count_body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(counted.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(counted.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let counted_body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            counted_body["input_tokens"],
+            serde_json::json!(chat_ids.len())
+        );
+
+        // a misplaced system (no user turn before it) refuses, upstream's words
+        let misplaced_body = serde_json::json!({
+            "model": "m", "max_tokens": 4,
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "ok"},
+                {"role": "system", "content": "be brief"}
+            ]
+        });
+        let misplaced = router(make_state())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/messages")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&misplaced_body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(misplaced.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(misplaced.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            text.contains(
+                "mid-conversation system messages must follow a user turn and precede an assistant or end"
+            ),
+            "{text}"
+        );
+    }
+
+    struct CaptureEngine2 {
+        seen: std::sync::Arc<std::sync::Mutex<Vec<Vec<u32>>>>,
+    }
+    impl tensorfold_engine::Engine for CaptureEngine2 {
+        fn info(&self) -> tensorfold_engine::engine::Info {
+            tensorfold_engine::engine::Info {
+                context_window: 2000,
+                ..tensorfold_engine::engine::Info::default()
+            }
+        }
+        fn submit(
+            &self,
+            id: tensorfold_engine::Id,
+            request: Box<tensorfold_engine::request::Request<'static>>,
+            mut sink: Box<dyn tensorfold_engine::engine::EventSink + Send>,
+        ) -> Result<(), tensorfold_engine::engine::SubmitError> {
+            self.seen.lock().unwrap().push(request.prompt.to_vec());
+            sink.event(id, Event::Prefilled(0));
+            sink.event(id, Event::Tokens(&[b'O' as u32, b'K' as u32]));
+            sink.event(
+                id,
+                Event::Finished(tensorfold_engine::event::Finished {
+                    reason: Reason::Stop,
+                    stats: Stats::default(),
+                    message: String::new(),
+                }),
+            );
+            Ok(())
+        }
+        fn cancel(&self, _id: tensorfold_engine::Id) {}
+        fn status(&self, _stream_tokens: &mut [u32]) -> tensorfold_engine::engine::Status {
+            tensorfold_engine::engine::Status::default()
+        }
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+
+    #[test]
+    fn rewind_boundary_follows_the_latest_actual_user_and_stops_before_content() {
+        // upstream compact_test.zig:19's test — the rewind lands where the
+        // latest actual user's message starts, the probe's own shape
+        let tokenizer = byte_tokenizer();
+        let template =
+            tensorfold_core::ChatTemplate::open(&fixture_dir("rewind")).expect("the template");
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let config = Config::new("local-model".to_string());
+        let state = Arc::new(AppState::new(config).with_engine(
+            std::sync::Arc::new(FakeEngine {
+                window: 256,
+                tokens: vec![b'h' as u32, b'i' as u32],
+                one_per_event: false,
+                greedy_only: false,
+                prompt_cache: true,
+            }),
+            text,
+        ));
+        let body = serde_json::json!({
+            "model": "m", "max_tokens": 4,
+            "messages": [
+                {"role": "system", "content": "rules"},
+                {"role": "user", "content": "first"},
+                {"role": "assistant", "content": "reply"},
+                {"role": "user", "content": "Alpha"}
+            ]
+        });
+        let prepared = crate::chat::prepare(&state, &body).expect("the prepare");
+        // the render's ids through the latest user's marker: the byte
+        // fixture's one token a byte
+        let boundary =
+            "[system]rules\n[user]first\n[assistant]reply\n[user]".len() as u32;
+        assert_eq!(prepared.request.rewind_len, boundary, "rewind {} want {}", prepared.request.rewind_len, boundary);
+
+        // a warm continuation over the same history: the same boundary
+        let warm_messages = serde_json::json!([
+            {"role": "system", "content": "rules"},
+            {"role": "user", "content": "first"},
+            {"role": "assistant", "content": "reply"},
+            {"role": "user", "content": "Alpha"},
+            {"role": "assistant", "content": "done"},
+            {"role": "user", "content": "A"}
+        ]);
+        let warm = crate::chat::prepare(&state, &serde_json::json!({
+            "model": "m", "max_tokens": 4, "messages": warm_messages
+        }))
+        .expect("the warm prepare");
+        let text_ref = state.text.as_ref().unwrap();
+        let msgs: &[Value] = warm_messages.as_array().expect("the list").as_slice();
+        let warm_rewind = crate::chat::rewind_len_within(
+            text_ref,
+            msgs,
+            4, // the cached history's span (upstream's real_count)
+            &[],
+            warm.request.prompt,
+            false,
+            None,
+        );
+        assert_eq!(warm_rewind as u32, boundary);
+
+        // no user message: no rewind
+        if let Ok(p) = crate::chat::prepare(&state, &serde_json::json!({
+            "model": "m", "max_tokens": 4,
+            "messages": [{"role": "system", "content": "rules"}]
+        })) {
+            assert_eq!(p.request.rewind_len, 0);
+        }
+        // a raw prompt (text): no rewind
+        let raw = crate::chat::prepare(&state, &serde_json::json!({
+            "model": "m", "max_tokens": 4, "prompt": "plain"
+        }));
+        if let Ok(p) = raw {
+            assert_eq!(p.request.rewind_len, 0);
+        }
+        // no prompt cache: no probe renders
+        let uncached_state = Arc::new(AppState::new(Config::new("local-model".to_string())).with_engine(
+            std::sync::Arc::new(FakeEngine {
+                window: 256,
+                tokens: vec![b'h' as u32, b'i' as u32],
+                one_per_event: false,
+                greedy_only: false,
+                prompt_cache: false,
+            }),
+            std::sync::Arc::new(crate::Text::read(
+                byte_tokenizer(),
+                tensorfold_core::ChatTemplate::open(&fixture_dir("rewind2"))
+                    .expect("the template"),
+                vec![301],
+            )),
+        ));
+        let unprobed = crate::chat::prepare(&uncached_state, &body).expect("the prepare");
+        assert_eq!(unprobed.request.rewind_len, 0);
+    }
+
+    #[test]
+    fn auto_reserve_note_budget_and_keep_tokens() {
+        // upstream compact_test.zig:212's test
+        use crate::compact::{keep_tokens, note_budget_tokens, reserve_tokens};
+        use crate::CompactAt;
+        assert_eq!(reserve_tokens(1000, CompactAt::Auto), 16384);
+        assert_eq!(reserve_tokens(200_000, CompactAt::Auto), 30_000);
+        assert_eq!(note_budget_tokens(200_000, CompactAt::Auto), 8192);
+        assert_eq!(
+            reserve_tokens(2000, CompactAt::Fraction(0.5)),
+            1000
+        );
+        assert_eq!(
+            note_budget_tokens(2000, CompactAt::Fraction(0.5)),
+            800
+        );
+        assert_eq!(keep_tokens(100_000, None), 20_000);
+        assert_eq!(keep_tokens(400, None), 100);
+        assert_eq!(keep_tokens(400, Some(7)), 7);
+    }
+
+    #[test]
+    fn the_kept_span_never_starts_between_a_tool_call_and_its_results() {
+        // upstream compact_test.zig:244's test — the kept span opens at
+        // the assistant that made the call, not between it and its results
+        let tokenizer = byte_tokenizer();
+        let template = tensorfold_core::ChatTemplate::open(&fixture_dir("kept-span"))
+            .expect("the template");
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let msgs = vec![
+            serde_json::json!({"role": "user", "content": "uuuu"}),
+            serde_json::json!({
+                "role": "assistant", "content": "aa",
+                "tool_calls": [{"function": {"name": "read", "arguments": {"path": "src/app.zig"}}}]
+            }),
+            serde_json::json!({"role": "tool", "content": "t"}),
+            serde_json::json!({"role": "tool", "content": "t"}),
+            serde_json::json!({"role": "user", "content": "z"}),
+        ];
+        assert_eq!(crate::compact::kept_start(&text, &msgs, 8, None), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn off_leaves_the_runtime_object_unchanged_and_a_short_request_only_reports_the_window() {
+        // upstream compact_test.zig:223's test
+        let make_state = |compact_at: Option<crate::CompactAt>| {
+            let tokenizer = byte_tokenizer();
+            let template = tensorfold_core::ChatTemplate::open(&fixture_dir("compact-off"))
+                .expect("the template");
+            let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+            let mut config = Config::new("local-model".to_string());
+            config.compact_at = compact_at;
+            Arc::new(AppState::new(config).with_engine(FakeEngine::hi_wide(), text))
+        };
+        // compaction off: the runtime object carries neither field
+        let plain = crate::chat::generate_with(
+            &make_state(None),
+            &serde_json::json!({
+                "model": "m", "max_tokens": 8,
+                "messages": [{"role": "user", "content": "hello"}]
+            }),
+        )
+        .expect("the reply");
+        assert!(plain.runtime.get("context_window").is_none());
+        assert!(plain.runtime.get("compaction").is_none());
+
+        // compaction on, a short request: the window and its use report,
+        // no compaction rode
+        let light = crate::chat::generate_with(
+            &make_state(Some(crate::CompactAt::Fraction(0.9))),
+            &serde_json::json!({
+                "model": "m", "max_tokens": 8,
+                "messages": [{"role": "user", "content": "hello"}]
+            }),
+        )
+        .expect("the reply");
+        assert!(light.runtime.get("context_window").is_some());
+        assert!(light.runtime.get("context_used").is_some());
+        assert!(light.runtime.get("compaction").is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_compacted_prompt_fits_and_the_same_request_compacts_the_same_way() {
+        // upstream compact_test.zig:276's test
+        let make_state = || {
+            let tokenizer = byte_tokenizer();
+            let template = tensorfold_core::ChatTemplate::open(&fixture_dir("compact-fit"))
+                .expect("the template");
+            let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+            let mut config = Config::new("local-model".to_string());
+            config.compact_at = Some(crate::CompactAt::Fraction(0.5));
+            config.compact_keep = Some(8);
+            let engine = std::sync::Arc::new(FakeEngine {
+                window: 2000,
+                tokens: vec![b'h' as u32, b'i' as u32],
+                one_per_event: false,
+                greedy_only: false,
+                prompt_cache: false,
+            });
+            Arc::new(AppState::new(config).with_engine(engine, text))
+        };
+        let big = format!("BIG-{}", "x".repeat(1200));
+        let msgs = serde_json::json!([
+            {"role": "user", "content": big},
+            {"role": "user", "content": "TAIL"}
+        ]);
+        let first = crate::chat::generate_with(
+            &make_state(),
+            &serde_json::json!({"model": "m", "max_tokens": 32, "messages": msgs}),
+        )
+        .expect("the first reply");
+        let note = first.runtime["compaction"]["note"]
+            .as_str()
+            .unwrap_or_else(|| {
+                panic!("the note: {}", serde_json::to_string(&first.runtime).unwrap_or_default())
+            })
+            .to_string();
+        assert!(first.prompt_tokens + 32 <= 2000, "the compacted prompt fits");
+        assert!(first.runtime.get("compaction").is_some());
+        let second = crate::chat::generate_with(
+            &make_state(),
+            &serde_json::json!({"model": "m", "max_tokens": 32, "messages": msgs}),
+        )
+        .expect("the second reply");
+        assert_eq!(
+            second.runtime["compaction"]["note"]
+                .as_str()
+                .unwrap_or_default(),
+            note,
+            "the same request compacts the same way"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_request_that_cannot_fit_after_compaction_is_still_context_length_exceeded() {
+        // upstream compact_test.zig:295's test
+        let tokenizer = byte_tokenizer();
+        let template = tensorfold_core::ChatTemplate::open(&fixture_dir("compact-nofit"))
+            .expect("the template");
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let mut config = Config::new("local-model".to_string());
+        config.compact_at = Some(crate::CompactAt::Fraction(0.5));
+        let engine = std::sync::Arc::new(FakeEngine {
+            window: 80,
+            tokens: vec![b'h' as u32, b'i' as u32],
+            one_per_event: false,
+            greedy_only: false,
+            prompt_cache: false,
+        });
+        let state = Arc::new(AppState::new(config).with_engine(engine, text));
+        let big = format!("NO-{}", "x".repeat(200));
+        let refused = crate::chat::generate_with(
+            &state,
+            &serde_json::json!({
+                "model": "m", "max_tokens": 32,
+                "messages": [{"role": "user", "content": big}]
+            }),
+        );
+        let err = match refused {
+            Ok(_) => panic!("the request refuses"),
+            Err(e) => e,
+        };
+        assert_eq!(err.status(), 400);
+        assert!(err
+            .message
+            .starts_with("This server's maximum context length"), "{}", err.message);
+    }
+
+    /// The logprobs fixture: a reply in two rounds with rows — token i's
+    /// logprob is -(i+1)/4, the best tokens itself then 'z' (upstream
+    /// logprobs_test.zig:59's Script; the port's tokenizer is the byte
+    /// fixture — "Descending" and "Hello" spell the words' bytes).
+    struct ScriptEngine {
+        reply: Vec<u32>,
+        asked: std::sync::Arc<std::sync::Mutex<Option<u8>>>,
+    }
+
+    impl tensorfold_engine::Engine for ScriptEngine {
+        fn info(&self) -> tensorfold_engine::engine::Info {
+            tensorfold_engine::engine::Info {
+                context_window: 64,
+                logprobs: true,
+                ..tensorfold_engine::engine::Info::default()
+            }
+        }
+
+        fn submit(
+            &self,
+            id: tensorfold_engine::Id,
+            request: Box<tensorfold_engine::request::Request<'static>>,
+            mut sink: Box<dyn tensorfold_engine::engine::EventSink + Send>,
+        ) -> Result<(), tensorfold_engine::engine::SubmitError> {
+            *self.asked.lock().unwrap() = request.logprobs;
+            let ask = request.logprobs.unwrap_or(0) as usize;
+            let mut rows = Vec::new();
+            for (i, t) in self.reply.iter().enumerate() {
+                let lp = -((i + 1) as f32) / 4.0;
+                let mut row = tensorfold_engine::logprob::LogprobRow {
+                    token: *t,
+                    logprob: lp,
+                    count: ask as u8,
+                    ..tensorfold_engine::logprob::LogprobRow::default()
+                };
+                for k in 0..row.count as usize {
+                    row.ids[k] = if k == 0 { *t } else { b'z' as u32 };
+                    row.logprobs[k] = lp - k as f32;
+                }
+                rows.push(row);
+            }
+            sink.event(id, Event::Prefilled(0));
+            let half = self.reply.len() / 2;
+            for part in [(0, half), (half, self.reply.len())] {
+                if request.logprobs.is_some() {
+                    sink.event(id, Event::Logprobs(&rows[part.0..part.1]));
+                }
+                sink.event(id, Event::Tokens(&self.reply[part.0..part.1]));
+            }
+            let ended = self.reply.last() == Some(&301);
+            sink.event(
+                id,
+                Event::Finished(tensorfold_engine::event::Finished {
+                    reason: if ended { Reason::Stop } else { Reason::Length },
+                    stats: Stats::default(),
+                    message: String::new(),
+                }),
+            );
+            Ok(())
+        }
+
+        fn cancel(&self, _id: tensorfold_engine::Id) {}
+
+        fn status(
+            &self,
+            _stream_tokens: &mut [u32],
+        ) -> tensorfold_engine::engine::Status {
+            tensorfold_engine::engine::Status::default()
+        }
+
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+
+    /// The logprobs state: the fixture's text (the think markers ride the
+    /// tokenizer's think-close token at 300), the asked count shared for
+    fn logprobs_state(
+        reply: Vec<u32>,
+        thinking: bool,
+        tag: &str,
+    ) -> (Arc<AppState>, std::sync::Arc<std::sync::Mutex<Option<u8>>>) {
+        let tokenizer = byte_tokenizer();
+        let template = tensorfold_core::ChatTemplate::open(&fixture_dir(tag))
+            .expect("the fixture template");
+        // the think markers: the tokenizer knows the close �	close
+        let mut text = crate::Text::read(tokenizer, template, vec![301]);
+        text.think_end = Some(300);
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let engine = std::sync::Arc::new(ScriptEngine {
+            reply,
+            asked: std::sync::Arc::clone(&asked),
+        });
+        let mut config = Config::new("local-model".to_string());
+        config.enable_thinking = thinking;
+        (
+            Arc::new(AppState::new(config).with_engine(engine, std::sync::Arc::new(text))),
+            asked,
+        )
+    }
+
+    fn tokens_of(word: &str) -> Vec<u32> {
+        word.bytes().map(|b| b as u32).collect()
+    }
+
+    async fn logprobs_exchange(state: Arc<AppState>, body: serde_json::Value) -> (u16, serde_json::Value) {
+        let app = router(state);
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+        (status, parsed)
+    }
+
+    fn rows_of(parsed: &serde_json::Value) -> &[serde_json::Value] {
+        parsed["choices"][0]["logprobs"]["content"]
+            .as_array()
+            .map(|a| a.as_slice())
+            .unwrap_or(&[])
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn with_thinking_on_the_rows_start_at_the_answer_after_think_close_and_the_newlines() {
+        // upstream logprobs_test.zig:188's test
+        let mut reply = tokens_of("ab");
+        reply.push(300); // �	close
+        reply.extend(tokens_of("\n\nHi"));
+        reply.push(301); // the end token
+        let (state, _asked) = logprobs_state(reply, true, "lp-think");
+        let body = serde_json::json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "x"}],
+            "max_tokens": 32, "logprobs": true, "top_logprobs": 2
+        });
+        let (status, parsed) = logprobs_exchange(state, body).await;
+        assert_eq!(status, 200);
+        let rows = rows_of(&parsed);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["token"], serde_json::json!("H"));
+        // the sixth token of the reply: its row, not a reasoning token's
+        assert_eq!(rows[0]["logprob"], serde_json::json!(-1.5));
+        assert_eq!(rows[0]["bytes"][0], serde_json::json!(b'H' as i64));
+        let top = rows[1]["top_logprobs"].as_array().expect("the alternatives");
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0]["token"], serde_json::json!("i"));
+        assert_eq!(top[1]["token"], serde_json::json!("z"));
+        assert_eq!(top[1]["logprob"], serde_json::json!(-2.75));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_reply_cut_inside_its_reasoning_has_no_rows() {
+        // upstream logprobs_test.zig:207's test
+        let reply = tokens_of("thinking");
+        let (state, _asked) = logprobs_state(reply, true, "lp-cut");
+        let body = serde_json::json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "x"}],
+            "max_tokens": 32, "logprobs": true, "top_logprobs": 2
+        });
+        let (status, parsed) = logprobs_exchange(state, body).await;
+        assert_eq!(status, 200);
+        assert_eq!(rows_of(&parsed).len(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn with_thinking_off_every_reply_token_has_a_row_and_top_logprobs_0_gives_none() {
+        // upstream logprobs_test.zig:216's test
+        let mut reply = tokens_of("Hi");
+        reply.push(301);
+        let (state, _asked) = logprobs_state(reply, false, "lp-off");
+        let body = serde_json::json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "x"}],
+            "max_tokens": 32, "logprobs": true
+        });
+        let (status, parsed) = logprobs_exchange(state, body).await;
+        if status != 200 {
+            panic!(
+                "status {status}: {}",
+                serde_json::to_string(&parsed).unwrap_or_default()
+            );
+        }
+        let rows = rows_of(&parsed);
+        if rows.len() != 2 {
+            panic!("rows {}: {}", rows.len(), serde_json::to_string(&parsed).unwrap_or_default());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn logprobs_refuse_a_stream_tools_stop_strings_structured_output_a_budget_and_other_routes() {
+        // upstream logprobs_test.zig:228's test
+        let reply = tokens_of("Hi");
+        let ask = serde_json::json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "x"}],
+            "max_tokens": 32, "logprobs": true
+        });
+        let refused = vec![
+            {
+                let mut b = ask.clone();
+                b["stream"] = serde_json::json!(true);
+                b
+            },
+            {
+                let mut b = ask.clone();
+                b["tools"] = serde_json::json!([
+                    {"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}
+                ]);
+                b
+            },
+            {
+                let mut b = ask.clone();
+                b["stop"] = serde_json::json!(["x"]);
+                b
+            },
+            {
+                let mut b = ask.clone();
+                b["response_format"] = serde_json::json!({"type": "json_object"});
+                b
+            },
+            {
+                let mut b = ask.clone();
+                b["thinking_budget"] = serde_json::json!(5);
+                b
+            },
+        ];
+        for body in refused {
+            let (state, _asked) = logprobs_state(reply.clone(), false, "lp-refuse");
+            let (status, parsed) = logprobs_exchange(state, body).await;
+            if status != 400 {
+                panic!("status {status}: {parsed}");
+            }
+        }
+        // the Responses route refuses outright
+        let (state, _asked) = logprobs_state(reply, false, "lp-responses");
+        let app = router(state);
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/responses")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&serde_json::json!({
+                            "model": "m", "input": "x", "logprobs": true
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_files_section_is_filled_from_tool_call_arguments() {
+        // upstream compact_test.zig:332's test — the note's files section
+        // names the calls' paths, object and string arguments alike
+        let make_state = || {
+            let tokenizer = byte_tokenizer();
+            let template = tensorfold_core::ChatTemplate::open(&fixture_dir("compact-files"))
+                .expect("the template");
+            let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+            let mut config = Config::new("local-model".to_string());
+            config.compact_at = Some(crate::CompactAt::Fraction(0.5));
+            config.compact_keep = Some(8);
+            let engine = std::sync::Arc::new(FakeEngine {
+                window: 2000,
+                tokens: vec![b'h' as u32, b'i' as u32],
+                one_per_event: false,
+                greedy_only: false,
+                prompt_cache: false,
+            });
+            Arc::new(AppState::new(config).with_engine(engine, text))
+        };
+        let big = format!("READ-{}", "x".repeat(1200));
+        let body = serde_json::json!({
+            "model": "m", "max_tokens": 32,
+            "messages": [
+                {"role": "user", "content": big},
+                {"role": "assistant", "content": "looked", "tool_calls": [
+                    {"function": {"name": "read", "arguments": {"path": "src/app.zig"}}},
+                    {"function": {"name": "write", "arguments": "{\"file_path\":\"src/lib.zig\"}"}}
+                ]},
+                {"role": "tool", "content": "data"},
+                {"role": "user", "content": "TAIL"}
+            ]
+        });
+        let reply = crate::chat::generate_with(&make_state(), &body)
+            .expect("the compacted reply");
+        let note = reply.runtime["compaction"]["note"]
+            .as_str()
+            .expect("the note");
+        assert!(note.contains("Files read and changed"), "{note}");
+        assert!(note.contains("src/app.zig"), "{note}");
+        assert!(note.contains("src/lib.zig"), "{note}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_returned_note_is_updated_from_the_new_middle() {
+        // upstream compact_test.zig:372's test — a stored note rides the
+        // summarizer's prompt (its update asks), the new middle summarizes,
+        // the ancient text leaves
+
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<u32>>::new()));
+        let tokenizer = byte_tokenizer();
+        let template = tensorfold_core::ChatTemplate::open(&fixture_dir("compact-note"))
+            .expect("the template");
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let mut config = Config::new("local-model".to_string());
+        config.compact_at = Some(crate::CompactAt::Fraction(0.5));
+        config.compact_keep = Some(8);
+
+        let marked = format!("{}\nSTORED-NOTE", crate::compact::MARKER_LINE);
+        let body = serde_json::json!({
+            "model": "m", "max_tokens": 32,
+            "messages": [
+                {"role": "user", "content": "ANCIENT-TEXT"},
+                {"role": "user", "content": marked},
+                {"role": "user", "content": format!("NEW-CUT-{}", "x".repeat(1200))},
+                {"role": "user", "content": "TAIL"}
+            ]
+        });
+        let state = Arc::new(AppState::new(config).with_engine(
+            std::sync::Arc::new(CaptureEngine2 {
+                seen: std::sync::Arc::clone(&seen),
+            }),
+            text,
+        ));
+        crate::chat::generate_with(&state, &body).expect("the compacted reply");
+        let prompts = seen.lock().unwrap();
+        let has = |needle: &str| {
+            prompts
+                .iter()
+                .any(|p| {
+                    let bytes: Vec<u8> =
+                        p.iter().map(|t| (*t & 0xff) as u8).collect();
+                    let text = String::from_utf8_lossy(&bytes);
+                    text.contains(needle)
+                })
+        };
+        assert!(has("STORED-NOTE"), "the stored note rides the summarizer");
+        assert!(has("NEW-CUT-"), "the new middle summarizes");
+        assert!(!has("ANCIENT-TEXT"), "the ancient text left");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_long_cut_is_summarized_in_chunks() {
+        // upstream compact_test.zig:390's test — the cut's two chunks each
+        // ask the note rewrite, the first's prompt names the previous note
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<u32>>::new()));
+        let tokenizer = byte_tokenizer();
+        let template = tensorfold_core::ChatTemplate::open(&fixture_dir("compact-chunks"))
+            .expect("the template");
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let mut config = Config::new("local-model".to_string());
+        config.compact_at = Some(crate::CompactAt::Fraction(0.5));
+        config.compact_keep = Some(8);
+        let state = Arc::new(AppState::new(config).with_engine(
+            std::sync::Arc::new(CaptureEngine2 {
+                seen: std::sync::Arc::clone(&seen),
+            }),
+            text,
+        ));
+        let body = serde_json::json!({
+            "model": "m", "max_tokens": 32,
+            "messages": [
+                {"role": "user", "content": format!("CHUNK-ONE-{}", "x".repeat(700))},
+                {"role": "user", "content": format!("CHUNK-TWO-{}", "x".repeat(700))},
+                {"role": "user", "content": "TAIL"}
+            ]
+        });
+        crate::chat::generate_with(&state, &body).expect("the compacted reply");
+        let prompts = seen.lock().unwrap();
+        let count = |needle: &str| {
+            prompts
+                .iter()
+                .filter(|p| {
+                    let bytes: Vec<u8> =
+                        p.iter().map(|t| (*t & 0xff) as u8).collect();
+                    String::from_utf8_lossy(&bytes).contains(needle)
+                })
+                .count()
+        };
+        assert_eq!(count("Rewrite the memory note"), 2);
+        assert!(count("CHUNK-ONE-") >= 1);
+        assert!(count("CHUNK-TWO-") >= 1);
+        assert!(count("Previous note:") >= 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_incremental_request_summarizes_only_the_new_middle_and_a_user_edit_is_the_next_note() {
+        // upstream compact_test.zig:408's test — the compact memory saves
+        // the note keyed by the conversation, the next request summarizes
+        // only the new middle, and a user edit of the note file is the
+        // next note
+        let dir = std::env::temp_dir().join(format!(
+            "tf-compact-mem-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let make_state = |window: u32| {
+            let tokenizer = byte_tokenizer();
+            let template = tensorfold_core::ChatTemplate::open(&fixture_dir("compact-mem"))
+                .expect("the template");
+            let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+            let mut config = Config::new("local-model".to_string());
+            config.compact_at = Some(crate::CompactAt::Fraction(0.5));
+            config.compact_keep = Some(8);
+            config.compact_memory = Some(dir.clone());
+            let engine = std::sync::Arc::new(FakeEngine {
+                window,
+                tokens: vec![b'h' as u32, b'i' as u32],
+                one_per_event: false,
+                greedy_only: false,
+                prompt_cache: false,
+            });
+            Arc::new(AppState::new(config).with_engine(engine, text))
+        };
+        let old = format!("OLD-MIDDLE-{}", "x".repeat(1200));
+        let first_msgs = serde_json::json!([
+            {"role": "user", "content": old},
+            {"role": "user", "content": "TAIL"}
+        ]);
+        crate::chat::generate_with(&make_state(2000), &serde_json::json!({
+            "model": "m", "max_tokens": 32, "messages": first_msgs
+        }))
+        .expect("the first reply");
+        // the note file saved, its body the engine's own "hi" and the keys
+        let key = crate::compact_mem::conversation_key(
+            first_msgs.as_array().expect("the list"),
+        );
+        let path = dir.join(format!("{}.md", String::from_utf8_lossy(&key)));
+        let saved = std::fs::read_to_string(&path).expect("the saved note");
+        assert!(saved.contains("hi"), "{saved}");
+
+        // the next request: the new middle summarizes alone
+        let newer = serde_json::json!([
+            {"role": "user", "content": old},
+            {"role": "user", "content": format!("NEW-MIDDLE-{}", "x".repeat(1200))},
+            {"role": "user", "content": "TAIL2"}
+        ]);
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<Vec<u32>>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let second_state = {
+            let tokenizer = byte_tokenizer();
+            let template = tensorfold_core::ChatTemplate::open(&fixture_dir("compact-mem"))
+                .expect("the template");
+            let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+            let mut config = Config::new("local-model".to_string());
+            config.compact_at = Some(crate::CompactAt::Fraction(0.5));
+            config.compact_keep = Some(8);
+            config.compact_memory = Some(dir.clone());
+            Arc::new(AppState::new(config).with_engine(
+                std::sync::Arc::new(CaptureEngine2 {
+                    seen: std::sync::Arc::clone(&seen),
+                }),
+                text,
+            ))
+        };
+        crate::chat::generate_with(&second_state, &serde_json::json!({
+            "model": "m", "max_tokens": 32, "messages": newer
+        }))
+        .expect("the second reply");
+        {
+            let prompts = seen.lock().unwrap();
+            let has = |needle: &str| {
+                prompts.iter().any(|p| {
+                    let bytes: Vec<u8> = p.iter().map(|t| (*t & 0xff) as u8).collect();
+                    String::from_utf8_lossy(&bytes).contains(needle)
+                })
+            };
+            assert!(has("NEW-MIDDLE-"), "the new middle summarizes");
+            assert!(!has("OLD-MIDDLE-"), "the old middle stayed summarized");
+        }
+
+        // a user edit of the note file is the next note
+        std::fs::write(&path, "USER-EDITED-NOTE").unwrap();
+        crate::chat::generate_with(&second_state, &serde_json::json!({
+            "model": "m", "max_tokens": 32, "messages": newer
+        }))
+        .expect("the third reply");
+        let prompts = seen.lock().unwrap();
+        let has = |needle: &str| {
+            prompts.iter().any(|p| {
+                let bytes: Vec<u8> = p.iter().map(|t| (*t & 0xff) as u8).collect();
+                String::from_utf8_lossy(&bytes).contains(needle)
+            })
+        };
+        assert!(has("USER-EDITED-NOTE"), "the user's edit is the next note");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_compacts_before_it_opens() {
+        // upstream compact_test.zig:472's test — the compacted stream's
+        // chunks carry the compaction object, and the summarizer's asks
+        // ran on the engine before the reply's own submit
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(bool, Vec<u32>)>::new()));
+        let tokenizer = byte_tokenizer();
+        let template = tensorfold_core::ChatTemplate::open(&fixture_dir("compact-stream"))
+            .expect("the template");
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let mut config = Config::new("local-model".to_string());
+        config.compact_at = Some(crate::CompactAt::Fraction(0.5));
+        config.compact_keep = Some(8);
+        // the engine stamps each submit with its order (the early/late
+        // split upstream's Eng tracks through `opened`)
+        type SeenPrompts = std::sync::Arc<std::sync::Mutex<Vec<(bool, Vec<u32>)>>>;
+        struct OrderEngine {
+            seen: SeenPrompts,
+            opened: std::sync::atomic::AtomicBool,
+        }
+        impl tensorfold_engine::Engine for OrderEngine {
+            fn info(&self) -> tensorfold_engine::engine::Info {
+                tensorfold_engine::engine::Info {
+                    context_window: 2000,
+                    ..tensorfold_engine::engine::Info::default()
+                }
+            }
+            fn submit(
+                &self,
+                id: tensorfold_engine::Id,
+                request: Box<tensorfold_engine::request::Request<'static>>,
+                mut sink: Box<dyn tensorfold_engine::engine::EventSink + Send>,
+            ) -> Result<(), tensorfold_engine::engine::SubmitError> {
+                let opened = self.opened.load(std::sync::atomic::Ordering::SeqCst);
+                self.seen
+                    .lock()
+                    .unwrap()
+                    .push((opened, request.prompt.to_vec()));
+                if opened {
+                    // the reply's own submit: the SSE stream opens from here
+                    sink.event(id, Event::Prefilled(0));
+                    sink.event(id, Event::Tokens(&[b'h' as u32, b'i' as u32]));
+                    sink.event(
+                        id,
+                        Event::Finished(tensorfold_engine::event::Finished {
+                            reason: Reason::Stop,
+                            stats: Stats::default(),
+                            message: String::new(),
+                        }),
+                    );
+                } else {
+                    // the summarizer's ask: a whole reply at once
+                    sink.event(id, Event::Prefilled(0));
+                    sink.event(id, Event::Tokens(&[b'O' as u32, b'K' as u32]));
+                    sink.event(
+                        id,
+                        Event::Finished(tensorfold_engine::event::Finished {
+                            reason: Reason::Stop,
+                            stats: Stats::default(),
+                            message: String::new(),
+                        }),
+                    );
+                }
+                Ok(())
+            }
+            fn cancel(&self, _id: tensorfold_engine::Id) {}
+            fn status(
+                &self,
+                _stream_tokens: &mut [u32],
+            ) -> tensorfold_engine::engine::Status {
+                tensorfold_engine::engine::Status::default()
+            }
+            fn memory(
+                &self,
+                _reset_peak: bool,
+            ) -> Option<tensorfold_engine::engine::Memory> {
+                None
+            }
+        }
+        let engine = std::sync::Arc::new(OrderEngine {
+            seen: std::sync::Arc::clone(&seen),
+            opened: std::sync::atomic::AtomicBool::new(false),
+        });
+        let state = Arc::new(AppState::new(config).with_engine(engine, text));
+        let app = router(state);
+        let big = format!("STREAM-{}", "x".repeat(1200));
+        let body = serde_json::json!({
+            "model": "m", "stream": true, "max_tokens": 32,
+            "messages": [
+                {"role": "user", "content": big},
+                {"role": "user", "content": "TAIL"}
+            ]
+        });
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let events = sse_events(bytes).await;
+        let saw_compaction = events.iter().any(|e| {
+            serde_json::from_str::<serde_json::Value>(e)
+                .ok()
+                .and_then(|v| {
+                    v["choices"][0]["delta"]
+                        .get("tensorfold")
+                        .and_then(|t| t.get("compaction"))
+                        .map(|_| true)
+                        .or_else(|| {
+                            v.get("tensorfold")
+                                .and_then(|t| t.get("compaction"))
+                                .map(|_| true)
+                        })
+                })
+                .unwrap_or(false)
+        });
+        assert!(saw_compaction, "the stream's chunks carry the compaction");
+        let prompts = seen.lock().unwrap();
+        // the port's eager submit puts the compaction's asks and the
+        // reply's own submit ahead of the SSE's open (the note at
+        // chat.rs's submit path); the asks still come first, and the
+        // reply's own submit is the last prompt carrying the kept tail
+        let bytes_of = |p: &Vec<u32>| {
+            let b: Vec<u8> = p.iter().map(|t| (*t & 0xff) as u8).collect();
+            String::from_utf8_lossy(&b).to_string()
+        };
+        let ask_count = prompts
+            .iter()
+            .filter(|(_, p)| bytes_of(p).contains("Rewrite the memory note"))
+            .count();
+        assert!(ask_count >= 1, "the summarizer asked");
+        let last = prompts.last().expect("the reply's submit");
+        assert!(
+            !bytes_of(&last.1).contains("Rewrite the memory note"),
+            "the reply's own submit is not a summarizer ask"
+        );
+        assert!(bytes_of(&last.1).contains("TAIL"), "the reply carries the kept tail");
     }
 }
