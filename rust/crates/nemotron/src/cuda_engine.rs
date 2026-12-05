@@ -172,7 +172,7 @@ impl<'a, 'd> Engine<'a, 'd> {
         opts: &Options<'a, 'd>,
     ) -> Result<Box<Engine<'a, 'd>>, Error> {
         let t0 = std::time::Instant::now();
-        let c = Config::read(model_dir.to_str().unwrap_or_default())
+        let c = Config::read(model_dir)
             .map_err(|_| Error::BadConfig)?;
         if opts.segments < 1 || opts.segments > crate::cuda_segments::MAX {
             return Err(Error::BadSegments);
@@ -205,7 +205,7 @@ impl<'a, 'd> Engine<'a, 'd> {
             side,
             k,
             w: weights::Weights {
-                config: c,
+                config: c.clone(),
                 embed: weights::Embed {
                     w: 0,
                     s: 0,
@@ -230,8 +230,8 @@ impl<'a, 'd> Engine<'a, 'd> {
                 buffers: Vec::new(),
                 named: Vec::new(),
             },
-            b: Buffers::init(ctx.d, c, max_len, nch, opts.carveout)?,
-            c,
+            b: Buffers::init(ctx.d, &c, max_len, nch, opts.carveout)?,
+            c: c.clone(),
             max_len,
             nch,
             pinned: HostBuffer::alloc(
@@ -277,7 +277,7 @@ impl<'a, 'd> Engine<'a, 'd> {
             heat_gate: heat::Gate::default(),
         };
         headless.history_dev = headless.history.device()?;
-        headless.b.init_shared(&headless.ops(), c)?;
+        headless.b.init_shared(&headless.ops(), &headless.c)?;
         headless.own = Seq::view(&headless.b);
         headless.copied.record(&headless.stream)?;
         headless.set_sampling(opts.sampling)?;
@@ -404,7 +404,7 @@ impl<'a, 'd> Engine<'a, 'd> {
             Some(s) => s,
             None => &[],
         };
-        let s = Seq::init(self.ctx.d, self.c, self.max_len, head, &self.stream, self.carve)?;
+        let s = Seq::init(self.ctx.d, &self.c, self.max_len, head, &self.stream, self.carve)?;
         Ok(Box::into_raw(Box::new(s)))
     }
 
@@ -413,8 +413,8 @@ impl<'a, 'd> Engine<'a, 'd> {
     pub fn seq_bytes(&mut self) -> usize {
         let head_sizes = self.with_head(|h, _| h.seq_sizes());
         match &head_sizes {
-            Some(s) => Seq::bytes(self.c, self.max_len, s),
-            None => Seq::bytes(self.c, self.max_len, &[]),
+            Some(s) => Seq::bytes(&self.c, self.max_len, s),
+            None => Seq::bytes(&self.c, self.max_len, &[]),
         }
     }
 
@@ -488,7 +488,7 @@ impl<'a, 'd> Engine<'a, 'd> {
 
     pub fn forward(&self) -> Forward<'_, 'd> {
         let mut f = Forward::init(
-            self.c,
+            &self.c,
             &self.w,
             &self.b,
             self.ops(),

@@ -92,21 +92,102 @@ pub trait LearnSink {
 /// stream decodes.
 ///
 /// Upstream: `engine_api.zig:255  pub const Learner = struct { ctx, begin, step, abort }`.
-/// In Rust the ctx pointer disappears: an engine's `learn` implementation owns its
-/// learner, and the stepping contract (`begin`/`step`/`abort`) becomes the implementor's
-/// responsibility, documented here and exercised by the server tests in Phase 3.
-pub struct Learner {
-    /// Start a job; its events, `done` last, go to `sink` from later steps.
-    pub begin: fn(request: &LearnRequest<'_>, sink: &mut dyn LearnSink) -> Result<(), LearnError>,
-    /// One unit of the job: `(done, changed)`; `changed` when weights moved (kept prompt
-    /// states are then dropped), done when it ended.
-    pub step: fn() -> LearnerStep,
-    /// End the open job now; it still sends `done`, with the reason.
-    pub abort: fn(),
+/// The ctx pointer disappears: the lane host holds a boxed implementor and feeds it
+/// owned lessons; the events a step reports ride `LearnerStep.report`, which the
+/// host maps onto the request's sink (upstream's adapter emits them itself).
+pub trait Learner: Send {
+    /// Start a job; the host owns the request's sink from here on.
+    fn begin(&mut self, lesson: &OwnedLesson) -> Result<(), String>;
+    /// One bounded unit of the job: `changed` when weights moved (kept prompt
+    /// states are then dropped), `done` when it ended, and the round's report.
+    fn step(&mut self) -> LearnerStep;
+    /// End the open job now; the host still sends `done`, with the reason.
+    fn abort(&mut self);
 }
 
-#[derive(Clone, Copy, Debug)]
+/// The round's outcome, as the adapter's events carry it (upstream
+/// slide.zig:26 Report through the adapter's emit).
+#[derive(Clone, Debug, PartialEq)]
+pub enum LearnReport {
+    Learned { recalled: bool, steps: u32, loss: f32 },
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
 pub struct LearnerStep {
     pub done: bool,
     pub changed: bool,
+    pub report: Option<LearnReport>,
+}
+
+/// The lesson's example in owned form (upstream `api.Example` — the
+/// queue's copy outlives the request's borrows).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnedExample {
+    pub ids: Vec<u32>,
+    pub start: u32,
+}
+
+/// The learn request in owned form: what the lane host's lesson queue
+/// holds while the caller's borrows end (upstream keeps the request
+/// pointer valid until done — the caller's frame outlives the wait; the
+/// port copies, so the contract is ownership instead).
+#[derive(Clone, Debug, Default)]
+pub struct OwnedLesson {
+    pub train: Vec<OwnedExample>,
+    pub held: Vec<OwnedExample>,
+    pub near: Vec<OwnedExample>,
+    pub keep: Vec<OwnedExample>,
+    pub undo: bool,
+    pub steps: u32,
+    pub more: bool,
+    pub commit: bool,
+    pub save: bool,
+}
+
+impl OwnedLesson {
+    /// The request copied off the engine's borrowed shape (the lane
+    /// host's learn queue; upstream keeps the caller's pointer valid
+    /// until done — the port copies, so the contract is ownership).
+    pub fn from_borrowed(request: &LearnRequest<'_>) -> OwnedLesson {
+        let copy = |xs: &[Example<'_>]| {
+            xs.iter()
+                .map(|e| OwnedExample {
+                    ids: e.ids.to_vec(),
+                    start: e.start,
+                })
+                .collect::<Vec<OwnedExample>>()
+        };
+        OwnedLesson {
+            train: copy(request.train),
+            held: copy(request.held),
+            near: copy(request.near),
+            keep: copy(request.keep),
+            undo: request.undo,
+            steps: request.steps,
+            more: request.more,
+            commit: request.commit,
+            save: request.save,
+        }
+    }
+}
+
+/// The caller's sink as the engine thread sees it: an erased pointer
+/// the host emits through (upstream's copied `{ctx, event}` sink value;
+/// the erased-pointer pattern the trainer's encoders ride).
+#[derive(Clone, Copy)]
+pub struct SinkRef(pub *mut dyn LearnSink);
+
+// SAFETY: the sink lives in the caller's frame, which waits on the
+// host's done before it returns (upstream's run() loop holds the same
+// frame); the host emits from its engine thread only.
+unsafe impl Send for SinkRef {}
+unsafe impl Sync for SinkRef {}
+
+/// One learn request copied off the caller's borrows (upstream
+/// lane_host.zig:118's Lesson queue entry — the request copied, the
+/// sink the caller's, valid until done).
+pub struct QueuedLesson {
+    pub lesson: OwnedLesson,
+    pub sink: SinkRef,
 }

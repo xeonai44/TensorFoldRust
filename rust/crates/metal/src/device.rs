@@ -10,13 +10,31 @@ use metal::{CommandQueue, MTLResourceOptions, MTLSize};
 
 use crate::objc::Id;
 
+// Safety: the ObjC runtime's selector and class registries.
+unsafe extern "C" {
+    fn sel_registerName(name: *const std::os::raw::c_char) -> *mut objc::runtime::Object;
+    fn objc_getClass(name: *const std::os::raw::c_char) -> *mut objc::runtime::Object;
+}
+
 /// The system's default GPU, or None where none serves.
+#[derive(Clone)]
 pub struct Device(pub(crate) metal::Device);
 
 /// One GPU: a device and its queue together, what an engine opens.
 ///
 /// Upstream keeps a device and a queue on its backend struct the same way
 /// (`families/nemotron/backend.zig` holds `mtl.Device` + queue).
+/// A command queue the segments' lanes commit on (upstream `mtl.Queue`).
+#[derive(Clone)]
+pub struct Queue(metal::CommandQueue);
+
+impl Queue {
+    pub(crate) fn raw(&self) -> &metal::CommandQueue {
+        &self.0
+    }
+}
+
+#[derive(Clone)]
 pub struct Gpu {
     device: Device,
     queue: CommandQueue,
@@ -42,6 +60,11 @@ impl Gpu {
     /// The queue's command-buffer source, for `encoder::ComputePass`.
     pub(crate) fn queue_ref(&self) -> &metal::CommandQueueRef {
         &self.queue
+    }
+
+    /// The engine's queue as a handle (the segments' lanes commit on it).
+    pub fn queue(&self) -> Queue {
+        Queue(self.queue.clone())
     }
 
     /// A new buffer filled with `bytes` (upstream `new_buffer_with_bytes`).
@@ -116,13 +139,31 @@ impl Gpu {
 /// `mtl.Buffer` value copies.
 #[derive(Clone)]
 pub struct Buffer {
-    pub(crate) inner: metal::Buffer,
-    len: usize,
+    /// The metal buffer (the lane order's jobs read the raw id).
+    pub inner: metal::Buffer,
+    pub len: usize,
 }
 
 impl Buffer {
     pub fn len(&self) -> usize {
         self.len
+    }
+
+    /// The buffer's GPU address (upstream metal.zig's gpuAddress — the
+    /// argument structs that carry pointers read it).
+    pub fn gpu_address(&self) -> u64 {
+        use metal::foreign_types::ForeignType;
+        // Safety: a live MTLBuffer.
+        unsafe {
+            let addr: u64 = objc::msg_send![self.inner.as_ptr() as *mut ::objc::runtime::Object, gpuAddress];
+            addr
+        }
+    }
+
+    /// The buffer's raw handle (the blit encoder's copies name it).
+    pub fn id(&self) -> *mut ::objc::runtime::Object {
+        use metal::foreign_types::ForeignType;
+        self.inner.as_ptr() as *mut ::objc::runtime::Object
     }
 
     pub fn is_empty(&self) -> bool {
@@ -169,6 +210,87 @@ impl Buffer {
 }
 
 impl Device {
+    /// A no-copy buffer over mapped bytes (upstream device.zig:91
+    /// bufferNoCopy — `newBufferWithBytesNoCopy:length:options:deallocator:`
+    /// with no deallocator; the mapping owns the pages).
+    pub fn buffer_no_copy(
+        &self,
+        ptr: *mut u8,
+        len: usize,
+        options: MTLResourceOptions,
+    ) -> Result<Buffer, &'static str> {
+        // Safety: the mapping's pages live as long as the MappedFile, which
+        // the caller keeps beside the buffer (upstream's shape).
+        let inner: metal::Buffer = unsafe {
+            let id: *mut ::objc::runtime::Object = objc::msg_send![
+                self.id(),
+                newBufferWithBytesNoCopy: ptr
+                length: len
+                options: options
+                deallocator: std::ptr::null_mut::<::objc::runtime::Object>()
+            ];
+            if id.is_null() {
+                return Err("no buffer");
+            }
+            std::mem::transmute::<*mut ::objc::runtime::Object, metal::Buffer>(id)
+        };
+        Ok(Buffer { inner, len })
+    }
+
+
+    /// A new command queue on this device (upstream `device.queue()` —
+    /// the staggered segments' second lane).
+    pub fn new_queue(&self) -> Queue {
+        Queue(self.0.new_command_queue())
+    }
+
+    /// A residency set (macOS 15+), or error.Unsupported (upstream
+    /// device.zig:105  residencySet — the descriptor's capacity, the error
+    /// text on refusal).
+    pub fn residency_set(&self, capacity: usize) -> Result<crate::residency::ResidencySet, String> {
+        // Safety: live device and class; the descriptor is built and
+        // released here.
+        unsafe {
+            if !self.responds_to("newResidencySetWithDescriptor:error:") {
+                return Err("Unsupported".into());
+            }
+            let class: Id = objc_getClass(c"MTLResidencySetDescriptor".as_ptr());
+            let desc_alloc: Id = msg_send![class, alloc];
+            let desc: Id = msg_send![desc_alloc, init];
+            let _: () = msg_send![desc, setInitialCapacity: capacity];
+            let mut err: Id = std::ptr::null_mut();
+            let id: Id = msg_send![
+                self.id(),
+                newResidencySetWithDescriptor: desc
+                error: &mut err
+            ];
+            let _: () = msg_send![desc, release];
+            if id.is_null() {
+                return Err("NoResidencySet".into());
+            }
+            Ok(crate::residency::ResidencySet::from_id(id))
+        }
+    }
+
+    /// Whether the device answers a selector (upstream's `responds`).
+    fn responds_to(&self, sel: &str) -> bool {
+        // Safety: a live device.
+        unsafe {
+            let c = std::ffi::CString::new(sel).unwrap();
+            let s: *const std::os::raw::c_char = c.as_ptr() as *const std::os::raw::c_char;
+            msg_send![self.id(), respondsToSelector: sel_registerName(s)]
+        }
+    }
+
+    /// A new zeroed buffer with explicit resource options, at this device
+    /// (the checkpoints' shards ask for shared+untracked without a Gpu).
+    pub fn buffer_with_options(&self, len: usize, options: MTLResourceOptions) -> Buffer {
+        objc::rc::autoreleasepool(|| {
+            let inner = self.0.new_buffer(len as u64, options);
+            Buffer { inner, len }
+        })
+    }
+
     /// The N of the GPU's applegpu_gN architecture (M1 is 13, M5 17), 0 when it
     /// names none.
     ///
@@ -235,4 +357,62 @@ pub fn generation_of(arch: &str) -> u32 {
         .take_while(|b| b.is_ascii_digit())
         .count();
     rest[..end].parse::<u32>().unwrap_or(0)
+}
+
+/// A read-only file mapped whole, page-aligned (upstream device.zig:137
+/// MappedFile). macOS-gated; the shards' no-copy buffers ride its bytes.
+pub struct MappedFile {
+    pub bytes: *mut u8,
+    pub size: usize,
+    mapped_len: usize,
+}
+
+impl MappedFile {
+    /// The mapping over `path` (upstream device.zig:141  open).
+    pub fn open(path: &std::path::Path) -> Result<MappedFile, std::io::Error> {
+        use std::os::unix::io::AsRawFd;
+        let file = std::fs::File::open(path)?;
+        let size = file.metadata()?.len() as usize;
+        if size == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "empty file",
+            ));
+        }
+        let page = 4096usize; // the page size's minimum (upstream's alignment)
+        let mapped_len = size.div_ceil(page) * page;
+        let fd = file.as_raw_fd();
+        // Safety: a read-only mapping over a live fd, one page past the
+        // file's end (upstream's shape); the mapping lives until munmap.
+        // Safety: a read-only shared mapping, PROT_READ|MAP_SHARED.
+        let bytes = unsafe { libc::mmap(std::ptr::null_mut(), mapped_len, 1, 1, fd, 0) };
+        Ok(MappedFile { bytes, size, mapped_len })
+    }
+
+    /// The mapping's drop (upstream device.zig:154  deinit).
+    pub fn deinit(&mut self) {
+        // Safety: the mapping from open.
+        unsafe {
+            libc::munmap(self.bytes, self.mapped_len);
+        }
+    }
+}
+
+/// The mmap shim (upstream maps through std.posix; the metal crate's
+/// no_std-leaning build declares the calls here).
+mod libc {
+    use std::os::unix::io::RawFd;
+
+    // Safety: the mmap(2)/munmap(2) contracts.
+    unsafe extern "C" {
+        pub fn mmap(
+            addr: *mut u8,
+            len: usize,
+            prot: i32,
+            flags: i32,
+            fd: RawFd,
+            offset: i64,
+        ) -> *mut u8;
+        pub fn munmap(addr: *mut u8, len: usize) -> i32;
+    }
 }

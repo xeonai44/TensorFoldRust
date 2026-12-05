@@ -439,6 +439,13 @@ pub fn loopback(host: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// The reload tests pass requests through the one global
+    /// RELOAD_REQUESTED flag; Rust's test runner runs them in parallel
+    /// and one test's store would be consumed by the other's match_.
+    /// Upstream's test runner is single-threaded, so the port
+    /// serializes them the same way.
+    static RELOAD_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// Upstream's `gates and digests` test (auth.zig:341).
     #[test]
     fn gates_and_digests() {
@@ -472,6 +479,7 @@ mod tests {
     /// others can read it, read at 0600, reread after an edit.
     #[test]
     fn the_key_file_refused_read_and_reread() {
+        let _guard = RELOAD_TESTS.lock().unwrap();
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("tf-auth-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -498,6 +506,7 @@ mod tests {
     /// and the refused reload closing the file's keys.
     #[test]
     fn a_label_outlives_a_reload_and_a_refused_reload_closes_the_file_keys() {
+        let _guard = RELOAD_TESTS.lock().unwrap();
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("tf-auth-outlive-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

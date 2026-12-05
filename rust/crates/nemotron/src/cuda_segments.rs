@@ -43,7 +43,7 @@ impl<'a, 'd> Segments<'a, 'd> {
             n: 1,
         };
         while s.n < n {
-            s.sibs[s.n - 1] = Some(Buffers::sibling(&e.b, e.ctx.d, e.c, e.nch)?);
+            s.sibs[s.n - 1] = Some(Buffers::sibling(&e.b, e.ctx.d, &e.c, e.nch)?);
             s.n += 1;
         }
         Ok(s)
@@ -208,7 +208,7 @@ impl<'a, 'd> tensorfold_cuda::segments::Fam<Error> for Hooks<'a, 'd> {
         // SAFETY: the engine's config read by copy through the drive.
         let c = unsafe { std::ptr::read(&e.c) };
         let b: &Buffers<'a, 'd> = unsafe { &*bufs };
-        let f = Forward::init(c, &e.w, b, ops, e.max_len, e.nch, e.sampling.is_some());
+        let f = Forward::init(&c, &e.w, b, ops, e.max_len, e.nch, e.sampling.is_some());
         let mut w = walk;
         f.chunk_begin(&mut w)?;
         self.set_walk(k, w);
@@ -235,7 +235,7 @@ impl<'a, 'd> tensorfold_cuda::segments::Fam<Error> for Hooks<'a, 'd> {
         };
         let c = unsafe { std::ptr::read(&e.c) };
         let b: &Buffers<'a, 'd> = unsafe { &*bufs };
-        let f = Forward::init(c, &e.w, b, ops, e.max_len, e.nch, e.sampling.is_some());
+        let f = Forward::init(&c, &e.w, b, ops, e.max_len, e.nch, e.sampling.is_some());
         let mut w = walk;
         f.chunk_pre(&mut w, i)?;
         self.set_walk(k, w);
@@ -254,7 +254,7 @@ impl<'a, 'd> tensorfold_cuda::segments::Fam<Error> for Hooks<'a, 'd> {
         };
         let c = unsafe { std::ptr::read(&e.c) };
         let b: &Buffers<'a, 'd> = unsafe { &*bufs };
-        let f = Forward::init(c, &e.w, b, ops, e.max_len, e.nch, e.sampling.is_some());
+        let f = Forward::init(&c, &e.w, b, ops, e.max_len, e.nch, e.sampling.is_some());
         let mut w = walk;
         f.chunk_mixer(&mut w, i)?;
         self.set_walk(k, w);
@@ -273,7 +273,7 @@ impl<'a, 'd> tensorfold_cuda::segments::Fam<Error> for Hooks<'a, 'd> {
         };
         let c = unsafe { std::ptr::read(&e.c) };
         let b: &Buffers<'a, 'd> = unsafe { &*bufs };
-        let f = Forward::init(c, &e.w, b, ops, e.max_len, e.nch, e.sampling.is_some());
+        let f = Forward::init(&c, &e.w, b, ops, e.max_len, e.nch, e.sampling.is_some());
         let mut w = walk;
         f.chunk_post(&mut w, i)?;
         self.set_walk(k, w);
@@ -292,7 +292,7 @@ impl<'a, 'd> tensorfold_cuda::segments::Fam<Error> for Hooks<'a, 'd> {
         };
         let c = unsafe { std::ptr::read(&e.c) };
         let b: &Buffers<'a, 'd> = unsafe { &*bufs };
-        let f = Forward::init(c, &e.w, b, ops, e.max_len, e.nch, e.sampling.is_some());
+        let f = Forward::init(&c, &e.w, b, ops, e.max_len, e.nch, e.sampling.is_some());
         let mut w = walk;
         f.chunk_finish(&mut w)?;
         self.set_walk(k, w);

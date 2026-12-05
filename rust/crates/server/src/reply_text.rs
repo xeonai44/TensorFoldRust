@@ -192,10 +192,11 @@ pub fn hide_tool_calls(text: &str, finished: bool) -> String {
 /// With tools, a stream holds trailing whitespace back until more text comes.
 /// Upstream: `heldBack` (reply_text.zig:133).
 pub fn held_back(text: &str, tools: bool) -> &str {
+    // upstream reply_text.zig:135: a prefix through the rstrip — the
+    // all-whitespace tail holds whole (py_strip's pointer arithmetic
+    // returned it unsent)
     if tools {
-        let stripped = py_strip(text);
-        let start = stripped.as_ptr() as usize - text.as_ptr() as usize;
-        &text[..start + stripped.len()]
+        &text[..py_rstrip(text).len()]
     } else {
         text
     }
@@ -207,9 +208,10 @@ pub fn held_back(text: &str, tools: bool) -> &str {
 pub fn finished_prose(text: &str) -> String {
     let prose = hide_tool_calls(text, true);
     if prose.len() != text.len() {
-        let stripped = py_strip(&prose);
-        let start = stripped.as_ptr() as usize - prose.as_ptr() as usize;
-        prose[..start + stripped.len()].to_string()
+        // upstream reply_text.zig:141: through the rstrip — the
+        // all-whitespace prose comes back empty (py_strip's pointer
+        // arithmetic returned the spaces)
+        prose[..py_rstrip(&prose).len()].to_string()
     } else {
         prose
     }
@@ -448,6 +450,15 @@ impl Incremental {
 }
 
 #[cfg(test)]
+const PLAN_INPUT: &str = "plan</think>\n\nHi";
+#[cfg(test)]
+const HIDE_INPUT: &str = "a <tool_call>x</tool_call>b<tool";
+#[cfg(test)]
+const REPLY_INPUT: &str = "<think>\nPlan.\n</think>\n\nDone.";
+#[cfg(test)]
+const TAIL_INPUT: &str = "Plan.\n</think>\n\nDone.";
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -498,13 +509,3 @@ mod tests {
         }
     }
 }
-
-// The tests' fixed inputs, byte-precise (built from upstream's own test bytes).
-#[cfg(test)]
-const PLAN_INPUT: &str = "plan</think>\n\nHi";
-#[cfg(test)]
-const HIDE_INPUT: &str = "a <tool_call>x</tool_call>b<tool";
-#[cfg(test)]
-const REPLY_INPUT: &str = "<think>\nPlan.\n</think>\n\nDone.";
-#[cfg(test)]
-const TAIL_INPUT: &str = "Plan.\n</think>\n\nDone.";

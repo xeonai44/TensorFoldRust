@@ -594,7 +594,6 @@ mod tests {
     struct Server {
         thread: Option<std::thread::JoinHandle<()>>,
         port: u16,
-        data: Vec<u8>,
         requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     }
 
@@ -645,7 +644,6 @@ mod tests {
         Server {
             thread: Some(thread),
             port,
-            data,
             requests,
         }
     }

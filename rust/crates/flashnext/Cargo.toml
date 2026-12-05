@@ -1,0 +1,18 @@
+[package]
+name = "tensorfold-flashnext"
+description = "The FlashNext family (model_type qwen4_exp): its config's declarations, the index admission and the affine specs checked before any allocation (port of zig/src/families/flashnext)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+tensorfold-safetensors = { path = "../safetensors" }
+serde_json.workspace = true
+sha2.workspace = true
+
+# The engine layers bind the Metal host, macOS alone.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+tensorfold-metal = { path = "../metal" }

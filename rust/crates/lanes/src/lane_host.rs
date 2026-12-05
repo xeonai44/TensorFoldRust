@@ -16,8 +16,9 @@ use crate::proposer::{Params, SuffixLookup};
 use crate::stream::{Reason as StreamReason, Reuse, Spec, Stream};
 use std::sync::{Arc, Condvar, Mutex};
 use tensorfold_engine::{
-    Engine, Event, EventSink, Finished, Id, Info, Memory, Reason, Request, Stats, Status,
-    SubmitError,
+    Engine, Event, EventSink, Finished, Id, Info, LearnError, LearnEvent, LearnReport,
+    LearnRequest, LearnSink, Learner, LearnerStep, Memory, OwnedLesson, QueuedLesson,
+    Reason, Request, SinkRef, Stats, Status, SubmitError,
 };
 
 /// Upstream names every lane-core stream this (lane_host.zig:346).
@@ -28,6 +29,43 @@ const MIN_MATCH: i64 = 4;
 
 /// Upstream: lane_host.zig:50  window_ns — the decode rate's window.
 const WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The backend's driver for a lone greedy stream; None: every stream in
+/// the lane core (upstream lane_host.zig:39's `lone` — engine_api.zig:324's
+/// `Lone` with its sampled switch and run hook). The port's driver is a
+/// boxed closure over the family's backend, built by the serve path.
+/// The lone run's result (upstream's anyerror with the Cancelled flag
+/// apart): `Ok(false)` the stream finished, `Ok(true)` handed over, Err
+/// the failure.
+pub type LoneOutcome = Result<bool, LoneFailure>;
+
+/// The lone driver's run: prefill `s`, then its rounds on the GPU
+/// (upstream's `run` fn pointer; the port's closure over the family's
+/// backend).
+pub type LoneRun =
+    Box<dyn FnMut(*mut Stream<'static>, LoneHooks<'_>) -> LoneOutcome + Send>;
+
+pub struct LoneDriver {
+    /// it drives sampled streams too (upstream's `sampled`)
+    pub sampled: bool,
+    pub run: LoneRun,
+}
+
+/// What a lone driver tells the host between rounds: tokens landed; and
+/// asks: hand the stream over now? (upstream engine_api.zig:332
+/// LoneHooks — the port's pair of callback objects, no ctx pointer).
+pub struct LoneHooks<'h> {
+    pub committed: &'h mut dyn FnMut(),
+    pub yield_now: &'h mut dyn FnMut() -> bool,
+}
+
+/// The lone run's failures (upstream's `error.Cancelled` apart from the
+/// rest, which finish failed with the words).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoneFailure {
+    Cancelled,
+    Failed(String),
+}
 
 /// One admitted or queued request. The job owns the request, the sink, the
 /// stream and the proposer for as long as it lives (upstream's Job holds the
@@ -53,6 +91,9 @@ struct Job {
     /// The admission ran: the pass's reports reach the store
     /// (lane_host.zig:62's started).
     started: bool,
+    /// a lone driver's prefilled event went out (lane_host.zig:61's
+    /// prefill_sent)
+    lone_prefill_sent: bool,
 }
 
 struct Shared {
@@ -78,6 +119,28 @@ pub struct LaneHost {
     /// Device memory read (upstream's `memoryFn`, lane_host.zig:217):
     /// None when the backend keeps no count.
     memory_fn: Option<Arc<dyn Fn(bool) -> Option<Memory> + Send + Sync>>,
+    /// The family's queue as a keepalive target (upstream's
+    /// `keepalive_target` slot, lane_host.zig:116 — set by the native
+    /// Metal hosts; the tick closure the server's idle ticker runs).
+    keepalive_target: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The family's Sliding Weights learner; None: learn requests are
+    /// refused (upstream lane_host.zig:44's `learner` — the port's
+    /// Mutex keeps the Sync host; the engine thread is its only taker,
+    /// the lock uncontended as the cache's is).
+    learner: Mutex<Option<Box<dyn Learner + Send>>>,
+    /// The backend's lone-stream driver (upstream lane_host.zig:39's
+    /// `lone` — the engine thread its only runner).
+    lone: Mutex<Option<LoneDriver>>,
+    /// learn requests waiting for an idle engine (upstream
+    /// lane_host.zig:45's `lessons`).
+    lessons: Mutex<Vec<QueuedLesson>>,
+    /// the open lesson's sink, from its begin through its done (the
+    /// adapter stores it upstream; the host owns it here)
+    open_sink: Mutex<Option<SinkRef>>,
+    /// the learner holds a begun job (engine thread only; upstream
+    /// lane_host.zig:46's `lesson_open` — an atomic so the host stays
+    /// Sync for the Arc<dyn Engine>)
+    lesson_open: std::sync::atomic::AtomicBool,
 }
 
 impl LaneHost {
@@ -102,6 +165,12 @@ impl LaneHost {
             live: Mutex::new((Vec::new(), 0)),
             cache: None,
             memory_fn: None,
+            keepalive_target: None,
+            learner: Mutex::new(None),
+            lone: Mutex::new(None),
+            lessons: Mutex::new(Vec::new()),
+            open_sink: Mutex::new(None),
+            lesson_open: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -126,6 +195,46 @@ impl LaneHost {
         self
     }
 
+    /// The host's prompt-cache store, for the server's wiring after the
+    /// builder chain (upstream's `h.host.cache = &h.cache.?`, set at
+    /// open; the port's accessor keeps the same single-writer order).
+    pub fn cache_store(&self) -> Option<&Arc<Mutex<Box<dyn crate::prompt_cache::CacheStore>>>> {
+        self.cache.as_ref()
+    }
+
+    /// The family's queue as the idle keepalive's tick closure (upstream
+    /// metal.zig:185's `h.host.keepalive_target = …` — one tiny commit
+    /// that keeps macOS's residency wired).
+    pub fn with_keepalive(
+        mut self,
+        tick: Arc<dyn Fn() + Send + Sync>,
+    ) -> LaneHost {
+        self.keepalive_target = Some(tick);
+        self
+    }
+
+    /// The family's Sliding Weights learner (upstream metal.zig:188's
+    /// `h.host.learner = s.hook()` — set when --slide arms the host).
+    pub fn with_learner(mut self, learner: Box<dyn Learner + Send>) -> LaneHost {
+        *self.learner.get_mut().unwrap() = Some(learner);
+        self
+    }
+
+    /// The backend's lone-stream driver (upstream metal.zig:179's
+    /// `h.host.lone = { .ctx = h, .run = Host.lone }` when the family
+    /// has an MTP head).
+    pub fn with_lone(mut self, driver: LoneDriver) -> LaneHost {
+        *self.lone.get_mut().unwrap() = Some(driver);
+        self
+    }
+
+    /// Set the lone driver on the running host (upstream's mutable
+    /// `host.lone = .{...}` assignment after start — lane_host.zig:194's
+    /// test walk reaches in the same way).
+    pub fn set_lone(&self, driver: LoneDriver) {
+        *self.lone.lock().unwrap() = Some(driver);
+    }
+
     /// Upstream: `start` (lane_host.zig:92) — the engine thread, 16 MiB of stack.
     pub fn start(self) -> Arc<LaneHost> {
         let host = Arc::new(self);
@@ -139,12 +248,20 @@ impl LaneHost {
     }
 
     /// Upstream: `stop` (lane_host.zig:97) — stop admitting and cancel what is
-    /// left; the engine thread exits once every job has finished.
+    /// left; the engine thread exits once every job has finished. The
+    /// queued lessons still waiting finish with the close's done
+    /// (lane_host.zig:104).
     pub fn stop(&self) {
         {
             let (shared, wake) = &*self.shared;
             shared.lock().unwrap().closing = true;
             wake.notify_all();
+        }
+        let closed = "the engine closed";
+        for l in self.lessons.lock().unwrap().drain(..) {
+            unsafe {
+                (*l.sink.0).event(LearnEvent::Done { message: closed });
+            }
         }
     }
 
@@ -156,6 +273,47 @@ impl LaneHost {
 impl Engine for LaneHost {
     fn info(&self) -> Info {
         self.info.clone()
+    }
+
+    /// Upstream: `keepaliveFn` (lane_host.zig:161) — the family's queue
+    /// as a keepalive target, when it set one.
+    fn keepalive(&self) -> Option<std::sync::Arc<dyn Fn() + Send + Sync>> {
+        self.keepalive_target.clone()
+    }
+
+    /// Upstream: `learnFn` (lane_host.zig:118) — the request copied into
+    /// the lesson queue under the lock; the engine thread steps it when
+    /// nothing else waits. `Unsupported` without a learner, `Closed`
+    /// once the host closes.
+    fn learn(
+        &self,
+        request: &LearnRequest<'_>,
+        sink: &mut dyn LearnSink,
+    ) -> Result<(), LearnError> {
+        {
+            let shared = self.lock();
+            if shared.closing {
+                return Err(LearnError::Closed);
+            }
+        }
+        if self.learner.lock().unwrap().is_none() {
+            return Err(LearnError::Unsupported);
+        }
+        // the erased sink pointer: the caller's frame waits on the
+        // host's done before it returns (upstream's contract — the
+        // sink stays valid until done), so the cross-thread pointer
+        // names live memory the whole wait
+        let sink_ptr: *mut (dyn LearnSink + '_) = sink;
+        let sink_ptr = unsafe {
+            std::mem::transmute::<*mut (dyn LearnSink + '_), *mut dyn LearnSink>(sink_ptr)
+        };
+        self.lessons.lock().unwrap().push(QueuedLesson {
+            lesson: OwnedLesson::from_borrowed(request),
+            sink: SinkRef(sink_ptr),
+        });
+        let (_, wake) = &*self.shared;
+        wake.notify_all();
+        Ok(())
     }
 
     /// Upstream: `submitFn` (lane_host.zig:165) — a job queued foreground-first,
@@ -187,6 +345,7 @@ impl Engine for LaneHost {
             marks: Vec::new(),
             kept0: 0,
             started: false,
+            lone_prefill_sent: false,
         }));
         let background = job.lock().unwrap().request.background;
         let mut shared = self.lock();
@@ -261,6 +420,21 @@ fn run(h: Arc<LaneHost>) {
             if shared.closing {
                 let left = shared.queued.len() + shared.admitted.len();
                 if left == 0 {
+                    drop(shared);
+                    // the open lesson ends with the close's done
+                    // (upstream lane_host.zig:489)
+                    if h.lesson_open.load(std::sync::atomic::Ordering::Acquire) {
+                        h.learner.lock().unwrap().as_mut().unwrap().abort();
+                        h.lesson_open
+                            .store(false, std::sync::atomic::Ordering::Release);
+                        if let Some(sink) = h.open_sink.lock().unwrap().take() {
+                            unsafe {
+                                (*sink.0).event(LearnEvent::Done {
+                                    message: "the engine closed",
+                                });
+                            }
+                        }
+                    }
                     return;
                 }
                 drop(shared);
@@ -283,6 +457,19 @@ fn run(h: Arc<LaneHost>) {
             }
             let active = h.core.lock().unwrap().active_count();
             if active == 0 {
+                // learning runs only when nothing else waits: no stream,
+                // queued request or cancel (upstream lane_host.zig:498)
+                let learn_now = h.learner.lock().unwrap().is_some()
+                    && (h.lesson_open.load(std::sync::atomic::Ordering::Acquire)
+                        || !h.lessons.lock().unwrap().is_empty())
+                    && shared.cancels.is_empty()
+                    && shared.queued.is_empty()
+                    && shared.admitted.is_empty();
+                if learn_now {
+                    drop(shared);
+                    learn_step(&h);
+                    continue;
+                }
                 if shared.cancels.is_empty()
                     && (shared.queued.is_empty() || shared.admitted.len() >= h.info.lanes as usize)
                 {
@@ -310,6 +497,277 @@ fn run(h: Arc<LaneHost>) {
             }
         }
     }
+}
+
+/// One unit of learning: open the next lesson if none is open, then
+/// step it; moved weights drop every kept prompt (upstream
+/// lane_host.zig:134 learnStep — the adapter's report events the host
+/// maps onto the request's sink).
+fn learn_step(h: &Arc<LaneHost>) {
+    if !h.lesson_open.load(std::sync::atomic::Ordering::Acquire) {
+        let entry = {
+            let mut lessons = h.lessons.lock().unwrap();
+            if lessons.is_empty() {
+                return;
+            }
+            lessons.remove(0)
+        };
+        let sink = entry.sink;
+        let began = h
+            .learner
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .begin(&entry.lesson);
+        if let Err(message) = began {
+            // the failed begin reports done and consumes the lesson
+            // (upstream lane_host.zig:141)
+            unsafe {
+                (*sink.0).event(LearnEvent::Done { message: &message });
+            }
+            return;
+        }
+        *h.open_sink.lock().unwrap() = Some(sink);
+        h.lesson_open
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+    let s: LearnerStep = h.learner.lock().unwrap().as_mut().unwrap().step();
+    if s.changed {
+        if let Some(cache) = &h.cache {
+            cache.lock().unwrap().clear();
+        }
+    }
+    let sink = *h.open_sink.lock().unwrap();
+    if let (Some(sink), Some(report)) = (sink, &s.report) {
+        match report {
+            LearnReport::Learned {
+                recalled,
+                steps,
+                loss,
+            } => unsafe {
+                (*sink.0).event(LearnEvent::Learned {
+                    recalled: *recalled,
+                    steps: *steps,
+                    loss: *loss,
+                });
+            },
+            LearnReport::Failed(message) => unsafe {
+                (*sink.0).event(LearnEvent::Done { message });
+            },
+        }
+    }
+    if s.done && !matches!(s.report, Some(LearnReport::Failed(_))) {
+        if let Some(sink) = sink {
+            unsafe {
+                (*sink.0).event(LearnEvent::Done { message: "" });
+            }
+        }
+        *h.open_sink.lock().unwrap() = None;
+    }
+    h.lesson_open
+        .store(!s.done, std::sync::atomic::Ordering::Release);
+}
+
+/// An idle backend driver takes a lone drafted request, sampled when
+/// supported; never one with logprobs (upstream lane_host.zig:390
+/// loneFits).
+fn lone_fits(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
+    let r_facts = {
+        let j = job.lock().unwrap();
+        let r: &Request<'static> = &j.request;
+        (
+            r.sampling,
+            r.drafts,
+            r.think_budget,
+            r.loop_guard,
+            r.call.is_some(),
+            r.structure.is_some(),
+            r.logprobs,
+        )
+    };
+    let (sampling, drafts, think_budget, loop_guard, call, structure, logprobs) = r_facts;
+    let lone_slot = h.lone.lock().unwrap();
+    let Some(lone) = lone_slot.as_ref() else {
+        return false;
+    };
+    if (sampling.is_some() && !lone.sampled)
+        || !drafts
+        || think_budget > 0
+        || loop_guard
+        || call
+        || structure
+        || logprobs.is_some()
+    {
+        return false;
+    }
+    let shared = h.lock();
+    shared.admitted.len() == 1
+        && shared.queued.is_empty()
+        && shared.cancels.is_empty()
+        && h.core.lock().unwrap().active_count() == 0
+}
+
+/// Send lone-driver tokens as they land; arrivals and cancellation
+/// return its stream to the lane core (upstream lane_host.zig:401
+/// runLone — the hooks built per run, the hand-over through the core's
+/// adopt).
+fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
+    let mut driver_slot = h.lone.lock().unwrap();
+    let Some(mut driver) = driver_slot.take() else {
+        return false;
+    };
+    drop(driver_slot);
+    // the caller's delivered count resets: the driver's tokens send whole
+    {
+        let mut j = job.lock().unwrap();
+        j.delivered = 0;
+        j.lone_prefill_sent = false;
+    }
+    // the hooks: tokens landed (the prefilled event once, then the
+    // sends); and the hand-over question (arrivals, cancels, closing)
+    let committed = {
+        let h = Arc::clone(h);
+        let job = Arc::clone(job);
+        move || {
+            let mut j = job.lock().unwrap();
+            if !j.lone_prefill_sent {
+                j.lone_prefill_sent = true;
+                lone_prefilled(&h, &mut j);
+            }
+            send(&mut j);
+            drop(j);
+            note_live(&h);
+        }
+    };
+    let yield_now = {
+        let h = Arc::clone(h);
+        move || {
+            let shared = h.lock();
+            !shared.queued.is_empty() || !shared.cancels.is_empty() || shared.closing
+        }
+    };
+    let stream_ptr: *mut Stream<'static> = {
+        let mut j = job.lock().unwrap();
+        match j.stream.as_mut() {
+            Some(s) => &mut **s as *mut Stream<'static>,
+            None => {
+                *h.lone.lock().unwrap() = Some(driver);
+                return false;
+            }
+        }
+    };
+    let mut committed = committed;
+    let mut yield_now = yield_now;
+    let hooks = LoneHooks {
+        committed: &mut committed,
+        yield_now: &mut yield_now,
+    };
+    let outcome = (driver.run)(stream_ptr, hooks);
+    *h.lone.lock().unwrap() = Some(driver);
+    let mut j = job.lock().unwrap();
+    match outcome {
+        Err(LoneFailure::Cancelled) => {
+            if !j.lone_prefill_sent {
+                lone_prefilled(h, &mut j);
+            }
+            let mut shared = h.lock();
+            if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
+                shared.admitted.remove(at);
+            }
+            drop(shared);
+            emit_finished(&mut j, Reason::Cancelled, Stats::default(), "");
+            true
+        }
+        Err(LoneFailure::Failed(message)) => {
+            if !j.lone_prefill_sent {
+                lone_prefilled(h, &mut j);
+            }
+            let mut shared = h.lock();
+            if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
+                shared.admitted.remove(at);
+            }
+            drop(shared);
+            let stats = Stats::default();
+            let stats = stats_with_prefill(stats, &j);
+            emit_finished(&mut j, Reason::Failed, stats, &message);
+            true
+        }
+        Ok(finished) => {
+            if !j.lone_prefill_sent {
+                lone_prefilled(h, &mut j);
+            }
+            if finished {
+                // the stream finished under the driver: deliver and free
+                send(&mut j);
+                let mut stats = Stats::default();
+                let reason = j
+                    .stream
+                    .as_ref()
+                    .map(|s| stream_reason(s.reason))
+                    .unwrap_or(Reason::Stop);
+                if let Some(stream) = j.stream.take() {
+                    take_stats(&stream, &mut stats);
+                }
+                let mut shared = h.lock();
+                if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
+                    shared.admitted.remove(at);
+                }
+                drop(shared);
+                let stats = stats_with_prefill(stats, &j);
+                emit_finished(&mut j, reason, stats, "");
+                true
+            } else {
+                // handed over: the lane core adopts the settled stream
+                drop(j);
+                let adopted = {
+                    let mut core = h.core.lock().unwrap();
+                    // Safety: the job owns the box; the core keeps the
+                    // pointer until the stream finishes.
+                    unsafe { core.adopt(stream_ptr) }
+                };
+                let mut j = job.lock().unwrap();
+                if let Err(e) = adopted {
+                    let message = e.to_string();
+                    let mut shared = h.lock();
+                    if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
+                        shared.admitted.remove(at);
+                    }
+                    drop(shared);
+                    let stats = Stats::default();
+                    let stats = stats_with_prefill(stats, &j);
+                    emit_finished(&mut j, Reason::Failed, stats, &message);
+                    return true;
+                }
+                send(&mut j);
+                true
+            }
+        }
+    }
+}
+
+/// The lone admission's prefilled event (upstream lane_host.zig:377
+/// prefilled — the rate, the report, the event; the lone driver's
+/// committed hook calls it once).
+fn lone_prefilled(h: &Arc<LaneHost>, j: &mut Job) {
+    let done = std::time::Instant::now();
+    let (cached, prompt_len) = {
+        let stream = j.stream.as_ref().expect("the lone job's stream");
+        (stream.cached, j.request.prompt.len())
+    };
+    {
+        let mut prefill = h.prefill.lock().unwrap();
+        if let Some(began) = j.began {
+            if done > began {
+                prefill.0 = (prompt_len - usize::try_from(cached).unwrap_or(0)) as f64
+                    / done.duration_since(began).as_secs_f64();
+                prefill.1 = Some(done);
+            }
+        }
+    }
+    j.prefilled = Some(done);
+    reported(h, j, &**j.stream.as_ref().unwrap() as *const Stream as *mut Stream);
+    emit(j, Event::Prefilled(cached));
 }
 
 /// Upstream: `takeCancels` (lane_host.zig:287) — queued jobs finish at once;
@@ -560,6 +1018,11 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
         // (lane_host.zig:367's started).
         j.started = true;
     }
+    // An idle backend driver takes a lone drafted request (upstream
+    // lane_host.zig:370's loneFits → runLone); the rest go to the core.
+    if lone_fits(h, &job) {
+        return run_lone(h, &job);
+    }
     let result = {
         let mut core = h.core.lock().unwrap();
         // Safety: the job owns the box and outlives the core's live-list entry;
@@ -582,7 +1045,7 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
                 let mut prefill = h.prefill.lock().unwrap();
                 if let Some(began) = began {
                 if done > began {
-                    prefill.0 = (prompt_len.saturating_sub(cached)) as f64
+                    prefill.0 = (prompt_len - cached) as f64
                         / done.duration_since(began).as_secs_f64();
                     prefill.1 = Some(done);
                 }
@@ -801,5 +1264,467 @@ fn fail_all(h: &Arc<LaneHost>, message: &str) {
             }
         }
         emit_finished(&mut j, Reason::Failed, stats, message);
+    }
+}
+
+#[cfg(test)]
+mod engine_tests {
+    //! Upstream `core/lane_host_test.zig` (314 lines): host memory
+    //! reporting, the backend's refusal words, the core's own tokens in
+    //! order with the cancel walks, and the learn queue. The host's core
+    //! borrows are the port's leaked 'static discipline (the tests leak
+    //! the config, the fake and the clock, upstream's test-scoped
+    //! allocator frames living as long here).
+
+    use super::*;
+    use crate::fake::{self, Fake};
+    use crate::backend::FixedClock;
+    use crate::config::{Config, Model};
+    use tensorfold_engine::event::{Event, Reason};
+    use tensorfold_engine::engine::{EventSink, Info, Memory};
+    use tensorfold_engine::learn::{LearnEvent, LearnRequest, LearnReport, Learner, LearnerStep, LearnSink};
+    use tensorfold_engine::request::Request;
+    use tensorfold_engine::Sampling;
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+    use std::sync::Mutex;
+
+    /// The lanes Engine over the fake backend and the fixed clock, leaked
+    /// for the host's 'static core (upstream's test-scoped core). The
+    /// fake's pointer comes back too: upstream's `target.backend()` hands
+    /// the core a value aliasing the Fake, whose fields the test keeps
+    /// mutating (the prefill hooks and counts) — the port's erased-pointer
+    /// aliasing carries the same shape, each alias used alone.
+    #[allow(clippy::mut_from_ref)]
+    fn core_with(
+        model: Model<'static>,
+        max_rows: u32,
+        max_draft: u32,
+        fake_setup: impl FnOnce(&mut Fake),
+    ) -> (Core<'static>, *mut Fake) {
+        let cfg: &'static Config = Box::leak(Box::new(
+            Config::new(&model, max_rows, max_draft).expect("the pinned shape"),
+        ));
+        let fake: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+        fake_setup(fake);
+        let fake_ptr: *mut Fake = fake;
+        let clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+        let core = crate::engine::Engine::init(cfg, fake, clock);
+        (core, fake_ptr)
+    }
+
+    /// A request's 'static prompt (the queue's copy owns its words).
+    fn leaked(prompt: &[u32]) -> &'static [u32] {
+        Box::leak(Vec::from(prompt).into_boxed_slice())
+    }
+
+    /// The finished box: tokens, the reason and the message, waited on
+    /// the test's thread (upstream's Box with its mutex; the port's
+    /// inner is shared so the sink and the waiter see one box).
+    #[derive(Clone)]
+    struct ReplyBox {
+        inner: std::sync::Arc<Mutex<ReplyInner>>,
+    }
+
+    struct ReplyInner {
+        tokens: Vec<u32>,
+        done: Option<Reason>,
+        message: String,
+    }
+
+    impl ReplyBox {
+        fn new() -> ReplyBox {
+            ReplyBox {
+                inner: std::sync::Arc::new(Mutex::new(ReplyInner {
+                    tokens: Vec::new(),
+                    done: None,
+                    message: String::new(),
+                })),
+            }
+        }
+
+
+    }
+
+    impl EventSink for ReplyBox {
+        fn event(&mut self, _id: Id, e: Event<'_>) {
+            let mut g = self.inner.lock().unwrap();
+            match e {
+                Event::Tokens(t) => g.tokens.extend_from_slice(t),
+                Event::Finished(f) => {
+                    g.done = Some(f.reason);
+                    g.message = f.message;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn wait_reason(b: &ReplyBox) -> Reason {
+        loop {
+            let g = b.inner.lock().unwrap();
+            if let Some(r) = g.done {
+                return r;
+            }
+            drop(g);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    fn leaky_request(prompt: &[u32], max_tokens: u32, sampling: Option<Sampling>) -> Box<Request<'static>> {
+        Box::new(Request {
+            prompt: leaked(prompt),
+            max_tokens,
+            sampling,
+            ..Request::default()
+        })
+    }
+
+    #[test]
+    fn a_lane_host_reports_its_backends_memory_counts_and_none_without_them() {
+        // upstream lane_host_test.zig:13's test
+        let (core, _fake) = core_with(Model::default(), 1, 0, |_| {});
+        let info = Info {
+            lanes: 1,
+            ..Info::default()
+        };
+        let resets = std::sync::Arc::new(AtomicU32::new(0));
+        let host = LaneHost::new(core, info);
+        assert!(host.memory(false).is_none());
+        let r = std::sync::Arc::clone(&resets);
+        let host = host
+            .with_memory(move |reset_peak| {
+                if reset_peak {
+                    r.fetch_add(1, Ordering::SeqCst);
+                }
+                Some(Memory {
+                    active: 5,
+                    cache: 0,
+                    peak: if reset_peak { 5 } else { 9 },
+                    pinned: 0,
+                })
+            })
+            .start();
+        assert_eq!(host.memory(false).expect("the counts").peak, 9);
+        assert_eq!(host.memory(true).expect("the counts").peak, 5);
+        assert_eq!(resets.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_request_the_backend_refuses_fails_alone_in_the_backends_words() {
+        // upstream lane_host_test.zig:39's test — the port's Explain is
+        // the failure message the backend's error text carries
+        // (engine.rs:154's fold), so the words are the backend's own.
+        let (core, _fake) = core_with(
+            Model {
+                exact_width: 8,
+                gpu_tokens: true,
+                hidden_rows: true,
+                ..Model::default()
+            },
+            8,
+            7,
+            |f| f.refuse_sampled = true,
+        );
+        let info = Info {
+            lanes: 2,
+            ..Info::default()
+        };
+        let host = LaneHost::new(core, info).start();
+        let plain = ReplyBox::new();
+        let sampled = ReplyBox::new();
+        let prompt = [2u32, 7, 1, 8];
+        let greedy = leaky_request(&prompt, 64, None);
+        let keyed_sampling = Sampling {
+            seed: 3,
+            temperature: 0.7,
+            top_k: 5,
+            ..Sampling::default()
+        };
+        let keyed = leaky_request(&prompt, 64, Some(keyed_sampling));
+        host.submit(1, greedy, Box::new(plain.clone())).expect("the queue");
+        host.submit(2, keyed, Box::new(sampled.clone())).expect("the queue");
+        assert_eq!(wait_reason(&sampled), Reason::Failed);
+        assert_eq!(
+            sampled.inner.lock().unwrap().message,
+            "sampling refused" // the backend's words
+        );
+        assert_eq!(wait_reason(&plain), Reason::Length);
+        assert_eq!(plain.inner.lock().unwrap().tokens.len(), 64);
+    }
+
+    #[test]
+    fn a_lane_host_serves_the_cores_own_tokens_in_order_and_cancels_between_rounds() {
+        // upstream lane_host_test.zig:99's test
+        let (core, fake) = core_with(
+            Model {
+                exact_width: 8,
+                gpu_tokens: true,
+                hidden_rows: true,
+                ..Model::default()
+            },
+            8,
+            7,
+            |_| {},
+        );
+        let info = Info {
+            lanes: 2,
+            ..Info::default()
+        };
+        let host = std::sync::Arc::new(LaneHost::new(core, info).start());
+        // the core's own tokens, in order, to length
+        let box_ = ReplyBox::new();
+        let prompt = [3u32, 1, 4, 1, 5, 9, 2, 6];
+        let request = leaky_request(&prompt, 24, None);
+        host.submit(1, request, Box::new(box_.clone()))
+            .expect("the queue");
+        assert_eq!(wait_reason(&box_), Reason::Length);
+        let mut history = prompt.to_vec();
+        for t in &box_.inner.lock().unwrap().tokens {
+            let want = fake::next(&history, None, history.len() as u64);
+            assert_eq!(want, *t);
+            history.push(*t);
+        }
+        assert_eq!(box_.inner.lock().unwrap().tokens.len(), 24);
+
+        // a cancel between rounds
+        let gone = ReplyBox::new();
+        let long = leaky_request(&prompt, 100_000, None);
+        host.submit(2, long, Box::new(gone.clone()))
+            .expect("the queue");
+        host.cancel(2);
+        assert_eq!(wait_reason(&gone), Reason::Cancelled);
+
+        // a cancel mid-prefill: the hook cancels at chunk 2, the job ends
+        // cancelled and its lane releases (upstream's CancelPrefill — the
+        // port's shared id cell is upstream's mutable `prefill_cancel.id`)
+        let chunked_prompt = [8u32, 6, 7, 5, 3, 0, 9, 2, 1, 4];
+        let chunked = ReplyBox::new();
+        let hook_host = std::sync::Arc::clone(&host);
+        let cancel_id = std::sync::Arc::new(AtomicU64::new(3));
+        // SAFETY: the fake's pointer is the core's own backend (the
+        // aliasing note at core_with), used alone while the walks idle
+        let f = unsafe { &mut *fake };
+        f.prefill_chunks = 10;
+        f.prefill_count = 0;
+        let hook_ids = std::sync::Arc::clone(&cancel_id);
+        f.prefill_hook = Some(Box::new(move |chunk| {
+            if chunk == 2 {
+                hook_host.cancel(hook_ids.load(Ordering::SeqCst));
+            }
+        }));
+        let chunked_request = leaky_request(&chunked_prompt, 1, None);
+        host.submit(3, chunked_request, Box::new(chunked.clone()))
+            .expect("the queue");
+        assert_eq!(wait_reason(&chunked), Reason::Cancelled);
+        assert!(f.prefill_count <= 3);
+        assert_eq!(f.lanes_count(), 0); // its lane released
+
+        // the lone driver's prompt pass (the core's opening first),
+        // cancelled the same way: the driver's hook fires mid-chunks, the
+        // hand-over question reports the cancel, and the driver returns
+        // Cancelled (upstream's Lone.run's error.NotCancelled with the
+        // host reading the cancel — the port's driver contract reports it
+        // itself, lane_host.rs's LoneFailure note)
+        let lone = ReplyBox::new();
+        f.prefill_count = 0;
+        cancel_id.store(4, Ordering::SeqCst); // upstream's prefill_cancel.id = 4
+        // the raw fake rides the Send wrapper (the port's erased-pointer
+        // discipline; the pointer targets the leaked fake); the walk is a
+        // named fn so the closure moves the whole wrapper into it — the
+        // disjoint capture would otherwise take the raw pointer field out
+        // of the Send contract (the toy_cluster Follower's note)
+        #[derive(Clone, Copy)]
+        struct FakePtr(*mut Fake);
+        unsafe impl Send for FakePtr {}
+        fn lone_walk(
+            fp: FakePtr,
+            s: *mut Stream<'static>,
+            hooks: LoneHooks<'_>,
+        ) -> LoneOutcome {
+            // SAFETY: the host's stream pointer, the lone run's own
+            let f = unsafe { &mut *fp.0 };
+            // SAFETY: the opening walks the fake's own prefill; the hook
+            // above cancels the job mid-chunks — the backend's own
+            // Error::Cancelled is the port's cancel shape, the driver
+            // reports it (upstream's host reads the error's kind)
+            let be: &mut dyn crate::backend::Backend = f;
+            unsafe {
+                be.opening(s).map_err(|e| match e {
+                    crate::Error::Cancelled => LoneFailure::Cancelled,
+                    other => LoneFailure::Failed(other.to_string()),
+                })?
+            };
+            if (hooks.yield_now)() {
+                return Err(LoneFailure::Cancelled);
+            }
+            Err(LoneFailure::Failed("not cancelled".into()))
+        }
+        let fp = FakePtr(fake);
+        host.set_lone(LoneDriver {
+            sampled: false,
+            run: Box::new(move |s, hooks| lone_walk(fp, s, hooks)),
+        });
+        let lone_request = leaky_request(&chunked_prompt, 1, None);
+        host.submit(4, lone_request, Box::new(lone.clone()))
+            .expect("the queue");
+        assert_eq!(wait_reason(&lone), Reason::Cancelled);
+        assert!(f.prefill_count <= 3);
+        assert_eq!(f.lanes_count(), 0);
+    }
+
+    /// A learner that takes `total` steps over a lesson, then reports it
+    /// learned in that many (upstream lane_host_test.zig:207's
+    /// FakeLearner — the port's LearnerStep.report carries the events
+    /// where upstream's adapter emits them itself).
+    struct FakeLearner {
+        total: u32,
+        steps: u32,
+        examples: usize,
+    }
+
+    impl FakeLearner {
+        fn new() -> FakeLearner {
+            FakeLearner {
+                total: 3,
+                steps: 0,
+                examples: 0,
+            }
+        }
+    }
+
+    impl Learner for FakeLearner {
+        fn begin(&mut self, lesson: &OwnedLesson) -> Result<(), String> {
+            self.steps = 0;
+            self.total = 3;
+            self.examples = lesson.train.len();
+            Ok(())
+        }
+
+        fn step(&mut self) -> LearnerStep {
+            self.steps += 1;
+            if self.steps < self.total {
+                return LearnerStep {
+                    done: false,
+                    changed: false,
+                    report: None,
+                };
+            }
+            LearnerStep {
+                done: true,
+                changed: true,
+                report: Some(LearnReport::Learned {
+                    recalled: true,
+                    steps: self.steps,
+                    loss: 0.5,
+                }),
+            }
+        }
+
+        fn abort(&mut self) {}
+    }
+
+    /// Learn events as tags, read on the test's thread once `done` arrives
+    /// (upstream lane_host_test.zig:232's LearnBox).
+    #[derive(Clone)]
+    struct LearnBox {
+        inner: std::sync::Arc<Mutex<LearnInner>>,
+    }
+
+    #[derive(Default)]
+    struct LearnInner {
+        tags: Vec<&'static str>,
+        steps: u32,
+        done: bool,
+    }
+
+    impl LearnSink for LearnBox {
+        fn event(&mut self, e: LearnEvent<'_>) {
+            let mut g = self.inner.lock().unwrap();
+            match e {
+                LearnEvent::Learned { steps, .. } => {
+                    g.tags.push("learned");
+                    g.steps = steps;
+                }
+                LearnEvent::Done { .. } => {
+                    g.tags.push("done");
+                    g.done = true;
+                }
+            }
+        }
+    }
+
+    impl LearnBox {
+        fn new() -> LearnBox {
+            LearnBox {
+                inner: std::sync::Arc::new(Mutex::new(LearnInner::default())),
+            }
+        }
+
+        fn wait(&self) {
+            loop {
+                let g = self.inner.lock().unwrap();
+                if g.done {
+                    return;
+                }
+                drop(g);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+
+    #[test]
+    fn a_learn_request_steps_while_the_engine_idles_its_events_in_order_a_host_without_a_learner_refuses() {
+        // upstream lane_host_test.zig:270's test — the bare host never
+        // starts (its walk is the refusal alone), so the port's second
+        // core stands in for upstream's shared one
+        let model = Model {
+            exact_width: 8,
+            gpu_tokens: true,
+            hidden_rows: true,
+            ..Model::default()
+        };
+        let (bare_core, _bare_fake) = core_with(model, 8, 7, |_| {});
+        let bare = LaneHost::new(bare_core, Info::default());
+        let ids: &'static [u32] = leaked(&[1, 2, 3]);
+        let learn: &'static LearnRequest<'static> = Box::leak(Box::new(LearnRequest {
+            train: Box::leak(vec![tensorfold_engine::learn::Example { ids, start: 2 }].into_boxed_slice()),
+            ..LearnRequest::default()
+        }));
+        let refused = LearnBox::new();
+        let mut sink = refused.clone();
+        assert!(matches!(
+            bare.learn(learn, &mut sink),
+            Err(tensorfold_engine::learn::LearnError::Unsupported)
+        ));
+
+        let (core, _fake) = core_with(model, 8, 7, |_| {});
+        let info = Info {
+            lanes: 2,
+            ..Info::default()
+        };
+        let host = LaneHost::new(core, info)
+            .with_learner(Box::new(FakeLearner::new()))
+            .start();
+        let box_ = LearnBox::new();
+        let mut sink = box_.clone();
+        host.learn(learn, &mut sink).expect("the queue");
+        box_.wait();
+        let g = box_.inner.lock().unwrap();
+        assert_eq!(g.tags, ["learned", "done"]);
+        assert_eq!(g.steps, 3);
+        drop(g);
+
+        // a learn while a request runs: the request still finishes, the
+        // lesson steps when the engine idles again
+        let replies = ReplyBox::new();
+        let prompt = [3u32, 1, 4, 1, 5];
+        let request = leaky_request(&prompt, 8, None);
+        let again = LearnBox::new();
+        let mut again_sink = again.clone();
+        host.learn(learn, &mut again_sink).expect("the queue");
+        host.submit(9, request, Box::new(replies.clone()))
+            .expect("the queue");
+        again.wait();
+        assert_eq!(wait_reason(&replies), Reason::Length);
     }
 }

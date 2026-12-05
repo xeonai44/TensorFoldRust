@@ -116,6 +116,13 @@ pub fn repr(v: &Value) -> String {
     }
 }
 
+/// The think opener upstream's decision route searches for (decisions.zig:
+/// 350's literal) — `reply_text::THINK_OPEN`, not the channel markers'
+/// own open (which the "" spelling would leave matching everywhere).
+pub fn think_open_marker() -> &'static str {
+    crate::reply_text::THINK_OPEN
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,9 +173,3 @@ mod tests {
     }
 }
 
-/// The think opener upstream's decision route searches for (decisions.zig:
-/// 350's literal) — `reply_text::THINK_OPEN`, not the channel markers'
-/// own open (which the "" spelling would leave matching everywhere).
-pub fn think_open_marker() -> &'static str {
-    crate::reply_text::THINK_OPEN
-}

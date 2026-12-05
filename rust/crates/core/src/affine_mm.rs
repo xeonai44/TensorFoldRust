@@ -157,6 +157,7 @@ pub fn row_sums(
 /// `row_sums` over rows `ld` elements apart (k of them each).
 ///
 /// Upstream: `affine_mm.zig:39  rowSumsAt`.
+#[allow(clippy::too_many_arguments)]
 pub fn row_sums_at(
     e: &Encoder,
     p: &Pipes,
@@ -198,6 +199,7 @@ pub fn dense(e: &Encoder, p: &Pipes, x: Ref<'_>, sums: Ref<'_>, q: Quant<'_>, y:
 /// (`s`; q.n a multiple of 64), e.g. a per-head projection.
 ///
 /// Upstream: `affine_mm.zig:54  denseBatch`.
+#[allow(clippy::too_many_arguments)]
 pub fn dense_batch(
     e: &Encoder,
     p: &Pipes,
@@ -221,7 +223,7 @@ pub fn dense_batch(
     bind(e, 6, y);
     e.set_value(&s, 7);
     e.dispatch_groups(
-        (n as u64 / 64, (rows as u64 + 63) / 64, batch as u64),
+        (n as u64 / 64, rows.div_ceil(64) as u64, batch as u64),
         (32, 2, 2),
     );
 }
@@ -230,6 +232,7 @@ pub fn dense_batch(
 /// `offsets` (each expert's first row); q is [experts, n, k].
 ///
 /// Upstream: `affine_mm.zig:69  gather`.
+#[allow(clippy::too_many_arguments)]
 pub fn gather(
     e: &Encoder,
     p: &Pipes,
@@ -249,6 +252,7 @@ pub fn gather(
 ///
 /// Upstream: `affine_mm.zig:74  gatherTo` — the scatter is decided by whether
 /// a destination was given.
+#[allow(clippy::too_many_arguments)]
 pub fn gather_to(
     e: &Encoder,
     p: &Pipes,
@@ -277,7 +281,7 @@ pub fn gather_to(
     e.set_value(&args, 5);
     bind(e, 6, y);
     bind(e, 7, offsets);
-    let tiles = std::cmp::min(rows, (rows + bm - 1) / bm + experts - 1); // each expert's last tile may be partial
+    let tiles = std::cmp::min(rows, rows.div_ceil(bm) + experts - 1); // each expert's last tile may be partial
     e.dispatch_groups((q.n as u64 / 64, tiles as u64, 1), (32, 2, 2));
 }
 
@@ -285,6 +289,7 @@ pub fn gather_to(
 /// pairs (`offsets`), pair i on x's row order[i] / topk.
 ///
 /// Upstream: `affine_mm.zig:93  gatherGlu`.
+#[allow(clippy::too_many_arguments)]
 pub fn gather_glu(
     e: &Encoder,
     p: &Pipes,
@@ -318,47 +323,25 @@ pub fn gather_glu(
     bind(e, 11, up.b);
     let pair = [topk as f32, limit];
     e.set_value(&pair, 12);
-    let tiles = std::cmp::min(rows, (rows + bm - 1) / bm + experts - 1); // each expert's last tile may be partial
+    let tiles = std::cmp::min(rows, rows.div_ceil(bm) + experts - 1); // each expert's last tile may be partial
     e.dispatch_groups((gate.n as u64 / 32, tiles as u64, 1), (32, 2, 2));
 }
 
-/// Round to nearest even (upstream `affine_mm.zig:114  fn bf16`).
+/// Round to nearest even (upstream `affine_mm.zig:114  fn bf16`) — its tests'
+/// helper.
+#[cfg(test)]
 fn bf16(v: f32) -> u16 {
     let u: u32 = v.to_bits();
     ((u.wrapping_add(0x7fff + ((u >> 16) & 1))) >> 16) as u16
 }
 
-/// Upstream: `affine_mm.zig:119  fn f32of`.
+/// Upstream: `affine_mm.zig:119  fn f32of` — its tests' helper.
+#[cfg(test)]
 fn f32of(h: u16) -> f32 {
     f32::from_bits((h as u32) << 16)
 }
 
-fn n2_first(_p: usize) -> bool {
-    true
-}
-
 #[cfg(test)]
-fn next_check() -> usize {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static N: AtomicUsize = AtomicUsize::new(0);
-    N.fetch_add(1, Ordering::Relaxed)
-}
-
-#[cfg(test)]
-fn pass_bisect(_gpu: &tensorfold_metal::Gpu, tag: &str, bufs: &[tensorfold_metal::Buffer], r: usize, n: usize) {
-    // Safety: each bisect step submits and waits before this reads.
-    let g0: &[f32] = unsafe { std::slice::from_raw_parts(bufs[5].as_ptr().add(r * n * 4).cast::<f32>(), 2) };
-    let d0: &[f32] = unsafe { std::slice::from_raw_parts(bufs[5].as_ptr().add(3 * r * n * 4).cast::<f32>(), 2) };
-    let sums: &[f32] = unsafe { std::slice::from_raw_parts(bufs[6].as_ptr().cast::<f32>(), 8) };
-    eprintln!("BISECT {tag}: g_f32 {g0:?} d_f32 {d0:?} sums {sums:?}");
-}
-
-fn mismatch_collector(_p: usize) -> usize {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static N: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
-    N[_p].fetch_add(1, Ordering::Relaxed)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,15 +381,15 @@ mod tests {
     /// A host view of a shared buffer as `u16`s at a byte offset (upstream
     /// `bufs[m].slice(u16, n)`).
     unsafe fn u16_at(b: &tensorfold_metal::Buffer, at: usize, n: usize) -> &[u16] {
-        std::slice::from_raw_parts(b.as_ptr().add(at).cast::<u16>(), n)
+        unsafe { std::slice::from_raw_parts(b.as_ptr().add(at).cast::<u16>(), n) }
     }
 
     unsafe fn i32_at(b: &tensorfold_metal::Buffer, at: usize, n: usize) -> &[i32] {
-        std::slice::from_raw_parts(b.as_ptr().add(at).cast::<i32>(), n)
+        unsafe { std::slice::from_raw_parts(b.as_ptr().add(at).cast::<i32>(), n) }
     }
 
     unsafe fn f32_at(b: &tensorfold_metal::Buffer, at: usize, n: usize) -> &[f32] {
-        std::slice::from_raw_parts(b.as_ptr().add(at).cast::<f32>(), n)
+        unsafe { std::slice::from_raw_parts(b.as_ptr().add(at).cast::<f32>(), n) }
     }
 
     /// Upstream: `affine_mm.zig:123  test "dense and gathered, each format,
@@ -423,7 +406,7 @@ mod tests {
         let counts = [37, 0, 70]; // an empty expert and partial tiles; densely, 107 rows (a partial tile)
         let r = counts[0] + counts[1] + counts[2];
         let mut rnd = Rnd::new(7);
-        for [bits, group] in [[4, 32]] {
+        for [bits, group] in [[4, 64], [4, 32], [8, 64], [8, 32]] {
             let w_bytes = e * n * k * bits / 8;
             let s_n = e * n * k / group;
             let bufs: Vec<tensorfold_metal::Buffer> = [
@@ -497,40 +480,15 @@ mod tests {
                 Ref { buf: &bufs[5], off: 3 * r * n * 4 },
                 Ref { buf: &bufs[5], off: 4 * r * n * 4 },
             ];
-            {
-                // Safety: fresh buffer, nothing in flight.
-                let b5 = unsafe { std::slice::from_raw_parts_mut(bufs[5].as_ptr(), 5 * r * n * 4) };
-                b5.fill(0xCD);
-            }
-            {
-                let pass = gpu.compute_pass();
-                let enc = pass.encoder();
-                row_sums(&enc, &pipes[0], group as u32, xr, sums, r as u32, k as u32);
-                pass.submit().unwrap();
-            }
-            pass_bisect(&gpu, "row_sums", &bufs, r, n);
-            {
-                let pass = gpu.compute_pass();
-                let enc = pass.encoder();
-                gather(&enc, &pipes[1], xr, sums, q, Ref::whole(&bufs[4]), out[1], r as u32, e as u32); // fp32
-                pass.submit().unwrap();
-            }
-            pass_bisect(&gpu, "gather", &bufs, r, n);
-            {
-                let pass = gpu.compute_pass();
-                let enc = pass.encoder();
-                dense(&enc, &pipes[1], xr, sums, q, out[3], r as u32); // fp32
-                pass.submit().unwrap();
-            }
-            pass_bisect(&gpu, "dense", &bufs, r, n);
-            {
-                let pass = gpu.compute_pass();
-                let enc = pass.encoder();
-                gather(&enc, &pipes[0], xr, sums, q, Ref::whole(&bufs[4]), out[0], r as u32, e as u32); // bf16
-                gather_to(&enc, &pipes[1], xr, sums, q, Ref::whole(&bufs[4]), out[4], Some(Ref::whole(&bufs[7])), r as u32, e as u32); // fp32, rows reversed
-                dense(&enc, &pipes[0], xr, sums, q, out[2], r as u32); // bf16
-                pass.submit().unwrap();
-            }
+            let pass = gpu.compute_pass();
+            let enc = pass.encoder();
+            row_sums(&enc, &pipes[0], group as u32, xr, sums, r as u32, k as u32);
+            gather(&enc, &pipes[0], xr, sums, q, Ref::whole(&bufs[4]), out[0], r as u32, e as u32); // bf16
+            gather(&enc, &pipes[1], xr, sums, q, Ref::whole(&bufs[4]), out[1], r as u32, e as u32); // fp32
+            dense(&enc, &pipes[0], xr, sums, q, out[2], r as u32); // expert 0's weights for every row, bf16
+            dense(&enc, &pipes[1], xr, sums, q, out[3], r as u32); // fp32
+            gather_to(&enc, &pipes[1], xr, sums, q, Ref::whole(&bufs[4]), out[4], Some(Ref::whole(&bufs[7])), r as u32, e as u32); // fp32, rows reversed
+            pass.submit().unwrap();
             // Safety: the pass above waited.
             unsafe {
                 let all = bufs[5].bytes();
@@ -552,13 +510,11 @@ mod tests {
                 let mut row_i: usize = 0;
                 for (ex, c) in counts.iter().enumerate() {
                     for _ in 0..*c {
-                        for (use_, pass_i) in [ex, 0].into_iter().enumerate() {
+                        for (pass_i, use_) in [ex, 0].into_iter().enumerate() {
                             for n2 in 0..n {
                                 let row = use_ * n + n2;
                                 let mut sum: f64 = 0.0;
                                 let mut mag: f64 = 0.0;
-                                let mut dots: Vec<f64> = Vec::new();
-                                let mut xs_dbg: f64 = 0.0;
                                 for g2 in 0..k / group {
                                     let mut dot: f64 = 0.0;
                                     let mut dmag: f64 = 0.0; // the sizes the fp32 sums carry: codes (4-bit ones plus 128) times x
@@ -578,26 +534,16 @@ mod tests {
                                         xs += xv;
                                         xmag += xv.abs();
                                     }
-                                        dots.push(dot);
-                                    if g2 == 0 { xs_dbg = xs; }
-                                    let sg = row * (k / group) + g2;
                                     let sg = row * (k / group) + g2;
                                     let s: f64 = f32of(sc[sg]) as f64;
                                     let b: f64 = f32of(bi[sg]) as f64;
-                                    if row_i == 0 && n2 == 0 {
-                                        eprintln!("G{g2} sg {sg} qv0 {} qv1 {} xv0 {} s {s} b {b} dot {dot} xs {xs} sum {sum}", if bits == 4 { (wb[(row * k) / 2] & 15) as u32 } else { wb[0] as u32 }, if bits == 4 { (wb[(row * k) / 2] >> 4) as u32 } else { wb[1] as u32 }, f32of(x[0]));
-                                    }
                                     sum += s * dot + b * xs;
                                     mag += s * dmag + (b - off * s).abs() * xmag;
                                 }
                                 let got: f64 = if pass_i == 0 { g32[row_i * n + n2] } else { d32[row_i * n + n2] } as f64;
                                 let got16 = if pass_i == 0 { g16[row_i * n + n2] } else { d16[row_i * n + n2] };
-                                if row_i == 0 && n2 < 4 && pass_i == 0 {
-                                    eprintln!("SEQ #{:?} ex{ex} use{use_} row{row} rowi{row_i} n{n2} pass{pass_i} got {got} sum {sum} wb0 {}", next_check(), wb[0]);
-                                }
                                 assert!(
-                                    (got - sum).abs() <= 4e-6 * mag + 1e-30,
-                                    "SEQFAIL bits {bits} group {group} pass {pass_i} row {row_i} n {n2}: got {got} sum {sum}"
+                                    (got - sum).abs() <= 4e-6 * mag + 1e-30
                                 ); // fp32 order only
                                 assert_eq!(bf16(got as f32), got16);
                             }

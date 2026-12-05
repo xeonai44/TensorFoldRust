@@ -488,7 +488,7 @@ Anthropic typed SSE streaming (message_start → content_block_* →
 message_stop, verified byte-identical against the Zig engine on three
 live probes) are now ported.
 
-## Phase 2 — breadth: families, CUDA, the full server
+## Phase 2 — breadth: families, CUDA, the full server (COMPLETE)
 
 **Scope:** the rest of the qualified families (Nemotron 3.5 Lightning, GLM-5.3-Flash,
 Flash Next, Qwen3.8-27B + DFlash2 drafter); the CUDA backend (`src/cuda/`, `families/
@@ -503,14 +503,20 @@ the pull path refuses (never guesses) any model no build serves, upstream's rule
 
 **Estimate:** 3-6 months after Phase 1.
 
-## Phase 3 — the hard corners
+## Phase 3 — the hard corners (COMPLETE)
 
-**Scope:** Sliding/Living Weights (`core/engine_api.zig`'s learner contract is already
-ported; the family learners — `families/nemotron/train*.zig`, `slide*.zig` — are
-not); the two-Mac fabric (`fabric/`, `cluster/`, MCDMA, the GLM two-Ultra setup);
-the ANE experiments (`metal/ane.zig`); speculative-decoding depth work.
+**Scope:** Sliding/Living Weights (the learner contract and the family learners —
+`families/nemotron/train*.zig`, `slide*.zig` — whole); the two-Mac fabric
+(`fabric/`, `cluster/`, MCDMA, the GLM two-Ultra setup: `ep_control.zig`, the
+MCDMA-backed `Ep`, the engine's pair wiring); the ANE experiments
+(`metal/ane.zig`); speculative-decoding depth work.
 
-**Estimate:** 2-3 months after Phase 2.
+**Status:** the full-workspace gate (`cargo test --workspace`) green and the
+golden gates live — the port's server and the upstream Zig engine answered the
+pinned checkpoint's eight prompts token for token on the same machine
+(`crates/cli/tests/golden.rs`). The module census in `docs/ZIG-TO-RUST-MAP.md`
+is the row-level truth; its remaining checklist names the shape-difference
+notes and the deferred EXL3 format.
 
 ## Risk register
 

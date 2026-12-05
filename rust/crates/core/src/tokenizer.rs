@@ -48,6 +48,15 @@ impl std::fmt::Debug for Tokenizer {
 }
 
 impl Tokenizer {
+    /// A tokenizer built in place, for the tests' byte-text fixtures —
+    /// upstream's `model_text.Text` vtable fakes stand where this
+    /// constructor stands (the port's concrete type needs the same
+    /// privilege the harnesses had). Not a load path: `open` is.
+    #[doc(hidden)]
+    pub fn for_tests(inner: tokenizers::Tokenizer) -> Tokenizer {
+        Tokenizer { inner }
+    }
+
     /// Loads `path/tokenizer.json`, or `path` itself when it names a .json file.
     ///
     /// Upstream: `tokenizer.zig:210`.

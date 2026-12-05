@@ -113,7 +113,7 @@ impl Marks<'_, '_> {
 /// carries its Ops by value (Zig copies the handle struct; the Ops is
 /// two references) so no caller's temporary keeps it alive.
 pub struct Forward<'a, 'd> {
-    pub c: Config,
+    pub c: Config, // Clone; the engine owns it
     pub w: &'a Weights<'d>,
     pub b: &'a Buffers<'a, 'd>,
     pub ops: Ops<'a, 'd>,
@@ -135,7 +135,7 @@ pub struct Forward<'a, 'd> {
 impl<'a, 'd> Forward<'a, 'd> {
     /// Upstream: `init` (cuda_forward.zig:53).
     pub fn init(
-        c: Config,
+        c: &Config,
         w: &'a Weights<'d>,
         b: &'a Buffers<'a, 'd>,
         ops: Ops<'a, 'd>,
@@ -143,6 +143,7 @@ impl<'a, 'd> Forward<'a, 'd> {
         nch: usize,
         sampled: bool,
     ) -> Forward<'a, 'd> {
+        let c = c.clone();
         let glue = Glue {
             set: ops.k.triton.as_ref(),
             f: &ops.k.glue,
@@ -190,7 +191,7 @@ impl<'a, 'd> Forward<'a, 'd> {
     }
 
     fn mshape(&self, rmax: usize) -> glue::Shape {
-        let c = self.c;
+        let c = self.c.clone();
         glue::Shape {
             proj: c.proj_dim(),
             xd: c.inner(),
@@ -223,7 +224,7 @@ impl<'a, 'd> Forward<'a, 'd> {
     /// (cuda_forward.zig:82).
     fn norm(&self, x: &mut u64, delta: Delta, w: u64, rows: usize, moe_f32: bool) -> Result<(), Error> {
         let b = self.b;
-        let c = self.c;
+        let c = self.c.clone();
         let next = if *x == b.h[0] { b.h[1] } else { b.h[0] };
         match delta {
             Delta::None => self.glue.add_rmsnorm(*x, None, w, *x, b.y, b.xs, rows, c.hidden, c.eps),
@@ -271,7 +272,7 @@ impl<'a, 'd> Forward<'a, 'd> {
     /// Shared matmuls, norms and experts retain each stream's mixer
     /// state. Upstream: `windowSegs` (cuda_forward.zig:102).
     pub fn window_segs(&self, segs: &[Seg<'_, '_>]) -> Result<(), Error> {
-        let c = self.c;
+        let c = self.c.clone();
         let b = self.b;
         let o = self.ops;
         let t = &self.glue;
@@ -440,7 +441,7 @@ impl<'a, 'd> Forward<'a, 'd> {
     /// expert, then up (relu^2) and down. Upstream: `experts`
     /// (cuda_forward.zig:183).
     pub fn experts(&self, m: &Moe, rows: usize, prompt: bool) -> Result<(), Error> {
-        let c = self.c;
+        let c = self.c.clone();
         let b = self.b;
         let o = self.ops;
         let ex = m.experts;
@@ -533,7 +534,7 @@ impl<'a, 'd> Forward<'a, 'd> {
     /// its codes: into its two halves' pair rows. Upstream:
     /// `sharedRest` (cuda_forward.zig:209).
     fn shared_rest(&self, m: &Moe, rows: usize, y_f32: bool) -> Result<(), Error> {
-        let c = self.c;
+        let c = self.c.clone();
         let ex = m.experts;
         for (h, r) in m.rest.iter().enumerate() {
             if *r != 0 {
@@ -559,7 +560,7 @@ impl<'a, 'd> Forward<'a, 'd> {
     /// pairs are fixed, so they need no routing. Upstream: `forked`
     /// (cuda_forward.zig:216).
     fn forked(&self, m: &Moe, rows: usize, sd: &'a Side<'d>) -> Result<(), Error> {
-        let c = self.c;
+        let c = self.c.clone();
         let b = self.b;
         let o = self.ops;
         let ex = m.experts;
@@ -705,7 +706,7 @@ impl<'a, 'd> Forward<'a, 'd> {
     /// A block mixer reads its Mamba state or attention cache from
     /// earlier rows. Upstream: `chunkMixer` (cuda_forward.zig:277).
     pub fn chunk_mixer(&self, w: &mut Walk, i: usize) -> Result<(), Error> {
-        let c = self.c;
+        let c = self.c.clone();
         let b = self.b;
         let o = self.ops;
         match self.w.blocks[i].kind {
@@ -762,7 +763,7 @@ impl<'a, 'd> Forward<'a, 'd> {
     /// attention's out projection, or the experts. Upstream:
     /// `chunkPost` (cuda_forward.zig:303).
     pub fn chunk_post(&self, w: &mut Walk, i: usize) -> Result<(), Error> {
-        let c = self.c;
+        let c = self.c.clone();
         let b = self.b;
         let blk = self.w.blocks[i];
         match blk.kind {
@@ -831,7 +832,7 @@ impl<'a, 'd> Forward<'a, 'd> {
     /// and the token after its last row. Upstream: `chunkFinish`
     /// (cuda_forward.zig:330).
     pub fn chunk_finish(&self, w: &mut Walk) -> Result<(), Error> {
-        let c = self.c;
+        let c = self.c.clone();
         let b = self.b;
         let o = self.ops;
         let rows = w.rows;

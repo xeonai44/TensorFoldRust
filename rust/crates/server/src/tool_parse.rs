@@ -976,7 +976,7 @@ mod tests {
     #[test]
     fn parses_the_custom_xml_markup_any_case() {
         let text = "One <wx:TOOL_CALL>{\"tool\": \"get_weather\", \"args\": {\"city\": \"Rome\"}}</wx:TOOL_CALL> two";
-        let parsed = parse(&text, &tools(), None);
+        let parsed = parse(text, &tools(), None);
         let calls = parsed.calls.expect("the reply calls a tool");
         assert_eq!(calls[0]["function"]["name"], "get_weather");
         assert_eq!(calls[0]["function"]["arguments"], r#"{"city":"Rome"}"#);
@@ -1009,7 +1009,7 @@ mod tests {
     #[test]
     fn parses_gemma_call_markup() {
         let text = "<|tool_call>call:get_weather{city:<|\"|>Paris<|\"|>, days:3}<tool_call|>";
-        let parsed = parse(&text, &tools(), None);
+        let parsed = parse(text, &tools(), None);
         let calls = parsed.calls.expect("the reply calls a tool");
         assert_eq!(calls[0]["function"]["name"], "get_weather");
         assert_eq!(calls[0]["function"]["arguments"], r#"{"city":"Paris","days":3}"#);

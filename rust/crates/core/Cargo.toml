@@ -19,4 +19,5 @@ minijinja = "2"
 # host layer, which exists on macOS alone — the same target gate upstream's
 # native registry applies.
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 tensorfold-metal = { path = "../metal" }

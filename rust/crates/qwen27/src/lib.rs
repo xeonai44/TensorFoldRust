@@ -1,0 +1,82 @@
+//! Dense Qwen text configuration and checkpoint contracts. GPU forward
+//! pieces follow separately.
+//!
+//! Port of `zig/src/families/qwen27/config.zig` (304 lines) — the qwen27
+//! family's foundation: the text shapes, the layer schedule (explicit
+//! layer_types or the full-attention interval), the rotary metadata, and
+//! the ordered checkpoint EOS ids merged from config and generation_config.
+//! The tests ride upstream's own fixture and edits.
+
+pub mod affine;
+pub mod attention;
+pub mod attention_plan;
+pub mod cache_fit;
+pub mod checkpoint;
+pub mod config;
+pub mod projection;
+pub mod prompt_glue;
+pub mod prompt_gpu;
+pub mod prompt_state;
+pub mod prompt_state_gpu;
+pub mod quant_gpu;
+pub mod runtime_sources;
+pub mod decode_round;
+pub mod dflash;
+#[cfg(target_os = "macos")]
+pub use dflash::lanes_backend;
+pub mod gdn_contract;
+pub mod gdn_hook;
+pub mod gdn_pool_gpu;
+pub mod gdn;
+pub mod gdn_plan;
+pub mod glue;
+pub mod host;
+pub mod model;
+pub mod forward;
+pub mod gpu_frame;
+pub mod glue_gpu;
+pub mod gpu_weights;
+pub mod round_plan;
+pub mod snapshot;
+pub mod session;
+pub mod simd_attention;
+pub mod taps;
+pub mod state;
+pub mod weights;
+
+#[cfg(test)]
+mod family_root {
+    //! The family root (upstream qwen27.zig, 54 lines): the module index
+    //! plus its test aggregate — the family's modules, compiled into the
+    //! test binary. core's gpu_profile is Phase 3 (dropped like GLM's);
+    //! gdn_test rides gdn_plan/gdn_contract's mirrored tests; weights_test
+    //! rides tests/weights.rs; ane_mlp (208) is Phase 3 with the Neural
+    //! Engine.
+
+    #[test]
+    fn the_family_root_aggregates() {
+        let _ = (
+            std::any::type_name::<crate::config::Config>(),
+            std::any::type_name::<crate::affine::Spec>(),
+            std::any::type_name::<crate::projection::Error>(),
+            std::any::type_name::<crate::round_plan::Round>(),
+        );
+    }
+
+    /// The Metal-bound modules (upstream's `_ = glue; _ = state; ...`).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_family_root_names_the_metal_modules() {
+        let _ = (
+            std::any::type_name::<crate::glue_gpu::Kernels>(),
+            std::any::type_name::<crate::state::Window>(),
+            std::any::type_name::<crate::model::Model>(),
+            std::any::type_name::<crate::attention::Attention>(),
+            std::any::type_name::<crate::prompt_glue::Qk>(),
+            std::any::type_name::<crate::prompt_state_gpu::Kernels>(),
+            std::any::type_name::<crate::simd_attention::Error>(),
+            std::any::type_name::<crate::snapshot::State>(),
+            std::any::type_name::<crate::session::TopTwo>(),
+        );
+    }
+}

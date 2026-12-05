@@ -1739,9 +1739,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-cluster"
+version = "0.1.0-phase0"
+dependencies = [
+ "memmap2",
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+ "tensorfold-engine",
+ "tensorfold-fabric",
+ "tensorfold-lanes",
+ "tensorfold-metal",
+]
+
+[[package]]
 name = "tensorfold-core"
 version = "0.1.0-phase0"
 dependencies = [
+ "libc",
  "memmap2",
  "minijinja",
  "serde",
@@ -1769,13 +1784,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-fabric"
+version = "0.1.0-phase3"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+]
+
+[[package]]
+name = "tensorfold-flashnext"
+version = "0.1.0-phase0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+ "tensorfold-metal",
+ "tensorfold-safetensors",
+]
+
+[[package]]
 name = "tensorfold-glm"
 version = "0.1.0-phase0"
 dependencies = [
+ "libc",
+ "memmap2",
+ "objc",
  "serde",
  "serde_json",
  "tensorfold-core",
+ "tensorfold-fabric",
+ "tensorfold-flashnext",
  "tensorfold-lanes",
+ "tensorfold-metal",
+ "tensorfold-nemotron",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-kimik3"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+ "tensorfold-metal",
  "tensorfold-safetensors",
 ]
 
@@ -1809,8 +1862,12 @@ dependencies = [
  "tensorfold-core",
  "tensorfold-cuda",
  "tensorfold-engine",
+ "tensorfold-flashnext",
+ "tensorfold-glm",
  "tensorfold-lanes",
+ "tensorfold-metal",
  "tensorfold-nemotron",
+ "tensorfold-qwen27",
  "tensorfold-qwen35",
  "tensorfold-server",
  "tokio",
@@ -1821,11 +1878,28 @@ dependencies = [
 name = "tensorfold-nemotron"
 version = "0.1.0-phase0"
 dependencies = [
+ "objc",
  "serde",
  "serde_json",
+ "sha2",
  "tensorfold-core",
  "tensorfold-cuda",
+ "tensorfold-engine",
  "tensorfold-lanes",
+ "tensorfold-metal",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-qwen27"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+ "tensorfold-engine",
+ "tensorfold-lanes",
+ "tensorfold-metal",
  "tensorfold-safetensors",
 ]
 
@@ -1852,6 +1926,7 @@ dependencies = [
 name = "tensorfold-server"
 version = "0.1.0-phase0"
 dependencies = [
+ "ahash",
  "axum",
  "futures",
  "getrandom 0.3.4",
@@ -1860,6 +1935,7 @@ dependencies = [
  "sha2",
  "tensorfold-core",
  "tensorfold-engine",
+ "tokenizers",
  "tokio",
  "tokio-stream",
  "tower",

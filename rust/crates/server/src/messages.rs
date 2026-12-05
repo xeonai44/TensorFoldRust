@@ -249,6 +249,9 @@ pub fn tool_arguments(messages: Vec<Value>) -> Vec<Value> {
 }
 
 #[cfg(test)]
+const TOOL_BLOCK_CONTENT: &str = "<tool_response>\ngot 42 rows\n</tool_response>";
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -352,6 +355,3 @@ mod tests {
     }
 }
 
-/// The wholly-tool-block test's content, byte-precise (upstream's own bytes).
-#[cfg(test)]
-const TOOL_BLOCK_CONTENT: &str = "<tool_response>\ngot 42 rows\n</tool_response>";

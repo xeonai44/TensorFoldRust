@@ -16,6 +16,10 @@ tensorfold-core = { path = "../core" }
 tensorfold-server = { path = "../server" }
 tensorfold-lanes = { path = "../lanes" }
 tensorfold-qwen35 = { path = "../qwen35" }
+tensorfold-metal = { path = "../metal" }
+tensorfold-glm = { path = "../glm" }
+tensorfold-qwen27 = { path = "../qwen27" }
+tensorfold-flashnext = { path = "../flashnext" }
 tensorfold-nemotron = { path = "../nemotron" }
 tensorfold-cuda = { path = "../cuda" }
 clap.workspace = true

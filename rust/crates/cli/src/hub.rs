@@ -242,6 +242,23 @@ pub fn repo_from_dir_name(name: &str) -> Option<String> {
     Some(format!("{}/{}", &rest[..sep], &rest[sep + 2..]))
 }
 
+/// The name a server answers to: --name, else the repo's or directory's last
+/// part. Port of the old hub.zig:61 `servedName` (kept beside its callers).
+pub fn served_name(name: &str, model: &str, dir: &str) -> String {
+    if !name.is_empty() {
+        return name.to_string();
+    }
+    let source = if is_repo_id_like(model) {
+        model.trim_end_matches('/')
+    } else {
+        dir.trim_end_matches('/')
+    };
+    Path::new(source)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| source.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,21 +313,4 @@ mod tests {
         assert!(repo_from_dir_name("models--no-sep").is_none());
         let _ = std::fs::remove_dir_all(&hub);
     }
-}
-
-/// The name a server answers to: --name, else the repo's or directory's last
-/// part. Port of the old hub.zig:61 `servedName` (kept beside its callers).
-pub fn served_name(name: &str, model: &str, dir: &str) -> String {
-    if !name.is_empty() {
-        return name.to_string();
-    }
-    let source = if is_repo_id_like(model) {
-        model.trim_end_matches('/')
-    } else {
-        dir.trim_end_matches('/')
-    };
-    Path::new(source)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| source.to_string())
 }

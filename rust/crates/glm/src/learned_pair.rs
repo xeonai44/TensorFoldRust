@@ -9,6 +9,7 @@ use tensorfold_lanes::learned_dirs;
 use tensorfold_lanes::learned_disk::{Admission, Result_};
 
 /// Upstream: `State` (learned_pair.zig:4).
+#[derive(Default)]
 pub struct State {
     pub admission: Admission,
     pub cap: u64,

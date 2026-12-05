@@ -307,7 +307,7 @@ pub fn digest(path: &str, size: u64) -> Result<[u8; 32], String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Read as _, Write as _};
+    use std::io::{BufRead, BufReader};
     use std::net::{TcpListener, TcpStream};
 
     /// A small HTTP server over an in-memory file: a range answered 206

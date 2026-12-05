@@ -79,6 +79,22 @@ impl<'a> Ref<'a> {
     pub fn whole(buf: &'a Buffer) -> Ref<'a> {
         Ref { buf, off: 0 }
     }
+
+    /// Upstream: `weights.zig:9  at` — the same buffer `bytes` in.
+    pub fn at(&self, bytes: usize) -> Ref<'a> {
+        Ref { buf: self.buf, off: self.off + bytes }
+    }
+
+    /// Upstream: `weights.zig:14  addr` — the ref's host address
+    /// (`contents() + off`).
+    ///
+    /// # Safety
+    ///
+    /// Shared storage only; the caller must hold the bytes against
+    /// concurrent GPU writes (the state's resets happen before any dispatch).
+    pub unsafe fn addr(&self) -> *mut u8 {
+        unsafe { self.buf.as_ptr().add(self.off) }
+    }
 }
 
 /// Upstream: `moe_route.zig:18  fn bind` — a ref to a buffer index.
@@ -105,7 +121,7 @@ pub fn logits(
     e.set_value(&rows, 2);
     bind(e, 3, out);
     e.dispatch_groups(
-        (s.experts as u64 / 4, (rows as u64 + 3) / 4, 1),
+        (s.experts as u64 / 4, (rows as u64).div_ceil(4), 1),
         (256, 1, 1),
     );
 }
@@ -139,6 +155,7 @@ pub struct Outputs<'a> {
 /// Upstream: `moe_route.zig:32  select` — the top-k by sigmoid + bias (ties
 /// to the lower id), weights normalized and scaled, and the groups for experts
 /// `own`; the nine outputs bind at indices 3..12 in their order.
+#[allow(clippy::too_many_arguments)]
 pub fn select(
     e: &Encoder,
     pipe: &Pipeline,
@@ -211,7 +228,12 @@ mod tests {
             seen[v as usize] = true;
         }
         assert!(seen.iter().all(|&b| b));
-        assert_eq!(1 * k + 0, out[1] as usize); // q 0, m 0, i 0, tm 0, tn 1: expert 1, k 0
-        assert_eq!(0 * k + 1, out[4] as usize); // tm 1, tn 0: expert 0, k 1
+        // upstream's arithmetic, verbatim: q 0, m 0, i 0, tm 0, tn 1 is
+        // expert 1, k 0; tm 1, tn 0 is expert 0, k 1
+        #[allow(clippy::identity_op, clippy::erasing_op)]
+        let spots = [(1 * k + 0, 1usize), (0 * k + 1, 4usize)];
+        for (want, at) in spots {
+            assert_eq!(want, out[at] as usize);
+        }
     }
 }

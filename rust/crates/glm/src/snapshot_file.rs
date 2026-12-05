@@ -7,8 +7,6 @@
 //! test mirrored over std::fs.
 
 use std::fs;
-use std::io::Write;
-use std::path::Path;
 
 use tensorfold_core::snapshot_file as checked;
 
@@ -99,6 +97,8 @@ pub fn read(file: &str, at: u32, payload: &mut [u8]) -> Result<(), HalfError> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
 
     /// Upstream's `both GLM half files refuse a changed body, legacy
@@ -133,6 +133,6 @@ mod tests {
         drop(f);
         assert_eq!(Err(HalfError::SnapshotRead), read(&file, 128, &mut out));
         std::fs::remove_file(&file).ok();
-        let _ = Path::new(&file).exists();
+        assert!(!std::path::Path::new(&file).exists());
     }
 }

@@ -73,7 +73,7 @@ impl<'d> Head<'d> {
         if e.w.mtp.is_none() {
             return Err(Error::NoMtpHead);
         }
-        let c = e.c;
+        let c = e.c.clone();
         let d = c.hidden;
         let r = crate::cuda_state::PREFILL_ROWS;
         let kv = e.max_len * c.kv_heads * c.head_dim * 2;
@@ -277,7 +277,7 @@ impl<'d> Head<'d> {
     /// last row's output and draft-head logits. Upstream: `forward`
     /// (cuda_mtp.zig:135).
     fn forward(&self, e: &Engine<'_, 'd>, rows: usize, tail: bool, meta: u64) -> Result<(), Error> {
-        let c = e.c;
+        let c = e.c.clone();
         // the head's weights, read whole (Copy) as upstream's `.?` does
         let m = e.w.mtp.unwrap();
         {
@@ -548,7 +548,7 @@ impl<'d> Head<'d> {
     /// MTPHead.absorb_rows: a prompt chunk's rows into the head's
     /// cache, keys and values only. Upstream: `absorb` (cuda_mtp.zig:281).
     pub fn absorb(&mut self, e: &mut Engine<'_, 'd>, hidden: u64, tokens: &[u32]) -> Result<(), Error> {
-        let c = e.c;
+        let c = e.c.clone();
         let m = e.w.mtp.unwrap();
         let rows = tokens.len();
         (|| -> Result<(), Error> {

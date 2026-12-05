@@ -507,7 +507,7 @@ impl<'a, 'd> Loader<'a, 'd, '_, '_> {
         ck: &Checkpoint,
         name: &str,
         pre: &str,
-        c: Config,
+        c: &Config,
         shared_down: Option<[Part<'_>; 3]>,
     ) -> Result<cuda_kernels::Experts, Error> {
         let s_up = three(ck, pre, "shared_experts.up_proj")?;
@@ -724,7 +724,7 @@ impl<'a, 'd> Loader<'a, 'd, '_, '_> {
         ck: &Checkpoint,
         name: &str,
         pre: &str,
-        c: Config,
+        c: &Config,
     ) -> Result<Moe, Error> {
         let router = ck.expect(&format!("{pre}gate.weight"), DType::BF16, &[c.experts, c.hidden])?;
         let bias = ck.expect(
@@ -813,14 +813,14 @@ fn three<'t>(ck: &'t Checkpoint, pre: &str, mid: &str) -> Result<[Part<'t>; 3], 
 pub fn load<'d>(
     ops: &Ops<'_, 'd>,
     dir: &std::path::Path,
-    c: Config,
+    c: &Config,
     with_mtp: bool,
 ) -> Result<Weights<'d>, Error> {
     if c.group_size != 64 || c.bits != 4 {
         return Err(Error::UnsupportedQuantization);
     }
     let mut w = Weights {
-        config: c,
+        config: c.clone(),
         embed: Embed {
             w: 0,
             s: 0,
@@ -924,7 +924,7 @@ fn load_mtp(
     held: &mut Held,
     main: &Checkpoint,
     dir: &std::path::Path,
-    c: Config,
+    c: &Config,
 ) -> Result<(), Error> {
     let ck = {
         let mut head = Checkpoint::empty();

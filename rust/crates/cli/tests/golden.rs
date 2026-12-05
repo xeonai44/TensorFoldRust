@@ -27,7 +27,7 @@ const PROMPTS: &[(&str, u32, f64, Option<u64>)] = &[
     ("A random color?", 12, 0.8, None),
 ];
 
-struct Server(Child, u16);
+struct Server(Child, #[allow(dead_code)] u16);
 
 impl Server {
     /// Start the server and wait until its listener answers (the startup lines go
@@ -49,12 +49,9 @@ impl Server {
         let mut server = Server(child, port);
         let started = Instant::now();
         loop {
-            match server.0.try_wait() {
-                Ok(Some(_)) => {
-                    eprintln!("skipping: the server exited before serving");
-                    return None;
-                }
-                _ => {}
+            if let Ok(Some(_)) = server.0.try_wait() {
+                eprintln!("skipping: the server exited before serving");
+                return None;
             }
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
                 return Some(server);
@@ -164,8 +161,8 @@ fn rust_answers_match_the_zig_engine_token_for_token() {
         eprintln!("MATCH {:?} -> {:?}", content, zc);
     }
 
-    /// The legacy completion surface, both servers: the same greedy text
-    /// and usage (openai.zig's is_chat=false half).
+    // The legacy completion surface, both servers: the same greedy text
+    // and usage (openai.zig's is_chat=false half).
     for port in [ZIG_PORT, RUST_PORT] {
         let body = format!(
             "{{\"model\": \"{served}\", \"prompt\": \"Say hello in one sentence.\", \"max_tokens\": 48, \"temperature\": 0}}",

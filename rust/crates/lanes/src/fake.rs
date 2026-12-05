@@ -114,6 +114,11 @@ pub struct Fake {
 }
 
 impl Fake {
+    /// The live lanes' count (upstream's `target.lanes.count()` reads).
+    pub fn lanes_count(&self) -> usize {
+        self.lanes.len()
+    }
+
     pub fn new() -> Fake {
         Fake {
             pattern: vec![11, 12, 13],

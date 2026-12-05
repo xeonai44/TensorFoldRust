@@ -132,6 +132,40 @@ pub fn parse_header_prefix(
 
 impl<'a> SafeTensors<'a> {
     /// Parse `bytes` (a whole safetensors file).
+    /// The prefix-filtered parse: only the entries naming `prefix` (the
+    /// no-dump pack's language_model walk, which must not stop on a
+    /// vision tower's rank-five entry). Entries outside the prefix skip.
+    pub fn parse_prefix(bytes: &'a [u8], prefix: &str) -> Result<SafeTensors<'a>, Error> {
+        if bytes.len() < 8 {
+            return Err(Error::BadHeaderLength);
+        }
+        let header_len = u64::from_le_bytes(bytes[0..8].try_into().unwrap()) as usize;
+        if header_len > bytes.len().saturating_sub(8) {
+            return Err(Error::BadHeaderLength);
+        }
+        let header_end = 8 + header_len;
+        let header = std::str::from_utf8(&bytes[8..header_end]).map_err(|_| Error::NotUtf8)?;
+        let value: Value =
+            serde_json::from_str(header).map_err(|_| Error::BadSafetensors)?;
+        let object = value.as_object().ok_or(Error::BadSafetensors)?;
+        let mut entries = Vec::new();
+        for (name, spec) in object {
+            if name == "__metadata__" || !name.starts_with(prefix) {
+                continue;
+            }
+            if let Ok(entry) = parse_entry(name, spec, bytes.len() - header_end) {
+                entries.push((name.clone(), entry));
+            }
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(SafeTensors {
+            header: value,
+            entries,
+            bytes,
+            data_start: header_end,
+        })
+    }
+
     pub fn parse(bytes: &'a [u8]) -> Result<SafeTensors<'a>, Error> {
         if bytes.len() < 8 {
             return Err(Error::BadHeaderLength);
@@ -171,6 +205,11 @@ impl<'a> SafeTensors<'a> {
     /// Every tensor name, in name order.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|(n, _)| n.as_str())
+    }
+
+    /// The header's entries in name order (the Metal checkpoint's walk).
+    pub fn entries(&self) -> &[(String, Entry)] {
+        &self.entries
     }
 
     /// Upstream: `safetensors.zig` `get` — a tensor by name, or None when absent.

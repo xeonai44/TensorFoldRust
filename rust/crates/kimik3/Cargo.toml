@@ -1,0 +1,13 @@
+[package]
+name = "tensorfold-kimik3"
+description = "Kimi K3 on Metal: KDA and MLA layers, latent MoE with MXFP4 experts (port of zig/src/families/kimi_k3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+tensorfold-metal = { path = "../metal" }
+tensorfold-safetensors = { path = "../safetensors" }
+serde_json.workspace = true

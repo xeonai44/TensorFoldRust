@@ -187,9 +187,12 @@ pub trait Engine: Send + Sync {
     /// no count.
     fn memory(&self, reset_peak: bool) -> Option<Memory>;
 
-    /// The engine's queue as an idle keepalive target; None until a Metal engine exists.
-    fn keepalive(&self) -> Option<()> {
-        None // TODO(upstream: engine_api.zig:281, keepalive.zig) — Metal Phase 2.
+    /// The engine's queue as an idle keepalive target: the tick closure
+    /// the server's ticker runs (one tiny commit that keeps macOS's
+    /// residency wired); None when the backend has no queue target
+    /// (upstream engine_api.zig:281's `keepalive` slot, Metal-only).
+    fn keepalive(&self) -> Option<std::sync::Arc<dyn Fn() + Send + Sync>> {
+        None
     }
 
     /// One logit per label, and the vocabulary logsumexp; None/Unsupported until a family

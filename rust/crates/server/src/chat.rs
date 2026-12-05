@@ -143,7 +143,7 @@ impl EventSink for Mailbox {
         let mut inner = self.shared.0.lock().unwrap();
         match event {
             Event::Prefilled(cached) => inner.cached = Some(cached),
-            Event::Logprobs(_) => {}
+            Event::Logprobs(rows) => inner.rows.extend_from_slice(rows),
             Event::Tokens(tokens) => inner.tokens.extend_from_slice(tokens),
             Event::Finished(f) => {
                 inner.finished = true;
@@ -414,8 +414,6 @@ fn runtime_objects(
     prefilled: Option<std::time::Instant>,
     first: Option<std::time::Instant>,
     finished: std::time::Instant,
-    window: u32,
-    used: usize,
 ) -> (Value, Value) {
     let decode_s = prefilled
         .map(|p| finished.duration_since(p).as_secs_f64().max(0.0))
@@ -432,10 +430,6 @@ fn runtime_objects(
             }
         },
         "engine": engine,
-        // The window and the prompt's use of it (compact.zig:106's stamp,
-        // always on)
-        "context_window": window,
-        "context_used": used,
         // The reply's decode seconds, as tokens_per_second divides them
         "tokens_per_second": if decode_s > 0.0 {
             decode_tokens as f64 / decode_s
@@ -929,10 +923,20 @@ pub fn count_tokens(state: &AppState, body: &Value) -> Result<usize, String> {
         .map(|e| crate::fields::coerce_effort(e, &levels).to_string());
     // The tools the template offers (anthropic.zig:53)
     let active_tools = crate::tool_specs::active(body.get("tools"), body.get("tool_choice"))?;
+    // the messages normalize for this template (upstream anthropic.zig:54:
+    // messages_mod.normalize before prompt.renderIds — the late system
+    // re-rolls in the count the way the serve walk re-rolls it)
+    let normalized = crate::messages::normalize(
+        Some(&Value::Array(messages.clone())),
+        text.late_system,
+        text.needs_user_after_tool,
+    )
+    .map_err(crate::errors::Refused::request)?;
+    let normalized = crate::messages::tool_arguments(normalized);
     tensorfold_core::render_ids(
         &text.template,
         &text.tokenizer,
-        messages,
+        &normalized,
         tensorfold_core::RenderOptions {
             add_generation_prompt: true,
             enable_thinking: thinking,
@@ -1053,7 +1057,23 @@ pub(crate) fn rewind_len(
     thinking: bool,
     effort: Option<&str>,
 ) -> usize {
-    let Some(user_index) = (0..messages.len()).rev().find(|&i| {
+    rewind_len_within(text, messages, messages.len(), tools, prompt, thinking, effort)
+}
+
+/// The same walk over the cached history's span alone (upstream
+/// prompt.zig:98's `real_count` — a warm continuation's later messages sit
+/// outside the cache the rewind names).
+pub(crate) fn rewind_len_within(
+    text: &crate::Text,
+    messages: &[Value],
+    real_count: usize,
+    tools: &[Value],
+    prompt: &[u32],
+    thinking: bool,
+    effort: Option<&str>,
+) -> usize {
+    let real_count = real_count.min(messages.len());
+    let Some(user_index) = (0..real_count).rev().find(|&i| {
         messages[i]
             .get("role")
             .and_then(Value::as_str)
@@ -1193,7 +1213,11 @@ pub(crate) fn prepare(state: &AppState, raw: &Value) -> Result<Prepared, crate::
     // chat.prepare).
     let normalized = crate::messages::normalize(
         raw.get("messages"),
-        "system",
+        state
+            .text
+            .as_ref()
+            .map(|t| t.late_system)
+            .unwrap_or("system"),
         state
             .text
             .as_ref()
@@ -1255,7 +1279,8 @@ pub(crate) fn prepare_messages(
         Err(m) => return Err(crate::errors::Refused::request(m)),
     };
     if logprobs_count.is_some()
-        && (!active_tools.is_empty()
+        && (body.get("stream").is_some_and(crate::pyrepr::truthy)
+            || !active_tools.is_empty()
             || body.get("stop").is_some_and(crate::pyrepr::truthy)
             || body.get("thinking_budget").is_some_and(crate::pyrepr::truthy)
             || crate::grammar::FIELDS
@@ -1542,7 +1567,7 @@ pub(crate) fn prepare_completion(
     // specials (prompt.zig:79-86); messages through the template
     let (ids, history, rewind, system_len) = match &prompt {
         Some(CompletionPrompt::Text(t)) => (
-            text.tokenizer.encode_special(t),
+            text.tokenizer.encode_special(t.as_str()),
             0,
             0,
             0usize,
@@ -1874,8 +1899,6 @@ pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
         prefilled,
         first,
         finished,
-        state.engine_info.as_ref().map_or(0, |i| i.context_window),
-        prompt_len,
     );
     let _ = last; // the metrics' queue-time read, upstream's gen.last_ns
     // The eos the model wrote ends the reply: the strip before the decode
@@ -2003,19 +2026,6 @@ pub async fn chat_completions(
                 .into_response()
         }
     };
-    let mut reply = match tokio::task::block_in_place(|| generate_with(&state, &body)) {
-        Ok(reply) => reply,
-        Err(refused) => {
-            let code =
-                StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
-            return (code, crate::json_write::PythonJson(crate::errors::wrap_error(crate::errors::error_body(
-                &refused, "messages",
-            ))))
-                .into_response();
-        }
-    };
-    // The reply's calls parsed out of its content (openai.zig:309)
-    let calls = attach_calls(&mut reply, &tools, &policy);
     // The reply's id: the prefix then 32 random hex digits (openai.zig:220's
     // ids.make)
     let id = crate::ids::make("chatcmpl-", 32);
@@ -2102,6 +2112,19 @@ pub async fn chat_completions(
             .keep_alive(KeepAlive::default())
             .into_response()
     } else {
+    let mut reply = match tokio::task::block_in_place(|| generate_with(&state, &body)) {
+        Ok(reply) => reply,
+        Err(refused) => {
+            let code =
+                StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
+            return (code, crate::json_write::PythonJson(crate::errors::wrap_error(crate::errors::error_body(
+                &refused, "messages",
+            ))))
+                .into_response();
+        }
+    };
+    // The reply's calls parsed out of its content (openai.zig:309)
+    let calls = attach_calls(&mut reply, &tools, &policy);
         let whole = whole_body(&id, &model, created, &reply, calls.as_deref());
         // The next turn's prompt prefilled in the background, from the
         // reply as its client got it (openai.zig:363's warmNext)
@@ -2200,9 +2223,7 @@ struct Bridge {
     received: std::time::Instant,
     prefilled: Option<std::time::Instant>,
     first: Option<std::time::Instant>,
-    window: u32,
     compaction: Option<Value>,
-    prompt_len: usize,
     /// The chat surface's chunks; a completion's carry `text`
     /// (openai.zig:257-273).
     is_chat: bool,
@@ -2321,9 +2342,12 @@ impl Bridge {
             self.sink(json!({"reasoning_content": piece}))?;
         }
         // The call markup hides from the prose, the tail held back
-        // (chat.zig:400-401)
+        // (chat.zig:400-402: hideInto, then heldBack — once a call hides,
+        // the trailing whitespace stays unsent, so the stream sends
+        // nothing the whole reply's call-parse would not show)
         let shown = if self.has_tools {
-            crate::reply_text::hide_tool_calls(&answer, false)
+            let hidden = crate::reply_text::hide_tool_calls(&answer, false);
+            crate::reply_text::held_back(&hidden, true).to_string()
         } else {
             answer.clone()
         };
@@ -2510,13 +2534,15 @@ impl Bridge {
             self.prefilled,
             self.first,
             finished,
-            self.window,
-            self.prompt_len,
         );
         // The compaction object of the stamp (compact.zig:83's stamp, the
         // streamed shape)
         let mut runtime = runtime;
         if let Some(c) = &self.compaction {
+            // the stamp's window and the prompt's use of it ride the
+            // compaction object's own fields (compact.zig:106/118-119)
+            runtime["context_window"] = c["context_window"].clone();
+            runtime["context_used"] = c["context_used"].clone();
             runtime["compaction"] = c.clone();
         }
         response_extras(
@@ -2581,7 +2607,6 @@ pub(crate) fn bridge(
         drafts,
         engine,
         received,
-        window,
         compaction,
         ..
     } = start;
@@ -2606,7 +2631,6 @@ pub(crate) fn bridge(
         drafts,
         engine,
         received,
-        window,
         compaction,
     );
     if result.is_err() {
@@ -2651,7 +2675,6 @@ fn bridge_inner(
     drafts: bool,
     engine: String,
     received: std::time::Instant,
-    window: u32,
     compaction: Option<Value>,
 ) -> Result<(), SendError> {
     let has_tools = !tools.is_empty();
@@ -2680,9 +2703,7 @@ fn bridge_inner(
         received,
         prefilled: None,
         first: None,
-        window,
         compaction,
-        prompt_len,
         is_chat,
         separate_usage,
     };
@@ -2845,9 +2866,10 @@ mod tests {
         // The greedy-only engine refuses, its message by the defaults'
         // temperature (server.zig:143-146)
         let mut greedy = AppState::new(crate::Config::new("m".into()));
-        let mut info = tensorfold_engine::Info::default();
-        info.greedy_only = true;
-        greedy.engine_info = Some(info);
+        greedy.engine_info = Some(tensorfold_engine::Info {
+            greedy_only: true,
+            ..tensorfold_engine::Info::default()
+        });
         let fields = json!({"temperature": 0.7});
         assert_eq!(
             resolve_sampling(&greedy, &fields, &ids),
@@ -2881,7 +2903,7 @@ mod tests {
         assert_eq!(form.tail.as_deref(), Some(">"));
         // The Gemma envelope
         let rendered = "<|tool_call>{\"name\": \"tfprobe_fn\"}<tool_call|>";
-        let form = find_call_form(&rendered).expect("the probe's form");
+        let form = find_call_form(rendered).expect("the probe's form");
         assert_eq!(form.opener, "<|tool_call>");
         // The LAST opener before the name wins
         let rendered = format!("<|tool_call> far {OPENER}tfprobe_fn");
@@ -2931,8 +2953,8 @@ mod tests {
             "This server's maximum context length is 32768 tokens, but the rendered prompt has 30000 tokens and requests 4096 reply tokens, which exceeds the context window. Reduce the prompt to at most 28672 prompt tokens or request at most 2768 reply tokens, including chat template and thinking tokens."
         );
         // The reply-budget math: window - limit and window - prompt
-        assert_eq!(context_too_big(100, 80, 40).contains("at most 60 prompt tokens"), true);
-        assert_eq!(context_too_big(100, 80, 40).contains("at most 20 reply tokens"), true);
+        assert!(context_too_big(100, 80, 40).contains("at most 60 prompt tokens"));
+        assert!(context_too_big(100, 80, 40).contains("at most 20 reply tokens"));
     }
 
     /// history_len (prompt.zig:104): the no-generation render's length when
@@ -2994,14 +3016,15 @@ mod tests {
             Some(received), // no decode time: prefilled == finished
             Some(received),
             received,
-            32768,
-            100,
         );
         assert_eq!(runtime["enable_thinking"], true);
         assert_eq!(runtime["reasoning_effort"], "high");
         assert_eq!(runtime["engine"], "metal");
-        assert_eq!(runtime["context_window"], 32768);
-        assert_eq!(runtime["context_used"], 100);
+        // the window and its use ride the compaction stamp alone (upstream
+        // compact.zig:118-119's stampToRuntime; the runtime object with
+        // compaction off carries neither)
+        assert!(runtime.get("context_window").is_none());
+        assert!(runtime.get("context_used").is_none());
         assert_eq!(runtime["tokens_per_second"], 0.0); // no decode seconds
         assert_eq!(runtime["seconds"], 0.0);
         assert_eq!(runtime["prefill_seconds"], 0.25);
@@ -3030,8 +3053,6 @@ mod tests {
             None,
             None,
             received,
-            0,
-            0,
         );
         assert_eq!(runtime["reasoning_effort"], "none");
         assert_eq!(runtime["sampling"], "greedy");
@@ -3044,7 +3065,7 @@ mod tests {
         };
         let (_, speculative) = runtime_objects(
             true, None, "metal", true, true, &tokens, &stats,
-            received, None, None, received, 0, 0,
+            received, None, None, received,
         );
         assert_eq!(speculative["proposer"], json!({"kind": "ngram"}));
     }

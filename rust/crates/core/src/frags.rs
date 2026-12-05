@@ -80,15 +80,6 @@ fn value(i: usize, salt: usize) -> f32 {
     ((i * 7 + salt * 3) % 5) as i32 as f32 - 2.0
 }
 
-/// A host view of a shared buffer's bytes as `u16`s (upstream
-/// `buffer.slice(u16, n)` over the contents).
-///
-/// Safety: the buffer must outlive the view and no in-flight GPU work may
-/// write it (the check waits for completion before it reads).
-unsafe fn u16_slice(buffer: &Buffer, n: usize) -> &[u16] {
-    std::slice::from_raw_parts(buffer.as_ptr().cast::<u16>(), n)
-}
-
 /// nax.h's layout checked on this GPU, A B^T and A E against the host's sums:
 /// [`FragsError::FragLayout`] when it is wrong.
 ///

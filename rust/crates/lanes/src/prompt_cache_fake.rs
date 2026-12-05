@@ -15,7 +15,6 @@
 use crate::prompt_cache::{
     single_forget_checked, single_reclaim, Plan, Saved, Snapshots, Store, StoreError,
 };
-use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 

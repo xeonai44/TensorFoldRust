@@ -459,7 +459,7 @@ fn count_msgs(text: &crate::state::Text, msgs: &[Value]) -> usize {
 
 /// Where the kept tail starts: the earliest cut whose messages still fit
 /// the keep budget. Upstream: `keptStart` (compact.zig:196).
-fn kept_start(
+pub(crate) fn kept_start(
     text: &crate::state::Text,
     msgs: &[Value],
     keep: usize,

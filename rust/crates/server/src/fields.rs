@@ -673,7 +673,7 @@ mod tests {
     #[test]
     fn stop_options_shapes() {
         let (ignore, stops) = stop_options(&json!({})).unwrap();
-        assert!(!(ignore || !stops.is_empty()));
+        assert!(!ignore && stops.is_empty());
         let (ignore, stops) = stop_options(&json!({"stop": "END"})).unwrap();
         assert!(!ignore);
         assert_eq!(stops, ["END"]);
