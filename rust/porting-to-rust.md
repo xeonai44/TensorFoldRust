@@ -4,7 +4,7 @@
 
 ## Important Details
 - Upstream Zig: `/Volumes/llm/tensorfold`; Rust port: `/Volumes/llm/tensorfoldrust` (**no commits ever** — 646 files staged via `git add -A`; always `cd /Volumes/llm/tensorfoldrust && …` or pass `workdir` — the shell drifts)
-- **Ubuntu box**: 192.168.1.55, user ubuntu, password ubuntu, workdir `/home/ganzoubuntu/development/tensorfoldrust`. Ship: `sshpass -p 'ubuntu' rsync -az --delete --exclude target --exclude .git /Volumes/llm/tensorfoldrust/ ubuntu@192.168.1.55:/home/ubuntu/development/tensorfoldrust/`. Box has CUDA stubs only (compile-verify); box RAM 30 GiB — use `--jobs 2` when it's loaded
+- **Ubuntu box**: 192.168.1.55, user ubuntu, password ubuntu, workdir `/home/ubuntu/development/tensorfoldrust`. Ship: `sshpass -p 'ubuntu' rsync -az --delete --exclude target --exclude .git /Volumes/llm/tensorfoldrust/ ubuntu@192.168.1.55:/home/ubuntu/development/tensorfoldrust/`. Box has CUDA stubs only (compile-verify); box RAM 30 GiB — use `--jobs 2` when it's loaded
 - **Gates at last full count: Mac 598/0, box 483/0, 646 files staged, docs through tranche 142** (T143 nemotron encoder mid-flight, not yet gated)
 - **Models dir (user directive): `/Volumes/llm/tensorfoldrustmodels/`** — holds `flash-next-6bit` (147.2 GiB, TensorFold/Qwen3.8-Flash-Next-MLX-6bit-MTP, 30 shards), `qwen27-4bit` (15.0 GiB, TensorFold/Qwen3.8-27B-MLX-4bit), `dflash2` (3.6 GiB, z-lab/Qwen3.8-27B-DFlash2). This Mac has **16 GiB RAM** — FlashNext pack-parity/engine gates and any weight-resident run need a ≥192 GiB Mac; host-side gates run here
 - Core rules: every ported declaration cites `file.zig:line`; never guess; kernels byte-identical; gates = full workspace tests + clippy + golden byte-parity on the Mac; compile+test on the box
