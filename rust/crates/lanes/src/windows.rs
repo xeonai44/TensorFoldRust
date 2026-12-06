@@ -440,22 +440,24 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
             p.tokens = &p.tokens[..c as usize];
         }
     }
-    let rows: Vec<Value<'_>> = plans
-        .iter()
-        .map(|p| {
-            Value::List(arena.alloc_slice_copy(&[
-                Value::Str(p.kind.name()),
-                Value::Int(p.count() as i64),
-            ]))
-        })
-        .collect();
-    crate::trail::event(
-        e,
-        &[
-            f("ev", Value::Str("alloc")),
-            f("plans", Value::List(arena.alloc_slice_copy(&rows))),
-        ],
-    )?;
+    if e.log.is_some() {
+        let rows: Vec<Value<'_>> = plans
+            .iter()
+            .map(|p| {
+                Value::List(arena.alloc_slice_copy(&[
+                    Value::Str(p.kind.name()),
+                    Value::Int(p.count() as i64),
+                ]))
+            })
+            .collect();
+        crate::trail::event(
+            e,
+            &[
+                f("ev", Value::Str("alloc")),
+                f("plans", Value::List(arena.alloc_slice_copy(&rows))),
+            ],
+        )?;
+    }
     Ok(())
 }
 
@@ -488,10 +490,8 @@ pub fn build<'e, 's>(e: &mut Engine<'e>, p: &Plan<'s>, early: bool) -> Result<Wi
     } else {
         &[]
     };
-    let positions: &'static mut [u64] = arena.alloc_slice_copy(&vec![0u64; rows]);
-    for (x, d) in positions.iter_mut().zip(&ds) {
-        *x = p.position + 1 + *d as u64;
-    }
+    let positions: &'static mut [u64] =
+        arena.alloc_slice_fill_with(rows, |i| p.position + 1 + ds[i] as u64);
     // Safety: the stream pointer.
     let pending = unsafe { (*p.stream).pending.expect("a round's stream holds a pending token") };
     // The window's stream pointer erases like every cross-link in the core.
@@ -520,7 +520,7 @@ pub fn row_parents(e: &mut Engine<'_>, w: &Window<'_>) -> Result<&'static [i32],
 /// read them back). Upstream: `windows.zig:232  pub fn tokens`.
 pub fn tokens(e: &mut Engine<'_>, w: &Window<'_>, o: &Verified<'_>) -> &'static [u32] {
     let arena = e.arena();
-    let out: &'static mut [u32] = arena.alloc_slice_copy(&vec![0u32; w.rows()]);
+    let out: &'static mut [u32] = arena.alloc_slice_fill_default(w.rows());
     out[0] = w.pending;
     out[1..1 + w.held as usize].copy_from_slice(&o.drafts[..w.held as usize]);
     out[1 + w.held as usize..].copy_from_slice(w.tokens);

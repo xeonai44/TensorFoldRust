@@ -328,3 +328,25 @@ retain the one-shot implementation and behavior. The full-vocabulary sampled pat
 not yet a demonstrated win and remains open, as do lane-round allocation work and the
 Qwen state-copy/GPU-pipeline prototypes. Exactness gates remain mandatory after every
 performance tranche.
+
+## ADR-018: Remove lane-round temporaries without changing arena or stream ownership
+
+**Context:** Production lane rounds built heap vectors only to copy them into the round
+arena, cloned the live list during shared-round landing and finished-stream cleanup,
+and constructed log arguments even when the recorder was disabled. These allocations
+sit beside every backend round, but the lane pointer topology and arena lifetimes are
+correctness-critical.
+
+**Decision:** Use `bumpalo`'s direct slice initialization (`alloc_slice_fill_default`
+and `alloc_slice_fill_with`) at existing allocation sites, iterate the live list by
+borrow where no mutation requires a copy, compact finished streams in place, and guard
+log-only vector construction with `Engine.log.is_some()`. Do not change arena reset
+points, stream ownership, backend calls, round decisions, or event ordering. Keep an
+allocation-counting regression and Criterion fake-backend baselines for one and two
+streams.
+
+**Consequences:** The warm single-stream round drops from 21 to 18 allocations. The
+fake-backend comparison improves by 50.0% for one stream and 12.3% for two shared
+streams, while upstream lane exactness remains green. These are host/fake-backend
+measurements, not a GPU serving-speed claim. No new unsafe code or lifetime extension
+was introduced.

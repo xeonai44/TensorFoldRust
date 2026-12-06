@@ -1994,6 +1994,7 @@ name = "tensorfold-lanes"
 version = "0.1.0-phase0"
 dependencies = [
  "bumpalo",
+ "criterion",
  "sha2",
  "tensorfold-engine",
  "wyhash-final4",

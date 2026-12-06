@@ -14,3 +14,11 @@ bumpalo = "3"
 # upstream's byte for byte, files the two servers share)
 wyhash-final4 = "0.2.2"
 sha2 = "0.10"
+
+[dev-dependencies]
+# Criterion 0.7 keeps benchmarks compatible with the workspace's Rust 1.85 MSRV.
+criterion = "0.7"
+
+[[bench]]
+name = "round"
+harness = false

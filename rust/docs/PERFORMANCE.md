@@ -79,5 +79,28 @@ Strict all-target clippy reaches pre-existing failures in unrelated files under
 warning that previously stopped this gate is fixed; no lint issue was reported in the
 new optimization code. The repository's pre-existing formatting drift is unchanged.
 
-A full-vocabulary sampled optimization, lane allocation work, and Qwen
-state-copy/GPU-pipeline work remain open; none is claimed here.
+## 2026-12-06 — lane-round allocation tranche
+
+Criterion 0.7, 100 measurements, fake backend, production logging disabled. The benchmark
+includes engine/stream setup and 40 emitted tokens per stream, so these percentages are
+not GPU serving claims.
+
+| Case | Before | After | Change |
+|---|---:|---:|---:|
+| One stream, 40 tokens | 6.310 µs | 3.105 µs | −50.0% median |
+| Two shared streams, 40 tokens each | 15.169 µs | 14.460 µs | −12.3% median |
+
+Changes: direct `bumpalo` slice initialization removes temporary heap vectors, finished
+stream cleanup no longer clones the live list, shared-round landing borrows it directly,
+and log-only ID/value vectors are not constructed when `Engine.log` is `None`.
+The warm single-stream allocation regression drops from 21 to 18 allocations per round.
+
+Correctness evidence: `tensorfold-lanes --test allocation`, `tensorfold-lanes --test
+engine`, and `cargo clippy -p tensorfold-lanes --all-targets -- -D warnings` pass.
+`cargo test --workspace`, the release build, `serve_e2e`, and golden tests also pass.
+
+The final `bench_compare.py` run measured **Rust 50.5 tok/s vs Zig 51.1 tok/s**, with
+byte-identical greedy replies. `bench_compare.py` now points at the current
+`/Volumes/llm/tensorfold/rust/target/release/tensorfold-native` binary.
+
+Full-vocabulary sampled optimization and Qwen state-copy/GPU-pipeline work remain open.

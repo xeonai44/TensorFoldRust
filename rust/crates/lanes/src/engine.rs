@@ -335,7 +335,7 @@ impl<'a> Engine<'a> {
         if live.len() > 1 && self.cfg.family_streams {
             // A shared round is synchronous: a stream that ran a step ahead lands
             // its queued token first.
-            for &s in live.clone().iter() {
+            for &s in &live {
                 // Safety: the stream pointer.
                 if unsafe { (*s).inflight.is_some() } {
                     self.land_inflight(s)?;
@@ -387,8 +387,8 @@ impl<'a> Engine<'a> {
         }
         crate::trail::resolve(self)?;
         let mut kept: usize = 0;
-        let live_now: Vec<*mut Stream<'a>> = self.live.clone();
-        for &s in &live_now {
+        for i in 0..self.live.len() {
+            let s = self.live[i];
             // Safety: the stream pointer.
             if unsafe { (*s).finished } {
                 crate::trail::finish(self, s)?;
@@ -439,17 +439,19 @@ impl<'a> Engine<'a> {
         }
         chosen.sort_unstable();
         let out: Vec<*mut Stream<'a>> = chosen.iter().map(|&i| live[i]).collect();
-        let ids: Vec<Value<'_>> = out
-            .iter()
-            .map(|&s| Value::Str(unsafe { (*s).id }))
-            .collect();
-        crate::trail::event(
-            self,
-            &[
-                f("ev", Value::Str("turns")),
-                f("streams", Value::List(arena.alloc_slice_copy(&ids))),
-            ],
-        )?;
+        if self.log.is_some() {
+            let ids: Vec<Value<'_>> = out
+                .iter()
+                .map(|&s| Value::Str(unsafe { (*s).id }))
+                .collect();
+            crate::trail::event(
+                self,
+                &[
+                    f("ev", Value::Str("turns")),
+                    f("streams", Value::List(arena.alloc_slice_copy(&ids))),
+                ],
+            )?;
+        }
         Ok(out)
     }
 
@@ -480,12 +482,12 @@ impl<'a> Engine<'a> {
         let window = windows::build(self, plan, early)?;
         let rows = window.rows();
         let arena = self.arena();
-        let out_sampled: &'static mut [u32] = arena.alloc_slice_copy(&vec![0u32; rows]);
-        let out_drafts: &'static mut [u32] = arena.alloc_slice_copy(&vec![0u32; rows - 1]);
+        let out_sampled: &'static mut [u32] = arena.alloc_slice_fill_default(rows);
+        let out_drafts: &'static mut [u32] = arena.alloc_slice_fill_default(rows - 1);
         // Safety: the stream pointer.
         let wants_rows = unsafe { (*s).logprobs.is_some() };
         let out_rows: &'static mut [LogprobRow] =
-            if wants_rows { arena.alloc_slice_copy(&vec![LogprobRow::default(); rows]) } else { &mut [] };
+            if wants_rows { arena.alloc_slice_fill_default(rows) } else { &mut [] };
         let mut verified = [Verified {
             sampled: out_sampled,
             drafts: out_drafts,
@@ -627,11 +629,11 @@ impl<'a> Engine<'a> {
         for p in &plans {
             let w = windows::build(self, p, false)?;
             let rows = w.rows();
-            let sampled: &'static mut [u32] = arena.alloc_slice_copy(&vec![0u32; rows]);
-            let drafts: &'static mut [u32] = arena.alloc_slice_copy(&vec![0u32; rows - 1]);
+            let sampled: &'static mut [u32] = arena.alloc_slice_fill_default(rows);
+            let drafts: &'static mut [u32] = arena.alloc_slice_fill_default(rows - 1);
             let rows_lp: &'static mut [LogprobRow] =
                 if unsafe { (*p.stream).logprobs.is_some() } {
-                    arena.alloc_slice_copy(&vec![LogprobRow::default(); rows])
+                    arena.alloc_slice_fill_default(rows)
                 } else {
                     &mut []
                 };
@@ -692,18 +694,20 @@ impl<'a> Engine<'a> {
             let probe = windows::probe(self);
             self.rule.budgets(&whos, probe, &mut budgets)?;
         }
-        let ids: Vec<Value<'_>> = heads
-            .iter()
-            .map(|&i| Value::Str(unsafe { (*plans[i].stream).id }))
-            .collect();
-        crate::trail::event(
-            self,
-            &[
-                f("ev", Value::Str("budgets")),
-                f("streams", Value::List(arena.alloc_slice_copy(&ids))),
-                f("depths", Value::I64s(arena.alloc_slice_copy(&budgets))),
-            ],
-        )?;
+        if self.log.is_some() {
+            let ids: Vec<Value<'_>> = heads
+                .iter()
+                .map(|&i| Value::Str(unsafe { (*plans[i].stream).id }))
+                .collect();
+            crate::trail::event(
+                self,
+                &[
+                    f("ev", Value::Str("budgets")),
+                    f("streams", Value::List(arena.alloc_slice_copy(&ids))),
+                    f("depths", Value::I64s(arena.alloc_slice_copy(&budgets))),
+                ],
+            )?;
+        }
         if !heads.is_empty() && self.cfg.draft_streams {
             // Every stream's head in one batch (the backend drafts a depth for all
             // of them at once).
@@ -774,7 +778,7 @@ impl<'a> Engine<'a> {
         let mut path: &'static [u32];
         let mut committed: Vec<u32> = Vec::new();
         if kind == Kind::Forced {
-            path = arena.alloc_slice_copy(&(0..rows as u32).collect::<Vec<_>>());
+            path = arena.alloc_slice_fill_with(rows, |i| i as u32);
             committed.extend_from_slice(forced);
             // Safety: popForce reads the stream's own queue.
             let tail = unsafe { (*s).pop_force() }.unwrap_or(sampled[rows - 1]);
@@ -898,8 +902,7 @@ impl<'a> Engine<'a> {
         }
         let mut committed_rows: &'static [LogprobRow] = &[];
         if !rows_lp.is_empty() {
-            let out: &'static mut [LogprobRow] =
-                arena.alloc_slice_copy(&vec![LogprobRow::default(); committed.len()]);
+            let out: &'static mut [LogprobRow] = arena.alloc_slice_fill_default(committed.len());
             for (r, (&t, row)) in out
                 .iter_mut()
                 .zip(committed.iter().zip(path[..committed.len()].iter()))

@@ -13,7 +13,7 @@ import time
 import urllib.request
 
 ZIG_BIN = "/Volumes/llm/tensorfold/zig-out/native/bin/tensorfold-native"
-RUST_BIN = "/Volumes/llm/tensorfoldrust/target/release/tensorfold-native"
+RUST_BIN = "/Volumes/llm/tensorfold/rust/target/release/tensorfold-native"
 MODEL = "/Volumes/llm/models/Qwen3.5-2B-MLX-4bit"
 
 PROMPT = "Write a detailed explanation of how photosynthesis works, covering the light reactions and the Calvin cycle."
