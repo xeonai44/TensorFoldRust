@@ -1,0 +1,83 @@
+# Performance measurements
+
+This file records measured results, not targets. Every comparison must name the
+workload, hardware, and whether it came from a microbenchmark or an end-to-end serve.
+
+## 2026-12-06 — first optimization tranche
+
+Environment: Apple Silicon (`arm64`), macOS 27.2.1, `rustc 1.96.0`, release/bench
+profiles. Model: the pinned `Qwen3.5-2B-MLX-4bit` checkpoint. The pre-change serving
+comparison used `python3 bench_compare.py`, two warmup replies and five timed
+256-token greedy replies per engine.
+
+### Serving baseline (before this tranche)
+
+| Engine | Total decode throughput | Replies |
+|---|---:|---|
+| Zig | 48.8 tok/s | byte-identical to Rust |
+| Rust | 47.6 tok/s | byte-identical to Zig |
+
+### Sampling microbenchmarks
+
+Criterion 0.7, full 248,320-token vocabulary row, 100 measurements. Before values
+were saved with `--save-baseline before`.
+
+| Case | Before | After | Result |
+|---|---:|---:|---|
+| `engine::choose`, greedy | 7.735 ms | 136.4 µs | −98.24%; no allocation or sort on greedy path |
+| Qwen3.5 `draw`, greedy | 497.5 µs | 260.6 µs | about 47.6% faster; one vocabulary pass |
+| Qwen3.5 sampled, `top_k=20` | 468.8 µs | 100.2 µs with reusable scratch | about 78.6% faster; zero steady-state allocations |
+| Qwen3.5 sampled, full vocabulary | 11.579 ms | 11.847 ms with reusable scratch | not a win; sorting/libm dominates and remains follow-up work |
+
+The full-vocabulary sampled case varied by several percent across runs. It must not be
+reported as improved. The common `top_k=20` path and both greedy paths improved clearly.
+
+### Other changes and their evidence
+
+- FlashNext identity and pack-source checks now read only each safetensors header,
+  not complete shard/pack payloads. A regression fixture with a 1 MiB tensor payload
+  proves the returned read contains only the header while identity text matches the
+  old whole-file implementation.
+- FlashNext completed-round handling borrows one ring slot instead of allocating and
+  decoding all 512 slots per completed round.
+- Qwen27 greedy selection reads little-endian BF16 bytes directly; it no longer builds
+  a vocabulary `Vec<u16>` per token.
+- `Text` computes thinking-off/thinking-on generation-prompt token sequences once at
+  model open. `reply_spans` no longer runs those four template/tokenizer probes per
+  request.
+- Streaming counts completion tokens without retaining a second full token history
+  beside the SSE channel. Whole replies move their token/logprob vectors out of the
+  finished mailbox instead of cloning them.
+- `objc_getClass` now has the same `*const Class` declaration in both Metal modules,
+  matching Apple and the locked `objc` crate.
+
+### Post-change serving runs
+
+The same serving comparison was run twice after the release build:
+
+| Run | Zig | Rust | Reply equality |
+|---|---:|---:|---|
+| 1 | 50.7 tok/s | 46.7 tok/s | identical |
+| 2 | 53.9 tok/s | 49.9 tok/s | identical |
+
+Machine/run-to-run spread is too large to claim a consistent end-to-end serving win
+from this tranche. The microbenchmark improvements above are direct measurements;
+longer interleaved A/B serving runs are still needed for a small serving-level effect.
+
+### Verification
+
+The following completed with exit code 0 after the changes:
+
+- `cargo check --workspace`
+- `cargo test --workspace`
+- `cargo build --release`
+- `cargo test --release -p tensorfold-native --test serve_e2e -- --nocapture`
+- `cargo test --release -p tensorfold-native --test golden -- --nocapture`
+
+Strict all-target clippy reaches pre-existing failures in unrelated files under
+`core`, `fabric`, `nemotron`, and the Qwen crates' older test modules. The Metal FFI
+warning that previously stopped this gate is fixed; no lint issue was reported in the
+new optimization code. The repository's pre-existing formatting drift is unchanged.
+
+A full-vocabulary sampled optimization, lane allocation work, and Qwen
+state-copy/GPU-pipeline work remain open; none is claimed here.

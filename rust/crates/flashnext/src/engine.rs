@@ -214,19 +214,16 @@ impl Engine {
         }
         // A pack from another checkpoint is refused, and every mapping
         // unmaps once the identity text exists.
-        let mut mapped_shards: Vec<pack_io::MappedShard> = Vec::new();
+        let mut shard_headers: Vec<pack_io::ShardHeader> = Vec::new();
         for name in &files {
-            let bytes = std::fs::read(format!("{model_dir}/{name}")).map_err(Error::Io)?;
-            mapped_shards.push(pack_io::MappedShard {
-                name: name.clone(),
-                size: bytes.len() as u64,
-                bytes,
-            });
+            shard_headers.push(
+                pack_io::ShardHeader::read(format!("{model_dir}/{name}"), name)
+                    .map_err(|_| Error::OpenFailed)?,
+            );
         }
         let index_bytes = std::fs::read(&index_path).map_err(Error::Io)?;
-        let identity = pack_io::identity_from_mapped(Some(&index_bytes), &mapped_shards)
+        let identity = pack_io::identity_from_headers(Some(&index_bytes), &shard_headers)
             .map_err(|_| Error::OpenFailed)?;
-        drop(mapped_shards);
         // the pack cache beside the checkpoint is built once and rebuilt
         // when its source no longer matches
         let pack_dir = format!("{model_dir}/zig-pack");
@@ -243,8 +240,9 @@ impl Engine {
         }
         let pack_path = format!("{pack_dir}/pack.safetensors");
         {
-            let pack_bytes = std::fs::read(&pack_path).map_err(Error::Io)?;
-            pack_io::check_source_mapped(&pack_bytes, &identity, &pack_path)
+            let header =
+                pack_io::ShardHeader::read(&pack_path, "pack").map_err(|_| Error::OpenFailed)?;
+            pack_io::check_source_mapped(&header.head, &identity, &pack_path)
                 .map_err(|_| Error::OpenFailed)?;
         }
         r.index_file(&pack_path)?;
@@ -746,25 +744,25 @@ impl Engine {
             if let Some(msg) = prev.failure() {
                 return Err(GenerateError::Gpu(msg));
             }
-            let rg = ring_words(&self.ring, RING_WORDS * RING);
-            let slot = (done % RING) * RING_WORDS;
-            let keep = rg[slot] as usize;
+            let rg = round_slot(self.ring.bytes(), done % RING);
+            let keep = word_at(rg, 0) as usize;
+            let copied = word_at(rg, 1) != 0;
             let wd = widths[done % 4];
             if wd > 1 {
                 let frac = (keep - 1) as f64 / (wd - 1) as f64;
-                if rg[slot + 1] != 0 {
+                if copied {
                     copy_rate = 0.8 * copy_rate + 0.2 * frac;
                 } else {
                     head_rate = 0.8 * head_rate + 0.2 * frac;
                 }
-                if rg[slot + 1] == 0 && wd == MAXR {
+                if !copied && wd == MAXR {
                     copy_rate *= 0.8; // a full window that found no copy: copies stopped landing
                 }
             }
-            if rg[slot + 1] != 0 {
+            if copied {
                 res.rounds += 0; // the copy stats join the rounds' own below
             }
-            if fixed.is_none() && wd > 1 && rg[slot + 1] == 0 {
+            if fixed.is_none() && wd > 1 && !copied {
                 rule.update(wd - 1, keep - 1);
             }
             res.rounds += 1;
@@ -772,10 +770,13 @@ impl Engine {
             res.accepted += keep as u64 - 1;
             res.min_rows = res.min_rows.min(wd as u32);
             done += 1;
-            let got: Vec<u32> = rg[slot + 3..slot + 3 + keep].to_vec();
+            let mut got = [0u32; MAXR];
+            for (index, token) in got.iter_mut().take(keep).enumerate() {
+                *token = word_at(rg, index + 3);
+            }
             let mut take = 0usize;
             let mut stop = false;
-            while take < got.len() && emitted + take < max_tokens {
+            while take < keep && emitted + take < max_tokens {
                 take += 1;
                 if Self::is_eos(eos, got[take - 1]) {
                     stop = true;
@@ -921,13 +922,14 @@ fn ar_b_ref(r: &Run) -> Buf {
     r.ar.as_ref().expect("the rounds' arena").clone()
 }
 
-fn ring_words(ring: &Buffer, n: usize) -> Vec<u32> {
-    let bytes = ring.bytes();
-    let bytes = &bytes[..n * 4];
-    bytes
-        .chunks(4)
-        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
-        .collect()
+fn round_slot(bytes: &[u8], slot: usize) -> &[u8] {
+    let at = slot * RING_WORDS * 4;
+    &bytes[at..at + RING_WORDS * 4]
+}
+
+fn word_at(slot: &[u8], index: usize) -> u32 {
+    let at = index * 4;
+    u32::from_le_bytes(slot[at..at + 4].try_into().unwrap())
 }
 
 /// The rounds' buffers (upstream engine.zig:430  rounds).
@@ -1033,4 +1035,25 @@ fn rounds_buffers(r: &mut Run, m: &mut Model) -> Result<RoundsBuffers, Error> {
         tsel,
         msel,
     })
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::*;
+
+    #[test]
+    fn a_round_slot_borrows_only_its_own_words() {
+        let mut bytes = vec![0u8; RING_WORDS * 4 * 2];
+        for (index, value) in [7u32, 1, 0, 91, 92, 93].into_iter().enumerate() {
+            let at = RING_WORDS * 4 + index * 4;
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let slot = round_slot(&bytes, 1);
+        assert_eq!(slot.len(), RING_WORDS * 4);
+        assert_eq!(word_at(slot, 0), 7);
+        assert_eq!(word_at(slot, 1), 1);
+        assert_eq!(word_at(slot, 3), 91);
+        assert_eq!(word_at(slot, 5), 93);
+        assert!(std::ptr::eq(slot.as_ptr(), bytes[RING_WORDS * 4..].as_ptr()));
+    }
 }

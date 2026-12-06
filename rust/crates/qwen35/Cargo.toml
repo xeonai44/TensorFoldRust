@@ -16,3 +16,9 @@ serde_json.workspace = true
 
 [dev-dependencies]
 tensorfold-lanes = { path = "../lanes" }
+# Criterion 0.7 keeps benchmarks compatible with the workspace's Rust 1.85 MSRV.
+criterion = "0.7"
+
+[[bench]]
+name = "draw"
+harness = false

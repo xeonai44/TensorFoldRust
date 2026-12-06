@@ -58,7 +58,7 @@ impl EventSink for StreamMailbox {
                 inner.rows.extend_from_slice(rows);
             }
             Event::Tokens(tokens) => {
-                inner.tokens.extend_from_slice(tokens);
+                inner.completion_tokens += tokens.len();
                 // The stream gets the batch — the Incremental decode's contract
                 // (reply_text.zig:302 takes `more`, the new tokens only).
                 let _ = self
@@ -71,7 +71,7 @@ impl EventSink for StreamMailbox {
                 let _ = self.sender.send(StreamEvent::Finished {
                     reason: f.reason,
                     prompt_tokens: inner.prompt_tokens.unwrap_or(0),
-                    completion_tokens: inner.tokens.len(),
+                    completion_tokens: inner.completion_tokens,
                     reasoning_tokens: 0, // set from the tokens by the caller
                     cached: inner.cached.unwrap_or(0),
                     stats: f.stats,
@@ -79,6 +79,27 @@ impl EventSink for StreamMailbox {
             }
         }
         self.shared.1.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod streaming_allocation_tests {
+    use super::*;
+
+    #[test]
+    fn token_batches_do_not_accumulate_in_the_streaming_mailbox() {
+        let (_whole, shared) = Mailbox::new();
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let mut mailbox = StreamMailbox {
+            shared: Arc::clone(&shared),
+            sender,
+        };
+        mailbox.event(7, Event::Tokens(&[10, 11, 12]));
+        assert!(shared.0.lock().unwrap().tokens.is_empty());
+        match receiver.try_recv().unwrap() {
+            StreamEvent::Tokens(tokens) => assert_eq!(tokens, vec![10, 11, 12]),
+            _ => panic!("the token batch did not reach the SSE channel"),
+        }
     }
 }
 
@@ -90,6 +111,8 @@ struct Mailbox {
 
 struct MailboxInner {
     tokens: Vec<u32>,
+    /// Streaming counts IDs without retaining a second full reply beside the channel.
+    completion_tokens: usize,
     cached: Option<u32>,
     finished: bool,
     reason: Reason,
@@ -117,6 +140,7 @@ impl Mailbox {
         let shared = Arc::new((
             Mutex::new(MailboxInner {
                 tokens: Vec::new(),
+                completion_tokens: 0,
                 cached: None,
                 finished: false,
                 reason: Reason::Stop,
@@ -297,6 +321,7 @@ pub fn submit_prepared_streaming(
         shared: Arc::new((
             Mutex::new(MailboxInner {
                 tokens: Vec::new(),
+                completion_tokens: 0,
                 cached: None,
                 finished: false,
                 reason: Reason::Stop,
@@ -1137,7 +1162,7 @@ fn system_prefix_len(
 
 /// The template's generation prompt (prompt.zig:36): what a probe
 /// conversation renders past its history, with and without thinking.
-fn generation_prompt(
+pub(crate) fn generation_prompt(
     text: &crate::Text,
     thinking: bool,
 ) -> Vec<u32> {
@@ -1160,16 +1185,13 @@ pub(crate) fn reply_spans(text: &crate::Text, prompt: &[u32]) -> Vec<[u32; 2]> {
     if text.eos.is_empty() {
         return Vec::new();
     }
-    let openers = [
-        generation_prompt(text, false),
-        generation_prompt(text, true),
-    ];
+    let openers = &text.generation_prompts;
     let mut spans = Vec::new();
     let mut i = 0;
     while i < prompt.len() {
         let mut start: Option<usize> = None;
         let mut at_min = prompt.len();
-        for o in &openers {
+        for o in openers {
             if o.is_empty() {
                 continue;
             }
@@ -1858,12 +1880,12 @@ pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
     while !inner.finished {
         inner = cond.wait(inner).unwrap();
     }
-    let tokens = inner.tokens.clone();
+    let tokens = std::mem::take(&mut inner.tokens);
     let cached = inner.cached.unwrap_or(0) as usize;
     let reason = inner.reason;
     let (prefilled, first, last) = (inner.prefilled, inner.first, inner.last);
-    let stats = inner.stats.clone();
-    let rows = inner.rows.clone();
+    let stats = std::mem::take(&mut inner.stats);
+    let rows = std::mem::take(&mut inner.rows);
     drop(inner);
     let finished = std::time::Instant::now();
     // The request's metrics (server.zig's noteRequest shape): the counters

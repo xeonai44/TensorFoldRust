@@ -16,6 +16,9 @@ use tensorfold_engine::{Engine, Info};
 pub struct Text {
     pub tokenizer: tensorfold_core::Tokenizer,
     pub template: tensorfold_core::ChatTemplate,
+    /// Generation-prompt sequences for thinking off/on, computed once at model open.
+    /// `reply_spans` borrows these instead of rerunning template/tokenizer probes per request.
+    pub generation_prompts: [Vec<u32>; 2],
     /// The eos token ids the engine ends replies on (the checkpoint's
     /// generation_config.json / config.json eos_token_id).
     pub eos: Vec<u32>,
@@ -57,7 +60,8 @@ impl Text {
             crate::reply_text::THINK_MARKERS
         };
         let think_end = tokenizer.special_token_id(markers.close);
-        Text {
+        let mut text = Text {
+            generation_prompts: [Vec::new(), Vec::new()],
             needs_user_after_tool: template
                 .source()
                 .contains("No user query found"),
@@ -86,7 +90,12 @@ impl Text {
             tokenizer,
             template,
             eos,
-        }
+        };
+        text.generation_prompts = [
+            crate::chat::generation_prompt(&text, false),
+            crate::chat::generation_prompt(&text, true),
+        ];
+        text
     }
 }
 

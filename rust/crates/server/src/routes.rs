@@ -492,6 +492,20 @@ mod tests {
         Arc::new(AppState::new(config).with_engine(engine, text))
     }
 
+    #[test]
+    fn generation_prompt_sequences_are_precomputed() {
+        let state = stream_state(FakeEngine::hi_wide(), "cached-generation-prompts");
+        let text = state.text.as_ref().unwrap();
+        assert_eq!(
+            text.generation_prompts[0],
+            crate::chat::generation_prompt(text, false)
+        );
+        assert_eq!(
+            text.generation_prompts[1],
+            crate::chat::generation_prompt(text, true)
+        );
+    }
+
     /// The streamed body's data events (the `data: ` lines, [DONE] last).
     async fn sse_events(body: axum::body::Bytes) -> Vec<String> {
         let text = String::from_utf8_lossy(&body).to_string();

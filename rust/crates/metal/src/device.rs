@@ -13,7 +13,7 @@ use crate::objc::Id;
 // Safety: the ObjC runtime's selector and class registries.
 unsafe extern "C" {
     fn sel_registerName(name: *const std::os::raw::c_char) -> *mut objc::runtime::Object;
-    fn objc_getClass(name: *const std::os::raw::c_char) -> *mut objc::runtime::Object;
+    fn objc_getClass(name: *const std::os::raw::c_char) -> *const objc::runtime::Class;
 }
 
 /// The system's default GPU, or None where none serves.
@@ -254,7 +254,7 @@ impl Device {
             if !self.responds_to("newResidencySetWithDescriptor:error:") {
                 return Err("Unsupported".into());
             }
-            let class: Id = objc_getClass(c"MTLResidencySetDescriptor".as_ptr());
+            let class = objc_getClass(c"MTLResidencySetDescriptor".as_ptr());
             let desc_alloc: Id = msg_send![class, alloc];
             let desc: Id = msg_send![desc_alloc, init];
             let _: () = msg_send![desc, setInitialCapacity: capacity];

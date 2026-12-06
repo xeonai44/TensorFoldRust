@@ -128,6 +128,48 @@ pub struct MappedShard {
     pub bytes: Vec<u8>,
 }
 
+/// A shard's true size and safetensors header, without its tensor payload.
+#[derive(Clone, Debug)]
+pub struct ShardHeader {
+    pub name: String,
+    pub size: u64,
+    /// The eight-byte header length followed by exactly the JSON header bytes.
+    pub head: Vec<u8>,
+}
+
+impl ShardHeader {
+    /// Read only the header prefix needed by identity and pack-source checks.
+    pub fn read(path: impl AsRef<std::path::Path>, name: &str) -> Result<ShardHeader, PackError> {
+        use std::io::Read;
+
+        let path = path.as_ref();
+        let mut file = std::fs::File::open(path).map_err(|_| PackError::Io)?;
+        let size = file.metadata().map_err(|_| PackError::Io)?.len();
+        if size < 8 {
+            return Err(PackError::BadPack);
+        }
+        let mut head = vec![0u8; 8];
+        file.read_exact(&mut head).map_err(|_| PackError::Io)?;
+        let header_bytes = u64::from_le_bytes(head[..8].try_into().unwrap()) as usize;
+        let total = 8usize.checked_add(header_bytes).ok_or(PackError::BadPack)?;
+        if total as u64 > size {
+            return Err(PackError::BadPack);
+        }
+        head.resize(total, 0);
+        file.read_exact(&mut head[8..]).map_err(|_| PackError::Io)?;
+        Ok(ShardHeader {
+            name: name.to_string(),
+            size,
+            head,
+        })
+    }
+
+    /// The JSON header without its eight-byte length prefix.
+    pub fn json(&self) -> &[u8] {
+        &self.head[8..]
+    }
+}
+
 /// Upstream: pack_io.zig:99  hashBytes.
 pub fn hash_bytes(bytes: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
@@ -195,6 +237,23 @@ pub fn identity_from_mapped(index_bytes: Option<&[u8]>, shards: &[MappedShard]) 
     Ok(identity_string(index_bytes.map(hash_bytes), &ids))
 }
 
+/// Canonical identity text from header-only shard reads.
+pub fn identity_from_headers(
+    index_bytes: Option<&[u8]>,
+    shards: &[ShardHeader],
+) -> Result<String, PackError> {
+    let mut ids = Vec::with_capacity(shards.len());
+    for shard in shards {
+        // `ShardHeader::read` has already checked the complete prefix bounds.
+        ids.push(ShardId {
+            name: shard.name.clone(),
+            size: shard.size,
+            header_sha256: hash_bytes(shard.json()),
+        });
+    }
+    Ok(identity_string(index_bytes.map(hash_bytes), &ids))
+}
+
 /// A checkpoint identity is the index hash plus each shard size and header
 /// hash.
 ///
@@ -203,14 +262,19 @@ pub fn identity_from_mapped(index_bytes: Option<&[u8]>, shards: &[MappedShard]) 
 pub fn source_identity(model_dir: &str) -> Result<String, PackError> {
     let index_path = format!("{model_dir}/model.safetensors.index.json");
     let index_bytes = match std::fs::read(&index_path) {
-        Ok(b) => Some(b),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(identity_from_mapped(None, &[]).unwrap());
-        }
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => return Err(PackError::BadPack),
     };
-    let parsed: serde_json::Value = serde_json::from_slice(index_bytes.as_ref().unwrap_or(&Vec::new())).map_err(|_| PackError::BadPack)?;
-    let weight_map = parsed.get("weight_map").and_then(|m| m.as_object()).ok_or(PackError::BadPack)?;
+    let Some(index_bytes) = index_bytes else {
+        return identity_from_headers(None, &[]);
+    };
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&index_bytes).map_err(|_| PackError::BadPack)?;
+    let weight_map = parsed
+        .get("weight_map")
+        .and_then(|m| m.as_object())
+        .ok_or(PackError::BadPack)?;
     let mut names: Vec<&str> = Vec::new();
     for v in weight_map.values() {
         let name = v.as_str().ok_or(PackError::BadPack)?;
@@ -218,22 +282,20 @@ pub fn source_identity(model_dir: &str) -> Result<String, PackError> {
             names.push(name);
         }
     }
-    let mut shards: Vec<MappedShard> = Vec::new();
+    let mut shards = Vec::with_capacity(names.len());
     for name in &names {
-        let bytes = std::fs::read(format!("{model_dir}/{name}")).map_err(|_| PackError::Io)?;
-        let size = bytes.len() as u64;
-        shards.push(MappedShard { name: name.to_string(), size, bytes });
+        shards.push(ShardHeader::read(format!("{model_dir}/{name}"), name)?);
     }
-    identity_from_mapped(Some(index_bytes.as_deref().unwrap_or(&[])), &shards)
+    identity_from_headers(Some(&index_bytes), &shards)
 }
 
 /// Whether the pack file at `pack_path` carries `model_dir`'s identity.
 ///
 /// Upstream: pack_io.zig:214  checkSource.
 pub fn check_source(pack_path: &str, model_dir: &str) -> Result<(), PackError> {
-    let bytes = std::fs::read(pack_path).map_err(|_| PackError::Io)?;
+    let header = ShardHeader::read(pack_path, "pack")?;
     let identity = source_identity(model_dir)?;
-    check_source_mapped(&bytes, &identity, pack_path)
+    check_source_mapped(&header.head, &identity, pack_path)
 }
 
 /// Upstream: pack_io.zig:233  checkSourceMapped — the pack's __metadata__
@@ -335,22 +397,10 @@ pub fn read_pack(pack_bytes: &[u8]) -> Result<(String, Vec<PackEntry>), PackErro
 pub fn packs_ready(cache_dir: &str, identity: &str) -> bool {
     for name in ["pack.safetensors", "pack_mlx.safetensors"] {
         let path = format!("{cache_dir}/{name}");
-        let Ok(bytes) = std::fs::read(&path) else {
+        let Ok(header) = ShardHeader::read(&path, name) else {
             return false;
         };
-        if bytes.len() < 8 {
-            return false;
-        }
-        // the header's text only: the check reads the recorded source
-        let hl = match header_len(&bytes) {
-            Ok(hl) => hl,
-            Err(_) => return false,
-        };
-        if 8 + hl > bytes.len() {
-            return false;
-        }
-        let head = &bytes[..8 + hl];
-        if check_source_mapped(head, identity, &path).is_err() {
+        if check_source_mapped(&header.head, identity, &path).is_err() {
             return false;
         }
     }
@@ -414,5 +464,30 @@ mod tests {
         } };
         let text2 = identity_from_mapped(None, &[mapped]).unwrap();
         assert!(text2.contains("shard a.safetensors "));
+    }
+
+    #[test]
+    fn shard_header_reads_ignore_the_tensor_payload() {
+        let json = br#"{"w":{"dtype":"U8","shape":[1048576],"data_offsets":[0,1048576]}}"#;
+        let mut bytes = vec![0u8; 8 + json.len() + 1_048_576];
+        bytes[..8].copy_from_slice(&(json.len() as u64).to_le_bytes());
+        bytes[8..8 + json.len()].copy_from_slice(json);
+        let path = std::env::temp_dir().join(format!(
+            "tensorfold-header-read-{}.safetensors",
+            std::process::id()
+        ));
+        std::fs::write(&path, &bytes).unwrap();
+        let header = ShardHeader::read(&path, "a.safetensors").unwrap();
+        let mapped = MappedShard {
+            name: "a.safetensors".into(),
+            size: bytes.len() as u64,
+            bytes,
+        };
+        let expected = identity_from_mapped(None, std::slice::from_ref(&mapped)).unwrap();
+        let actual = identity_from_headers(None, std::slice::from_ref(&header)).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(header.head.len(), 8 + json.len());
+        assert_eq!(header.size, mapped.size);
+        assert_eq!(actual, expected);
     }
 }

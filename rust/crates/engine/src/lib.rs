@@ -16,17 +16,21 @@ pub mod request;
 pub mod sampling;
 
 pub use backend::{Backend, NoneBackend, Open, Opened};
-pub use engine::{Engine, EventSink, Info, Memory, PromptCachePlan, PromptCacheSource, ScoreError, Status, SubmitError};
+pub use engine::{
+    Engine, EventSink, Info, Memory, PromptCachePlan, PromptCacheSource, ScoreError, Status,
+    SubmitError,
+};
 pub use event::{Event, Finished, Reason, Stats};
 pub use learn::{
     LearnError, LearnEvent, LearnReport, LearnRequest, LearnSink, Learner, LearnerStep,
     OwnedExample, OwnedLesson, QueuedLesson, SinkRef,
 };
 pub use logprob::{LogprobRow, MAX_TOP, ROW_WORDS};
-pub use request::{
-    CallGate, Request, Span, StopCheck, Structure, StructureKind,
+pub use request::{CallGate, Request, Span, StopCheck, Structure, StructureKind};
+pub use sampling::{
+    ChooseScratch, Sampling, choose, choose_with_scratch, key_bits, mix, pairwise_sum,
+    sample_seed_for, uniform,
 };
-pub use sampling::{key_bits, mix, pairwise_sum, sample_seed_for, choose, uniform, Sampling};
 
 /// The server's name for one request, unique while the process lives.
 ///

@@ -304,3 +304,27 @@ pointer (the lane host's mutexes), so the server can hold the engine behind an
 **Consequences:** No lifetime unsoundness at the seam; the chat route's Mailbox is
 a plain `EventSink + Send`. Requests' borrowed pieces (stop checks, call gates,
 structures) are boxed at the server's edge in Phase 2 as those features port.
+
+## ADR-017: Optimize host overhead without changing numerics or one-shot callers
+
+**Context:** The first profiles and source review found avoidable work around the GPU,
+not in the upstream kernels: greedy sampling allocated and sorted before returning,
+Qwen3.5 sampled draws rebuilt candidate vectors, FlashNext read whole checkpoints for
+header identity, and the server repeated generation-prompt probes and retained duplicate
+streaming tokens. A reusable sampler API could also have slowed existing one-shot users
+through a different code-generation/allocation shape.
+
+**Decision:** Keep the original one-shot `choose` implementation (plus an early greedy
+path), and add explicit `ChooseScratch`/`DrawScratch` storage for the backend's repeated
+hot path. Optimize header I/O, ring-slot access, byte-view argmax, and request-side
+caching without changing any comparison order, libm call, pairwise summation, kernel,
+SSE batch, or HTTP result. Criterion 0.7 is a dev-only dependency so the workspace's
+Rust 1.85 MSRV remains intact. Measure and document the full-vocabulary sampled case
+separately rather than extrapolating from `top_k=20`.
+
+**Consequences:** The normal Qwen sampled draw and both greedy paths are measurably
+faster, with zero steady-state sampling allocations after reservation. Existing callers
+retain the one-shot implementation and behavior. The full-vocabulary sampled path is
+not yet a demonstrated win and remains open, as do lane-round allocation work and the
+Qwen state-copy/GPU-pipeline prototypes. Exactness gates remain mandatory after every
+performance tranche.

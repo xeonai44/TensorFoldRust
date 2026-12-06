@@ -150,21 +150,64 @@ pub fn pairwise_sum(a: &[f64]) -> f64 {
     pairwise_sum(&a[0..n2]) + pairwise_sum(&a[n2..])
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Candidate {
     value: f64,
     id: u64,
 }
 
+/// Reusable candidate storage for repeated keyed draws on one engine thread.
+///
+/// `with_capacity` reserves every buffer for the vocabulary, so subsequent
+/// sampled draws do not allocate. The type owns no RNG or model state.
+#[derive(Debug, Default)]
+pub struct ChooseScratch {
+    order: Vec<Candidate>,
+    scaled: Vec<f64>,
+    probs: Vec<f64>,
+}
+
+impl ChooseScratch {
+    /// Reserve candidate, scaled-logit, and probability storage for `width` rows.
+    pub fn with_capacity(width: usize) -> ChooseScratch {
+        ChooseScratch {
+            order: Vec::with_capacity(width),
+            scaled: Vec::with_capacity(width),
+            probs: Vec::with_capacity(width),
+        }
+    }
+}
+
 /// The id drawn among candidates `ids` with float64 logits `values` (Python `choose`,
 /// and `choose_rows` row by row).
 ///
+/// The greedy draw: the first maximum, ties to the lower id, without building
+/// the sampled path's candidate storage.
+fn greedy(values: &[f64], ids: &[u64]) -> u64 {
+    let mut best = 0;
+    for i in 1..values.len() {
+        let order = values[i].partial_cmp(&values[best]).unwrap();
+        if order.is_gt() || (order.is_eq() && ids[i] < ids[best]) {
+            best = i;
+        }
+    }
+    ids[best]
+}
+
 /// Upstream: `sampling.zig:85  pub fn choose`. The sort is by value descending with
 /// ties to the lower id — a total order, so any correct sort agrees; libm's exp and
 /// log and the pairwise-sum order make the rest bit-exact.
-pub fn choose(values: &[f64], ids: &[u64], position: u64, s: Sampling) -> Result<u64, &'static str> {
+pub fn choose(
+    values: &[f64],
+    ids: &[u64],
+    position: u64,
+    s: Sampling,
+) -> Result<u64, &'static str> {
     if values.len() != ids.len() {
         return Err("values and ids disagree in length");
+    }
+    if s.temperature <= 0.0 {
+        return Ok(greedy(values, ids));
     }
     let width = ids.len();
     let mut order: Vec<Candidate> = values
@@ -172,17 +215,12 @@ pub fn choose(values: &[f64], ids: &[u64], position: u64, s: Sampling) -> Result
         .zip(ids)
         .map(|(&value, &id)| Candidate { value, id })
         .collect();
-    order.sort_unstable_by(|a, b| {
-        b.value
-            .partial_cmp(&a.value)
-            .unwrap()
-            .then(a.id.cmp(&b.id))
-    });
-    if s.temperature <= 0.0 {
-        // temperature 0 is greedy: the first maximum, ties to the lower id.
-        return Ok(order[0].id);
-    }
-    let top_k = if s.top_k != 0 { s.top_k as usize } else { width };
+    order.sort_unstable_by(|a, b| b.value.partial_cmp(&a.value).unwrap().then(a.id.cmp(&b.id)));
+    let top_k = if s.top_k != 0 {
+        s.top_k as usize
+    } else {
+        width
+    };
     let k = top_k.min(width).max(1);
     let t = s.temperature.max(1e-6);
     let mut scaled = vec![0.0f64; k];
@@ -196,6 +234,113 @@ pub fn choose(values: &[f64], ids: &[u64], position: u64, s: Sampling) -> Result
             *p = exp(x - scaled[0]);
         }
         let total = pairwise_sum(&probs);
+        let mut cum: f64 = 0.0;
+        let mut below: usize = 0;
+        for p in probs.iter_mut() {
+            *p /= total;
+            cum += *p;
+            if cum < s.top_p {
+                below += 1;
+            }
+        }
+        keep = keep.min(below + 1);
+    }
+    if s.min_p > 0.0 {
+        let floor = scaled[0] + s.min_log();
+        let mut n: usize = 0;
+        for x in &scaled[0..keep] {
+            if *x >= floor {
+                n += 1;
+            }
+        }
+        keep = n;
+    }
+    let mut best: usize = 0;
+    let mut best_score = f64::NEG_INFINITY;
+    for j in 0..keep {
+        let gumbel = -log(-log(uniform(s.seed, position, order[j].id)));
+        let score = scaled[j] + gumbel;
+        if j == 0 || score > best_score {
+            best = j;
+            best_score = score;
+        }
+    }
+    Ok(order[best].id)
+}
+
+/// Draw among candidates using caller-owned reusable storage.
+///
+/// This is the same keyed algorithm as [`choose`]; repeated calls resize but
+/// otherwise reuse the scratch vectors' existing capacity.
+pub fn choose_with_scratch(
+    values: &[f64],
+    ids: &[u64],
+    position: u64,
+    s: Sampling,
+    scratch: &mut ChooseScratch,
+) -> Result<u64, &'static str> {
+    if values.len() != ids.len() {
+        return Err("values and ids disagree in length");
+    }
+    if s.temperature <= 0.0 {
+        return Ok(greedy(values, ids));
+    }
+    if scratch.order.capacity() == 0 {
+        // One-shot callers keep the original local-vector implementation;
+        // reserved backends continue below without further allocation.
+        return choose(values, ids, position, s);
+    }
+    let width = ids.len();
+    {
+        if scratch.order.capacity() < width {
+            scratch.order.reserve(width - scratch.order.capacity());
+        }
+        scratch.order.clear();
+        scratch.order.extend(
+            values
+                .iter()
+                .zip(ids)
+                .map(|(&value, &id)| Candidate { value, id }),
+        );
+    }
+    let order = &mut scratch.order;
+    order.sort_unstable_by(|a, b| b.value.partial_cmp(&a.value).unwrap().then(a.id.cmp(&b.id)));
+    let top_k = if s.top_k != 0 {
+        s.top_k as usize
+    } else {
+        width
+    };
+    let k = top_k.min(width).max(1);
+    let t = s.temperature.max(1e-6);
+    if scratch.scaled.capacity() == 0 {
+        scratch.scaled = vec![0.0; k];
+    } else {
+        if scratch.scaled.capacity() < k {
+            scratch.scaled.reserve(k - scratch.scaled.capacity());
+        }
+        scratch.scaled.clear();
+        scratch.scaled.resize(k, 0.0);
+    }
+    let scaled = &mut scratch.scaled;
+    for (x, o) in scaled.iter_mut().zip(&order[0..k]) {
+        *x = o.value / t;
+    }
+    let mut keep = k;
+    if s.top_p > 0.0 && s.top_p < 1.0 {
+        if scratch.probs.capacity() == 0 {
+            scratch.probs = vec![0.0; k];
+        } else {
+            if scratch.probs.capacity() < k {
+                scratch.probs.reserve(k - scratch.probs.capacity());
+            }
+            scratch.probs.clear();
+            scratch.probs.resize(k, 0.0);
+        }
+        let probs = &mut scratch.probs;
+        for (p, x) in probs.iter_mut().zip(&*scaled) {
+            *p = exp(x - scaled[0]);
+        }
+        let total = pairwise_sum(probs);
         let mut cum: f64 = 0.0;
         let mut below: usize = 0;
         for p in probs.iter_mut() {
@@ -250,7 +395,16 @@ mod tests {
         let ids = [10u64, 35, 50, 93];
         for position in 0..64 {
             assert_eq!(
-                choose(&values, &ids, position, Sampling { seed: 7, temperature: 0.0, ..Sampling::default() }),
+                choose(
+                    &values,
+                    &ids,
+                    position,
+                    Sampling {
+                        seed: 7,
+                        temperature: 0.0,
+                        ..Sampling::default()
+                    }
+                ),
                 Ok(35)
             );
         }
@@ -261,12 +415,21 @@ mod tests {
     fn sampled_draws_are_pinned() {
         let values: Vec<f64> = (0..24u64).map(|i| (i as f64 * 0.5) - 4.0).collect();
         let ids: Vec<u64> = (0..24u64).collect();
-        let s = Sampling { seed: 1234, temperature: 0.7, top_p: 0.95, top_k: 20, min_p: 0.1 };
+        let s = Sampling {
+            seed: 1234,
+            temperature: 0.7,
+            top_p: 0.95,
+            top_k: 20,
+            min_p: 0.1,
+        };
         let first = choose(&values, &ids, 0, s).unwrap();
         // The same inputs draw the same id (the keyed contract); a different
         // position may draw a different one.
         assert_eq!(choose(&values, &ids, 0, s).unwrap(), first);
-        assert_eq!(choose(&values, &ids, 128, s).unwrap(), choose(&values, &ids, 128, s).unwrap());
+        assert_eq!(
+            choose(&values, &ids, 128, s).unwrap(),
+            choose(&values, &ids, 128, s).unwrap()
+        );
     }
 
     /// numpy's pairwise order: the -0.0 start and the 8-lane shape are numpy's.

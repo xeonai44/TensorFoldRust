@@ -48,6 +48,28 @@ pub fn argmax(values: &[u16]) -> Result<u32, Error> {
     Ok(id)
 }
 
+/// Greedy BF16 selection directly over little-endian bytes, without a word vector.
+/// The comparison, nonfinite refusal, and lowest-ID tie rule match [`argmax`].
+pub fn argmax_le_bytes(bytes: &[u8], width: usize) -> Result<u32, Error> {
+    if width == 0 || width > u32::MAX as usize || bytes.len() < width * 2 {
+        return Err(Error::BadLogits);
+    }
+    let mut best = f32::NEG_INFINITY;
+    let mut id = 0u32;
+    for (i, pair) in bytes[..width * 2].chunks_exact(2).enumerate() {
+        let bits = u16::from_le_bytes([pair[0], pair[1]]);
+        let value = f32::from_bits((bits as u32) << 16);
+        if !value.is_finite() {
+            return Err(Error::NonfiniteLogits);
+        }
+        if value > best {
+            best = value;
+            id = i as u32;
+        }
+    }
+    Ok(id)
+}
+
 /// The top two (upstream session.zig:107  TopTwo).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TopTwo {
@@ -92,6 +114,17 @@ mod tests {
         assert_eq!(0, argmax(&[0xbf80, 0xc000]).unwrap());
         assert_eq!(Err(Error::NonfiniteLogits), argmax(&[0x7fc0]));
         assert_eq!(Err(Error::BadLogits), argmax(&[]));
+    }
+
+    #[test]
+    fn the_argmax_le_bytes_match_the_word_view() {
+        let values = [0xc000u16, 0x3f80, 0x3f80, 0xbf80];
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert_eq!(argmax(&values), argmax_le_bytes(&bytes, values.len()));
+        let nonfinite = [0x7fc0u16];
+        let bytes: Vec<u8> = nonfinite.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert_eq!(Err(Error::NonfiniteLogits), argmax_le_bytes(&bytes, 1));
+        assert_eq!(Err(Error::BadLogits), argmax_le_bytes(&[], 0));
     }
 
     /// Top-two margins retain first-ID ties and reject nonfinite scores
@@ -219,13 +252,7 @@ impl<'a> Session<'a> {
             return Err(SessionError::RoundNotReady);
         }
         let (vocab, buffer) = self.runner_logits();
-        let values: Vec<u16> = buffer
-            .bytes()
-            .chunks_exact(2)
-            .take(vocab)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
-            .collect();
-        argmax(&values).map_err(|_| SessionError::BadPlan)
+        argmax_le_bytes(buffer.bytes(), vocab).map_err(|_| SessionError::BadPlan)
     }
 
     /// Hash committed recurrent bytes, visible KV prefixes and the last

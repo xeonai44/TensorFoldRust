@@ -8,3 +8,11 @@ rust-version.workspace = true
 
 [dependencies]
 sha2.workspace = true
+
+[dev-dependencies]
+# Criterion 0.7 keeps benchmarks compatible with the workspace's Rust 1.85 MSRV.
+criterion = "0.7"
+
+[[bench]]
+name = "sampling"
+harness = false

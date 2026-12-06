@@ -42,3 +42,6 @@ objc = "0.2"
 
 [profile.release]
 lto = "thin"
+
+[profile.bench]
+debug = 1
