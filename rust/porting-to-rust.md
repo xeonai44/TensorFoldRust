@@ -4,6 +4,7 @@
 - FlashNext bare-text metadata admission, Qwen4-35B geometry, per-head n-gram tables, FSR refusals, and synthetic bare-text pack construction are ported and workspace-green.
 - FlashNext `load_weights.zig` metadata inventory and per-open seen-name scoping are ported with upstream's arithmetic, width, expert, bare-text, and reopen tests; TFQ3 sidecar accounting remains open.
 - Uniform and mixed-width 4-bit packs are ported: exact widening preserves dequantized values across 126 source/target combinations, and mixed members fuse at their common width before decode/MLX output.
+- FlashNext direct-read `engine_widths.zig` is ported with expert, embedding, PLE, uniform-detection, and Qwen4 16-table tests; Metal apply/warmup remains open.
 - Real 35B weight-resident engine/serving parity remains open; do not treat the historical notes below as evidence those gates ran.
 
 ## Objective

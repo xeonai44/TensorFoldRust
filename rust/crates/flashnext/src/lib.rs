@@ -15,6 +15,7 @@ pub mod dense;
 pub mod gdn;
 #[cfg(target_os = "macos")]
 pub mod engine;
+pub mod engine_widths;
 #[cfg(target_os = "macos")]
 pub mod marks;
 #[cfg(target_os = "macos")]

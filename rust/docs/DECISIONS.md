@@ -478,3 +478,18 @@ source/target combinations, stacked expert rows, mixed fusion order, and group-o
 regrouping. A production 4/64+4/32 GDN fixture now emits a common 4/32 decode and MLX
 pack, while all seven build tests, strict clippy, and the full workspace pass. No speed
 claim is made: the evidence here is exactness and move-based ownership, not a benchmark.
+
+## ADR-026: Read direct tensor widths before wiring non-uniform kernels
+
+**Context:** Qwen4 and other non-uniform checkpoints read experts, embeddings, and
+n-gram tables directly from storage. Their width contract must hold before Metal
+kernel selection: one kernel reads each expert's gate/up pair and every n-gram table.
+
+**Decision:** Port `engine_widths.zig`'s host-side `Set` independently of Metal warmup.
+Read each layer and MTP expert width, reject gate/up disagreement, require one width
+across every PLE table, and keep uniform 6/32 detection override-aware. Support bare
+text roots and Qwen4's 16 per-head tables explicitly.
+
+**Consequences:** All six upstream test groups pass, including Qwen4's 40-layer 4/64
+width set and mixed-table refusal. Full FlashNext tests, strict clippy, workspace check,
+and workspace tests pass. Metal `apply` and warmup remain unclaimed runtime work.
