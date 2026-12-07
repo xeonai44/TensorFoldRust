@@ -175,3 +175,16 @@ layers. The regression test proves a reduced snapshot bound does not change pref
 logits capacity. Qwen3.5 library tests, real-checkpoint qualify and lane gates, and
 strict production-library clippy pass. The full workspace suite, release build,
 `serve_e2e`, and golden tests also pass.
+
+## 2026-12-07 — current Zig/Rust serving comparison
+
+Fresh `bench_compare.py` run on `main` at `29346a62`, using the pinned Qwen3.5-2B
+checkpoint, two warmups and five timed 256-token greedy replies per engine:
+
+| Engine | Total time | Tokens | Throughput | Timed-run range |
+|---|---:|---:|---:|---:|
+| Zig | 23.08 s | 1,280 | **55.5 tok/s** | 55.4–55.5 tok/s |
+| Rust | 23.20 s | 1,280 | **55.2 tok/s** | 55.0–55.3 tok/s |
+
+Greedy replies were byte-identical. This run shows effective serving-throughput parity
+on the tested workload; it does not guarantee parity on other models or prompt shapes.
