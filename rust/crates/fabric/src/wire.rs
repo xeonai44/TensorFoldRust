@@ -195,21 +195,10 @@ pub fn body<'a>(msg: &'a [u8], h: &Header) -> &'a [u8] {
 /// zlib's CRC-32, as the producer computes over each DATA payload
 /// (upstream wire.zig:96 crc32).
 pub fn crc32(bytes: &[u8]) -> u32 {
-    let mut table = [0u32; 256];
-    // zlib's reflected polynomial 0xEDB88320, the table built once per call
-    // (the payloads are small; a cached table is the producer's own file's)
-    for (i, e) in table.iter_mut().enumerate() {
-        let mut c = i as u32;
-        for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
-        }
-        *e = c;
-    }
-    let mut crc = 0xffff_ffffu32;
-    for &b in bytes {
-        crc = table[((crc ^ b as u32) & 0xff) as usize] ^ (crc >> 8);
-    }
-    crc ^ 0xffff_ffff
+    // zlib's standard IEEE CRC-32, with runtime CPU feature selection.
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(bytes);
+    hasher.finalize()
 }
 
 /// SHA-256 of the prompt's token IDs as little-endian uint32 values, in
@@ -221,9 +210,11 @@ pub fn token_sha256(tokens: &[u32]) -> [u8; 64] {
         h.update(t.to_le_bytes());
     }
     let d = h.finalize();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = [0u8; 64];
     for (i, b) in d.iter().enumerate() {
-        out[i * 2..i * 2 + 2].copy_from_slice(format!("{b:02x}").as_bytes());
+        out[i * 2] = HEX[(b >> 4) as usize];
+        out[i * 2 + 1] = HEX[(b & 0x0f) as usize];
     }
     out
 }
@@ -344,5 +335,33 @@ mod tests {
         }
         assert_eq!(token_sha256(&[1, 70000]), want);
         assert_eq!(crc32(b"hello"), 0x3610_a686);
+    }
+
+    #[test]
+    fn crc_matches_the_bitwise_reference_across_payload_sizes() {
+        fn reference(bytes: &[u8]) -> u32 {
+            let mut table = [0u32; 256];
+            for (i, entry) in table.iter_mut().enumerate() {
+                let mut c = i as u32;
+                for _ in 0..8 {
+                    c = if c & 1 != 0 {
+                        0xEDB8_8320 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
+                }
+                *entry = c;
+            }
+            let mut crc = 0xffff_ffffu32;
+            for &byte in bytes {
+                crc = table[((crc ^ byte as u32) & 0xff) as usize] ^ (crc >> 8);
+            }
+            crc ^ 0xffff_ffff
+        }
+
+        for size in [0usize, 1, 31, 32, 255, 256, 1024, 65_536] {
+            let payload: Vec<u8> = (0..size).map(|i| (i * 37 % 251) as u8).collect();
+            assert_eq!(crc32(&payload), reference(&payload), "size {size}");
+        }
     }
 }

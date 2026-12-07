@@ -139,3 +139,25 @@ suite, production-library clippy, and real-checkpoint qualify gate pass.
 The full workspace suite, release build, `serve_e2e`, and golden tests pass. The final
 serving comparison measured **Rust 48.3 tok/s vs Zig 49.3 tok/s**, with byte-identical
 greedy replies.
+
+## 2026-12-07 — state-copy experiment and fabric CRC
+
+Qwen3.5 state commit was compared against a single Metal blit command buffer containing
+the same 36 copies. The resulting bytes matched, but host `memcpy` took **440.21 µs** and
+Metal blit took **755.69 µs** for one row. Blit was therefore **not integrated**.
+
+Fabric's bitwise CRC32 was replaced with `crc32fast` 1.5.2, using its standard
+`Hasher::new()` wrapper so zlib output remains identical. Differential tests cover empty,
+short, boundary-sized, and 64 KiB payloads. Same-run 1 MiB comparison:
+
+| CRC implementation | Time |
+|---|---:|
+| Bitwise table construction and byte loop | 1.9079 ms |
+| `crc32fast` runtime-selected implementation | 33.170 µs |
+
+The accelerated implementation is selected for integration. Hex output for the prompt
+SHA-256 now uses a nibble lookup instead of allocating a formatted string for every
+digest byte.
+
+The full workspace suite, release build, `serve_e2e`, and golden tests pass for this
+tranche.

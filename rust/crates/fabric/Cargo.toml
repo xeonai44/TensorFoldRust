@@ -5,7 +5,16 @@ edition.workspace = true
 
 [dependencies]
 sha2.workspace = true
+# Runtime CPU detection selects the accelerated CRC32 path on supported Arm/x86 hosts.
+crc32fast = "=1.5.2"
 serde_json.workspace = true
 # the layout's word packing and the identity walk ride the core's
 # established hashing
 tensorfold-core = { path = "../core" }
+
+[dev-dependencies]
+criterion = "0.7"
+
+[[bench]]
+name = "crc"
+harness = false

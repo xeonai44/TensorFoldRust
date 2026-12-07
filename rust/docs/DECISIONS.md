@@ -370,3 +370,21 @@ decode-mark bookkeeping takes one lock instead of two.
 The vector is reused after its first fill, with no new unsafe code and no change to
 model numerics or cache identity. This is a small host-side improvement, not an
 end-to-end serving claim.
+
+## ADR-020: Reject blit state commits and accelerate fabric CRC32
+
+**Context:** Qwen3.5 copies recurrent state on the host after each forward, making a
+Metal blit alternative worth testing. Fabric also computed zlib CRC32 through a bitwise
+loop and rebuilt its table on every call, and formatted each prompt-digest byte through
+`format!`.
+
+**Decision:** Benchmark alternatives before integrating them. Metal blit produced the
+same Qwen state bytes but took 755.69 µs versus the host's 440.21 µs, so it is rejected.
+Use `crc32fast` 1.5.2's standard `Hasher::new()` API for the wire CRC, with runtime CPU
+feature selection and differential tests against the previous bitwise implementation.
+Write prompt-digest hex through a nibble lookup rather than allocating per byte.
+
+**Consequences:** The 1 MiB CRC path falls from 1.9079 ms to 33.170 µs in the same-run
+Criterion comparison. Wire CRC values remain identical, and no Metal kernels or Qwen
+state layout changed. The blit benchmark remains as negative-result evidence; future
+Qwen state work must eliminate copies rather than merely move them to a command buffer.

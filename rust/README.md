@@ -63,6 +63,10 @@ Qwen3.5-2B checkpoint. Microbenchmarks use Criterion with 100 measurements.
 | Lane allocations per warm round | 21 | 18 | **−14.3%** |
 | Qwen27 cache-handle preparation | 107.68 ns | 92.10 ns | **−14.47%** |
 
+Fabric CRC32 also dropped from **1.9079 ms to 33.170 µs per MiB** with identical
+output. A Qwen state-commit blit experiment was rejected: host `memcpy` took
+440.21 µs versus 755.69 µs for Metal blit.
+
 Latest end-to-end comparison: **Rust 48.3 tok/s vs Zig 49.3 tok/s**, with
 byte-identical greedy replies. Full-vocabulary sampled Qwen3.5 is not yet a win
 (11.579 ms before vs 11.847 ms after); it remains under investigation.

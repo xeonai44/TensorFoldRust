@@ -1944,6 +1944,8 @@ dependencies = [
 name = "tensorfold-fabric"
 version = "0.1.0-phase3"
 dependencies = [
+ "crc32fast",
+ "criterion",
  "serde_json",
  "sha2",
  "tensorfold-core",
