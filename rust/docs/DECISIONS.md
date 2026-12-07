@@ -460,3 +460,21 @@ GDN override, since the synthetic model contains K=32 matrices that cannot use g
 and rejects unsupported mixed-width input instead of corrupting it. All six synthetic
 build tests, the full FlashNext suite, strict clippy, and the full workspace pass. Exact
 mixed-width widening and real 35B runtime qualification remain separate work.
+
+## ADR-025: Widen mixed affine members exactly before fusion
+
+**Context:** ADR-024 deliberately rejected mixed member widths until upstream's
+`core/quant/widen.zig` and `pack_widen.zig` were ported. A fused projection needs the
+most bits and smallest group among its members, not a raw byte concatenation.
+
+**Decision:** Consume owned buffers during conversion: identical widths return the same
+allocation, code repacking only runs when bits increase, and scale/bias tables repeat
+only when groups subdivide. Fuse rank-2 members at their common width and use the same
+`OwnedQ` for decode lane tiling and flat MLX output. Keep `Q` as a cheap `Copy` view of
+borrowed checkpoint bytes; only the final transformed pack owns new storage.
+
+**Consequences:** Differential tests preserve dequantized f64 bits for all 126 supported
+source/target combinations, stacked expert rows, mixed fusion order, and group-only
+regrouping. A production 4/64+4/32 GDN fixture now emits a common 4/32 decode and MLX
+pack, while all seven build tests, strict clippy, and the full workspace pass. No speed
+claim is made: the evidence here is exactness and move-based ownership, not a benchmark.

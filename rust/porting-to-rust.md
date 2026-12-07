@@ -3,7 +3,7 @@
 - Baseline: upstream `615568289`, tracked by GitHub issue #1.
 - FlashNext bare-text metadata admission, Qwen4-35B geometry, per-head n-gram tables, FSR refusals, and synthetic bare-text pack construction are ported and workspace-green.
 - FlashNext `load_weights.zig` metadata inventory and per-open seen-name scoping are ported with upstream's arithmetic, width, expert, bare-text, and reopen tests; TFQ3 sidecar accounting remains open.
-- Uniform 4-bit MLX `.parts` and HC width declarations are ported; mixed-width exact widening remains open and unsupported mixed members refuse explicitly.
+- Uniform and mixed-width 4-bit packs are ported: exact widening preserves dequantized values across 126 source/target combinations, and mixed members fuse at their common width before decode/MLX output.
 - Real 35B weight-resident engine/serving parity remains open; do not treat the historical notes below as evidence those gates ran.
 
 ## Objective

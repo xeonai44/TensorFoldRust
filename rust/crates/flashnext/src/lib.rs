@@ -25,6 +25,7 @@ pub mod snapshot;
 pub mod replay;
 pub mod pack_io;
 pub mod pack;
+pub mod pack_widen;
 pub mod roles_gen;
 pub mod sources;
 pub mod weights;

@@ -57,6 +57,7 @@ impl std::error::Error for Error {}
 
 /// A checkpoint quantized linear's three tensors with its verified affine
 /// spec (upstream `pack.zig:20  Q`).
+#[derive(Clone, Copy, Debug)]
 pub struct Q<'a> {
     pub w: &'a [u8],
     pub s: &'a [u8],
@@ -483,13 +484,16 @@ fn put_lane(
     name: &str,
     members: &[Q<'_>],
 ) -> Result<(), Error> {
-    let rows: usize = members.iter().map(|m| m.rows).sum();
-    let spec = members[0].spec;
-    for m in members {
-        if m.spec.bits != spec.bits || m.spec.group != spec.group {
-            return Err(Error::MixedAffine);
-        }
-    }
+    let fused = crate::pack_widen::fuse_q(members).map_err(|e| match e {
+        crate::pack_widen::Error::NarrowsBits
+        | crate::pack_widen::Error::GroupDoesNotDivide
+        | crate::pack_widen::Error::UnsupportedQuantization
+        | crate::pack_widen::Error::InexactRegroup => Error::MixedAffine,
+        crate::pack_widen::Error::UnexpectedTensor => Error::UnexpectedTensor,
+    })?;
+    let q = fused.as_q();
+    let rows = q.rows;
+    let spec = q.spec;
     let nt: usize = if spec.bits == 4 && rows % 64 == 0 {
         64
     } else if rows % 32 == 0 {
@@ -498,14 +502,13 @@ fn put_lane(
         return Err(Error::UnsupportedLaneWidth);
     };
     let w = spec.group * spec.bits as usize / 32;
-    let flat = concat_part(members, Part::Weight);
-    let wq = tile_weight(&flat, rows, members[0].kw, nt, w);
-    let sbt = pack_scales(members);
-    out.put(&format!("{name}.wq"), "U32", &[rows, members[0].kw], wq);
+    let wq = tile_weight(&fused.w, rows, q.kw, nt, w);
+    let sbt = pack_scales(std::slice::from_ref(&q));
+    out.put(&format!("{name}.wq"), "U32", &[rows, q.kw], wq);
     out.put(
         &format!("{name}.sbt"),
         "BF16",
-        &[members[0].s.len() / members[0].rows / 2, rows, 2],
+        &[q.s.len() / q.rows / 2, rows, 2],
         sbt,
     );
     Ok(())
@@ -820,21 +823,20 @@ fn put_mlx_projection(
     for n in members {
         list.push(qlinear(ck, cfg, &format!("{stem}.{n}"))?);
     }
-    let spec = list[0].spec;
-    for member in &list {
-        if member.spec.bits != spec.bits || member.spec.group != spec.group {
-            // Exact widening lands with pack_widen; never concatenate
-            // incompatible code widths as if they were one projection.
-            return Err(Error::MixedAffine);
-        }
-    }
-    let mw = concat_part(&list, Part::Weight);
-    let ms = concat_part(&list, Part::Scales);
-    let mb = concat_part(&list, Part::Biases);
-    let rows: usize = list.iter().map(|m| m.rows).sum();
-    out.put(&format!("{name}.mw"), "U32", &[rows, list[0].kw], mw);
-    out.put(&format!("{name}.ms"), "BF16", &[rows, list[0].s.len() / list[0].rows / 2], ms);
-    out.put(&format!("{name}.mb"), "BF16", &[rows, list[0].b.len() / list[0].rows / 2], mb);
+    let fused = crate::pack_widen::fuse_q(&list).map_err(|e| match e {
+        crate::pack_widen::Error::NarrowsBits
+        | crate::pack_widen::Error::GroupDoesNotDivide
+        | crate::pack_widen::Error::UnsupportedQuantization
+        | crate::pack_widen::Error::InexactRegroup => Error::MixedAffine,
+        crate::pack_widen::Error::UnexpectedTensor => Error::UnexpectedTensor,
+    })?;
+    let spec = fused.spec;
+    let rows = fused.rows;
+    let kw = fused.kw;
+    let groups = fused.k / spec.group;
+    out.put(&format!("{name}.mw"), "U32", &[rows, kw], fused.w);
+    out.put(&format!("{name}.ms"), "BF16", &[rows, groups], fused.s);
+    out.put(&format!("{name}.mb"), "BF16", &[rows, groups], fused.b);
     if spec.bits != 6 || spec.group != 32 {
         let parts: Vec<u8> = (0..list.len())
             .flat_map(|_| [spec.bits as u32, spec.group as u32])

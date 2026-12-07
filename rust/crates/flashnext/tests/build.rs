@@ -565,7 +565,7 @@ fn the_bare_text_build_accepts_fused_hc_injection() {
 /// Convert the synthetic bare checkpoint's packed matrices to 4-bit/group-64
 /// storage. Values are deterministic test payloads; shapes and headers are
 /// real and go through the production pack reader.
-fn rewrite_bare_quantization_4bit(dir: &std::path::Path) {
+fn rewrite_bare_quantization_4bit(dir: &std::path::Path, mixed_gdn: bool) {
     let config_path = dir.join("config.json");
     let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
     for key in ["quantization", "quantization_config"] {
@@ -578,6 +578,9 @@ fn rewrite_bare_quantization_4bit(dir: &std::path::Path) {
         "model.layers.0.linear_attn.in_proj_b",
         "model.layers.0.linear_attn.in_proj_a",
     ] {
+        if mixed_gdn && stem.ends_with("in_proj_z") {
+            continue;
+        }
         config["quantization"][stem] = serde_json::json!({"bits": 4, "group_size": 64});
     }
     std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
@@ -604,7 +607,13 @@ fn rewrite_bare_quantization_4bit(dir: &std::path::Path) {
                     if weight.dtype == tensorfold_safetensors::DType::U32 {
                         let rows = tensor.shape[0];
                         let k = tensor.shape[tensor.shape.len() - 1] * 32;
-                        let group = if stem.starts_with("model.layers.0.linear_attn.in_proj_") { 64 } else { 32 };
+                        let group = if stem.starts_with("model.layers.0.linear_attn.in_proj_")
+                            && !(mixed_gdn && stem.ends_with("in_proj_z"))
+                        {
+                            64
+                        } else {
+                            32
+                        };
                         let groups = k / group;
                         let fill = if name.ends_with(".scales") { 0x3F80u16 } else { 0u16 };
                         let data = (0..rows * groups).flat_map(|_| fill.to_le_bytes()).collect();
@@ -626,7 +635,7 @@ fn the_uniform_four_bit_mlx_pack_declares_its_parts() {
     let model = dir.join("model");
     let out = dir.join("out");
     write_bare_text_model(&model);
-    rewrite_bare_quantization_4bit(&model);
+    rewrite_bare_quantization_4bit(&model, false);
     std::fs::create_dir_all(&out).unwrap();
     pack::build(&model, &out, None).unwrap();
     let mlx_bytes = std::fs::read(out.join("pack_mlx.safetensors")).unwrap();
@@ -638,6 +647,24 @@ fn the_uniform_four_bit_mlx_pack_declares_its_parts() {
     let decode = tensorfold_safetensors::SafeTensors::parse(&decode_bytes).unwrap();
     let widths: Vec<u32> = decode.get("L0.ahc.widths").unwrap().data.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
     assert_eq!(vec![4, 32, 4, 32], widths);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_mixed_four_bit_mlx_pack_widens_to_the_common_group() {
+    let dir = std::env::temp_dir().join(format!("flash-build-4bit-mixed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let model = dir.join("model");
+    let out = dir.join("out");
+    write_bare_text_model(&model);
+    rewrite_bare_quantization_4bit(&model, true);
+    std::fs::create_dir_all(&out).unwrap();
+    pack::build(&model, &out, None).unwrap();
+    let bytes = std::fs::read(out.join("pack_mlx.safetensors")).unwrap();
+    let mlx = tensorfold_safetensors::SafeTensors::parse(&bytes).unwrap();
+    let parts: Vec<u32> = mlx.get("L0.gdn.in.parts").unwrap().data.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    assert_eq!(vec![4, 32, 4, 32, 4, 32, 4, 32], parts);
+    assert_eq!(2, mlx.get("L0.gdn.in.ms").unwrap().shape[1]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
