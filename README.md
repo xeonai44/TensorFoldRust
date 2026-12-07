@@ -1,6 +1,8 @@
+# TensorFoldRust
 This is a port to RUST of the TensorFold project.
 It's experimental as the first code port (1.04) was done using GLM 5.3 Flash and now Kemi K3.1 Pro.
 The ported code is under rust/ folder. I used Hermes with sever rust skill to provide guidance in the RUST port.
+
 
 <p align="center">
   <a href="https://ko-fi.com/ashxhart">Help Support TensorFold</a> ·
