@@ -33,6 +33,7 @@ pub enum Error {
     Config(ConfigError),
     Index(index::IndexError),
     Io,
+    Shape(crate::shape::UnsupportedFlashShape),
 }
 
 impl std::fmt::Display for Error {
@@ -41,6 +42,7 @@ impl std::fmt::Display for Error {
             Error::Config(e) => write!(f, "{e}"),
             Error::Index(e) => write!(f, "{e}"),
             Error::Io => write!(f, "the config or index would not read"),
+            Error::Shape(e) => write!(f, "{e}"),
         }
     }
 }
@@ -53,5 +55,73 @@ pub fn check(directory: &str) -> Result<(), Error> {
     c.global_affine.check_flash_kernel().map_err(|e| Error::Config(ConfigError::Affine(e)))?;
     let bytes = std::fs::read(format!("{directory}/model.safetensors.index.json")).map_err(|_| Error::Io)?;
     index::admit_runtime(&bytes, &c).map_err(Error::Index)?;
+    Ok(())
+}
+
+/// What metadata-only admission learned (upstream load_admission.zig:49).
+#[derive(Clone, Copy, Debug)]
+pub struct Admitted {
+    pub shape: crate::shape::Shape,
+    pub has_mtp: bool,
+    pub bare_text: bool,
+}
+
+/// FSR-related serving options whose bare-text behavior is checked before
+/// packs or devices are created (upstream window_config.zig's three fields).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FsrOptions<'a> {
+    pub ple_on_ssd: bool,
+    pub ssd_experts: Option<u64>,
+    pub fsr_trace: Option<&'a str>,
+}
+
+/// A bare-text checkpoint cannot serve the FSR catalog's prefixed tensors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FsrError {
+    BareTextPleOnSsdUnsupported,
+    BareTextSsdExpertsUnsupported,
+    BareTextFsrTraceUnsupported,
+}
+
+impl std::fmt::Display for FsrError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::BareTextPleOnSsdUnsupported => "--ple-on-ssd is not supported for the bare text tensor layout; serve without --ple-on-ssd",
+            Self::BareTextSsdExpertsUnsupported => "--ssd-experts is not supported for the bare text tensor layout; serve without --ssd-experts",
+            Self::BareTextFsrTraceUnsupported => "--fsr-route-trace is not supported for the bare text tensor layout; serve without --fsr-route-trace",
+        })
+    }
+}
+impl std::error::Error for FsrError {}
+
+/// Config, shape and index admission from metadata alone. This does not
+/// replace [`check`]'s runtime affine gate; it reads no weight shard.
+pub fn inspect(directory: &str) -> Result<Admitted, Error> {
+    let config = crate::config::Config::read(directory).map_err(Error::Config)?;
+    let shape = crate::shape::match_config(&config).map_err(Error::Shape)?;
+    let bytes = std::fs::read(format!("{directory}/model.safetensors.index.json")).map_err(|_| Error::Io)?;
+    let inventory = index::admit(&bytes, &config).map_err(Error::Index)?;
+    Ok(Admitted {
+        shape,
+        has_mtp: inventory.has_mtp,
+        bare_text: inventory.bare_text,
+    })
+}
+
+/// Reject FSR options for bare text before packs or device creation
+/// (upstream load_admission.zig:77  checkFsr).
+pub fn check_fsr(admitted: &Admitted, options: &FsrOptions<'_>) -> Result<(), FsrError> {
+    if !admitted.bare_text {
+        return Ok(());
+    }
+    if options.ple_on_ssd {
+        return Err(FsrError::BareTextPleOnSsdUnsupported);
+    }
+    if options.ssd_experts.is_some() {
+        return Err(FsrError::BareTextSsdExpertsUnsupported);
+    }
+    if options.fsr_trace.is_some() {
+        return Err(FsrError::BareTextFsrTraceUnsupported);
+    }
     Ok(())
 }

@@ -406,3 +406,24 @@ still covers every permitted round.
 18 MiB at one row, 144 MiB at eight, 288 MiB at sixteen, and 576 MiB only when 32 rows
 are possible. Default admission requiring all 32 rows pays the same cost as before.
 The real-weight qualify and lane gates prove that resized serving state remains exact.
+
+## ADR-022: Admit bare-text FlashNext layouts from metadata before packing
+
+**Context:** Upstream 615568289 admits Qwen4-35B-A3B 4-bit MLX on Flash Next. Its
+checkpoint uses top-level `model.*`/`lm_head.*` names, per-head n-gram tables, optional
+fused HC injection rows, and may omit the MTP head. The port assumed the prefixed 125B
+layout and 128 sharded tables everywhere.
+
+**Decision:** Port upstream's explicit 125B/35B geometry matcher, text/MTP root
+selection, n-gram layout detection, and FSR refusal before changing pack construction.
+Derive those properties in one index-parse scope and drop the parsed JSON before output
+buffer construction (upstream 17476af67). Keep the existing 6-bit/group-32 runtime gate
+and golden pack tests unchanged; qualify the new layout with upstream fixtures and
+synthetic bare-text packs before claiming real-model runtime support.
+
+**Consequences:** `qwen4_moe` and the pinned 35B metadata admit without reading weight
+shards. Bare-text packs support per-head tables, fused injection, and absent MTP;
+invalid n-gram scales and FSR options refuse with upstream's errors. Existing prefixed
+pack goldens and the full workspace remain green. The 35B real-checkpoint engine,
+complete 4-bit MLX pack format, and serving parity remain hardware-gated follow-up work,
+not a claimed result of this tranche.

@@ -9,6 +9,19 @@ workspace-wide gates (the full `cargo test --workspace` and the golden
 comparison against the upstream Zig binary) closed after the machine's Metal
 shader compiler was restored — see the Gates section in the Phase 3 tail.
 
+## Upstream sync tranche — FlashNext bare text (2026-12-07)
+
+Upstream baseline `615568289`; issue #1 tracks the remaining sync.
+
+| Upstream Zig | Rust | Status |
+|---|---|---|
+| `families/flashnext/config.zig` (`qwen4_moe`, `max_position_embeddings`) | `crates/flashnext/src/config.rs` | Ported; both model-type spellings and the context limit parse. |
+| `families/flashnext/shape.zig` | `crates/flashnext/src/shape.rs` | Explicit 125B/35B geometry, derived widths, JSON/config matching. |
+| `families/flashnext/index.zig` (bare text, per-head tables, optional MTP) | `crates/flashnext/src/index.rs` | Ported with the pinned upstream 35B config/index fixtures and negative FSR/layout gates. Nested `tensors/` shard paths remain a follow-up. |
+| `families/flashnext/load_admission.zig` (`Admitted`, `checkFsr`) | `crates/flashnext/src/load_admission.rs` | Metadata inspection and exact bare-text FSR refusals; the existing 6-bit runtime gate remains intact. |
+| `families/flashnext/pack.zig` (source scoping, bare text, table scale, fused HC) | `crates/flashnext/src/pack.rs` | Synthetic bare-text packs pass, including per-head starts, no-MTP output, fused injection, and zero-scale refusal. Parsed index metadata drops before output allocation. Complete 35B 4-bit MLX pack/runtime parity is not yet qualified. |
+| `fixtures/qwen4_35b_4bit_{config,index}.json` | `crates/flashnext/fixtures/` | Copied byte-identical from upstream; admission reads no shard payload. |
+
 ## Ported (Phase 0)
 
 | Upstream Zig | Lines | Rust | Notes |

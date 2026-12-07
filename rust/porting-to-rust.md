@@ -1,3 +1,9 @@
+## Current upstream sync status (2026-12-07)
+
+- Baseline: upstream `615568289`, tracked by GitHub issue #1.
+- FlashNext bare-text metadata admission, Qwen4-35B geometry, per-head n-gram tables, FSR refusals, and synthetic bare-text pack construction are ported and workspace-green.
+- Real 35B weight-resident engine/serving parity and the complete 4-bit MLX pack format remain open; do not treat the historical notes below as evidence those gates ran.
+
 ## Objective
 - Port TensorFold (Zig LLM inference engine for Metal/CUDA at `/Volumes/llm/tensorfold`) to Rust at `/Volumes/llm/tensorfoldrust` with byte-exact parity, following `docs/PORTING-PLAN.md`, documenting and testing every tranche on both the Mac and the Ubuntu box
 - Progress: FlashNext, qwen27 (incl. the whole DFlash2 runtime + host glue), GLM, kimi_k3 families complete as upstream's files; Nemotron Metal family in progress (config/weights/state done, encoder mid-flight); remaining: nemotron kernels/forward/round machinery, qwen27 serve wiring + golden gate, flashnext big-Mac gates

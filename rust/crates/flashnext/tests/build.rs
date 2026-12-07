@@ -199,7 +199,8 @@ fn write_model(dir: &std::path::Path) -> Vec<String> {
     s2.add("language_model.model.hyper_connection_mixer.hc_norm.weight", "BF16", vec![wide], bf16_vec(&[0.75; 256]));
     s2.add_q("language_model.model.hyper_connection_mixer.input_mix_weight_down", 32, wide, 16);
     s2.add_q("language_model.model.hyper_connection_mixer.input_mix_weight_up", 256, 32, 17);
-    s2.add_q("language_model.lm_head", 256, 64, 18);
+    s2.add_q("language_model.model.embed_tokens", 256, 64, 18);
+    s2.add_q("language_model.lm_head", 256, 64, 19);
 
     // the mtp layer
     let m0 = "language_model.mtp.layers.0";
@@ -447,5 +448,147 @@ fn the_build_without_a_draft_omits_the_mtp() {
     assert_eq!(0, report.draft_ids);
     // the mtp mlx pack rides on cfg.mtp.layers, independent of the draft
     assert!(out.join("pack_mtp_mlx.safetensors").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Rewrite the synthetic prefixed checkpoint into upstream's bare text
+/// layout: model.*/lm_head.*, plain n-gram table indices, and no MTP head.
+fn write_bare_text_model(dir: &std::path::Path) {
+    write_model(dir);
+    // Eight tables and eight heads exercise per-head grouping without the
+    // 125B checkpoint's prime-sized reference rows.
+    let config_path = dir.join("config.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
+    config["text_config"]["ngram_size"] = serde_json::Value::from(2);
+    std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let mut new_map = serde_json::Map::new();
+    for file in ["model-00001.safetensors", "model-00002.safetensors"] {
+        let bytes = std::fs::read(dir.join(file)).unwrap();
+        let st = tensorfold_safetensors::SafeTensors::parse(&bytes).unwrap();
+        let mut shard = Shard::new();
+        for name in st.names() {
+            if name.starts_with("language_model.mtp.") {
+                continue;
+            }
+            let bare = name
+                .strip_prefix("language_model.")
+                .unwrap_or(name)
+                .replace("ngram_embedding.shard_", "ngram_embedding.");
+            let tensor = st.get(name).unwrap();
+            shard.add(&bare, &format!("{:?}", tensor.dtype), tensor.shape.to_vec(), tensor.data.to_vec());
+            new_map.insert(bare, serde_json::Value::String(file.into()));
+        }
+        std::fs::write(dir.join(file), shard.bytes()).unwrap();
+    }
+    let index = serde_json::json!({"weight_map": new_map, "metadata": {"total_size": 1}});
+    std::fs::write(dir.join("model.safetensors.index.json"), serde_json::to_string(&index).unwrap()).unwrap();
+}
+
+/// Upstream pack_text_only_test.zig:367 — a bare text checkpoint builds
+/// its packs with plain per-head tables and no MTP payload.
+#[test]
+fn the_bare_text_build_uses_per_head_tables_without_mtp() {
+    let dir = std::env::temp_dir().join(format!("flash-build-bare-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let model = dir.join("model");
+    let out = dir.join("out");
+    write_bare_text_model(&model);
+    std::fs::create_dir_all(&out).unwrap();
+
+    let report = pack::build(&model, &out, None).unwrap();
+    assert_eq!(0, report.draft_ids);
+    assert_eq!(0, report.mtp_mlx_tensors);
+    let bytes = std::fs::read(out.join("pack.safetensors")).unwrap();
+    let st = tensorfold_safetensors::SafeTensors::parse(&bytes).unwrap();
+    assert!(st.get("head.wq").is_some());
+    assert!(st.names().all(|name| !name.starts_with("mtp.")));
+    let starts = st.get("ple.starts").unwrap();
+    let got: Vec<u32> = starts.data.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    assert_eq!(vec![0, 8, 16, 24, 32, 40, 48, 56], got);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Fold the first hc_count injection rows into every bare-text HC down
+/// tensor and remove the separate inject tensors, as Qwen4-35B stores them.
+fn fuse_bare_inject(dir: &std::path::Path, hc_count: usize) {
+    for file in ["model-00001.safetensors", "model-00002.safetensors"] {
+        let bytes = std::fs::read(dir.join(file)).unwrap();
+        let st = tensorfold_safetensors::SafeTensors::parse(&bytes).unwrap();
+        let mut shard = Shard::new();
+        for name in st.names() {
+            if name.contains(".block_inject_weight.") {
+                continue;
+            }
+            let tensor = st.get(name).unwrap();
+            let down_stem = name.strip_suffix(".weight").or_else(|| name.strip_suffix(".scales")).or_else(|| name.strip_suffix(".biases"));
+            if let Some(stem) = down_stem.filter(|stem| stem.ends_with(".input_mix_weight_down")) {
+                let inject_name = format!("{}.block_inject_weight{}", &stem[..stem.len() - ".input_mix_weight_down".len()], &name[stem.len()..]);
+                if st.get(&inject_name).is_some() {
+                    let inject = st.get(&inject_name).unwrap();
+                    let row_bytes = tensor.data.len() / tensor.shape[0];
+                    let mut data = tensor.data.to_vec();
+                    data.extend_from_slice(&inject.data[..hc_count * row_bytes]);
+                    let mut shape = tensor.shape.to_vec();
+                    shape[0] += hc_count;
+                    shard.add(name, &format!("{:?}", tensor.dtype), shape, data);
+                    continue;
+                }
+            }
+            shard.add(name, &format!("{:?}", tensor.dtype), tensor.shape.to_vec(), tensor.data.to_vec());
+        }
+        std::fs::write(dir.join(file), shard.bytes()).unwrap();
+    }
+    let index_path = dir.join("model.safetensors.index.json");
+    let mut index: serde_json::Value = serde_json::from_slice(&std::fs::read(&index_path).unwrap()).unwrap();
+    if let Some(map) = index["weight_map"].as_object_mut() {
+        map.retain(|name, _| !name.contains(".block_inject_weight."));
+    }
+    std::fs::write(index_path, serde_json::to_vec(&index).unwrap()).unwrap();
+}
+
+#[test]
+fn the_bare_text_build_accepts_fused_hc_injection() {
+    let dir = std::env::temp_dir().join(format!("flash-build-fused-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let model = dir.join("model");
+    let out = dir.join("out");
+    write_bare_text_model(&model);
+    fuse_bare_inject(&model, 4);
+    std::fs::create_dir_all(&out).unwrap();
+    pack::build(&model, &out, None).unwrap();
+    let bytes = std::fs::read(out.join("pack.safetensors")).unwrap();
+    let st = tensorfold_safetensors::SafeTensors::parse(&bytes).unwrap();
+    assert_eq!(36, st.get("L0.ahc.down.w").unwrap().shape[0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn write_bare_ngram_scale(dir: &std::path::Path, value: f32) {
+    let file = "model-00001.safetensors";
+    let bytes = std::fs::read(dir.join(file)).unwrap();
+    let st = tensorfold_safetensors::SafeTensors::parse(&bytes).unwrap();
+    let mut shard = Shard::new();
+    for name in st.names() {
+        let tensor = st.get(name).unwrap();
+        shard.add(name, &format!("{:?}", tensor.dtype), tensor.shape.to_vec(), tensor.data.to_vec());
+    }
+    let name = "model.layers.0.ple.ple_embedding.ngram_embedding.weight_scale";
+    shard.add(name, "BF16", vec![1], f32_to_bf16(value.to_bits()).to_le_bytes().to_vec());
+    std::fs::write(dir.join(file), shard.bytes()).unwrap();
+    let index_path = dir.join("model.safetensors.index.json");
+    let mut index: serde_json::Value = serde_json::from_slice(&std::fs::read(&index_path).unwrap()).unwrap();
+    index["weight_map"][name] = serde_json::Value::String(file.into());
+    std::fs::write(index_path, serde_json::to_vec(&index).unwrap()).unwrap();
+}
+
+#[test]
+fn the_bare_text_build_refuses_a_zero_ngram_table_scale() {
+    let dir = std::env::temp_dir().join(format!("flash-build-scale-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let model = dir.join("model");
+    let out = dir.join("out");
+    write_bare_text_model(&model);
+    write_bare_ngram_scale(&model, 0.0);
+    std::fs::create_dir_all(&out).unwrap();
+    assert!(matches!(pack::build(&model, &out, None), Err(pack::Error::NgramTableScale)));
     let _ = std::fs::remove_dir_all(&dir);
 }

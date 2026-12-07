@@ -150,6 +150,7 @@ mod fixture {
             shape: vec![1, 1, 1, 1, 1],
             bytes: vec![0, 0],
         });
+        qspecs(&mut list, "language_model.model.embed_tokens".to_string(), 128, 400_000, 0x3C00, 0x3B00);
         qspecs(&mut list, "language_model.lm_head".to_string(), 128, 500_000, 0x3C00, 0x3B00);
         let mtp = "language_model.mtp";
         hc_specs(&mut list, &format!("{mtp}.layers.0.attn_hyper_connection"), 13_000_000, true, 0x3C00, 0x3400);

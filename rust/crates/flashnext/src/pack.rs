@@ -28,6 +28,7 @@ pub enum Error {
     InvalidAffineMetadataPrecision,
     PackedCodeOutOfBounds,
     MissingTensor,
+    NgramTableScale,
 }
 
 impl std::fmt::Display for Error {
@@ -46,6 +47,7 @@ impl std::fmt::Display for Error {
             Error::InvalidAffineMetadataPrecision => "invalid affine metadata precision",
             Error::PackedCodeOutOfBounds => "the packed code is out of bounds",
             Error::MissingTensor => "the checkpoint has no tensor",
+            Error::NgramTableScale => "an n-gram table scale must be one finite, nonzero value",
         };
         write!(f, "{text}")
     }
@@ -240,12 +242,21 @@ pub fn centered_scale(ck: &Checkpoint, path: &str, around_one: bool) -> Result<V
 ///
 /// Upstream: pack.zig:121  normsAroundOne.
 pub fn norms_around_one(ck: &Checkpoint, cfg: &crate::config::Config, wide: usize) -> Result<bool, Error> {
+    norms_around_one_with(ck, cfg, wide, "language_model.")
+}
+
+fn norms_around_one_with(
+    ck: &Checkpoint,
+    cfg: &crate::config::Config,
+    wide: usize,
+    text_root: &str,
+) -> Result<bool, Error> {
     if cfg.layers < 8 {
         return Ok(false); // model.py:353: fewer than 8 anchors decides nothing and stores around zero
     }
     let mut means: Vec<f64> = Vec::new();
     for i in 0..cfg.layers {
-        let name = format!("language_model.model.layers.{i}.attn_hyper_connection.hc_norm.weight");
+        let name = format!("{text_root}model.layers.{i}.attn_hyper_connection.hc_norm.weight");
         let t = ck.get(&name).map_err(|_| Error::MissingTensor)?;
         if t.dtype != DType::BF16 || t.shape[0] != wide {
             return Err(Error::UnexpectedTensor);
@@ -281,24 +292,37 @@ pub fn ple_starts(
     ck: &Checkpoint,
     cfg: &crate::config::Config,
     ple_layer: usize,
+    text_root: &str,
     spelling: &str,
+    layout: crate::index::NgramLayout,
 ) -> Result<Vec<u8>, Error> {
     let groups = 8usize;
-    let per = cfg.ngram_shards.div_ceil(groups);
+    let total = crate::index::ngram_table_count(cfg, layout).map_err(|_| Error::UnexpectedTensor)?;
+    let per = total.div_ceil(groups);
+    let reference = if layout == crate::index::NgramLayout::PerHead && total == 16 && cfg.ngram == 3 {
+        Some(crate::config::ple_ref(cfg).map_err(|_| Error::UnexpectedTensor)?)
+    } else {
+        None
+    };
     let mut starts: Vec<u32> = Vec::with_capacity(groups);
     let mut at: usize = 0;
     for g in 0..groups {
         starts.push(at as u32);
         for s in 0..per {
             let id = g * per + s;
-            if id >= cfg.ngram_shards {
+            if id >= total {
                 break;
             }
             let t = ck
                 .get(&format!(
-                    "language_model.model.layers.{ple_layer}.ple.ple_embedding.ngram_embedding.{spelling}{id}.weight"
+                    "{text_root}model.layers.{ple_layer}.ple.ple_embedding.ngram_embedding.{spelling}{id}.weight"
                 ))
                 .map_err(|_| Error::MissingTensor)?;
+            if let Some(r) = reference {
+                if t.shape[0] != r.sizes[id] as usize {
+                    return Err(Error::UnexpectedTensor);
+                }
+            }
             at += t.shape[0];
         }
     }
@@ -307,6 +331,29 @@ pub fn ple_starts(
         out[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
     }
     Ok(out)
+}
+
+/// An optional n-gram table scale is one finite, nonzero bf16 or f32 value
+/// (upstream pack.zig:288  tableScale).
+fn table_scale(ck: &Checkpoint, name: &str) -> Result<(), Error> {
+    if !ck.contains(name) {
+        return Ok(());
+    }
+    let tensor = ck.get(name).map_err(|_| Error::MissingTensor)?;
+    let value = match tensor.dtype {
+        DType::BF16 if tensor.data.len() == 2 => {
+            bf16_to_f32(u16::from_le_bytes(tensor.data[..2].try_into().map_err(|_| Error::UnexpectedTensor)?))
+        }
+        DType::F32 if tensor.data.len() == 4 => {
+            f32::from_le_bytes(tensor.data[..4].try_into().map_err(|_| Error::UnexpectedTensor)?)
+        }
+        _ => return Err(Error::NgramTableScale),
+    };
+    if value.is_finite() && value != 0.0 {
+        Ok(())
+    } else {
+        Err(Error::NgramTableScale)
+    }
 }
 
 /// Draft vocabulary ids are sorted and padded to a multiple of 64, and an
@@ -474,16 +521,31 @@ fn put_hc(
     name: &str,
     stem: &str,
     inject: bool,
+    allow_fused: bool,
     around_one: bool,
     wide: usize,
 ) -> Result<(), Error> {
     let mut down_paths = vec![format!("{stem}.input_mix_weight_down")];
+    let mut fused_inject = false;
     if inject {
-        down_paths.push(format!("{stem}.block_inject_weight"));
+        let inject_path = format!("{stem}.block_inject_weight");
+        let has_inject = ["weight", "scales", "biases"]
+            .iter()
+            .any(|part| ck.contains(&format!("{inject_path}.{part}")));
+        if has_inject {
+            down_paths.push(inject_path);
+        } else if allow_fused {
+            fused_inject = true;
+        } else {
+            return Err(Error::MissingTensor);
+        }
     }
     let mut down: Vec<Q<'_>> = Vec::new();
     for p in &down_paths {
         down.push(qlinear(ck, cfg, p)?);
+    }
+    if fused_inject && down[0].rows != cfg.hc_lowrank + cfg.hc_count {
+        return Err(Error::UnexpectedTensor);
     }
     let spec = down[0].spec;
     for m in &down {
@@ -533,6 +595,18 @@ fn put_hc(
         &[up.rows, up.b.len() / up.rows / 2],
         up.b.to_vec(),
     );
+    if down[0].spec.bits != 6 || down[0].spec.group != 32 || up.spec.bits != 6 || up.spec.group != 32 {
+        let widths: Vec<u8> = [
+            down[0].spec.bits as u32,
+            down[0].spec.group as u32,
+            up.spec.bits as u32,
+            up.spec.group as u32,
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+        out.put(&format!("{name}.widths"), "U32", &[4], widths);
+    }
     Ok(())
 }
 
@@ -768,8 +842,8 @@ fn put_mtp(
     wide: usize,
 ) -> Result<(), Error> {
     let layer_stem = "language_model.mtp.layers.0";
-    put_hc(out, ck, cfg, "mtp.ahc", &format!("{layer_stem}.attn_hyper_connection"), true, report.norms_around_one, wide)?;
-    put_hc(out, ck, cfg, "mtp.mhc", &format!("{layer_stem}.mlp_hyper_connection"), true, report.norms_around_one, wide)?;
+    put_hc(out, ck, cfg, "mtp.ahc", &format!("{layer_stem}.attn_hyper_connection"), true, false, report.norms_around_one, wide)?;
+    put_hc(out, ck, cfg, "mtp.mhc", &format!("{layer_stem}.mlp_hyper_connection"), true, false, report.norms_around_one, wide)?;
     put_router(out, ck, cfg, "mtp.moe.router", &format!("{layer_stem}.mlp.gate"), &format!("{layer_stem}.mlp.shared_expert_gate"))?;
     let proj_names = ["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.indexer.index_qk_proj"];
     let mut proj_members: Vec<Q<'_>> = Vec::new();
@@ -787,7 +861,7 @@ fn put_mtp(
         let scale = centered_scale(ck, &format!("{layer_stem}.self_attn.indexer.{n}"), report.norms_around_one)?;
         out.put(&format!("mtp.att.{pack_name}"), "F32", &[cfg.index_dim], scale);
     }
-    put_hc(out, ck, cfg, "mtp.mix", "language_model.mtp.hyper_connection_mixer", false, report.norms_around_one, wide)?;
+    put_hc(out, ck, cfg, "mtp.mix", "language_model.mtp.hyper_connection_mixer", false, false, report.norms_around_one, wide)?;
     let fce = qlinear(ck, cfg, "language_model.mtp.fc_embedding")?;
     put_lane(out, "mtp.fce", std::slice::from_ref(&fce))?;
     let fch = qlinear(ck, cfg, "language_model.mtp.fc_hidden")?;
@@ -821,33 +895,47 @@ pub fn build(
 
     let cfg = crate::config::Config::read(model_dir.to_str().ok_or(Error::UnexpectedTensor)?)
         .map_err(|_| Error::UnexpectedTensor)?;
-    // the vision tower's tensors stay unread: a rank-five entry must not stop the no-dump build
-    let ck = Checkpoint::open_prefix(model_dir, "language_model.").map_err(|_| Error::UnexpectedTensor)?;
-    let wide = cfg.wide().map_err(|_| Error::UnexpectedTensor)?;
-    let mut report = Report {
-        norms_around_one: norms_around_one(&ck, &cfg, wide)?,
-        ..Default::default()
-    };
-    // the checkpoint's index drives the shard spelling, the source identity and the recorded shard list
-    let index_text = std::fs::read_to_string(model_dir.join("model.safetensors.index.json"))
-        .map_err(|_| Error::UnexpectedTensor)?;
-    let parsed: serde_json::Value = serde_json::from_str(&index_text).map_err(|_| Error::UnexpectedTensor)?;
-    let weight_map = parsed
-        .get("weight_map")
-        .and_then(|v| v.as_object())
-        .ok_or(Error::UnexpectedTensor)?;
-    let spelling = crate::index::ngram_spelling(weight_map);
     let identity = crate::pack_io::source_identity(model_dir.to_str().ok_or(Error::UnexpectedTensor)?)
         .map_err(|_| Error::UnexpectedTensor)?;
+    // The parsed index is dropped before any output buffer is built
+    // (upstream 17476af67). Only the derived source properties survive.
+    let (text_root, spelling, ngram_layout, has_mtp) = {
+        let index_text = std::fs::read_to_string(model_dir.join("model.safetensors.index.json"))
+            .map_err(|_| Error::UnexpectedTensor)?;
+        let parsed: serde_json::Value = serde_json::from_str(&index_text).map_err(|_| Error::UnexpectedTensor)?;
+        let weight_map = parsed
+            .get("weight_map")
+            .and_then(|v| v.as_object())
+            .ok_or(Error::UnexpectedTensor)?;
+        (
+            crate::index::text_root(weight_map).map_err(|_| Error::UnexpectedTensor)?,
+            crate::index::ngram_spelling(weight_map),
+            crate::index::ngram_layout(weight_map, &cfg).map_err(|_| Error::UnexpectedTensor)?,
+            cfg.mtp.layers > 0 && crate::index::has_mtp(weight_map),
+        )
+    };
+    let allow_fused = text_root.is_empty();
+    // Bare text checkpoints have no vision tensors to skip; prefixed ones
+    // retain the language_model-only filtered open.
+    let ck = if allow_fused {
+        Checkpoint::open(model_dir).map_err(|_| Error::UnexpectedTensor)?
+    } else {
+        Checkpoint::open_prefix(model_dir, text_root).map_err(|_| Error::UnexpectedTensor)?
+    };
+    let wide = cfg.wide().map_err(|_| Error::UnexpectedTensor)?;
+    let mut report = Report {
+        norms_around_one: norms_around_one_with(&ck, &cfg, wide, text_root)?,
+        ..Default::default()
+    };
 
     // pack.safetensors: the decode layout, tensor for tensor as build_pack emits it.
     let mut decode = crate::pack_io::Out::init();
     let eps: Vec<u8> = cfg.eps.to_le_bytes().to_vec();
     decode.put("eps", "F32", &[1], eps);
     for i in 0..cfg.layers {
-            let stem = format!("language_model.model.layers.{i}");
-        put_hc(&mut decode, &ck, &cfg, &format!("L{i}.ahc"), &format!("{stem}.attn_hyper_connection"), true, report.norms_around_one, wide)?;
-        put_hc(&mut decode, &ck, &cfg, &format!("L{i}.mhc"), &format!("{stem}.mlp_hyper_connection"), true, report.norms_around_one, wide)?;
+            let stem = format!("{text_root}model.layers.{i}");
+        put_hc(&mut decode, &ck, &cfg, &format!("L{i}.ahc"), &format!("{stem}.attn_hyper_connection"), true, allow_fused, report.norms_around_one, wide)?;
+        put_hc(&mut decode, &ck, &cfg, &format!("L{i}.mhc"), &format!("{stem}.mlp_hyper_connection"), true, allow_fused, report.norms_around_one, wide)?;
         put_router(&mut decode, &ck, &cfg, &format!("L{i}.moe.router"), &format!("{stem}.mlp.gate"), &format!("{stem}.mlp.shared_expert_gate"))?;
             if cfg.kind(i).map_err(|_| Error::UnexpectedTensor)? == crate::config::Kind::LinearAttention {
             let in_names = ["linear_attn.in_proj_qkv", "linear_attn.in_proj_z", "linear_attn.in_proj_b", "linear_attn.in_proj_a"];
@@ -912,8 +1000,8 @@ pub fn build(
             }
         }
     }
-    put_hc(&mut decode, &ck, &cfg, "mix", "language_model.model.hyper_connection_mixer", false, report.norms_around_one, wide)?;
-    let head = qlinear(&ck, &cfg, "language_model.lm_head")?;
+    put_hc(&mut decode, &ck, &cfg, "mix", &format!("{text_root}model.hyper_connection_mixer"), false, false, report.norms_around_one, wide)?;
+    let head = qlinear(&ck, &cfg, &format!("{text_root}lm_head"))?;
     put_lane(&mut decode, "head", std::slice::from_ref(&head))?;
     let mut ple_layer: Option<usize> = None;
     for i in 0..cfg.layers {
@@ -922,7 +1010,7 @@ pub fn build(
         }
     }
     if let Some(pl) = ple_layer {
-            let stem = format!("language_model.model.layers.{pl}");
+            let stem = format!("{text_root}model.layers.{pl}");
         let key = qlinear(&ck, &cfg, &format!("{stem}.ple.key_proj"))?;
         let value = qlinear(&ck, &cfg, &format!("{stem}.ple.value_proj"))?;
         put_lane(&mut decode, "ple.kv", &[key, value])?;
@@ -931,10 +1019,11 @@ pub fn build(
             decode.put(&format!("ple.{pack_name}"), "F32", &[wide], scale);
         }
         put_conv_slice(&mut decode, &ck, "ple.conv", &format!("{stem}.ple.conv1d.weight"), true)?;
-        let starts = ple_starts(&ck, &cfg, pl, spelling)?;
+        table_scale(&ck, &format!("{stem}.ple.ple_embedding.ngram_embedding.weight_scale"))?;
+        let starts = ple_starts(&ck, &cfg, pl, text_root, spelling, ngram_layout)?;
         decode.put("ple.starts", "U32", &[8], starts);
     }
-    if let Some(vocab_path) = draft_vocab {
+    if let Some(vocab_path) = draft_vocab.filter(|_| has_mtp) {
         let ids = draft_id_list(vocab_path, cfg.vocab)?;
         report.draft_ids = ids.len();
         put_mtp(&mut decode, &ck, &cfg, &ids, &report, wide)?;
@@ -948,7 +1037,7 @@ pub fn build(
     // pack_mlx.safetensors: the prompt path's projections in the checkpoint's own MLX layout.
     let mut mlx = crate::pack_io::Out::init();
     for i in 0..cfg.layers {
-        let stem = format!("language_model.model.layers.{i}");
+        let stem = format!("{text_root}model.layers.{i}");
             if cfg.kind(i).map_err(|_| Error::UnexpectedTensor)? == crate::config::Kind::LinearAttention {
             put_mlx_projection(&mut mlx, &ck, &cfg, &format!("L{i}.gdn.in"), &["linear_attn.in_proj_qkv", "linear_attn.in_proj_z", "linear_attn.in_proj_b", "linear_attn.in_proj_a"], &stem)?;
             put_mlx_projection(&mut mlx, &ck, &cfg, &format!("L{i}.gdn.out"), &["linear_attn.out_proj"], &stem)?;
@@ -958,7 +1047,7 @@ pub fn build(
         }
     }
     if let Some(pl) = ple_layer {
-            let stem = format!("language_model.model.layers.{pl}");
+            let stem = format!("{text_root}model.layers.{pl}");
         put_mlx_projection(&mut mlx, &ck, &cfg, "ple.kv", &["ple.key_proj", "ple.value_proj"], &stem)?;
     }
     report.mlx_tensors = mlx.names.len();
@@ -967,7 +1056,7 @@ pub fn build(
         .map_err(|_| Error::UnexpectedTensor)?;
 
     // pack_mtp_mlx.safetensors: the MTP head's prompt projections, independent of the draft vocabulary.
-    if cfg.mtp.layers > 0 {
+    if has_mtp {
         let mut mtp_mlx = crate::pack_io::Out::init();
         let mtp_stem = "language_model.mtp.layers.0";
         put_mlx_projection(&mut mtp_mlx, &ck, &cfg, "mtp.att.proj", &["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.indexer.index_qk_proj"], mtp_stem)?;

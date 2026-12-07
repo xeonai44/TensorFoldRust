@@ -28,6 +28,7 @@ pub mod pack;
 pub mod roles_gen;
 pub mod sources;
 pub mod weights;
+pub mod shape;
 pub mod config;
 pub mod index;
 pub mod load_admission;

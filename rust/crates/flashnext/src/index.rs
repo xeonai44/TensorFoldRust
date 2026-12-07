@@ -1,25 +1,26 @@
 //! Public index admission proves required tensor names and safe shard
 //! basenames before payload headers are available.
 //!
-//! Port of `zig/src/families/flashnext/index.zig` (122 lines).
+//! Port of `zig/src/families/flashnext/index.zig:47-304`, including
+//! upstream's bare-text and per-head n-gram layouts.
 
 use crate::config::{Config, Kind};
 use serde_json::Value;
 
-/// Upstream: index.zig:6  Check — the name walk over the weight map.
+/// Upstream: index.zig:48  Check — the name walk over the weight map.
 struct Check<'c> {
     map: &'c serde_json::Map<String, Value>,
     names: usize,
     runtime: Option<&'c Config>,
+    top_level: bool,
 }
 
 impl<'c> Check<'c> {
-    /// Why an index refused.
     fn missing() -> crate::config::Error {
         crate::config::Error::MissingFlashField
     }
 
-    /// Upstream: index.zig:11  take.
+    /// Upstream: index.zig:57  take.
     fn take(&mut self, name: &str) -> Result<(), crate::config::Error> {
         if !self.map.contains_key(name) {
             return Err(Self::missing());
@@ -28,12 +29,12 @@ impl<'c> Check<'c> {
         Ok(())
     }
 
-    /// Upstream: index.zig:16  part.
+    /// Upstream: index.zig:62  part.
     fn part(&mut self, stem: &str, suffix: &str) -> Result<(), crate::config::Error> {
         self.take(&format!("{stem}.{suffix}"))
     }
 
-    /// Upstream: index.zig:20  matrix.
+    /// Upstream: index.zig:67  matrix.
     fn matrix(&mut self, stem: &str) -> Result<(), crate::config::Error> {
         self.part(stem, "weight")?;
         let scales = self.map.contains_key(&format!("{stem}.scales"));
@@ -43,9 +44,6 @@ impl<'c> Check<'c> {
         }
         if scales {
             if let Some(cfg) = self.runtime {
-                // a runtime matrix without the supported 6-bit/32 spec is
-                // the kernel refusal (upstream's `orelse return
-                // error.UnsupportedFlashAffineKernel`)
                 let spec = cfg.quantization(stem)?.ok_or(crate::config::Error::Affine(
                     crate::affine::Error::UnsupportedFlashAffineKernel,
                 ))?;
@@ -57,24 +55,30 @@ impl<'c> Check<'c> {
         Ok(())
     }
 
-    /// Upstream: index.zig:34  proj.
+    /// Upstream: index.zig:86  proj.
     fn proj(&mut self, stem: &str, suffix: &str) -> Result<(), crate::config::Error> {
         self.matrix(&format!("{stem}.{suffix}"))
     }
 
-    /// Upstream: index.zig:38  hc.
+    /// Upstream: index.zig:91  hc. Bare text checkpoints may fuse the
+    /// inject rows into input_mix_weight_down; prefixed ones stay strict.
     fn hc(&mut self, stem: &str, inject: bool) -> Result<(), crate::config::Error> {
         self.part(stem, "hc_norm.weight")?;
         for suffix in ["input_mix_weight_down", "input_mix_weight_up"] {
             self.proj(stem, suffix)?;
         }
         if inject {
-            self.proj(stem, "block_inject_weight")?;
+            let has_inject = ["weight", "scales", "biases"].iter().any(|part| {
+                self.map.contains_key(&format!("{stem}.block_inject_weight.{part}"))
+            });
+            if !self.top_level || has_inject {
+                self.proj(stem, "block_inject_weight")?;
+            }
         }
         Ok(())
     }
 
-    /// Upstream: index.zig:44  layer.
+    /// Upstream: index.zig:105  layer.
     fn layer(&mut self, stem: &str, kind: Kind) -> Result<(), crate::config::Error> {
         for suffix in ["attn_hyper_connection", "mlp_hyper_connection"] {
             self.hc(&format!("{stem}.{suffix}"), true)?;
@@ -131,59 +135,201 @@ impl<'c> Check<'c> {
         Ok(())
     }
 
-    /// Upstream: index.zig:66  ple.
-    fn ple(&mut self, stem: &str, shards: usize, spelling: &str) -> Result<(), crate::config::Error> {
-        for suffix in [
-            "conv1d.weight",
-            "norm_conv.weight",
-            "norm_key.weight",
-            "norm_query.weight",
+    /// Upstream: index.zig:122  table. A lookup reads `row` values a
+    /// group at a time, so the affine group must divide the row.
+    fn table(&mut self, stem: &str, row: usize) -> Result<(), crate::config::Error> {
+        self.matrix(stem)?;
+        let Some(cfg) = self.runtime else { return Ok(()); };
+        if !self.map.contains_key(&format!("{stem}.scales")) {
+            return Err(Self::missing());
+        }
+        if let Some(spec) = cfg.quantization(stem)? {
+            if row % spec.group != 0 {
+                return Err(crate::config::Error::Affine(
+                    crate::affine::Error::UnsupportedFlashAffineKernel,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Upstream: index.zig:135  ple. Bare text checkpoints may omit all
+    /// three derived PLE constants, never a proper subset.
+    fn ple(&mut self, stem: &str, shards: usize, spelling: &str, row: usize) -> Result<(), crate::config::Error> {
+        for suffix in ["conv1d.weight", "norm_conv.weight", "norm_key.weight", "norm_query.weight"] {
+            self.part(stem, suffix)?;
+        }
+        let consts = [
             "ple_embedding.layer_multipliers",
             "ple_embedding.ngram_heads_offsets",
             "ple_embedding.ngram_heads_vocab_sizes",
-        ] {
-            self.part(stem, suffix)?;
+        ];
+        let present = consts.iter().filter(|suffix| self.map.contains_key(&format!("{stem}.{suffix}"))).count();
+        if present != consts.len() && (!self.top_level || present != 0) {
+            return Err(Self::missing());
         }
+        self.names += present;
         self.proj(stem, "key_proj")?;
         self.proj(stem, "value_proj")?;
         for i in 0..shards {
-            self.proj(stem, &format!("ple_embedding.ngram_embedding.{spelling}{i}"))?;
+            self.table(&format!("{stem}.ple_embedding.ngram_embedding.{spelling}{i}"), row)?;
         }
         Ok(())
     }
 }
 
-/// The index's spelling of its n-gram table shards, `shard_N` when a
-/// `shard_0` is listed, else oMLX's `shards.N`.
-///
-/// Upstream: index.zig:79  ngramSpelling.
+/// How a checkpoint partitions a PLE layer's n-gram embedding tables.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NgramLayout {
+    #[default]
+    Sharded,
+    PerHead,
+}
+
+/// Where the index keeps the text model (index.zig:158  textRoot).
+pub fn text_root(map: &serde_json::Map<String, Value>) -> Result<&'static str, crate::config::Error> {
+    let prefixed = map.contains_key("language_model.model.embed_tokens.weight");
+    let bare = map.contains_key("model.embed_tokens.weight");
+    match (prefixed, bare) {
+        (true, false) => Ok("language_model."),
+        (false, true) => Ok(""),
+        _ => Err(crate::config::Error::MissingFlashField),
+    }
+}
+
+/// Where the index keeps the MTP head (index.zig:167  mtpRoot).
+pub fn mtp_root(map: &serde_json::Map<String, Value>) -> &'static str {
+    if map.keys().any(|name| name.starts_with("language_model.mtp.")) {
+        "language_model.mtp"
+    } else if map.keys().any(|name| name.starts_with("mtp.")) {
+        "mtp"
+    } else {
+        "language_model.mtp"
+    }
+}
+
+/// Whether the index lists any MTP head tensor (index.zig:174  hasMtp).
+pub fn has_mtp(map: &serde_json::Map<String, Value>) -> bool {
+    map.keys().any(|name| name.starts_with("language_model.mtp.") || name.starts_with("mtp."))
+}
+
+/// The index's spelling of its n-gram table shards (index.zig:182).
 pub fn ngram_spelling(map: &serde_json::Map<String, Value>) -> &'static str {
-    for name in map.keys() {
-        if name.ends_with(".ngram_embedding.shard_0.weight") {
-            return "shard_";
-        }
+    if map.keys().any(|name| name.ends_with(".ngram_embedding.shard_0.weight")) {
+        return "shard_";
+    }
+    if map.keys().any(|name| name.ends_with(".ngram_embedding.0.weight")) {
+        return "";
     }
     "shards."
 }
 
-/// Upstream: index.zig:86  Inventory.
+fn detect_ngram_layout(
+    map: &serde_json::Map<String, Value>,
+    ple_stem: &str,
+    spelling: &str,
+    config: &Config,
+) -> Result<NgramLayout, crate::config::Error> {
+    let heads = config.ngram_head_count()?;
+    let prefix = format!("{ple_stem}.ple_embedding.ngram_embedding.");
+    let mut saw_any = false;
+    let mut saw_beyond_heads = false;
+    for key in map.keys() {
+        let Some(rest) = key.strip_prefix(&prefix) else { continue; };
+        if rest == "weight_scale" {
+            continue;
+        }
+        saw_any = true;
+        let Some(after) = rest.strip_prefix(spelling) else {
+            return Err(crate::config::Error::MissingFlashField);
+        };
+        let Some(dot) = after.find('.') else {
+            return Err(crate::config::Error::MissingFlashField);
+        };
+        if dot == 0 || (dot > 1 && after.starts_with('0')) {
+            return Err(crate::config::Error::MissingFlashField);
+        }
+        let idx: usize = after[..dot].parse().map_err(|_| crate::config::Error::MissingFlashField)?;
+        let part = &after[dot + 1..];
+        if !matches!(part, "weight" | "scales" | "biases") {
+            continue;
+        }
+        if spelling.is_empty() {
+            if idx >= heads {
+                if idx >= config.ngram_shards {
+                    return Err(crate::config::Error::MissingFlashField);
+                }
+                saw_beyond_heads = true;
+            }
+        } else if idx >= config.ngram_shards {
+            return Err(crate::config::Error::MissingFlashField);
+        }
+    }
+    if !saw_any {
+        return Ok(NgramLayout::Sharded);
+    }
+    if spelling.is_empty() && !saw_beyond_heads {
+        return Ok(NgramLayout::PerHead);
+    }
+    Ok(NgramLayout::Sharded)
+}
+
+fn ngram_layout_with(
+    map: &serde_json::Map<String, Value>,
+    config: &Config,
+    root: &str,
+    spelling: &str,
+) -> Result<NgramLayout, crate::config::Error> {
+    let mut layout = None;
+    for i in 0..config.layers {
+        if !config.ple[i] {
+            continue;
+        }
+        let stem = format!("{root}model.layers.{i}.ple");
+        let current = detect_ngram_layout(map, &stem, spelling, config)?;
+        if let Some(want) = layout {
+            if current != want {
+                return Err(crate::config::Error::MissingFlashField);
+            }
+        } else {
+            layout = Some(current);
+        }
+    }
+    Ok(layout.unwrap_or(NgramLayout::Sharded))
+}
+
+/// Detects the n-gram table layout across all PLE layers (index.zig:219).
+pub fn ngram_layout(map: &serde_json::Map<String, Value>, config: &Config) -> Result<NgramLayout, crate::config::Error> {
+    ngram_layout_with(map, config, text_root(map)?, ngram_spelling(map))
+}
+
+/// Number of n-gram table tensors stored for `layout` (index.zig:238).
+pub fn ngram_table_count(config: &Config, layout: NgramLayout) -> Result<usize, crate::config::Error> {
+    match layout {
+        NgramLayout::PerHead => config.ngram_head_count(),
+        NgramLayout::Sharded => Ok(config.ngram_shards),
+    }
+}
+
+/// Upstream: index.zig:242  Inventory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inventory {
     pub tensor_names: usize,
     pub required_names: usize,
     pub shards: usize,
     pub headers_verified: bool,
+    pub has_mtp: bool,
+    pub ngram_layout: NgramLayout,
+    pub bare_text: bool,
 }
 
-/// Upstream: index.zig:89  admit.
+/// Upstream: index.zig:244  admit.
 pub fn admit(bytes: &[u8], config: &Config) -> Result<Inventory, IndexError> {
     admit_with(bytes, config, false)
 }
 
 /// Runtime kernels consume only six-bit/group-32 text matrices, unlike the
 /// generic pack metadata reader.
-///
-/// Upstream: index.zig:93  admitRuntime.
 pub fn admit_runtime(bytes: &[u8], config: &Config) -> Result<Inventory, IndexError> {
     config.global_affine.check_flash_kernel()?;
     admit_with(bytes, config, true)
@@ -206,70 +352,66 @@ impl std::fmt::Display for IndexError {
         }
     }
 }
-
 impl std::error::Error for IndexError {}
-
 impl From<crate::affine::Error> for IndexError {
     fn from(e: crate::affine::Error) -> IndexError {
         IndexError::Config(crate::config::Error::Affine(e))
     }
 }
-
 impl From<crate::config::Error> for IndexError {
     fn from(e: crate::config::Error) -> IndexError {
         IndexError::Config(e)
     }
 }
 
-/// Upstream: index.zig:99  admitWith.
+/// Upstream: index.zig:258  admitWith.
 fn admit_with(bytes: &[u8], config: &Config, runtime: bool) -> Result<Inventory, IndexError> {
     let p: Value = serde_json::from_slice(bytes).map_err(|_| IndexError::InvalidFlashIndex)?;
     if !p.is_object() {
         return Err(IndexError::InvalidFlashIndex);
     }
-    let map = p
-        .get("weight_map")
-        .and_then(Value::as_object)
-        .ok_or(IndexError::InvalidFlashIndex)?;
+    let map = p.get("weight_map").and_then(Value::as_object).ok_or(IndexError::InvalidFlashIndex)?;
     if map.is_empty() {
         return Err(IndexError::InvalidFlashIndex);
     }
     let mut files: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for file in map.values() {
-        let Some(name) = file.as_str() else {
-            return Err(IndexError::UnsafeFlashShard);
-        };
-        if name.is_empty()
-            || name.starts_with('.')
-            || name.contains(['/', '\\'])
-            || !name.ends_with(".safetensors")
-        {
+        let Some(name) = file.as_str() else { return Err(IndexError::UnsafeFlashShard); };
+        if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) || !name.ends_with(".safetensors") {
             return Err(IndexError::UnsafeFlashShard);
         }
         files.insert(name);
     }
-    let mut c = Check { map, names: 0, runtime: if runtime { Some(config) } else { None } };
-    let spelling = ngram_spelling(map); // every shard is checked under this one, so an index mixing the two is refused
-    c.matrix("language_model.model.embed_tokens")?;
-    c.matrix("language_model.lm_head")?;
-    c.hc("language_model.model.hyper_connection_mixer", false)?;
+    let root = text_root(map)?;
+    let spelling = ngram_spelling(map);
+    let layout = ngram_layout_with(map, config, root, spelling)?;
+    let mut c = Check { map, names: 0, runtime: if runtime { Some(config) } else { None }, top_level: root.is_empty() };
+    c.matrix(&format!("{root}model.embed_tokens"))?;
+    c.matrix(&format!("{root}lm_head"))?;
+    c.hc(&format!("{root}model.hyper_connection_mixer"), false)?;
     for i in 0..config.layers {
-        let layer = format!("language_model.model.layers.{i}");
+        let layer = format!("{root}model.layers.{i}");
         c.layer(&layer, config.kind(i)?)?;
         if config.ple[i] {
-            c.ple(&format!("{layer}.ple"), config.ngram_shards, spelling)?;
+            let heads = config.ngram_head_count()?;
+            c.ple(&format!("{layer}.ple"), ngram_table_count(config, layout)?, spelling, config.ple_dim / heads)?;
         }
     }
-    if config.mtp.layers > 0 {
+    let is_35b = crate::shape::match_config(config).map(|s| s.id == crate::shape::Id::Qwen4_35b).unwrap_or(false);
+    // A 35B checkpoint may ship text-only; once any MTP tensor is listed,
+    // the whole head is required (upstream index.zig:291-293).
+    let check_mtp = config.mtp.layers > 0 && (!is_35b || has_mtp(map));
+    if check_mtp {
+        let root = mtp_root(map);
         for suffix in ["fc_embedding", "fc_hidden"] {
-            c.proj("language_model.mtp", suffix)?;
+            c.proj(root, suffix)?;
         }
         for suffix in ["pre_fc_norm_embedding.weight", "pre_fc_norm_hidden.weight"] {
-            c.part("language_model.mtp", suffix)?;
+            c.part(root, suffix)?;
         }
-        c.hc("language_model.mtp.hyper_connection_mixer", false)?;
+        c.hc(&format!("{root}.hyper_connection_mixer"), false)?;
         for i in 0..config.mtp.layers {
-            c.layer(&format!("language_model.mtp.layers.{i}"), config.mtp.kinds[i])?;
+            c.layer(&format!("{root}.layers.{i}"), config.mtp.kinds[i])?;
         }
     }
     Ok(Inventory {
@@ -277,5 +419,8 @@ fn admit_with(bytes: &[u8], config: &Config, runtime: bool) -> Result<Inventory,
         required_names: c.names,
         shards: files.len(),
         headers_verified: false,
+        has_mtp: check_mtp,
+        ngram_layout: layout,
+        bare_text: c.top_level,
     })
 }

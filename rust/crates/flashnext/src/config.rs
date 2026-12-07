@@ -57,6 +57,7 @@ pub struct Config {
     pub quant: serde_json::Map<String, Value>,
     pub hidden: usize,
     pub vocab: usize,
+    pub max_pos: usize,
     pub layers: usize,
     pub kinds: [Kind; MAX_LAYERS],
     pub eps: f32,
@@ -418,7 +419,9 @@ pub fn parse(bytes: &[u8]) -> Result<Config, Error> {
         .get("model_type")
         .or_else(|| text.get("model_type"))
         .ok_or(Error::MissingFlashField)?;
-    if tag.as_str() != Some("qwen4_exp") {
+    // Upstream config.zig:202-205: transformers renamed qwen4_exp to
+    // qwen4_moe without changing the classes or weight names.
+    if !matches!(tag.as_str(), Some("qwen4_exp" | "qwen4_moe")) {
         return Err(Error::NotFlashNext);
     }
     let quant = quant_block(root_obj, text)?;
@@ -479,6 +482,7 @@ pub fn parse(bytes: &[u8]) -> Result<Config, Error> {
     // the fields collect into locals: the reads below borrow text/rope
     // (pointing into the parsed tree), and the Config builds at the end
     let c_vocab = required(text, "vocab_size")?;
+    let c_max_pos = optional(text, "max_position_embeddings", 262_144)?;
     let c_layers = required(text, "num_hidden_layers")?;
     let c_eps = number(text.get("rms_norm_eps").ok_or(Error::MissingFlashField)?)? as f32;
     let c_kv_heads = required(text, "num_key_value_heads")?;
@@ -511,7 +515,8 @@ pub fn parse(bytes: &[u8]) -> Result<Config, Error> {
     let c_global_affine = spec(&quant, None)?;
     let c_rope_theta = number(rope.get("rope_theta").unwrap_or(&Value::from(10_000_000.0)))?;
     let c_rotary_dim = (head_dim as f64 * partial) as usize;
-    if c_layers > MAX_LAYERS
+    if c_max_pos == 0
+        || c_layers > MAX_LAYERS
         || heads % c_kv_heads != 0
         || c_value_heads % c_key_heads != 0
         || c_topk > c_experts
@@ -646,6 +651,7 @@ pub fn parse(bytes: &[u8]) -> Result<Config, Error> {
         quant: quant_map,
         hidden,
         vocab: c_vocab,
+        max_pos: c_max_pos,
         layers: c_layers,
         kinds: c_kinds,
         eps: c_eps,
