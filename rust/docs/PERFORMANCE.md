@@ -161,3 +161,17 @@ digest byte.
 
 The full workspace suite, release build, `serve_e2e`, and golden tests pass for this
 tranche.
+
+## 2026-12-07 — Qwen3.5 snapshot memory sizing
+
+`Scratch::new` retains the upstream 32-row qualification contract. After qualification,
+`Metal::new` now reallocates recurrence snapshots at
+`clamp(streams * qualified_width, 1, 32)` rows when that bound is below 32. Prefill
+scratch and logits keep their original capacities, and the default eight streams at
+width 16 still use all 32 rows.
+
+Each avoided snapshot row removes 18 MiB of recurrence storage across the 18 linear
+layers. The regression test proves a reduced snapshot bound does not change prefill or
+logits capacity. Qwen3.5 library tests, real-checkpoint qualify and lane gates, and
+strict production-library clippy pass. The full workspace suite, release build,
+`serve_e2e`, and golden tests also pass.

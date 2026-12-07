@@ -89,6 +89,15 @@ impl Metal {
                 }
             }
         }
+        let snapshot_rows = (options.streams as usize * width as usize).clamp(1, BATCH_ROWS);
+        if snapshot_rows < BATCH_ROWS {
+            scratch = Scratch::with_snapshot_rows(
+                Arc::clone(&model.gpu),
+                options.chunk.max(BATCH_ROWS),
+                options.capacity,
+                snapshot_rows,
+            );
+        }
         Ok(Metal {
             model,
             options,

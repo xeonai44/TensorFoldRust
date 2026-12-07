@@ -388,3 +388,21 @@ Write prompt-digest hex through a nibble lookup rather than allocating per byte.
 Criterion comparison. Wire CRC values remain identical, and no Metal kernels or Qwen
 state layout changed. The blit benchmark remains as negative-result evidence; future
 Qwen state work must eliminate copies rather than merely move them to a command buffer.
+
+## ADR-021: Size recurrence snapshots to admitted concurrency
+
+**Context:** Qwen3.5 allocated 32 recurrence snapshot rows per linear layer even when
+admission selected fewer concurrent rows. That reserved 576 MiB for recurrence snapshots
+alone, while qualification already determines the exact width and the options cap the
+number of streams.
+
+**Decision:** Keep the full 32-row scratch for qualification, then replace it before
+serving with `Scratch::with_snapshot_rows` when `streams * qualified_width` is below 32.
+Prefill scratch and logits retain their original capacities; only recurrence snapshot
+storage shrinks. Admission never exceeds the clamped bound, so the serving allocation
+still covers every permitted round.
+
+**Consequences:** Recurrence snapshot storage scales with actual admitted concurrency:
+18 MiB at one row, 144 MiB at eight, 288 MiB at sixteen, and 576 MiB only when 32 rows
+are possible. Default admission requiring all 32 rows pays the same cost as before.
+The real-weight qualify and lane gates prove that resized serving state remains exact.

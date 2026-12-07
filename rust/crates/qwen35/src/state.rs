@@ -208,6 +208,18 @@ impl Scratch {
     /// Upstream: `init` (state.zig:127) — every buffer at the forward's row bound,
     /// the logits at the batch bound, and one snapshot pair per linear layer.
     pub fn new(gpu: std::sync::Arc<Gpu>, rows: usize, capacity: usize) -> Scratch {
+        Self::with_snapshot_rows(gpu, rows, capacity, BATCH_ROWS)
+    }
+
+    /// Allocate the shared scratch with an explicit recurrence snapshot-row bound.
+    /// Prefill scratch and logits retain their full `rows`/`BATCH_ROWS` capacities.
+    pub fn with_snapshot_rows(
+        gpu: std::sync::Arc<Gpu>,
+        rows: usize,
+        capacity: usize,
+        snapshot_rows: usize,
+    ) -> Scratch {
+        assert!((1..=BATCH_ROWS).contains(&snapshot_rows));
         let mut memory = Storage { gpu, buffers: Vec::new() };
         let mut snapshot_list: Vec<Option<Delta>> = Vec::with_capacity(config::LAYERS);
         let ids = memory.alloc(rows * 4);
@@ -242,7 +254,7 @@ impl Scratch {
         for i in 0..config::LAYERS {
             if config::linear(i) {
                 snapshot_list.push(Some(Delta {
-                    recurrence: memory.alloc(BATCH_ROWS * DELTA_BYTES),
+                    recurrence: memory.alloc(snapshot_rows * DELTA_BYTES),
                     conv: memory.alloc(rows * CONV_BYTES),
                 }));
             } else {
@@ -283,6 +295,26 @@ impl Scratch {
             po,
             logits,
             snapshots,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_rows_do_not_change_prefill_or_logits_capacity() {
+        let Some(gpu) = Gpu::open() else {
+            eprintln!("skipping: no Metal device");
+            return;
+        };
+        let gpu = std::sync::Arc::new(gpu);
+        let scratch = Scratch::with_snapshot_rows(gpu, BATCH_ROWS, 8192, 1);
+        assert_eq!(scratch.logits.len(), BATCH_ROWS * config::VOCAB * 2);
+        for snapshot in scratch.snapshots.iter().flatten() {
+            assert_eq!(snapshot.recurrence.len(), DELTA_BYTES);
+            assert_eq!(snapshot.conv.len(), BATCH_ROWS * CONV_BYTES);
         }
     }
 }

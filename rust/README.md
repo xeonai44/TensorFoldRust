@@ -67,6 +67,9 @@ Fabric CRC32 also dropped from **1.9079 ms to 33.170 µs per MiB** with identica
 output. A Qwen state-commit blit experiment was rejected: host `memcpy` took
 440.21 µs versus 755.69 µs for Metal blit.
 
+Qwen3.5 recurrence snapshots are also sized to admitted concurrency after qualification,
+avoiding 18 MiB per unused snapshot row while leaving prefill and logits capacity intact.
+
 Latest end-to-end comparison: **Rust 48.3 tok/s vs Zig 49.3 tok/s**, with
 byte-identical greedy replies. Full-vocabulary sampled Qwen3.5 is not yet a win
 (11.579 ms before vs 11.847 ms after); it remains under investigation.
