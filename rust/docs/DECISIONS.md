@@ -427,3 +427,19 @@ invalid n-gram scales and FSR options refuse with upstream's errors. Existing pr
 pack goldens and the full workspace remain green. The 35B real-checkpoint engine,
 complete 4-bit MLX pack format, and serving parity remain hardware-gated follow-up work,
 not a claimed result of this tranche.
+
+## ADR-023: Scope duplicate-tensor detection to one checkpoint open
+
+**Context:** Upstream 9b1390290 moved `load_weights.zig`'s seen-name set into
+`scanPrefixSet`. A set shared across independently opened prefix namespaces conflated
+checkpoint instances and retained names for the whole inventory pass.
+
+**Decision:** Port `load_weights.zig` as a separate metadata-inventory module and
+construct a fresh `HashSet` inside every `scan_prefix_set` call. Duplicate names within
+one open still refuse; reopening the same prefix starts a new independent inventory.
+Use checked `u64` arithmetic for every byte bound and keep shape/expert accounting
+explicit.
+
+**Consequences:** Two opens of the same tensor succeed independently, upstream's
+arithmetic/width/expert/bare-text inventory cases pass, and the full workspace remains
+green. TFQ3 sidecar byte accounting is explicitly deferred rather than silently claimed.

@@ -32,6 +32,7 @@ pub mod shape;
 pub mod config;
 pub mod index;
 pub mod load_admission;
+pub mod load_weights;
 
 /// The host clock in mach ticks (upstream's `std.c.mach_absolute_time`;
 /// Apple CPUs tick at 24 MHz — 125/3 ns a tick). A zero stub off macOS.
