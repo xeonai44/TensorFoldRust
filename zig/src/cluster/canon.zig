@@ -1,4 +1,4 @@
-//! The cluster's exact reductions: a fixed binary tree over S slices, with any contiguous split of the slices over ranks.
+//! The cluster's exact reductions: a fixed binary tree over S slices, with any contiguous split of them over ranks.
 const std = @import("std");
 
 /// Slices [begin, end) of a reduction (heads, intermediate columns, expert groups).
@@ -11,7 +11,7 @@ pub const Range = struct {
     }
 };
 
-/// Split `units` over ranks in proportion to `weights`: largest remainder, ties to the lower rank, contiguous in rank order.
+/// Split units over ranks proportional to weights: largest remainder, ties to the lower rank, contiguous in rank order.
 pub fn partition(units: u32, weights: []const u64, out: []Range) void {
     std.debug.assert(out.len == weights.len and weights.len <= 256);
     var total: u128 = 0;
@@ -58,6 +58,20 @@ pub fn cover(r: Range, out: []Range) usize {
 /// One aligned interval's partial sum: what a rank sends for the slices it owns.
 pub const Part = struct { range: Range, data: []const f32 };
 
+/// Whether `parts` tile [0, units) with aligned power-of-two intervals that never overlap: all `reduce` can evaluate.
+pub fn tiles(units: u32, parts: []const Part) bool {
+    var covered: u64 = 0;
+    for (parts, 0..) |p, i| {
+        const r = p.range;
+        if (r.begin >= r.end or r.end > units) return false;
+        const size = r.end - r.begin;
+        if (!std.math.isPowerOfTwo(size) or r.begin % size != 0) return false;
+        for (parts[0..i]) |q| if (r.begin < q.range.end and q.range.begin < r.end) return false;
+        covered += size;
+    }
+    return covered == units;
+}
+
 /// Element `i` of the tree over [lo, hi): a part that is exactly this interval, else left half + right half.
 fn eval(parts: []const Part, lo: u32, hi: u32, i: usize) f32 {
     for (parts) |p| if (p.range.begin == lo and p.range.end == hi) return p.data[i];
@@ -72,7 +86,7 @@ pub fn reduce(units: u32, parts: []const Part, out: []f32) void {
     for (out, 0..) |*o, i| o.* = eval(parts, 0, units, i);
 }
 
-/// Element `i` of aligned interval [lo, hi) from single slices (slices[k] is slice base + k), summed in the tree's order.
+/// Element `i` of aligned interval [lo, hi) from single slices (slices[k] is slice base + k), summed in tree order.
 pub fn subtree(slices: []const []const f32, base: u32, lo: u32, hi: u32, i: usize) f32 {
     if (hi - lo == 1) return slices[lo - base][i];
     const mid = lo + (hi - lo) / 2;
@@ -162,4 +176,33 @@ test "every split of the slices over any number of ranks gives the same bits; a 
         differs = differs or @as(u32, @bitCast(naive)) != @as(u32, @bitCast(want[i]));
     }
     try std.testing.expect(differs);
+}
+
+test "canon tiles: a rank split's covers tile the units; a gap, overlap, misaligned or outside interval does not" {
+    const d: []const f32 = &.{};
+    var covers: [32]Range = undefined;
+    var parts: [64]Part = undefined;
+    var n: usize = 0;
+    for ([_]Range{ .{ .begin = 0, .end = 3 }, .{ .begin = 3, .end = 8 } }) |r| {
+        for (covers[0..cover(r, &covers)]) |c| {
+            parts[n] = .{ .range = c, .data = d };
+            n += 1;
+        }
+    }
+    try std.testing.expect(tiles(8, parts[0..n]));
+    const bad = [_][]const Range{
+        &.{ .{ .begin = 0, .end = 4 }, .{ .begin = 4, .end = 6 } }, // a gap at 6..8
+        &.{ .{ .begin = 0, .end = 4 }, .{ .begin = 2, .end = 4 }, .{ .begin = 4, .end = 8 } }, // an overlap
+        &.{ .{ .begin = 0, .end = 2 }, .{ .begin = 2, .end = 6 }, .{ .begin = 6, .end = 8 } }, // 2..6 is not aligned
+        &.{ .{ .begin = 0, .end = 8 }, .{ .begin = 8, .end = 16 } }, // past the units
+        &.{ .{ .begin = 0, .end = 8 }, .{ .begin = 5, .end = 5 } }, // an empty interval
+    };
+    for (bad) |rs| {
+        for (rs, parts[0..rs.len]) |r, *p| p.* = .{ .range = r, .data = d };
+        try std.testing.expect(!tiles(8, parts[0..rs.len]));
+    }
+    // disjoint and covering all 4 units: only the power-of-two, aligned rule refuses [0, 3) (reduce never reaches 2)
+    parts[0] = .{ .range = .{ .begin = 0, .end = 3 }, .data = d };
+    parts[1] = .{ .range = .{ .begin = 3, .end = 4 }, .data = d };
+    try std.testing.expect(!tiles(4, parts[0..2]));
 }

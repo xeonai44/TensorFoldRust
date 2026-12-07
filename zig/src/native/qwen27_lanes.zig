@@ -1,5 +1,6 @@
-//! The lane core's backend for Qwen27: one stream's DFlash2 trees verified, kept and drafted on the shared round loop.
+//! The 27B's lane core: a stream a runner slot, shared rounds, DFlash2 trees for the first TF_Q27_DRAFT_SLOTS streams.
 const std = @import("std");
+const platform = @import("sys");
 const mtl = @import("metal");
 const api = @import("engine_api");
 const tf = @import("tensorfold");
@@ -7,196 +8,339 @@ const q = tf.qwen27;
 const lanes = tf.lanes;
 const be = lanes.backend;
 pub const Draft = @import("qwen27_draft.zig").Draft;
+const slots = @import("qwen27_slots.zig");
+const draft_fns = @import("qwen27_drafts.zig");
+const features = @import("qwen27_features.zig");
+const backend_fns = @import("qwen27_lane_backend.zig");
+const gpu_ring_mod = @import("qwen27_gpu_ring.zig");
 const Round = q.round_plan.Round;
 const Tree = q.dflash.selector.Tree;
+const Ring = q.tap_ring.Ring;
+const Context = q.dflash.runtime_model.Context;
+const Landing = @import("qwen27_landing.zig").Landing;
 const contract = tf.tree_round;
-
 /// A window's rows at most: the pending row and a DFlash2 tree.
-pub const max_rows = 16;
+pub const max_rows = @import("qwen27_window.zig").capacity;
+pub fn windowRows(units: bool) !u32 {
+    return platform.environment.read(u32, "TF_QWEN27_WINDOW", @import("qwen27_window.zig").rows(units)) catch return error.BadQwenWindow;
+}
+/// A shared round's rows at most: the frame's.
+pub const batch_rows = @import("qwen27_prompt_floor.zig").minimum;
+/// Streams a runner holds at most (the attention plan's).
+pub const max_streams = q.attention_plan.max_streams;
 const ring = 64;
-const opts = mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked;
-
+pub const opts = mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked;
+comptime {
+    std.debug.assert(@import("qwen27_window.zig").nodes(max_rows, false) <= q.dflash.runtime_model.max_nodes);
+    std.debug.assert(max_rows <= contract.max_rows and max_rows <= ring);
+    std.debug.assert(max_rows <= q.attention_plan.max_rows and max_rows <= q.attention_plan.path_width);
+    std.debug.assert(max_rows <= q.gpu_frame.logit_rows and batch_rows <= q.gpu_frame.max_rows);
+}
+/// A sampled window's logits rows, drawn by the 2B's draw (top-k candidates, then the shared keyed sampler).
+const Rows = @import("qwen27_draws.zig").Rows(tf.qwen35.backend.draw, lanes.Sampling);
+pub const Release = @import("qwen27_hooks.zig").Release;
+pub const Grow = @import("qwen27_hooks.zig").Grow;
 pub const Metal = struct {
+    residency: ?mtl.ResidencySet.Follow = null,
     gpa: std.mem.Allocator,
+    phase_trace: ?*mtl.phase_trace.Trace = null,
+    pass_profile: bool = false,
+    tensor_units: bool = false, // the device capability used by startup and first-token policy
     runner: *q.decode_round.Runner,
     draft: ?*Draft,
+    external: bool = false, // a core drafter in front (lanes.drafted) reads each pass's taps (qwen27_features.zig)
     chunk: usize = 128, // prompt rows a pass
-    nodes: u32 = max_rows - 1, // a tree's drafts at most
-    stream: ?*lanes.Stream = null, // the one stream the runner's slot holds
-    drawn: [ring]u32 = undefined, // drawn tokens by handle
-    next: u64 = 0,
+    window: u32 = 16, // the device per-stream verification width
+    copies: bool = false, // lone context copies leave room past a 15-node tree
+    nodes: u32 = 15, // a tree's drafts at most
+    owners: [max_streams]?*lanes.Stream = @splat(null), // the stream each runner slot holds
+    contexts: [max_streams]?*Context = @splat(null), // slots past 0: their taps (a kept state carries them) and drafter state
+    draft_slots: u32 = 1, // slots below this draft their own trees while no more streams are live (TF_Q27_DRAFT_SLOTS)
+    serial_copy_match: i64 = 5, // the lone callback's suffix rule, chosen once with its serving policy
+    release_hook: ?Release = null,
+    checkpoint_hook: ?lanes.stream.MarkHook = null, // unplanned prompt states only when the cache has room
+    grow: ?Grow = null,
+    gpu_ring: gpu_ring_mod.State,
     round: ?Round = null, // the last verify, until its rows are kept
-    ids: [max_rows]u32 = undefined,
-    parents: [max_rows]i32 = undefined,
+    windows: [max_streams]u32 = undefined, // the last verify's slots, in window order
+    widths: [max_streams]u32 = undefined, // and their rows
+    count: usize = 0, // the last verify's windows
+    early: [max_streams]usize = @splat(0), // a slot's kept rows its drafter absorbed before a shared round's keep
+    ids: [batch_rows]u32 = undefined,
+    parents: [batch_rows]i32 = undefined,
     rows: usize = 0,
-    tree: ?Tree = null, // the drafts held for the stream's next round
+    trees: [max_streams]?Tree = @splat(null), // the drafts held for each slot's next round
     ops: tf.tree_round_gpu.Ops,
     picks: mtl.Buffer,
+    kept: mtl.Buffer, // a keep's gathered rows, by round row
+    gathered_taps: ?mtl.Buffer = null, // and their taps, in path order (with a drafter)
     costs: [max_rows]lanes.config.Cost = undefined, // a window's ms by rows, timed by measure()
     timed: usize = 0,
     from_tree: usize = 0, // the last window's drafts that were the held tree's first nodes
-    sampled: [max_rows]u32 = undefined, // the last window's draws
-    gathered: usize = 0, // kept rows whose taps the last keep gathered for the drafter
-    landing: [16][2]f64 = @splat(.{ 0, 0 }), // by a node's own log-probability bucket: offered with its parent kept, landed
-
+    advanced: bool = false, // the round's rows were kept by its verify (one undrafted row a window): no keep to run
+    prefetched: [max_rows]u32 = undefined, // a greedy pick submission already gathered this complete path
+    prefetched_count: usize = 0,
+    prefetch_encoded: bool = false,
+    prepared_keep: ?mtl.CommandBuffer = null, // encoded during verify, committed only after the core chooses its path
+    outgrown: u64 = 0, // streams ended because their slot found no KV page for a round's rows (Backend.grow)
+    sampled: [max_rows]u32 = undefined, // the last lone window's draws
+    pens: lanes.penalty_rows.Entries = .{}, // the next draw's presence and frequency entries, by frame row
+    landing: Landing = .{}, // drafted nodes offered with their parent kept, and landed, by own log-probability
+    vision: ?*@import("qwen27_images.zig").Vision = null, // --vision: the image tower and a prompt pass's image rows
+    fills: std.AutoHashMapUnmanaged(*lanes.Stream, slots.Fill) = .empty, // prompt passes the lane host runs by chunks
+    image_fill: ?*const lanes.Stream = null, // the pass whose images the vision rows hold, until it closes
+    promote_due: bool = false, // slot 0 freed: a stream moves in at the next backend call (slots.promoteDue)
+    standing: @import("qwen27_resume.zig").Standing = .{}, // what slot 0 stands at once its stream left (#1197)
+    rewind: ?mtl.Buffer = null, // slot 0's DeltaNet states and taps at its last pass's history end
+    slot_resume: bool = true, // TF_QWEN27_SLOT_RESUME: a later prompt resumes where slot 0 stands (0: off)
+    give_back: [max_streams]bool = @splat(false), // a free slot's grown K/V and ring wait to go back (slots.giveBack)
+    draft_block: @import("qwen27_draft_block.zig").Lone = .{}, // TF_Q27_DFLASH_ADAPTIVE_BLOCK: a lone stream's block rows
+    copy_rows: u32 = 48, // TF_Q27_COPY_ROWS: copied rows a lone round may add past its drafted tree, at most (0: none)
+    held_taps: ?mtl.Buffer = null,
+    features_state: @import("sensenova_features.zig").State = .{},
+    sn_features: bool = false, // SenseNova-Loop's MTP head in front: its tap slots are sensenova_features.zig's
     pub fn init(gpa: std.mem.Allocator, runner: *q.decode_round.Runner, draft: ?*Draft) !*Metal {
-        if (runner.slots != 1) return error.TargetBinding;
-        const ops = try tf.tree_round_gpu.Ops.init(runner.model.device);
+        if (runner.slots == 0 or runner.slots > max_streams) return error.TargetBinding;
+        const floor = @import("qwen27_prompt_floor.zig");
+        floor.check(runner.model.frame.capacity) catch |err| {
+            var buffer: [320]u8 = undefined;
+            std.log.err("{s}", .{try floor.describe(&buffer, runner.model.frame.capacity, .frame)});
+            return err;
+        };
+        const device = runner.model.device;
+        const tensor_units = device.tensorUnits();
+        const window = try windowRows(tensor_units);
+        const copies_env = platform.environment.rawText("TF_QWEN27_COPIES");
+        const copies = try @import("qwen27_window.zig").copyPolicy(tensor_units, window, copies_env orelse if (runner.model.config.looped) "1" else null);
+        const ops = try tf.tree_round_gpu.Ops.init(device);
         errdefer ops.deinit();
-        const picks = try runner.model.device.buffer(max_rows * @sizeOf(contract.Pick), opts);
+        const picks = try device.buffer(batch_rows * @sizeOf(contract.Pick), opts);
         errdefer picks.deinit();
+        const kept = try device.buffer(batch_rows * 4, opts);
+        errdefer kept.deinit();
+        var gpu_ring = try gpu_ring_mod.State.init(device, runner.bindings.len);
+        errdefer gpu_ring.deinit();
         const b = try gpa.create(Metal);
-        b.* = .{ .gpa = gpa, .runner = runner, .draft = draft, .ops = ops, .picks = picks };
+        errdefer gpa.destroy(b);
+        b.* = .{ .gpa = gpa, .runner = runner, .draft = draft, .tensor_units = tensor_units, .window = window, .copies = copies, .nodes = @import("qwen27_window.zig").nodes(window, copies), .gpu_ring = gpu_ring, .ops = ops, .picks = picks, .kept = kept, .draft_slots = try draftSlots(), .slot_resume = try slots.slotResumeEnv(), .draft_block = .{ .enabled = try slots.adaptiveBlockEnv() }, .copy_rows = try platform.environment.read(u32, "TF_Q27_COPY_ROWS", 48) };
+        b.pass_profile = platform.c.getenv("TF_Q27_PASS_PROFILE") != null;
+        b.phase_trace = try @import("qwen27_phase_trace.zig").create(gpa, draft != null, runner.model.queue, runner.model.metal4);
+        errdefer @import("qwen27_phase_trace.zig").destroy(gpa, b.phase_trace);
+        errdefer b.freeContexts();
+        if (draft) |d| {
+            const g = d.model.ring();
+            b.gathered_taps = try device.buffer(batch_rows * g.stride, opts);
+            for (b.contexts[1..runner.ready], 1..) |*x, slot| {
+                x.* = try Context.initGrow(gpa, d.model, slot < b.draft_slots, runner.kv_step);
+                x.*.?.settle = .{ .ctx = runner, .slot = @intCast(slot), .run = q.decode_round.Runner.settleOpaque };
+            }
+        }
+        if (b.phase_trace != null) if (draft) |d| {
+            d.generation.phase_trace = b.phase_trace;
+        };
         return b;
     }
-
+    fn freeContexts(b: *Metal) void {
+        for (&b.contexts) |*c| if (c.*) |x| {
+            x.deinit(b.gpa);
+            c.* = null;
+        };
+        if (b.gathered_taps) |t| t.deinit();
+        b.gathered_taps = null;
+    }
     pub fn deinit(b: *Metal) void {
+        b.settle() catch {};
+        q.residency.setBack(b, null);
+        b.standing.deinit(b.gpa);
+        if (b.rewind) |x| x.deinit();
+        if (b.held_taps) |x| x.deinit();
+        if (b.phase_trace != null) if (b.draft) |d| {
+            d.generation.phase_trace = null;
+        };
+        @import("qwen27_phase_trace.zig").destroy(b.gpa, b.phase_trace);
         b.dropRound();
         b.dropTree();
+        b.freeContexts();
+        b.fills.deinit(b.gpa);
+        b.pens.deinit(b.gpa);
+        b.kept.deinit();
+        b.gpu_ring.deinit();
         b.picks.deinit();
         b.ops.deinit();
         b.gpa.destroy(b);
     }
-
+    pub const lone = slots.lone;
+    pub const prefillSlot = slots.prefill;
+    const freeSlot = slots.free;
+    pub const ringChunk = slots.ringChunk;
+    pub const unbind = slots.unbind;
+    const ready = slots.ready;
+    pub const refill = slots.refill;
     pub fn backend(b: *Metal) be.Backend {
-        return .{ .ptr = b, .vtable = &.{ .prefill = prefillFn, .first = firstFn, .queue = queueFn, .read = readFn, .verify = verifyFn, .keep = keepFn, .draft = draftFn, .probabilities = probabilitiesFn, .tree = treeFn, .release = releaseFn } };
+        const feat = @import("sensenova_features.zig"); // SenseNova-Loop's head keeps its own taps; else the 27B's
+        if (b.sn_features) return .{ .ptr = b, .defer_lone_draft = b.runner.slots == 1, .first_before_draft = b.tensor_units, .penalties = true, .vtable = &.{ .prefill = prefillFn, .prefill_step = slots.prefillStep, .cancel_prefill = slots.cancelPrefill, .prefill_features = feat.prefillFeaturesFn, .first = firstFn, .first_masked = firstMaskedFn, .queue = queueFn, .read = readFn, .verify = verifyFn, .grow = @import("qwen27_grow.zig").grow, .keep = keepFn, .draft = draft_fns.draftFn, .prepare_features = feat.prepareFeaturesFn, .features = feat.featuresFn, .draft_capacity = draft_fns.capacityFn, .probabilities = draft_fns.probabilitiesFn, .tree = draft_fns.treeFn, .release = releaseFn, .reports_fill = true } };
+        return .{ .ptr = b, .defer_lone_draft = b.runner.slots == 1, .first_before_draft = b.tensor_units, .penalties = true, .vtable = &.{ .prefill = prefillFn, .prefill_step = slots.prefillStep, .cancel_prefill = slots.cancelPrefill, .first = firstFn, .first_masked = firstMaskedFn, .queue = queueFn, .read = readFn, .verify = verifyFn, .grow = @import("qwen27_grow.zig").grow, .keep = keepFn, .draft = draft_fns.draftFn, .prepare_features = features.prepare, .features = features.rows, .draft_capacity = draft_fns.capacityFn, .probabilities = draft_fns.probabilitiesFn, .tree = draft_fns.treeFn, .release = releaseFn, .reports_fill = true } };
     }
-
-    /// What the round loop reads at setup: every round offers the drafter's whole tree (no timed costs yet).
+    /// What the round loop reads at setup: up to TF_Q27_DRAFT_SLOTS streams draft trees; every stream verifies copies.
     pub fn facts(b: *const Metal) lanes.Model {
-        const drafting = b.draft != null;
-        return .{ .exact_width = if (drafting) max_rows else 1, .mtp = drafting, .speculate = drafting, .speculate_early = false, .drafts = b.nodes, .draft_probabilities = true, .window_costs = b.costs[0..b.timed], .batch_rows = max_rows, .max_streams = 1 };
+        const drafting = b.draft != null or b.features_state.enabled or b.external;
+        const shared = b.runner.slots > 1;
+        // Context copies remain opt-in until their served cost is qualified.
+        const lone_copies = b.copies;
+        const narrow: usize = @min(b.window, b.timed);
+        // routed experts make a drafted window read most expert weights: plain rounds compete with drafted depths
+        const routed = b.runner.model.config.moe();
+        return .{ .exact_width = if (drafting or shared or lone_copies) b.window else 1, .gpu_tokens = b.runner.reduce == null, .mtp = drafting, .speculate = drafting, .speculate_early = false, .drafts = b.nodes, .draft_probabilities = true, .plain_guard = routed, .window_costs = b.costs[0..narrow], .shared_costs = b.costs[narrow..b.timed], .hidden_rows = shared, .streams_exact = true, .batch_rows = if (shared) batch_rows else b.window, .max_streams = b.runner.slots, .lone_copies = lone_copies, .context_copies = lone_copies, .allocate_shared_drafts = drafting, .draft_streams = drafting and b.draft_slots > 1 };
     }
-
-    /// Take the stream whose prompt another driver prefilled into the runner and drafter (the serial host).
-    pub fn attach(b: *Metal, s: *lanes.Stream) !void {
-        if (b.stream != null) return error.StreamBusy;
-        if (b.runner.offsets[0] != s.prompt_len) return error.CachePositionDiffers;
-        b.dropRound();
-        b.dropTree();
-        b.stream = s;
+    /// The slot holding `s`.
+    pub fn slotOf(b: *const Metal, s: *const lanes.Stream) ?u32 {
+        for (b.owners[0..b.runner.slots], 0..) |o, i| if (o == s) return @intCast(i);
+        return null;
     }
-
-    /// Each window width's ms (verify, draws, keep) on a scratch context; resets the slot. Kept per build.
+    /// The taps ring of `slot`'s stream: the drafter's for slot 0, the slot's own past it; null without a drafter.
+    pub fn ringOf(b: *Metal, slot: u32) ?Ring {
+        const d = b.draft orelse return null;
+        if (slot == 0) return d.model.ring();
+        const x = b.contexts[slot] orelse return null;
+        return x.ring(d.model.graph.config);
+    }
+    /// Whether `slot`'s stream drafts its own trees.
+    pub fn draftsOwn(b: *const Metal, slot: u32) bool {
+        if (b.draft == null) return false;
+        if (slot == 0) return true;
+        const x = b.contexts[slot] orelse return false;
+        var live: u32 = 0;
+        for (b.owners[0..b.runner.slots]) |o| live += @intFromBool(o != null);
+        return slot < b.draft_slots and live <= b.draft_slots and x.caches.len > 0;
+    }
+    /// Price only this device's active window widths; cache records carry that width.
     pub fn measure(b: *Metal, io: std.Io) !void {
-        const r = b.runner;
-        if (b.stream != null or r.active != null) return error.StreamBusy;
-        const c = r.model.config;
-        var shape: [128]u8 = undefined;
-        const parts = [_][]const u8{ "qwen27-lanes", std.mem.span(r.model.device.name()), try std.fmt.bufPrint(&shape, "{d}/{d}/{d}/{d}/{d}/{d}", .{ c.layers, c.hidden, c.intermediate, c.vocab, max_rows, @intFromBool(b.draft != null) }) };
-        const k = lanes.cost_cache.key(b.gpa, io, &parts) catch null;
-        if (k) |key| if (lanes.cost_cache.load([max_rows]lanes.config.Cost, b.gpa, io, key)) |kept| {
-            b.costs = kept;
-            b.timed = max_rows;
-            return;
-        };
-        if (b.draft) |d| try d.reset() else try r.reset(0);
-        defer {
-            if (b.draft) |d| d.reset() catch {} else r.reset(0) catch {};
-        }
-        var ids: [192]u32 = undefined;
-        for (&ids, 0..) |*t, i| t.* = @intCast((i * 7919 + 13) % r.model.config.vocab);
-        try (q.session.Session{ .runner = r }).prefill(&ids, 128);
-        var s = try lanes.Stream.init(b.gpa, .{ .id = "timing", .prompt = &ids, .max_new = 1 });
-        defer s.deinit(b.gpa);
-        const timer: WindowTimer = .{ .b = b, .s = &s };
-        for (0..5) |_| _ = try b.timeWindow(&s, max_rows); // the widest window first, while the GPU's clocks ramp up
-        var ms: [max_rows]f64 = undefined;
-        for (&ms, 0..) |*m, i| m.* = try lanes.cost_rule.fastest(timer, i);
-        try lanes.cost_rule.smooth(timer, &ms);
-        const ref = lanes.cost_cache.referenceKey(&parts);
-        if (lanes.cost_cache.load([max_rows]f64, b.gpa, io, ref)) |reference| if (lanes.cost_rule.drifted(&ms, &reference)) try lanes.cost_rule.again(timer, &ms);
-        for (&b.costs, ms, 0..) |*cost, m, i| cost.* = .{ .width = @intCast(i + 1), .ms = m };
-        b.timed = max_rows;
-        if (k) |key| lanes.cost_cache.save([max_rows]lanes.config.Cost, b.gpa, io, key, b.costs);
-        lanes.cost_cache.save([max_rows]f64, b.gpa, io, ref, ms);
+        return @import("qwen27_costs.zig").measure(b, io);
     }
-
-    /// Window entry `i` is `i + 1` rows, timed once.
-    const WindowTimer = struct {
-        b: *Metal,
-        s: *lanes.Stream,
-        pub fn time(t: WindowTimer, i: usize) !f64 {
-            return t.b.timeWindow(t.s, i + 1);
-        }
-    };
-
-    fn timeWindow(b: *Metal, s: *lanes.Stream, rows: usize) !f64 {
-        const t0 = mtl.clock.seconds();
-        const positions: [max_rows]u64 = @splat(0);
-        const drafts: [max_rows]u32 = @splat(1);
-        var sampled: [max_rows]u32 = undefined;
-        var echoed: [max_rows]u32 = undefined;
-        b.stream = s;
-        defer b.stream = null;
-        const w = be.Window{ .stream = s, .pending = 0, .held = 0, .tokens = drafts[0 .. rows - 1], .parents = null, .positions = positions[0..rows] };
-        var out = [_]be.Verified{.{ .sampled = sampled[0..rows], .drafts = echoed[0 .. rows - 1] }};
-        try verifyFn(b, &.{w}, &out);
-        try b.commitPath(&.{0});
-        return (mtl.clock.seconds() - t0) * 1e3;
-    }
-
-    fn self(ptr: *anyopaque) *Metal {
+    pub fn self(ptr: *anyopaque) *Metal {
         return @ptrCast(@alignCast(ptr));
     }
-
-    fn push(b: *Metal, token: u32) u64 {
-        b.drawn[b.next % ring] = token;
-        b.next += 1;
-        return b.next - 1;
+    pub fn slotFor(b: *const Metal, s: *const lanes.Stream) !u32 {
+        return b.slotOf(s) orelse error.UnknownStream;
     }
-
-    fn value(b: *const Metal, feed: be.Feed) !u32 {
+    pub fn push(b: *Metal, token: u32) u64 {
+        return b.gpu_ring.pushHost(token);
+    }
+    pub fn value(b: *Metal, feed: be.Feed) !u32 {
         return switch (feed) {
             .value => |v| v,
-            .handle => |h| if (h < b.next and b.next - h <= ring) b.drawn[h % ring] else error.NoSuchToken,
+            .handle => |h| b.gpu_ring.readHandle(h, @intCast(b.runner.model.config.vocab)),
         };
     }
-
-    fn dropRound(b: *Metal) void {
+    pub fn dropRound(b: *Metal) void {
+        if (b.prepared_keep) |cb| cb.release();
+        b.prepared_keep = null;
         if (b.round) |*r| r.deinit();
         b.round = null;
+        b.count = 0;
+        b.early = @splat(0);
+        b.advanced = false;
+        b.prefetched_count = 0;
+        b.prefetch_encoded = false;
     }
 
-    fn dropTree(b: *Metal) void {
-        if (b.tree) |*t| t.deinit();
-        b.tree = null;
+    pub fn dropTree(b: *Metal) void {
+        for (0..max_streams) |slot| b.dropTreeOf(@intCast(slot));
     }
 
-    /// Each of the first `rows` logits rows drawn at its position: argmax on the GPU, or the stream's keyed sampler.
-    fn draw(b: *Metal, s: *const lanes.Stream, rows: usize, positions: []const u64, out: []u32) !void {
+    pub fn dropTreeOf(b: *Metal, slot: u32) void {
+        if (b.trees[slot]) |*t| t.deinit();
+        b.trees[slot] = null;
+    }
+
+    /// Slot 0's stream runs its prompt and single steps through the drafter's own generation.
+    pub fn drafter(b: *const Metal, slot: u32) ?*Draft {
+        return if (slot == 0) b.draft else null;
+    }
+
+    /// Rows [first, first + rows) drawn at their positions: GPU argmax, else on the host (sampled, masked or `pens`).
+    pub fn draw(b: *Metal, s: *const lanes.Stream, first: usize, rows: usize, positions: []const u64, out: []u32, masks: []const u32, pens: bool) !void {
         const logits = b.runner.model.frame.get(.logits);
         const vocab: u32 = @intCast(b.runner.model.config.vocab);
-        if (s.sampling) |sampling| {
+        const width = (@as(usize, vocab) + 31) / 32;
+        if (masks.len != 0 and masks.len != rows * width) return error.InvalidQwenMasks;
+        if (s.sampling != null or masks.len > 0 or pens) {
+            const metric = mtl.pass_metrics.phase(.sampling);
+            defer metric.end();
             const words: [*]const u16 = @ptrCast(@alignCast(logits.buffer.contents() + logits.offset));
-            for (out[0..rows], positions[0..rows], 0..) |*t, p, r| t.* = try api.serial_host.choose(b.gpa, .{ .bf16 = words[r * vocab ..][0..vocab] }, p, sampling);
-            return;
+            // each row's whole-row draw at its own position, the window's rows on threads
+            return @import("qwen27_draws.zig").each(Rows{ .gpa = b.gpa, .words = words + first * vocab, .vocab = vocab, .width = width, .sampling = s.sampling, .positions = positions, .out = out, .masks = masks, .pens = if (pens) .{ .ctx = &b.pens, .apply = lowerRow } else null, .row0 = first }, rows);
         }
+        try b.argmaxRows(first, rows);
+        try b.picked(first, rows, out);
+    }
+
+    fn lowerRow(ctx: *const anyopaque, row: u32, logits: []u16) void {
+        const pens: *const lanes.penalty_rows.Entries = @ptrCast(@alignCast(ctx));
+        pens.applyRow(row, logits);
+    }
+
+    pub fn encodeArgmaxRange(b: *const Metal, e: mtl.ComputeEncoder, first: usize, rows: usize) !void {
+        const logits = b.runner.model.frame.get(.logits);
+        const vocab: u32 = @intCast(b.runner.model.config.vocab);
+        var at = first;
+        while (at < first + rows) : (at += contract.max_rows) {
+            const n = @min(first + rows - at, contract.max_rows);
+            try b.ops.argmaxChunks(e, .{ .buf = logits.buffer, .off = logits.offset + at * vocab * 2 }, .{ .buf = b.picks, .off = at * @sizeOf(contract.Pick) }, .{ .rows = @intCast(n), .vocab = vocab, .stride = vocab });
+        }
+    }
+
+    /// Rows [first, first + rows)'s greedy picks into `picks` at the same rows: one command buffer and one wait.
+    pub fn argmaxRows(b: *Metal, first: usize, rows: usize) !void {
+        if (b.phase_trace) |t| t.kind = .argmax;
+        defer if (b.phase_trace) |t| {
+            t.kind = .other;
+        };
+        const metric = mtl.pass_metrics.phase(.sampling);
+        defer metric.end();
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
         const cb = b.runner.model.queue.commandBuffer();
         const e = cb.compute(.serial);
-        try b.ops.argmax(e, .{ .buf = logits.buffer, .off = logits.offset }, .{ .buf = b.picks }, .{ .rows = @intCast(rows), .vocab = vocab, .stride = vocab });
+        try b.encodeArgmaxRange(e, first, rows);
         e.end();
         cb.commit();
         cb.wait();
-        if (cb.failure() != null) return error.DrawGpuFailure;
+        if (q.decode_round.gpuFailed(cb, "a draw")) return error.DrawGpuFailure;
+    }
+
+    /// The tokens argmaxRows picked for rows [first, first + rows).
+    pub fn picked(b: *const Metal, first: usize, rows: usize, out: []u32) !void {
         const picks: [*]const contract.Pick = @ptrCast(@alignCast(b.picks.contents()));
-        for (out[0..rows], picks[0..rows]) |*t, p| {
+        for (out[0..rows], picks[first..][0..rows]) |*t, p| {
             if (p.token == contract.invalid_token or p.nonfinite != 0) return error.NonfiniteLogits;
             t.* = p.token;
         }
     }
 
-    /// Keep the verified rows on `path`; the last kept row's logits become row 0, where a one-token step leaves them.
-    fn commitPath(b: *Metal, path: []const u32) !void {
+    /// Keep the last verify's rows on `paths`: slot 0 alone keeps on the GPU with its taps, else the runner and rings.
+    pub fn keepPaths(b: *Metal, paths: []const []const u32) !void {
+        defer mtl.pass_metrics.end();
+        const metric = mtl.pass_metrics.phase(.keep);
+        defer metric.end();
         defer b.dropRound();
-        b.observe(path);
+        if (paths.len != b.count) return error.NothingToKeep;
+        if (b.pass_profile and b.count == 1) std.log.info("q27_keep width={d} rows={d} kept={d}", .{ b.window, b.rows, paths[0].len });
+        if (b.advanced) { // the verify kept each window's one row at its position; its logits already sit in row 0
+            for (paths) |path| if (path.len != 1) return error.NothingToKeep;
+            return;
+        }
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
-        if (b.draft) |d| return b.commitDevice(d, path);
-        try b.runner.keep(&b.round.?, &.{path});
-        const last = path[path.len - 1];
+        if (b.count == 1 and b.windows[0] == 0) {
+            b.observe(paths[0]);
+            if (b.draft) |d| return @import("qwen27_keep.zig").commit(b, d, paths[0]);
+        }
+        try b.runner.keep(&b.round.?, paths);
+        if (b.draft != null) try b.gatherTaps(paths);
+        if (b.count != 1) return;
+        // a lone window's last kept row's logits become row 0, where a one-token step leaves them
+        const last = paths[0][paths[0].len - 1];
         if (last == 0) return;
         const logits = b.runner.model.frame.get(.logits);
         const bytes = b.runner.model.config.vocab * 2;
@@ -204,240 +348,70 @@ pub const Metal = struct {
         @memcpy(base[0..bytes], base[@as(usize, last) * bytes ..][0..bytes]);
     }
 
-    /// One command buffer keeps the path's cache rows, gathers its taps and moves its last logits to row 0.
-    fn commitDevice(b: *Metal, d: *Draft, path: []const u32) !void {
-        const g = &d.generation;
+    /// Completed tap bytes enter each slot's ring without a second GPU gather submission.
+    fn gatherTaps(b: *Metal, paths: []const []const u32) !void {
         const r = b.runner;
-        const result: *contract.Result = @ptrCast(@alignCast(g.matcher.buffers[4].contents()));
-        result.* = .{ .status = 0, .stop = 0, .nonfinite = 0, .consumed_count = @intCast(path.len), .emitted_count = @intCast(path.len), .matched_count = 0, .bonus_emitted = 0, .pending_valid = 0, .pending_token = 0, .reserved = 0, .path = @splat(0), .tokens = @splat(0) };
-        @memcpy(result.path[0..path.len], path);
-        try r.taps.complete();
-        const ref = tf.tree_commit_gpu.Ref{ .buf = g.matcher.buffers[4] };
-        const logits = r.model.frame.get(.logits);
-        const vocab: u32 = @intCast(r.model.config.vocab);
-        const rows: u32 = @intCast(b.rows);
-        const cb = r.model.queue.commandBuffer();
-        const e = cb.compute(.concurrent);
-        var ended = false;
-        errdefer if (!ended) e.end();
-        try r.keepDevice(&b.round.?, e, g.commit, ref);
-        try g.commit.taps(e, ref, .{ .buf = r.taps.buffer }, .{ .buf = g.taps }, .{ .rows = rows, .width = r.taps.width, .capacity = r.taps.capacity, .planes = 5 });
-        try g.commit.head(e, ref, .{ .buf = logits.buffer, .off = logits.offset }, .{ .rows = rows, .width = vocab, .stride = vocab });
-        e.end();
-        ended = true;
-        cb.commit();
-        cb.wait();
-        if (cb.failure() != null) {
-            r.failed = true;
-            return error.KeepGpuFailure;
+        const round = &b.round.?;
+        var n: usize = 0;
+        const rows = b.kept.slice(u32, batch_rows);
+        for (paths, round.firsts, b.windows[0..b.count]) |path, first, slot| {
+            if (b.early[slot] > 0) continue;
+            for (path) |row| {
+                rows[n] = first + row;
+                n += 1;
+            }
         }
-        try r.completeDeviceKeep(&b.round.?, path);
-        b.gathered = path.len;
+        const out = b.gathered_taps.?;
+        // Runner.keep waited on this queue and checked its completion before clearing active, covering the tap writes.
+        std.debug.assert(r.active == null);
+        if (r.active != null) return error.RoundNotReady;
+        try r.taps.complete();
+        const src = r.taps.source();
+        try q.tap_gather.gather(src.buffer.contents()[0..src.buffer.length()], r.taps.capacity, r.taps.rows, src.width, src.planes, rows[0..n], out.contents()[0..out.length()]);
+        var at: usize = 0;
+        for (paths, b.windows[0..b.count]) |path, slot| {
+            const g = b.ringOf(slot).?;
+            if (g.stride != @as(usize, src.width) * src.planes * 2) return error.BadTapGather; // a v1 ring: one fused plane
+            if (b.early[slot] == 0) {
+                try g.absorb(out, at * g.stride, @intCast(path.len));
+                at += path.len;
+            }
+            if (g.end.* != r.offsets[slot]) return error.BadDraftPosition;
+        }
     }
 
     /// A verify whose rows all stayed keeps them before anything else (keep is called only to drop rows).
-    fn settle(b: *Metal) !void {
-        if (b.round == null) return;
-        var path: [max_rows]u32 = undefined;
-        for (path[0..b.rows], 0..) |*p, i| p.* = @intCast(i);
-        try b.commitPath(path[0..b.rows]);
+    pub fn settle(b: *Metal) !void {
+        try b.gpu_ring.drain();
+        try b.settleRound();
+        if (b.draft) |d| try d.generation.settle();
     }
 
-    /// The drafter reads the target's taps of the kept rows, which the keep gathered in path order.
-    fn absorb(b: *Metal, d: *Draft, path: []const u32) !void {
-        if (b.gathered != path.len) return error.TapsNotGathered;
-        b.gathered = 0;
-        try d.generation.draft.absorb(.{ .buf = d.generation.taps }, @intCast(path.len));
+    /// The next drafter may overlap a submitted keep; every target-state user calls settle instead.
+    pub fn settleRound(b: *Metal) !void {
+        if (b.round == null) return;
+        var rows: [batch_rows]u32 = undefined;
+        for (&rows, 0..) |*p, i| p.* = @intCast(i);
+        var paths: [max_streams][]const u32 = undefined;
+        for (paths[0..b.count], b.widths[0..b.count]) |*p, w| p.* = rows[0..w];
+        try b.keepPaths(paths[0..b.count]);
     }
 
     // -- the vtable ---------------------------------------------------------------------------------------------
 
-    fn prefillFn(ptr: *anyopaque, s: *lanes.Stream) anyerror!void {
-        const b = self(ptr);
-        if (b.stream) |o| if (o != s) return error.StreamBusy;
-        const ids = s.prompt();
-        if (ids.len == 0 or ids.len + s.max_new + max_rows > b.runner.capacity) return error.PromptTooLong;
-        b.stream = s;
-        b.settle() catch {};
-        b.dropRound();
-        b.dropTree();
-        const pool = mtl.objc.Pool.push();
-        defer pool.pop();
-        if (b.draft) |d| try d.reset() else try b.runner.reset(0);
-        var at: usize = 0;
-        while (at < ids.len) {
-            if (s.isCancelled()) return error.Cancelled;
-            const n = @min(b.chunk, ids.len - at);
-            const part = ids[at..][0..n];
-            if (b.draft) |d| try d.promptChunk(part, at + n == ids.len) else try (q.session.Session{ .runner = b.runner }).promptChunk(part, at + n == ids.len);
-            at += n;
-        }
-    }
-
-    fn firstFn(ptr: *anyopaque, s: *lanes.Stream, position: u64) anyerror!u64 {
-        const b = self(ptr);
-        if (b.stream != s) return error.UnknownStream;
-        var token: [1]u32 = undefined;
-        try b.draw(s, 1, &.{position}, &token);
-        return b.push(token[0]);
-    }
-
-    fn queueFn(ptr: *anyopaque, s: *lanes.Stream, feed: be.Feed, position: u64) anyerror!u64 {
-        const b = self(ptr);
-        if (b.stream != s) return error.UnknownStream;
-        try b.settle();
-        const token = try b.value(feed);
-        if (b.draft) |d| try d.advance(token) else try (q.session.Session{ .runner = b.runner }).step(token);
-        var next: [1]u32 = undefined;
-        try b.draw(s, 1, &.{position}, &next);
-        return b.push(next[0]);
-    }
-
-    fn readFn(ptr: *anyopaque, handle: u64) anyerror!u32 {
-        return self(ptr).value(.{ .handle = handle });
-    }
-
-    /// The stream's window (pending token, then its drafts as a chain or tree) in one forward, every row drawn.
-    fn verifyFn(ptr: *anyopaque, windows: []const be.Window, out: []be.Verified) anyerror!void {
-        const b = self(ptr);
-        if (windows.len != 1) return error.SharedRoundsNotBuilt;
-        const w = windows[0];
-        if (b.stream != w.stream) return error.UnknownStream;
-        if (w.held > 0 and w.tokens.len > 0) return error.HeldAndHostDrafts;
-        try b.settle();
-        const rows = w.rows();
-        if (rows > max_rows) return error.WindowTooWide;
-        b.ids[0] = w.pending;
-        if (w.held > 0) b.heldChain(b.ids[1..rows]) else @memcpy(b.ids[1..rows], w.tokens);
-        b.from_tree = b.treeRows(w);
-        if (w.parents) |p| @memcpy(b.parents[0..rows], p) else for (b.parents[0..rows], 0..) |*p, r| {
-            p.* = @as(i32, @intCast(r)) - 1;
-        }
-        const r = b.runner;
-        const pool = mtl.objc.Pool.push();
-        defer pool.pop();
-        b.round = try Round.init(b.gpa, &.{.{ .slot = 0, .start = r.offsets[0], .capacity = r.capacity, .ids = b.ids[0..rows], .parents = b.parents[0..rows] }}, @intCast(r.model.config.conv_kernel), r.slots, @intCast(r.model.config.vocab));
-        errdefer b.dropRound();
-        try r.verifyHead(&b.round.?, .all);
-        b.rows = rows;
-        try b.draw(w.stream, rows, w.positions, out[0].sampled);
-        @memcpy(b.sampled[0..rows], out[0].sampled);
-        @memcpy(out[0].drafts, b.ids[1..rows]);
-    }
-
-    /// How many drafts are the held tree's first nodes with their own parents (0: copies, fills or a chain).
-    fn treeRows(b: *const Metal, w: be.Window) usize {
-        const t = b.tree orelse return 0;
-        const n = w.tokens.len;
-        if (w.held > 0 or n == 0 or n > t.tokens.len or !std.mem.eql(u32, w.tokens, t.tokens[0..n])) return 0;
-        const parents = w.parents orelse return if (isChain(t.parents[0..n])) n else 0;
-        for (parents[1..], t.parents[0..n]) |row, node| if (row != node + 1) return 0;
-        return n;
-    }
-
-    fn isChain(parents: []const i32) bool {
-        for (parents, 0..) |p, i| if (p != @as(i32, @intCast(i)) - 1) return false;
-        return true;
-    }
-
-    /// A node's own log-probability under the drafter (its path score less its parent's).
-    fn local(t: Tree, i: usize) f64 {
-        const parent = t.parents[i];
-        return t.scores[i] - (if (parent >= 0) t.scores[@intCast(parent)] else 0);
-    }
-
-    fn bucket(own: f64) usize {
-        return @min(15, @as(usize, @intFromFloat(@max(0, @floor(-own / 0.5)))));
-    }
-
-    /// Count every proposed node whose parent row was kept, and those the target drew, by own log-probability.
-    fn observe(b: *Metal, path: []const u32) void {
-        const t = b.tree orelse return;
-        if (b.from_tree == 0) return;
-        var kept: [max_rows]bool = @splat(false);
-        for (path) |r| kept[r] = true;
-        for (t.tokens, t.parents, 0..) |token, parent, i| {
-            const parent_row: usize = @intCast(parent + 1);
-            if (parent_row > b.from_tree or !kept[parent_row]) continue;
-            const x = &b.landing[bucket(local(t, i))];
-            x[0] += 1;
-            if (token == b.sampled[parent_row]) x[1] += 1;
-        }
-    }
-
-    /// Held drafts the core reads as a chain (a first round): the tree's first-child path, last token repeated.
-    fn heldChain(b: *const Metal, out: []u32) void {
-        var n: usize = 0;
-        if (b.tree) |t| {
-            var parent: i32 = -1;
-            for (t.tokens, t.parents, 0..) |token, p, i| {
-                if (n == out.len) break;
-                if (p != parent) continue;
-                out[n] = token;
-                n += 1;
-                parent = @intCast(i);
-            }
-        }
-        const fill = if (n > 0) out[n - 1] else b.ids[0];
-        for (out[n..]) |*x| x.* = fill;
-    }
-
-    fn keepFn(ptr: *anyopaque, windows: []const be.Window, paths: []const []const u32) anyerror!void {
-        const b = self(ptr);
-        if (windows.len != 1 or b.round == null or paths[0].len == 0 or paths[0][0] != 0) return error.NothingToKeep;
-        try b.commitPath(paths[0]);
-    }
-
-    /// The drafter absorbs the kept rows, then proposes the next round's tree from the stream's pending token.
-    fn draftFn(ptr: *anyopaque, requests: []const be.DraftRequest) anyerror!void {
-        const b = self(ptr);
-        if (requests.len != 1) return error.SharedRoundsNotBuilt;
-        const r = requests[0];
-        if (b.stream != r.stream) return error.UnknownStream;
-        const d = b.draft orelse return error.NoDraftHead;
-        try b.settle();
-        b.dropTree();
-        const pool = mtl.objc.Pool.push();
-        defer pool.pop();
-        if (r.rows) |rows| try b.absorb(d, rows);
-        const g = &d.generation;
-        if (g.draft.committed_end != b.runner.offsets[0]) return error.BadDraftPosition;
-        const room = b.runner.capacity - b.runner.offsets[0];
-        if (r.depth == 0 or room < 2) return;
-        const pending = if (r.rows != null) r.follow[r.follow.len - 1] else try b.value(r.first orelse return error.NoFirstToken);
-        const nodes: u32 = @intCast(@min(@min(r.depth, b.nodes), room - 1));
-        b.tree = if (g.proposer) |p| try p.call(p.ptr, pending, nodes) else try g.draft.propose(pending, nodes);
-    }
-
-    /// Each held node's chance of landing: its own given its parent (e^own as the prior) times its parent's.
-    fn probabilitiesFn(ptr: *anyopaque, s: *lanes.Stream, out: []f64) anyerror!bool {
-        const b = self(ptr);
-        if (b.stream != s) return false;
-        const t = b.tree orelse return false;
-        if (out.len > t.scores.len) return false;
-        for (out, t.parents[0..out.len], 0..) |*p, parent, i| {
-            const own = local(t, i);
-            const x = b.landing[bucket(own)];
-            p.* = (x[1] + 2 * @exp(own)) / (x[0] + 2) * (if (parent >= 0) out[@intCast(parent)] else 1);
-        }
-        return true;
-    }
-
-    fn treeFn(ptr: *anyopaque, s: *lanes.Stream, gpa: std.mem.Allocator) anyerror!?lanes.stream.Held {
-        const b = self(ptr);
-        if (b.stream != s) return null;
-        const t = b.tree orelse return null;
-        const tokens = try gpa.dupe(u32, t.tokens);
-        errdefer gpa.free(tokens);
-        return .{ .count = @intCast(t.tokens.len), .tokens = tokens, .parents = try gpa.dupe(i32, t.parents) };
-    }
-
-    fn releaseFn(ptr: *anyopaque, s: *lanes.Stream) void {
-        const b = self(ptr);
-        if (b.stream != s) return;
-        b.settle() catch {};
-        b.dropRound();
-        b.dropTree();
-        b.stream = null;
-    }
+    const prefillFn = backend_fns.prefillFn;
+    const firstFn = backend_fns.firstFn;
+    const firstMaskedFn = backend_fns.firstMaskedFn;
+    const queueFn = backend_fns.queueFn;
+    const readFn = backend_fns.readFn;
+    const verifyFn = backend_fns.verifyFn;
+    pub const treeRows = backend_fns.treeRows;
+    pub const local = backend_fns.local;
+    const observe = backend_fns.observe;
+    pub const heldChain = backend_fns.heldChain;
+    const keepFn = backend_fns.keepFn;
+    const releaseFn = backend_fns.releaseFn;
 };
+
+/// Streams that draft their own trees in shared rounds, while no more are live (TF_Q27_DRAFT_SLOTS; 1: slot 0 alone).
+pub const draftSlots = draft_fns.draftSlots;

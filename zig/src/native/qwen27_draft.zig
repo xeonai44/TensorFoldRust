@@ -1,4 +1,4 @@
-//! A serialized host owns this draft helper while the target model and stable runner remain borrowed.
+//! The DFlash2 drafter for slot 0 of the lane backend, which borrows the target model and its runner.
 const std = @import("std");
 const mtl = @import("metal");
 const api = @import("engine_api");
@@ -11,12 +11,11 @@ pub const Draft = struct {
     owns_model: bool,
     generation: df.generation.Generation,
     previous_capture: bool,
-    previous_taps: [5]usize,
-    tokens: []u32 = &.{},
-    first_batch: bool = true,
+    previous_taps: [q.taps.max_planes]usize,
+    previous_count: usize,
 
     pub fn open(gpa: std.mem.Allocator, io: std.Io, target: *q.model.Model, runner: *q.decode_round.Runner, dir: []const u8, mode: df.operators.Mode) !*Draft {
-        if (runner.model != target or runner.slots != 1) return error.TargetBinding;
+        if (runner.model != target) return error.TargetBinding;
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
         const model = try df.runtime_model.Model.load(gpa, io, target, dir, mode);
@@ -24,70 +23,68 @@ pub const Draft = struct {
         return attach(gpa, runner, model, true);
     }
     pub fn attach(gpa: std.mem.Allocator, runner: *q.decode_round.Runner, model: *df.runtime_model.Model, owns_model: bool) !*Draft {
-        if (runner.slots != 1 or model.backend.target != runner.model) return error.TargetBinding;
+        if (model.backend.target.checkpoint != &runner.model.checkpoint) return error.TargetBinding;
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
         const d = try gpa.create(Draft);
         errdefer gpa.destroy(d);
         const previous_capture = runner.capture_taps;
         const previous_taps = runner.taps.ids;
+        const previous_count = runner.taps.count;
         const generation = df.generation.Generation.init(gpa, runner, model) catch |err| {
             runner.capture_taps = previous_capture;
             runner.taps.ids = previous_taps;
+            runner.taps.count = previous_count;
             return err;
         };
-        d.* = .{ .gpa = gpa, .runner = runner, .model = model, .owns_model = owns_model, .generation = generation, .previous_capture = previous_capture, .previous_taps = previous_taps };
+        d.* = .{ .gpa = gpa, .runner = runner, .model = model, .owns_model = owns_model, .generation = generation, .previous_capture = previous_capture, .previous_taps = previous_taps, .previous_count = previous_count };
+        model.backend.profile(runner.trace); // the target's TF_Q27_PROFILE trace times the drafter's passes too
         return d;
-    }
-    fn retire(d: *Draft) void {
-        if (d.tokens.len != 0) d.gpa.free(d.tokens);
-        d.tokens = &.{};
     }
     pub fn reset(d: *Draft) !void {
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
+        try d.generation.settle();
         try d.runner.reset(0);
         try d.model.reset();
-        d.first_batch = true;
     }
     pub fn promptChunk(d: *Draft, ids: []const u32, last: bool) !void {
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
+        try d.generation.settle();
         try d.generation.promptChunk(ids, last);
-        if (last) d.first_batch = true;
     }
     pub fn decodeChunk(d: *Draft, ids: []const u32, last: bool) !void {
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
+        try d.generation.settle();
         try d.generation.decodeChunk(ids, last);
-        if (last) d.first_batch = true;
     }
     pub fn advance(d: *Draft, token: u32) !void {
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
+        try d.generation.settle();
         try d.generation.advance(token);
-        d.first_batch = true;
-    }
-    pub fn batch(d: *Draft, budget: u32, eos: []const u32) !api.serial_host.Batch {
-        d.retire();
-        if (budget == 0) return .{ .tokens = &.{}, .stats = .{} };
-        const pool = mtl.objc.Pool.push();
-        defer pool.pop();
-        const result = try d.generation.runRound(budget, 15, eos, !d.first_batch);
-        errdefer d.gpa.free(result.tokens);
-        if (result.tokens.len == 0 or result.tokens.len > @min(budget, 16) or result.verified < result.rounds) return error.BadDraftBatch;
-        d.tokens = result.tokens;
-        d.first_batch = false;
-        return .{ .tokens = d.tokens, .stats = .{ .rounds = result.rounds, .drafted = result.verified - result.rounds, .accepted = result.matched, .min_rows = result.min_rows } };
     }
     pub fn deinit(d: *Draft) void {
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
-        d.retire();
         d.generation.deinit();
         d.runner.capture_taps = d.previous_capture;
+        d.runner.taps.setFuser(d.runner.model.device, null) catch unreachable; // dropping a fuser allocates nothing
         d.runner.taps.ids = d.previous_taps;
+        d.runner.taps.count = d.previous_count;
+        d.model.backend.profile(null); // a borrowed drafter outlives the host and its trace
         if (d.owns_model) d.model.deinit();
         d.gpa.destroy(d);
     }
 };
+
+/// Draft-model KV metadata for startup and status routes; reads only loaded dimensions.
+pub fn draftKv(draft: ?*df.runtime_model.Model, mtp: bool, head_kv: usize) ?api.DraftKv {
+    if (draft) |d| {
+        const c = d.graph.config;
+        return .{ .bytes = @as(usize, c.layers) * (c.window + 16) * c.kvWidth() * 4, .dtype = .bf16 };
+    }
+    return if (mtp) .{ .bytes = head_kv, .dtype = .bf16 } else null;
+}

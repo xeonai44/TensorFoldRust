@@ -1,12 +1,14 @@
 //! One command buffer verifies every layer; cache publication waits for the accepted path.
 const std = @import("std");
 const mtl = @import("metal");
-const source = @import("qwen_runtime_sources");
 const Model = @import("model.zig").Model;
 const Frame = @import("gpu_frame.zig").Frame;
 const forward = @import("forward.zig");
+const Ref = @import("projection.zig").Ref;
 /// Layers a verify encodes before committing them, so the GPU starts while the CPU encodes the rest.
-const commit_every = 4;
+pub const commit_every = 4;
+/// Passes past this many rows are prompt chunks (128 rows and up), 3.5% slower on Metal 4 with qk: Metal 3 takes them.
+const metal4_rows = 64;
 const wts = @import("gpu_weights.zig");
 const attn = @import("attention.zig");
 const abi = @import("gdn_contract.zig");
@@ -14,11 +16,43 @@ const GdnPool = @import("gdn_pool_gpu.zig").Pool;
 const GdnHook = @import("gdn_hook.zig").Hook;
 const GdnPlan = @import("gdn_plan.zig").Plan;
 const Round = @import("round_plan.zig").Round;
+const fingerprint = @import("round_fingerprint.zig").fingerprint;
 const Taps = @import("taps.zig").Taps;
+const image_rows = @import("image_rows.zig");
+const mrope = @import("core").qwen_vl.rope;
+const kv_pages = @import("kv_pages.zig");
+const prompt_tail = @import("prompt_tail.zig");
+const slot_pages = @import("slot_pages.zig");
+pub const pagesOn = kv_pages.on;
+pub const KvPages = kv_pages.KvPages;
+pub const KvSpan = kv_pages.KvSpan;
+const kv_grow = @import("kv_grow.zig");
+const kv_slots = @import("kv_slots.zig");
 
+/// The host's hook for buffers a slot's K/V growth made.
+pub const Grown = struct { ctx: *anyopaque, added: *const fn (ctx: *anyopaque, buffers: []const mtl.Buffer) void };
+/// Optional --myelin hook tuning commit_every cadence and recording live round throughput.
+pub const MyelinRound = struct { ctx: *anyopaque, begin: *const fn (*anyopaque) u32, end: *const fn (*anyopaque, u32, bool, f64) void };
+
+const stage_planes = @import("stage_planes.zig");
+/// Whether `cb` failed on the GPU; its Metal error (out of memory, a timeout) is logged with `what` it ran.
+pub fn gpuFailed(cb: mtl.CommandBuffer, what: []const u8) bool {
+    const msg = cb.failure() orelse return false;
+    std.log.err("qwen27: {s} failed on the GPU: {s}", .{ what, msg });
+    return true;
+}
+/// A slot's rows in the taps buffer: cache rows [start, start + rows) sit at frame rows from `first`.
+pub const Tapped = struct { start: u32 = 0, first: u32 = 0, rows: u32 = 0 };
+/// The flat kernels or the general ones, for every round after this; TF_Q27_FLAT_GLUE=0 keeps the general ones.
+pub fn setFlatGlue(on: bool) void {
+    @import("core_delta").flat_glue = on;
+    @import("core").tree_round_gpu.chunked_picks = on;
+}
 pub const Runner = struct {
     allocator: std.mem.Allocator,
+    residency: ?mtl.ResidencySet.Follow = null,
     model: *Model,
+    geometry: attn.planning.Geometry = .{},
     gdn: GdnPool,
     attention: attn.Attention,
     scratch: attn.Scratch,
@@ -30,25 +64,79 @@ pub const Runner = struct {
     owned: std.ArrayList(mtl.Buffer),
     taps: Taps,
     slots: u32,
+    ready: u32, // slots [0, ready) have their K/V rows; a later slot takes its own when first used (ensure)
     capacity: u32,
+    kv: ?KvPages = null,
+    /// TF_Q27_KV_GROW: slots hold the rows their streams reached, grown by this step; null: the whole context.
+    kv_step: ?u32 = null,
+    /// A grown slot's new buffers, for the host's residency set (committed now, as a new slot's are).
+    grown: ?Grown = null,
     active: ?[32]u8 = null,
     failed: bool = false,
     capture_taps: bool = false,
+    /// The last tapped pass's rows by slot: their cache start, first frame row and count (0: none held).
+    tapped: [attn.planning.max_streams]Tapped = @splat(.{}),
+    tail: ?forward.Tail = null,
     accepted_chain: bool = false,
+    async_staged: bool = false,
+    /// The running pass's prompt tail start (prompt_tail.zig): its last layer's q, o and MLP run from this row on.
+    tail_from: ?u32 = null,
     last_gpu_seconds: f64 = 0,
+    /// Verify passes take the model's Metal 4 context when it has one; an A/B tool turns it off for one runner.
+    metal4: bool = true,
+    gpu_seconds: f64 = 0, // with a trace attached: every pass's GPU-busy seconds, its spans' and share's buffers too
+    trace: ?*@import("core").gpu_profile.Trace = null, // TF_Q27_PROFILE's: each pass run while it is enabled is a round
     current_round: ?*const Round = null,
     current_gdn: ?*const GdnPlan = null,
     current_attention: ?*const attn.Plan = null,
+    current_placed: image_rows.Placed = .{},
+    /// Each slot's rows' M-RoPE layout from its stream's images (empty: text, plain rope at the cache row).
+    rope: [attn.planning.max_streams]mrope.Layout = @splat(.{}),
+    /// A prompt pass's image rows, while it runs.
+    images: ?image_rows.Images = null,
+    /// A kept state's blit still reading a slot, by slot: the slot's next write waits for it (settleSlot).
+    reading: [attn.planning.max_streams]?mtl.CommandBuffer = @splat(null),
+    /// Host-submitted keep in flight on the queue, and slots waiting for it before `trimSlot` runs.
+    pending_keep: ?mtl.CommandBuffer = null,
+    pending_trim_slots: [attn.planning.max_streams]bool = @splat(false),
+    /// A tensor-parallel rank's all-reduce, threaded straight into the layer program; null on one Mac.
+    reduce: ?forward.Reduce = null,
+    /// The pair's head-seam picks (one u32 a row), required with `reduce`: unexchanged halves make the ranks diverge.
+    picks: ?Ref = null,
+    myelin: ?MyelinRound = null,
 
     pub fn init(a: std.mem.Allocator, m: *Model, slots: u32, capacity: u32) !Runner {
-        if (slots == 0 or slots > 8 or capacity == 0 or m.frame.capacity % 16 != 0) return error.BadRoundCapacity;
+        return initReady(a, m, slots, capacity, slots);
+    }
+
+    /// A runner of `slots` whose first `ready` take their K/V rows now, the rest when first used (ensure).
+    pub fn initReady(a: std.mem.Allocator, m: *Model, slots: u32, capacity: u32, ready: u32) !Runner {
+        return build(a, m, slots, capacity, ready, false, null);
+    }
+
+    /// A runner whose slots all take their K/V rows from one arena of core-pool pages, each promised `capacity` rows.
+    pub fn initPaged(a: std.mem.Allocator, m: *Model, slots: u32, capacity: u32) !Runner {
+        return build(a, m, slots, capacity, slots, true, null);
+    }
+
+    pub fn initGrow(a: std.mem.Allocator, m: *Model, slots: u32, capacity: u32, ready: u32, kv_step: ?u32) !Runner {
+        return build(a, m, slots, capacity, ready, false, kv_step);
+    }
+
+    fn build(a: std.mem.Allocator, m: *Model, slots: u32, capacity: u32, ready: u32, paged: bool, kv_step: ?u32) !Runner {
+        setFlatGlue(try @import("sys").environment.read(bool, "TF_Q27_FLAT_GLUE", @import("core_delta").flat_glue));
+        if (slots == 0 or slots > attn.planning.max_streams or capacity == 0 or m.frame.capacity % 16 != 0 or ready == 0 or ready > slots) return error.BadRoundCapacity;
+        var geometry = try attn.planning.Geometry.fromConfig(m.config, try @import("simd_attention.zig").sharedPrefix(m.device.tensorUnits()));
         const linear_index = try a.alloc(u32, m.config.layers);
         errdefer a.free(linear_index);
-        const attention_index = try a.alloc(u32, m.config.layers);
+        // with the MTP head loaded, its block is one more attention layer past the last (forward.layerAt)
+        const attention_index = try a.alloc(u32, m.config.layers + @intFromBool(m.weights.mtp != null));
         errdefer a.free(attention_index);
+        @memset(linear_index, std.math.maxInt(u32));
+        @memset(attention_index, std.math.maxInt(u32));
         var ng: u32 = 0;
         var na: u32 = 0;
-        for (linear_index, attention_index, 0..) |*g, *v, block| {
+        for (linear_index, attention_index[0..m.config.layers], 0..) |*g, *v, block| {
             g.* = std.math.maxInt(u32);
             v.* = std.math.maxInt(u32);
             if (m.config.kind(block) == .linear) {
@@ -59,18 +147,33 @@ pub const Runner = struct {
                 na += 1;
             }
         }
-        var pool = try GdnPool.init(m.device, try abi.Shape.init(m.config), ng, slots, m.frame.capacity);
+        if (m.weights.mtp != null) {
+            attention_index[m.config.layers] = na;
+            na += 1;
+        }
+        var pool = try GdnPool.init(a, m.device, try abi.Shape.init(m.config), ng, slots, m.frame.capacity);
         errdefer pool.deinit();
+        const pipelines = @import("core").startup_receipt.span(.runtime_pipelines);
         const units = m.device.tensorUnits();
-        // before M5 the tail attention reads its tensor-op results in the simdgroup-matrix layout (simd_attention.zig)
-        if (!units) try @import("simd_attention.zig").check(m.device, m.queue);
-        const text = if (units) try a.dupe(u8, source.glue ++ source.attention_mpp ++ source.attention_io ++ source.attention_prompt) else try @import("simd_attention.zig").rewrite(a, source.glue ++ source.attention_mpp ++ source.attention_io);
+        if (!units) try @import("simd_attention.zig").check(m.device, m.queue); // before M5 the tail reads simdgroup-matrix results
+        const text = try @import("simd_attention.zig").grouped(a, units, true, geometry.group(), geometry.kv_heads, paged);
         defer a.free(text);
-        const library = try mtl.Library.fromSource(m.device, text, mtl.CompileOptions.mlx());
+        const library = mtl.Library.fromSource(m.device, text, mtl.CompileOptions.mlx()) catch |err| blk: { // before M5 prompt kernels are optional; a chip that cannot build them keeps decode prompts
+            if (units) return err;
+            std.log.info("qwen27: the prompt attention kernels do not build here ({t}); prompt rows take the decode path", .{err});
+            const base = try @import("simd_attention.zig").grouped(a, units, false, geometry.group(), geometry.kv_heads, paged);
+            defer a.free(base);
+            break :blk try mtl.Library.fromSource(m.device, base, mtl.CompileOptions.mlx());
+        };
         defer library.deinit();
-        var attention = try attn.Attention.init(m.device, library, units);
+        var attention = try attn.Attention.init(m.device, library);
+        geometry.solo_prompt = !units and attention.prompt != null;
         errdefer attention.deinit();
-        const limits = attn.Limits{ .rows = m.frame.capacity, .streams = slots, .keys = capacity, .shared_prefix = m.device.tensorUnits() };
+        attention.join = try @import("attention_join.zig").build(a, m.device, units, geometry.group(), geometry.kv_heads, paged);
+        pipelines.end();
+        const allocation_timing = @import("core").startup_receipt.span(.runtime_allocation);
+        defer allocation_timing.end();
+        const limits = attn.Limits{ .rows = m.frame.capacity, .streams = slots, .keys = capacity, .shared_prefix = geometry.shared_prefix, .geometry = geometry };
         var scratch = try attn.Scratch.init(m.device, limits);
         errdefer scratch.deinit();
         const bindings = try a.alloc(attn.Binding, na);
@@ -90,20 +193,64 @@ pub const Runner = struct {
             for (owned.items) |b| b.deinit();
             owned.deinit(a);
         }
-        const bytes = @as(usize, capacity) * m.config.kvDim() * 2;
-        for (caches) |*cache| {
-            const key = try allocation(a, m.device, &owned, bytes);
-            const value = try allocation(a, m.device, &owned, bytes);
-            cache.* = .{ .keys = .{ .buffer = key }, .values = .{ .buffer = value }, .capacity = capacity };
-        }
+        const kv: ?KvPages = if (paged) try kv_pages.caches(a, m, na, slots, capacity, caches) else null;
+        errdefer if (kv) |k| kv_pages.free(k);
+        const first = if (kv_step) |s| kv_grow.first(s, capacity) else capacity;
+        if (!paged) for (0..na) |layer| for (0..ready) |slot| {
+            caches[layer * slots + slot] = try kv_slots.slotCache(a, m, &owned, first);
+        };
         const offsets = try a.alloc(u32, slots);
         errdefer a.free(offsets);
         @memset(offsets, 0);
         const taps = try Taps.init(m.device, m.frame.capacity, @intCast(m.config.hidden));
-        return .{ .allocator = a, .model = m, .gdn = pool, .attention = attention, .scratch = scratch, .bindings = bindings, .caches = caches, .linear_index = linear_index, .attention_index = attention_index, .offsets = offsets, .owned = owned, .taps = taps, .slots = slots, .capacity = capacity };
+        return .{ .allocator = a, .model = m, .geometry = geometry, .gdn = pool, .attention = attention, .scratch = scratch, .bindings = bindings, .caches = caches, .linear_index = linear_index, .attention_index = attention_index, .offsets = offsets, .owned = owned, .taps = taps, .slots = slots, .ready = ready, .capacity = capacity, .kv = kv, .kv_step = kv_step };
+    }
+
+    pub const cover = slot_pages.cover;
+    pub const promise = slot_pages.promiseRows;
+    pub const release = slot_pages.release;
+    pub const reset = slot_pages.reset;
+
+    fn trimSlot(r: *Runner, slot: u32) void { // pages past committed rows go back to the promise; no GPU work reads them
+        const k = r.kv orelse return;
+        k.pages.trim(slot, r.offsets[slot]);
+    }
+
+    pub fn kvSpans(r: *const Runner, a: std.mem.Allocator, slot: u32, at: u32, list: *std.ArrayList(KvSpan)) !void { // first `at` rows of K then V, head by head, page by page
+        if (r.pending_keep != null) try @constCast(r).settleKeep();
+        return kv_pages.spans(r, a, slot, at, list);
+    }
+
+    pub const slotBytes = kv_slots.slotBytes;
+    pub const ensure = kv_slots.ensure;
+    pub const heldRows = kv_slots.heldRows;
+    /// Slot `slot` holds `need` K/V rows, grown layer by layer (kv_slots.zig).
+    pub fn reserve(r: *Runner, slot: u32, need: u32) !void {
+        return kv_slots.reserve(r, slot, need);
+    }
+
+    pub const releaseGrown = kv_slots.release;
+
+    /// Emptied slot `slot` holds the rows a prompt of `need` tokens fills, without a copy (kv_slots.zig).
+    pub fn admit(r: *Runner, slot: u32, need: u32) !void {
+        return kv_slots.admit(r, slot, need);
+    }
+
+    pub const busy = kv_slots.busy;
+    /// settleSlot for a hook that holds the runner as an opaque pointer (a drafter context's ring).
+    pub fn settleOpaque(ctx: *anyopaque, slot: u32) void {
+        const r: *Runner = @ptrCast(@alignCast(ctx));
+        r.settleSlot(slot);
+    }
+
+    pub const readyBuffers = kv_slots.readyBuffers;
+    pub fn setResident(r: *Runner, hook: ?mtl.ResidencySet.Follow) void {
+        @import("residency.zig").setRunner(r, hook);
     }
 
     pub fn deinit(r: *Runner) void {
+        for (0..r.slots) |slot| r.settleSlot(@intCast(slot));
+        r.setResident(null);
         r.taps.deinit();
         r.gdn.deinit();
         r.attention.deinit();
@@ -116,13 +263,16 @@ pub const Runner = struct {
         r.allocator.free(r.linear_index);
         r.allocator.free(r.attention_index);
         r.allocator.free(r.offsets);
+        if (r.kv) |k| kv_pages.free(k);
     }
 
     pub fn profile(r: *Runner, trace: ?*@import("core").gpu_profile.Trace) void {
+        r.trace = trace;
         r.model.kernels.profiler = trace;
         r.model.glue.profiler = trace;
         r.gdn.profiler = trace;
         r.attention.profiler = trace;
+        if (r.model.moe) |*k| k.profiler = trace;
     }
 
     pub fn verify(r: *Runner, round: *const Round) !void {
@@ -139,13 +289,28 @@ pub const Runner = struct {
         return r.verifyImpl(round, head, true);
     }
 
+    fn fail(r: *Runner, err: anytype) @TypeOf(err) {
+        r.failed = true;
+        return err;
+    }
+
     fn verifyImpl(r: *Runner, round: *const Round, head: forward.Head, accepted: bool) !void {
+        const metric = mtl.pass_metrics.phase(.verify);
+        defer metric.end();
+        try r.settleKeep();
         if (r.failed or r.active != null or round.ids.len > r.model.frame.capacity) return error.RoundNotReady;
-        for (round.slots, round.windows) |slot, window| if (slot >= r.slots or r.offsets[slot] != window.start) return error.CachePositionDiffers;
+        mtl.pass_metrics.rows(round.ids.len);
+        if (r.tail != null and head == .none) return error.BadVerifyTail;
+        // A rank's head writes only this rank's vocabulary columns; the tail's matcher reads the whole vocabulary.
+        if (r.tail != null and r.reduce != null) return error.TailOnRank;
+        for (round.slots, round.windows) |slot, window| if (slot >= r.ready or r.offsets[slot] != window.start) return error.CachePositionDiffers;
+        if (stage_planes.on) if (stage_planes.active != null) try stage_planes.admit(round.windows); // refused before the round touches any state
+        for (round.slots, round.windows) |slot, window| try r.cover(slot, window.start + @as(u32, @intCast(window.parents.len)));
+        for (round.slots, round.windows) |slot, window| try r.reserve(slot, window.start + @as(u32, @intCast(window.parents.len)));
         const paths = try r.allocator.alloc([]const u32, round.windows.len);
         defer r.allocator.free(paths);
         @memset(paths, &.{});
-        var accepted_rows: [128]u32 = undefined;
+        var accepted_rows: [@import("gpu_frame.zig").max_rows]u32 = undefined;
         if (accepted) for (round.windows, round.firsts, paths) |window, first, *path| {
             for (window.parents, 0..) |parent, row| {
                 if (parent != (if (row == 0) @as(i32, -1) else @as(i32, @intCast(row - 1)))) return error.NotAcceptedChain;
@@ -157,39 +322,83 @@ pub const Runner = struct {
         defer r.accepted_chain = false;
         var recurrent = try round.recurrent(try r.params(round.ids.len), paths);
         defer recurrent.deinit();
+        if (r.gdn.marks) |m| {
+            if (!accepted or !r.model.kernels.prompt or r.capture_taps) return error.BadPromptMarks;
+            try m.check(recurrent);
+        }
         var attention_plan = try r.attentionPlan(round);
         defer attention_plan.deinit();
+        try r.gdn.prepare(r.model.device, recurrent, accepted);
         try r.model.frame.setRows(round.ids, round.feed_positions);
+        const placed = image_rows.place(&r.model.frame, &r.rope, r.images, r.model.config.mrope_section, round);
         try r.scratch.upload(attention_plan);
         r.current_round = round;
         r.current_gdn = &recurrent;
         r.current_attention = &attention_plan;
+        r.current_placed = placed;
         defer {
             r.current_round = null;
             r.current_gdn = null;
             r.current_attention = null;
+            r.current_placed = .{};
         }
-        if (r.capture_taps) r.taps.begin();
+        if (r.capture_taps) {
+            r.taps.begin();
+            r.tapped = @splat(.{});
+        }
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
-        var stages = forward.Stages{ .model = r.model, .rows = @intCast(round.ids.len), .hooks = .{ .ptr = r, .gdn = gdnForward, .attention = attentionForward, .tap = if (r.capture_taps) tap else null }, .head = head };
-        r.last_gpu_seconds = @import("core").segments.runCommitting(r.model.device, &.{r.model.queue}, r.model.config.layers, .concurrent, &stages, commit_every) catch |err| {
+        const spanned = if (r.trace) |t| t.spanned else 0; // a profiled pass's spans commit buffers of their own
+        const handed = if (r.model.ane) |share| share.gpu_seconds else 0;
+        const tail_facts = stage_planes.begin(@import("prompt_tail.zig").facts(r, head, accepted, placed.images != null or r.images != null));
+        r.tail_from = @import("prompt_tail.zig").first(tail_facts, round.ids.len, round.windows.len);
+        defer r.tail_from = null;
+        if (r.tail_from) |t0| r.model.frame.setTail(t0, @intCast(round.ids.len));
+        const keys = @import("prompt_tail.zig").keysOnly(tail_facts);
+        var stages = forward.Stages{ .model = r.model, .rows = @intCast(round.ids.len), .hooks = .{ .ptr = r, .gdn = gdnForward, .attention = attentionForward, .tap = if (r.capture_taps) tap else null, .keys = if (keys) prompt_tail.keysForward else null }, .head = head, .tail = r.tail, .images = placed.images, .reduce = r.reduce, .picks = r.picks, .tail_from = r.tail_from };
+        const tuned: usize = if (r.myelin) |mh| mh.begin(mh.ctx) else commit_every;
+        const every: usize = if (r.model.kernels.prompt or round.ids.len > 1) commit_every else tuned;
+        r.last_gpu_seconds = @import("core").segments.runCommitting(r.model.device, &.{r.passQueue(round.ids.len)}, r.model.config.layers, .concurrent, &stages, every) catch |err| {
             r.failed = true;
             return err;
         };
-        if (r.model.ane) |share| share.drain() catch |err| {
-            r.failed = true;
-            return err;
-        };
-        if (r.capture_taps) try r.taps.complete();
+        if (r.myelin) |mh| mh.end(mh.ctx, @intCast(round.ids.len), r.model.kernels.prompt, r.last_gpu_seconds);
+        // A seam cannot fail while encoding: the transport reports it out of band, and a broken pair fails the round.
+        if (r.reduce) |red| if (red.broken()) return r.fail(error.PairFailed);
+        if (r.model.ane) |share| share.drain() catch |err| return r.fail(err);
+        if (r.trace) |t| {
+            r.gpu_seconds += r.last_gpu_seconds + (t.spanned - spanned) + (if (r.model.ane) |share| share.gpu_seconds - handed else 0);
+            t.round();
+        }
+        if (r.capture_taps) {
+            try r.taps.complete();
+            for (round.slots, round.windows, round.firsts) |slot, w, first| r.tapped[slot] = .{ .start = w.start, .first = first, .rows = @intCast(w.parents.len) };
+        }
         if (accepted) {
             for (round.slots, round.windows) |slot, window| r.offsets[slot] = window.start + @as(u32, @intCast(window.parents.len));
         } else r.active = fingerprint(round);
+        if (stage_planes.on) if (stage_planes.active) |planes| try planes.end(round.windows[0].start); // after the round is committed, so a refusal leaves it whole
+    }
+
+    pub fn advancePartialTap(r: *Runner, round: *const Round, layer_lex: usize, layer_sem: usize, tap_lex: mtl.Buffer, tap_sem: mtl.Buffer) !void {
+        return @import("partial_tap.zig").advancePartialTap(r, round, layer_lex, layer_sem, tap_lex, tap_sem);
+    }
+
+    /// One MTP head pass (mtp.zig `pass`); a round left to keep reads nothing it writes.
+    pub fn headPass(r: *Runner, round: *const Round, sc: *const @import("mtp.zig").Scratch, hidden: Ref, head: forward.Head) !Ref {
+        return @import("mtp.zig").pass(r, round, sc, hidden, head);
+    }
+
+    /// The model's Metal 4 queue, unless the pass is a prompt chunk or needs Metal 3: a trace, the Neural Engine, seams
+    pub fn passQueue(r: *const Runner, rows: usize) mtl.Queue {
+        const c = r.model.metal4 orelse return r.model.queue;
+        if (!r.metal4 or rows > metal4_rows or r.trace != null or r.model.ane != null or r.reduce != null) return r.model.queue;
+        return c;
     }
 
     pub fn keep(r: *Runner, round: *const Round, paths: []const []const u32) !void {
-        const active = r.active orelse return error.RoundNotReady;
-        if (r.failed or !std.mem.eql(u8, &active, &fingerprint(round))) return error.RoundNotReady;
+        try r.settleKeep();
+        if (r.failed or r.active == null or !std.mem.eql(u8, &r.active.?, &fingerprint(round))) return error.RoundNotReady;
         var recurrent = try round.recurrent(try r.params(round.ids.len), paths);
         defer recurrent.deinit();
         var attention_plan = try r.attentionPlan(round);
@@ -198,46 +407,61 @@ pub const Runner = struct {
         defer pool.pop();
         const cb = r.model.queue.commandBuffer();
         const e = cb.compute(.serial);
+        var ended = false;
+        errdefer if (!ended) e.end(); // an encoder the pool releases unended aborts the process, and the error is lost
         var gi: usize = 0;
         var ai: usize = 0;
-        for (r.model.weights.layers) |layer| switch (layer.mixer) {
-            .linear => {
-                try r.gdn.commit(gi, .{ .host = recurrent, .metadata = r.metadata() }, e);
-                gi += 1;
-            },
-            .attention => {
-                var views: [8]attn.Cache = undefined;
-                const caches = r.layerCaches(ai, round, &views);
-                const kept = try r.bindings[ai].uploadKeep(attention_plan, caches, paths);
-                try r.attention.keep(e, &r.scratch, &r.bindings[ai], kept, caches);
-                ai += 1;
-            },
+        for (r.model.weights.layers) |layer| if (layer.mixer == .linear) {
+            try r.gdn.commit(gi, .{ .host = recurrent, .metadata = r.metadata() }, e);
+            gi += 1;
+        } else {
+            var views: [attn.planning.max_streams]attn.Cache = undefined;
+            const caches = r.layerCaches(ai, round, &views);
+            const kept = try r.bindings[ai].uploadKeep(attention_plan, caches, paths);
+            try r.attention.keep(e, &r.scratch, &r.bindings[ai], kept, caches);
+            ai += 1;
         };
         e.end();
+        ended = true;
         cb.commit();
-        cb.wait();
-        if (cb.failure() != null) {
-            r.failed = true;
-            return error.RoundGpuFailure;
+        if (r.model.config.looped) r.pending_keep = cb.retain() else {
+            cb.wait();
+            if (gpuFailed(cb, "a round's keep")) return r.fail(error.RoundGpuFailure);
         }
-        for (round.slots, round.windows, paths) |slot, window, path| r.offsets[slot] = (try window.keep(path)).length;
+        for (round.slots, round.windows, paths) |slot, window, path| {
+            r.offsets[slot] = (try window.keep(path)).length;
+            if (r.model.config.looped) r.pending_trim_slots[slot] = true else r.trimSlot(slot);
+        }
         r.active = null;
     }
 
     /// A validated single-window round consumes authoritative GPU keep metadata without host path selection.
     pub fn keepDevice(r: *Runner, round: *const Round, e: mtl.ComputeEncoder, ops: @import("core").tree_commit_gpu.Ops, result: @import("core").tree_commit_gpu.Ref) !void {
-        const active = r.active orelse return error.RoundNotReady;
-        if (r.failed or round.windows.len != 1 or round.ids.len > 16 or !std.mem.eql(u8, &active, &fingerprint(round))) return error.RoundNotReady;
+        try r.settleKeep();
+        try r.checkDeviceKeep(round);
         var recurrent = try round.recurrent(try r.params(round.ids.len), &.{&.{}});
         defer recurrent.deinit();
         var attention_plan = try r.attentionPlan(round);
         defer attention_plan.deinit();
         const m = r.metadata();
         try m.upload(recurrent);
+        return r.encodeDeviceKeep(round, recurrent, attention_plan, e, ops, result);
+    }
+
+    pub fn checkDeviceKeep(r: *const Runner, round: *const Round) !void {
+        if (r.failed or r.active == null or round.windows.len != 1 or round.ids.len > @import("core").tree_round.max_rows or !std.mem.eql(u8, &r.active.?, &fingerprint(round))) return error.RoundNotReady;
+    }
+
+    /// Encode only: the caller commits after the lane core publishes its authoritative path.
+    pub fn prepareDeviceKeep(r: *Runner, round: *const Round, e: mtl.ComputeEncoder, ops: @import("core").tree_commit_gpu.Ops, result: @import("core").tree_commit_gpu.Ref) !void {
+        if (r.failed or r.accepted_chain or r.current_round != round or r.tail == null or round.windows.len != 1) return error.RoundNotReady;
+        return r.encodeDeviceKeep(round, (r.current_gdn orelse return error.RoundNotReady).*, (r.current_attention orelse return error.RoundNotReady).*, e, ops, result);
+    }
+
+    fn encodeDeviceKeep(r: *Runner, round: *const Round, recurrent: GdnPlan, attention_plan: attn.Plan, e: mtl.ComputeEncoder, ops: @import("core").tree_commit_gpu.Ops, result: @import("core").tree_commit_gpu.Ref) !void {
+        const m = r.metadata();
         const p = @import("core").tree_commit_gpu.Meta{ .rows = @intCast(round.ids.len), .slot = round.slots[0] };
-        const keep_ref = @import("core").tree_commit_gpu.Ref{ .buf = m.keeps.buffer, .off = m.keeps.offset };
-        const rows = @import("core").tree_commit_gpu.Ref{ .buf = m.kept_rows.buffer, .off = m.kept_rows.offset };
-        try ops.metadata(e, result, keep_ref, rows, null, p);
+        try ops.metadata(e, result, .{ .buf = m.keeps.buffer, .off = m.keeps.offset }, .{ .buf = m.kept_rows.buffer, .off = m.kept_rows.offset }, null, p);
         e.barrier();
         const plan = @import("gdn_pool_gpu.zig").DevicePlan{ .host = recurrent, .metadata = m };
         for (0..r.gdn.budget.layers) |gi| try r.gdn.commitScan(gi, plan, e);
@@ -245,30 +469,71 @@ pub const Runner = struct {
         for (0..r.gdn.budget.layers) |gi| try r.gdn.commitPublish(gi, plan, e);
         e.barrier();
         var ai: usize = 0;
-        for (r.model.weights.layers) |layer| switch (layer.mixer) {
-            .linear => {},
-            .attention => {
-                var views: [8]attn.Cache = undefined;
-                const caches = r.layerCaches(ai, round, &views);
-                try r.bindings[ai].admitDeviceKeep(attention_plan, caches, p.rows);
-                const map = r.bindings[ai].get(.keep_map);
-                try ops.metadata(e, result, keep_ref, rows, .{ .buf = map.buffer, .off = map.offset }, p);
-                e.barrier();
-                try r.attention.keep(e, &r.scratch, &r.bindings[ai], p.rows, caches);
-                ai += 1;
-            },
+        for (r.model.weights.layers) |layer| if (layer.mixer == .attention) {
+            var views: [attn.planning.max_streams]attn.Cache = undefined;
+            const caches = r.layerCaches(ai, round, &views);
+            try r.bindings[ai].admitDeviceKeep(attention_plan, caches, p.rows);
+            const map = r.bindings[ai].get(.keep_map);
+            try ops.metadata(e, result, .{ .buf = m.keeps.buffer, .off = m.keeps.offset }, .{ .buf = m.kept_rows.buffer, .off = m.kept_rows.offset }, .{ .buf = map.buffer, .off = map.offset }, p);
+            e.barrier();
+            try r.attention.keep(e, &r.scratch, &r.bindings[ai], p.rows, caches);
+            ai += 1;
         };
     }
 
     pub fn completeDeviceKeep(r: *Runner, round: *const Round, path: []const u32) !void {
-        const active = r.active orelse return error.RoundNotReady;
-        if (r.failed or round.windows.len != 1 or path.len == 0 or !std.mem.eql(u8, &active, &fingerprint(round))) return error.RoundNotReady;
+        if (r.failed or r.active == null or round.windows.len != 1 or path.len == 0 or !std.mem.eql(u8, &r.active.?, &fingerprint(round))) return error.RoundNotReady;
         r.offsets[round.slots[0]] = (try round.windows[0].keep(path)).length;
         r.active = null;
     }
 
-    pub fn reset(r: *Runner, slot: u32) !void {
-        if (r.failed or r.active != null or slot >= r.slots) return error.RoundNotReady;
+    /// After a GPU failure, once no stream holds a slot: rounds run again, each slot reset by its next prompt.
+    pub fn recover(r: *Runner) void {
+        r.settleKeep() catch {};
+        r.failed = false;
+        r.active = null;
+    }
+
+    /// An idle or newly lone host may drop scratch only after the previous verify has been kept.
+    pub fn trimBefore(r: *Runner) void {
+        r.settleKeep() catch {};
+        if (r.active == null) r.gdn.releaseBefore();
+    }
+
+    /// Finish any committed keep pass on the GPU and trim dropped KV pages.
+    pub fn settleKeep(r: *Runner) !void {
+        const cb = r.pending_keep orelse return;
+        r.pending_keep = null;
+        defer cb.release();
+        cb.wait();
+        const failed = gpuFailed(cb, "a round's keep");
+        for (&r.pending_trim_slots, 0..) |*p, slot| if (p.*) {
+            p.* = false;
+            if (!failed) r.trimSlot(@intCast(slot));
+        };
+        if (failed) return r.fail(error.RoundGpuFailure);
+    }
+
+    /// A kept state's blit reading `slot` lands before the slot is written: its reset, next chunk or first round.
+    pub fn settleSlot(r: *Runner, slot: u32) void {
+        r.settleKeep() catch {};
+        const cb = r.reading[slot] orelse return;
+        r.reading[slot] = null;
+        cb.wait();
+        cb.release();
+    }
+
+    /// `cb` reads `slot` (committed, not waited): the slot's next write settles it first.
+    pub fn readingSlot(r: *Runner, slot: u32, cb: mtl.CommandBuffer) void {
+        r.settleSlot(slot);
+        r.reading[slot] = cb.retain();
+    }
+
+    /// `reset` that keeps the slot's pages: a rewind writes its K/V rows again only from its rewind point on.
+    pub fn clearState(r: *Runner, slot: u32) !void {
+        try r.settleKeep();
+        r.settleSlot(slot);
+        if (r.failed or r.active != null or slot >= r.ready) return error.RoundNotReady;
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
         const cb = r.model.queue.commandBuffer();
@@ -277,55 +542,50 @@ pub const Runner = struct {
         e.end();
         cb.commit();
         cb.wait();
-        if (cb.failure() != null) {
-            r.failed = true;
-            return error.RoundGpuFailure;
-        }
+        if (gpuFailed(cb, "a slot reset")) return r.fail(error.RoundGpuFailure);
         r.offsets[slot] = 0;
     }
 
-    fn params(r: *Runner, rows: usize) !abi.Params {
+    pub fn params(r: *Runner, rows: usize) !abi.Params {
         return r.gdn.budget.shape.params(rows, r.slots, .{ .conv = .bf16, .a_log = .bf16, .dt = .bf16, .norm = .bf16 });
     }
 
-    fn metadata(r: *Runner) @import("gdn_pool_gpu.zig").Metadata {
+    pub fn metadata(r: *Runner) @import("gdn_pool_gpu.zig").Metadata {
         const f = &r.model.frame;
-        return .{ .parents = f.get(.parents), .windows = f.get(.windows), .row_slots = f.get(.row_slots), .segments = f.get(.segments), .keeps = f.get(.keeps), .kept_rows = f.get(.kept_rows) };
+        return .{ .parents = f.get(.parents), .windows = f.get(.windows), .row_slots = f.get(.row_slots), .segments = f.get(.segments), .keeps = f.get(.keeps), .kept_rows = f.get(.kept_rows), .slot_steps = f.get(.slot_steps), .flows = f.get(.flows) };
     }
 
-    fn attentionPlan(r: *Runner, round: *const Round) !attn.Plan {
-        var windows: [8]attn.planning.Window = undefined;
+    pub fn promptRows(r: *const Runner, requested: u32) u32 {
+        return r.geometry.promptRows(@min(requested, r.model.frame.capacity));
+    }
+    pub fn decodeRows(r: *const Runner) u32 {
+        return if (r.geometry.shared_prefix) r.model.frame.capacity else attn.planning.max_rows;
+    }
+    pub fn attentionPlan(r: *Runner, round: *const Round) !attn.Plan {
+        var windows: [attn.planning.max_streams]attn.planning.Window = undefined;
         if (round.windows.len > windows.len) return error.AttentionStreams;
-        for (round.windows, 0..) |window, i| windows[i] = .{ .parents = window.parents, .start = window.start, .capacity = r.capacity };
-        return attn.Plan.init(r.allocator, windows[0..round.windows.len], .{ .shared_prefix = r.model.device.tensorUnits() });
+        for (round.windows, round.slots, 0..) |window, slot, i| windows[i] = .{ .parents = window.parents, .start = window.start, .capacity = if (r.kv_step != null) r.heldRows(slot) else r.capacity };
+        var geometry = r.geometry;
+        geometry.solo_prompt = geometry.solo_prompt and r.model.kernels.prompt;
+        var plan = try attn.Plan.init(r.allocator, windows[0..round.windows.len], geometry);
+        if (r.attention.join != null) plan.pair(&.{}); // a stream's rows in pairs over the keys below its window
+        return plan;
     }
 
-    fn layerCaches(r: *Runner, layer: usize, round: *const Round, views: *[8]attn.Cache) []const attn.Cache {
+    pub fn layerCaches(r: *Runner, layer: usize, round: *const Round, views: *[attn.planning.max_streams]attn.Cache) []const attn.Cache {
         for (round.slots, 0..) |slot, i| views[i] = r.caches[layer * r.slots + slot];
         return views[0..round.slots.len];
     }
 
-    fn gdnForward(ptr: *anyopaque, e: mtl.ComputeEncoder, block: usize, weights: wts.Gdn, frame: *Frame, rows: u32) !void {
+    pub fn gdnForward(ptr: *anyopaque, e: mtl.ComputeEncoder, block: usize, weights: wts.Gdn, frame: *Frame, rows: u32) !void {
         const r: *Runner = @ptrCast(@alignCast(ptr));
-        var hook = GdnHook{ .pool = &r.gdn, .quant = &r.model.kernels, .glue = r.model.glue, .plan = r.current_gdn orelse return error.RoundNotReady, .linear_index = r.linear_index, .accepted_chain = r.accepted_chain };
+        var hook = GdnHook{ .pool = &r.gdn, .quant = &r.model.kernels, .glue = r.model.glue, .plan = r.current_gdn orelse return error.RoundNotReady, .linear_index = r.linear_index, .accepted_chain = r.accepted_chain, .skip_upload = r.async_staged, .out_sums = if (forward.outSums(r.model, r.reduce)) forward.sums(frame, .sums, rows) else null };
         try GdnHook.forward(&hook, e, block, weights, frame, rows);
     }
 
-    fn attentionForward(ptr: *anyopaque, e: mtl.ComputeEncoder, block: usize, weights: wts.Attention, f: *Frame, rows: u32) !void {
+    pub fn attentionForward(ptr: *anyopaque, e: mtl.ComputeEncoder, block: usize, weights: wts.Attention, f: *Frame, rows: u32) !void {
         const r: *Runner = @ptrCast(@alignCast(ptr));
-        const plan = (r.current_attention orelse return error.RoundNotReady).*;
-        const layer = r.attention_index[block];
-        var views: [8]attn.Cache = undefined;
-        const caches = r.layerCaches(layer, r.current_round orelse return error.RoundNotReady, &views);
-        try r.bindings[layer].upload(plan, caches);
-        try r.model.kernels.quant(e, weights.q, f.get(.input), forward.sums(f, .sums, rows), f.get(.dims), f.get(.q_gate), rows);
-        try r.model.kernels.quant(e, weights.kv, f.get(.input), forward.sums(f, .sums, rows), f.get(.dims), f.get(.mixed), rows);
-        e.barrier();
-        try r.model.glue.unstack(e, f.get(.mixed), f.get(.key), .{ .rows = rows, .width = 1024, .stride = 2048, .offset = 0 });
-        try r.model.glue.unstack(e, f.get(.mixed), f.get(.value), .{ .rows = rows, .width = 1024, .stride = 2048, .offset = 1024 });
-        e.barrier();
-        try r.attention.preprocess(e, .{ .qg = f.get(.q_gate), .key = f.get(.key), .q_gain = wts.ref(weights.q_norm), .k_gain = wts.ref(weights.k_norm), .norm_q = f.get(.norm_query), .norm_k = f.get(.norm_key), .query = f.get(.query), .rotated_key = f.get(.rotated_key), .positions = f.get(.positions), .rows = rows, .eps = r.model.config.eps, .theta = r.model.config.rope_theta });
-        try r.attention.encode(e, &r.scratch, &r.bindings[layer], plan, f.get(.query), f.get(.rotated_key), f.get(.value), f.get(.mixer_out), caches, f.get(.q_gate), r.model.kernels.prompt);
+        return @import("decode_attention.zig").forward(r, e, block, weights, f, rows);
     }
 
     fn tap(ptr: *anyopaque, e: mtl.ComputeEncoder, layer: usize, hidden: @import("projection.zig").Ref, rows: u32) !void {
@@ -333,30 +593,3 @@ pub const Runner = struct {
         try r.taps.record(r.model.glue, e, layer, hidden, rows);
     }
 };
-
-fn allocation(a: std.mem.Allocator, device: mtl.Device, owned: *std.ArrayList(mtl.Buffer), bytes: usize) !mtl.Buffer {
-    const b = try device.buffer(bytes, mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked);
-    owned.append(a, b) catch |err| {
-        b.deinit();
-        return err;
-    };
-    return b;
-}
-
-fn fingerprint(round: *const Round) [32]u8 {
-    var hash = std.crypto.hash.sha2.Sha256.init(.{});
-    hash.update(std.mem.sliceAsBytes(round.ids));
-    hash.update(std.mem.sliceAsBytes(round.slots));
-    hash.update(std.mem.sliceAsBytes(round.feed_positions));
-    hash.update(std.mem.sliceAsBytes(round.draw_positions));
-    hash.update(std.mem.sliceAsBytes(round.firsts));
-    for (round.windows) |window| {
-        hash.update(std.mem.asBytes(&window.start));
-        hash.update(std.mem.asBytes(&window.taps));
-        hash.update(std.mem.sliceAsBytes(window.parents));
-        hash.update(std.mem.sliceAsBytes(window.conv));
-    }
-    var out: [32]u8 = undefined;
-    hash.final(&out);
-    return out;
-}

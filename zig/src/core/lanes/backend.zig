@@ -1,4 +1,4 @@
-//! What the round loop asks a backend (Metal, CUDA or the fake) to compute; drawn tokens stay on the GPU behind handles.
+//! Backend operations for shared rounds; drawn tokens remain on the GPU behind handles.
 const std = @import("std");
 const Stream = @import("stream.zig").Stream;
 const Shape = @import("shape.zig").Shape;
@@ -17,6 +17,7 @@ pub const Window = struct {
     parents: ?[]const i32, // each row's parent row (row 0: -1) for a tree; null for a chain
     positions: []const u64, // the absolute position each row's draw is keyed at
     early: bool = false, // also draft each row's first head draft behind the verify (speculate_early)
+    masks: []const u32 = &.{}, // structured output: each row's allowed-token bits (rows x words, lanes/grammar.zig); empty: none
 
     pub fn rows(w: Window) usize {
         return 1 + @as(usize, w.held) + w.tokens.len;
@@ -34,6 +35,14 @@ pub const Features = struct {
     pub const Space = enum { host, device };
     pub const Dtype = enum { bf16, f16, f32, u32 };
     pub const Fence = union(enum) { none, cuda_event: u64, metal_event: u64 };
+    /// A short-lived normalized row view; keep its bytes valid until reads are queued on the same ordered stream.
+    pub const Normalized = struct {
+        buffer: u64,
+        byte_offset: u64 = 0,
+        start: u64,
+        rows: u32,
+        row_bytes: u32,
+    };
     buffer: u64, // a host pointer, or a device pointer on `device`
     offset: u64 = 0, // bytes into `buffer` where the first row starts
     rows: u32, // packed rows, row-major
@@ -42,6 +51,13 @@ pub const Features = struct {
     device: i32 = 0, // the drafter must run on this device
     dtype: Dtype,
     ready: Fence = .none, // .none: written; else the fence to wait on before reading, kind naming the backend
+    normalized: ?Normalized = null, // optional already-normalized view of some or all rows in this request
+};
+
+/// Takes a prompt chunk's tapped rows, the first at position `start`, while they are still held.
+pub const FeatureSink = struct {
+    ptr: *anyopaque,
+    take: *const fn (ptr: *anyopaque, s: *Stream, f: Features, start: u64) anyerror!void,
 };
 
 /// Absorb a stream's kept rows into its draft head and hold `depth` drafts for its next round.
@@ -55,16 +71,54 @@ pub const DraftRequest = struct {
     depth: u32, // drafts to hold (0: absorb only)
     early: bool = false, // settle the drafts the verify began (speculate_early) instead of drafting late
     lanes: ?*const Shape = null, // a tree of drafts to hold, each lane its parent's rank-r head token (depth unused)
+    plan: ?*const @import("proposal_head.zig").Plan = null,
     ranks: bool = false, // also keep each chained level's best tokens (alternatives(), for grafts)
+    pub fn heldDepth(r: DraftRequest, b: Backend) u32 {
+        return if (b.proposals()) r.stream.proposal_depth orelse r.depth else r.depth;
+    }
 };
 
+/// Free and total page counts in a paged KV pool for preemption decisions.
+pub const PoolStats = struct { free_pages: u32, total_pages: u32 };
+
+/// An opaque evicted lane snapshot paired with its SHA-256 content digest and page count.
+pub const SwapHandle = struct { ptr: *anyopaque, digest: [32]u8, pages: u32 };
+
+pub const Committed = struct { ptr: *anyopaque, call: *const fn (*anyopaque) void };
+pub const RoundObserver = struct { ptr: *anyopaque, done: *const fn (*anyopaque, []const []const u32) void };
+
 pub const Backend = struct {
+    proposal_head: ?*const @import("proposal_head.zig").Service = null,
+    round_observer: ?RoundObserver = null,
+    first_before_draft: bool = false,
+    /// A single-slot target lets its asynchronous keep progress between host steps before drafting again.
+    defer_lone_draft: bool = false,
+    /// Commit a fully accepted lone chain; Inkling 2 Mini needs this transaction commit.
+    keep_full_lone: bool = false,
+    /// Every draw (first, queue and verify rows) takes `Stream.penalties` from the reply's tokens; wrappers copy it.
+    penalties: bool = false,
+    /// Prompt fill gives the same tokens at any chunk cut, so --decode-share may cap its chunk rows; wrappers copy it.
+    chunk_invariant: bool = false,
+    /// Whether image requests may run a background warm prefill; wrappers preserve the target policy.
+    warm_images: bool = true,
     ptr: *anyopaque,
     vtable: *const VTable,
 
     pub const VTable = struct {
+        /// After prompt work, synchronously write full-width vectors into the caller's host output before release.
+        embedding: ?*const fn (*anyopaque, *Stream, []f32) anyerror!void = null,
+        /// After a readout's prompt work, write its BF16 logits into the request's slice; its state goes at release.
+        readout_finish: ?*const fn (*anyopaque, *Stream, []u16) anyerror!void = null,
         /// Prefill the stream's prompt into its caches (and its draft head's).
         prefill: *const fn (ptr: *anyopaque, s: *Stream) anyerror!void,
+        /// One prompt-pass chunk of at most `max_rows` rows when capped (0: uncapped); null: the pass runs whole.
+        prefill_step: ?*const fn (ptr: *anyopaque, s: *Stream, max_rows: u32) anyerror!bool = null,
+        /// Keep a cancelled partial prompt before release, between prefill_step calls; no prompt work may run.
+        cancel_prefill: ?*const fn (ptr: *anyopaque, s: *Stream) anyerror!void = null,
+        /// Several prompts in one pass, each as after `prefill`; false or an error leaves none prefilled.
+        prefill_many: ?*const fn (ptr: *anyopaque, ss: []const *Stream) anyerror!bool = null,
+        /// Prompts of at most this many tokens prefill_many takes while prompts otherwise fill by chunks (0: none).
+        many_rows: u32 = 0,
         /// Draw the first token from the prompt's last row at `position`; a handle to it.
         first: *const fn (ptr: *anyopaque, s: *Stream, position: u64) anyerror!u64,
         /// Feed one token and queue the draw of the next at `position` (a one-token round); a handle to it.
@@ -73,13 +127,18 @@ pub const Backend = struct {
         read: *const fn (ptr: *anyopaque, handle: u64) anyerror!u32,
         /// One forward over every window, each row drawn with its stream's sampling at its position.
         verify: *const fn (ptr: *anyopaque, windows: []const Window, out: []Verified) anyerror!void,
+        /// Before a verify: false when the stream's caches find no memory for `w`'s rows; it ends with `length`.
+        grow: ?*const fn (ptr: *anyopaque, w: Window) bool = null,
         /// Roll each stream's caches back to its kept rows (a prefix count, or a tree's path).
         keep: *const fn (ptr: *anyopaque, windows: []const Window, paths: []const []const u32) anyerror!void,
         /// Absorb kept rows and hold drafts for the next round (one batch for a shared round).
         draft: *const fn (ptr: *anyopaque, requests: []const DraftRequest) anyerror!void,
+        draft_capacity: ?*const fn (*anyopaque, *Stream) u32 = null, // current per-stream proposal capacity
+        proposal_draft: ?*const fn (*anyopaque, []const DraftRequest) anyerror!void = null,
+        clear_proposals: ?*const fn (*anyopaque, *Stream) void = null,
         /// Undo an early speculation whose round was cut (the drafts come from a late request instead).
         unspeculate: ?*const fn (ptr: *anyopaque, s: *Stream) anyerror!void = null,
-        /// Each held draft's chance of landing, for heads that give them; false when it has none.
+        /// Each held draft's chance, or false; also marks s.draft_chances_cut at the first unmeasured chance.
         probabilities: ?*const fn (ptr: *anyopaque, s: *Stream, out: []f64) anyerror!bool = null,
         /// A tree head's held drafts as host tokens and parents (gpa-owned), read where Python reads them.
         tree: ?*const fn (ptr: *anyopaque, s: *Stream, gpa: std.mem.Allocator) anyerror!?Held = null,
@@ -89,11 +148,62 @@ pub const Backend = struct {
         prepare_features: ?*const fn (ptr: *anyopaque, taps: []const u32) anyerror!void = null,
         /// Cache rows [start, start + count) of the prepared taps, within what `Features` says is held (null: none).
         features: ?*const fn (ptr: *anyopaque, s: *Stream, taps: []const u32, start: u64, count: u32) anyerror!Features = null,
+        /// The first prompt position whose taps the target keeps for the stream's first draft, past its last chunk's.
+        prompt_held: ?*const fn (ptr: *anyopaque, s: *Stream) ?u64 = null,
+        /// The prompt pass handing `sink` each chunk's tapped rows as it makes them (null: features() after the pass).
+        prefill_features: ?*const fn (ptr: *anyopaque, s: *Stream, taps: []const u32, sink: FeatureSink) anyerror!void = null,
         /// The first token's logprob row (the prompt's last row) for a stream with `logprobs`; null: not given.
         first_row: ?*const fn (ptr: *anyopaque, s: *Stream) anyerror!Row = null,
+        /// One logit per label at the row after `prompt` and, when `mass`, the vocabulary's logsumexp (decisions).
+        score: ?*const fn (ptr: *anyopaque, prompt: []const u32, labels: []const u32, logits: []f64, mass: bool) anyerror!f64 = null,
+        /// Each branch's label logits at trunk ++ branch's last row (Engine.decide); Refused names its `problem`.
+        decide: ?*const fn (ptr: *anyopaque, trunk: []const u32, branches: []const []const u32, counts: []const usize, labels: []const u32, logits: []f64, problem: *[]const u8) anyerror!void = null,
+        /// `first` with the first token drawn among `mask`'s allowed tokens (structured output).
+        first_masked: ?*const fn (ptr: *anyopaque, s: *Stream, position: u64, mask: []const u32) anyerror!u64 = null,
+        /// The stream's held drafts as host tokens in window order, waiting for the draft (a grammar walks them).
+        held: ?*const fn (ptr: *anyopaque, s: *Stream, out: []u32) anyerror!void = null,
+        /// `prefill` fills `Stream.prompt_rows` for a stream with `prompt_logprobs` (it then starts from 0).
+        prompt_rows: bool = false,
+        /// The backend stores `Stream.fill_at` as its pass runs: the status reader may count its fill totals.
+        reports_fill: bool = false,
         /// The stream left the rounds: free its caches and held drafts.
         release: *const fn (ptr: *anyopaque, s: *Stream) void,
+        /// A prompt in pieces between rounds (`Rounds`) instead of `prefill`: begin, pieces, finish; null: whole only.
+        begin: ?*const fn (ptr: *anyopaque, s: *Stream) anyerror!Begun = null,
+        piece: ?*const fn (ptr: *anyopaque, s: *Stream, start: u64, end: u64, save: bool) anyerror!void = null,
+        finish: ?*const fn (ptr: *anyopaque, s: *Stream) anyerror!void = null,
+        /// `finish` minus the last row (Config.join_tail): true when that token is left for the first round.
+        join: ?*const fn (ptr: *anyopaque, s: *Stream) anyerror!bool = null,
+        /// A round's pieces in one call (Config.piece_runs), maybe one forward; a failure fails them all.
+        pieces: ?*const fn (ptr: *anyopaque, list: []const Piece) anyerror!void = null,
+        /// Before a round's `finish` / `join` calls (Config.replay_runs): their shared work in one go.
+        finals: ?*const fn (ptr: *anyopaque, streams: []const *Stream) anyerror!void = null,
+        /// Free and total pages in the KV page pool (null: preemption disabled).
+        pool_stats: ?*const fn (ptr: *anyopaque) PoolStats = null,
+        /// Pages currently held on device by `s` (null: preemption disabled).
+        stream_pages: ?*const fn (ptr: *anyopaque, s: *Stream) u32 = null,
+        /// Export `s`'s KV and recurrent state with a SHA-256 digest and free its device pages.
+        evict_lane: ?*const fn (ptr: *anyopaque, s: *Stream) anyerror!SwapHandle = null,
+        /// Verify `swap.digest` and restore `s` onto device pages (consumes `swap` on success; caller drops on error).
+        restore_lane: ?*const fn (ptr: *anyopaque, s: *Stream, swap: SwapHandle) anyerror!void = null,
+        /// Free an unconsumed swap handle (cancelled stream, failed restore, or engine shutdown).
+        drop_swap: ?*const fn (ptr: *anyopaque, swap: SwapHandle) void = null,
     };
+
+    /// One stream's prompt rows [start, end) of a round (`save`: the prompt's snapshot right after them).
+    pub const Piece = struct { stream: *Stream, start: u64, end: u64, save: bool };
+
+    /// `begin`'s outcome: restored prefix tokens, damaged (saved entry failed), `why` its miss account (#3686).
+    pub const Begun = struct { cached: u64 = 0, damaged: bool = false, why: ?@import("why.zig").Why = null };
+
+    pub fn canPreempt(b: Backend) bool {
+        return b.vtable.pool_stats != null and b.vtable.stream_pages != null and
+            b.vtable.evict_lane != null and b.vtable.restore_lane != null and b.vtable.drop_swap != null;
+    }
+
+    pub fn pieces(b: Backend) bool {
+        return b.vtable.begin != null and b.vtable.piece != null and b.vtable.finish != null;
+    }
 
     pub fn prefill(b: Backend, s: *Stream) !void {
         return b.vtable.prefill(b.ptr, s);
@@ -113,8 +223,20 @@ pub const Backend = struct {
     pub fn keep(b: Backend, windows: []const Window, paths: []const []const u32) !void {
         return b.vtable.keep(b.ptr, windows, paths);
     }
+    pub fn observed(b: Backend, paths: []const []const u32) void {
+        if (b.round_observer) |observer| observer.done(observer.ptr, paths);
+    }
+    pub fn proposals(b: Backend) bool {
+        return if (b.proposal_head) |service| service.mode != .legacy else false;
+    }
     pub fn draft(b: Backend, requests: []const DraftRequest) !void {
+        if (b.proposals()) return error.ProposalWorkspaceRequired;
         return b.vtable.draft(b.ptr, requests);
+    }
+    /// Opt-in routing borrows round storage; the legacy callback receives the original requests unchanged.
+    pub fn draftIn(b: Backend, arena: std.mem.Allocator, requests: []const DraftRequest) !void {
+        if (!b.proposals()) return b.draft(requests);
+        return @import("proposal_head.zig").draft(b.proposal_head.?, b, arena, requests);
     }
     pub fn features(b: Backend, s: *Stream, taps: []const u32, start: u64, count: u32) !Features {
         const f = b.vtable.features orelse return error.NoFeatures;
@@ -128,7 +250,7 @@ pub const Backend = struct {
         b.vtable.release(b.ptr, s);
     }
 
-    /// A driver of its own starts a stream: the prompt pass and its first token, committed; a cancel or failure releases it.
+    /// Start a stream and commit its first token; cancellation or failure releases it.
     pub fn opening(b: Backend, gpa: std.mem.Allocator, s: *Stream) !u32 {
         errdefer b.release(s);
         try b.prefill(s);
@@ -148,6 +270,9 @@ pub const Clock = struct {
     pub const VTable = struct {
         start: *const fn (ptr: *anyopaque) void,
         elapsed_ms: *const fn (ptr: *anyopaque, mark: Mark) f64,
+        host_ns: ?*const fn (ptr: *anyopaque) i128 = null,
+        /// The optional host reader can be called by independent grammar workers.
+        parallel_host_ns: bool = false,
     };
 
     pub fn start(c: Clock) void {
@@ -164,7 +289,12 @@ pub const WallClock = struct {
     started: std.Io.Timestamp = .zero,
 
     pub fn clock(w: *WallClock) Clock {
-        return .{ .ptr = w, .vtable = &.{ .start = startFn, .elapsed_ms = elapsedFn } };
+        return .{ .ptr = w, .vtable = &.{ .start = startFn, .elapsed_ms = elapsedFn, .host_ns = hostNs, .parallel_host_ns = true } };
+    }
+
+    pub fn hostNs(ptr: *anyopaque) i128 {
+        const w: *WallClock = @ptrCast(@alignCast(ptr));
+        return std.Io.Clock.awake.now(w.io).toNanoseconds();
     }
 
     fn startFn(ptr: *anyopaque) void {

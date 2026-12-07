@@ -1,7 +1,8 @@
-//! GLM-5.3-Flash's shape from config.json's text_config: the engine's kernels are generated for exactly this shape.
+//! GLM-5.3-Flash's shape from config.json's text_config, full GLM-5.3's from config_dsa.zig: what the kernels take.
 const std = @import("std");
 
-pub const max_layers = 46;
+pub const max_layers = 96; // full GLM-5.3's 78 backbone layers and its MTP layer fit
+pub const flash_layers = 46; // GLM-5.3-Flash's configs (parse) and the Metal family's weights
 
 pub const Kind = enum { kda, mla };
 
@@ -13,6 +14,10 @@ pub const Config = struct {
     layers: u32 = 45,
     run: u32 = 45, // backbone layers loaded and run: all, or the first few for a check that must fit (GLM_LAYERS)
     vocab: u32 = 154880,
+    head_unit: u32 = 64, // the vocabulary's TP cut in whole units: 128 for EXL3/TFQ, whose matrices split at 128 columns
+    exl3_mul1: bool = false, // all-mul1 projections, kept separate from the routed-only mcg checkpoints
+    exl3: bool = false, // EXL3 routed experts; mul1 additionally stores non-expert projections packed
+    tfq_align: bool = false, // 128-aligned TP splits on dense/moe/shared/vocab for TFQ3/TFQ4/TFQ5 checkpoints
     eps: f32 = 1e-5,
     dense_layers: u32 = 3,
     dense_inter: u32 = 12288, // this Mac's dense MLP rows: all, or its half in TP2
@@ -21,7 +26,9 @@ pub const Config = struct {
     inter: [2]u32 = .{ 0, 2048 }, // each routed expert's intermediate rows [lo, hi) this Mac holds (half by rows)
     topk: u32 = 8,
     moe_inter: u32 = 2048,
+    shared_inter: u32 = 2048, // the shared expert's width: moe_intermediate_size x n_shared_experts
     routed_scale: f32 = 2.5,
+    norm_topk: bool = true, // norm_topk_prob: the routed weights renormalized over the top-k
     swiglu_limit: f32 = 10.0,
     kda_heads: u32 = 64, // this Mac's KDA heads: all, or its share in TP2 (heads [tp_rank kda_heads, ...))
     kda_dim: u32 = 128,
@@ -32,6 +39,8 @@ pub const Config = struct {
     v_dim: u32 = 256,
     q_lora: u32 = 1536,
     kv_lora: u32 = 512,
+    rope: u32 = 0, // qk_rope_head_dim: the roped key dims a latent row carries past kv_lora (none on GLM-5.3-Flash)
+    rope_theta: f64 = 0, // rope_parameters.rope_theta of those roped dims and the indexer's (unused on GLM-5.3-Flash)
     i_heads: u32 = 32,
     i_dim: u32 = 128,
     i_topk: u32 = 2048,
@@ -40,15 +49,26 @@ pub const Config = struct {
     hc_eps: f32 = 1e-6,
     sinkhorn: u32 = 20,
     mtp: u32 = 1,
+    shares: u32 = 0, // the shares every rank count sums in (full GLM-5.3: 3; 0: one a rank, as GLM-5.3-Flash)
+    dsa: bool = false, // full GLM-5.3 (glm_moe_dsa): every layer MLA, a plain residual (hc 1), no KDA, SwiGLU unclamped
     tp: u32 = 1, // tensor parallel: the Macs splitting the attention heads
     tp_rank: u32 = 0,
     eos: [3]u32 = .{ 154820, 154827, 154829 },
     eos_n: u32 = 3,
     /// Layer i is MLA (sparse attention) when set; KDA otherwise.
     mla: std.StaticBitSet(max_layers) = defaultMla(),
+    /// Layer i reuses the top-k of the last indexed layer before it (indexer_types "shared"); none on GLM-5.3-Flash.
+    shared: std.StaticBitSet(max_layers) = .empty,
 
     pub fn kind(c: *const Config, i: u32) Kind {
         return if (c.mla.isSet(i)) .mla else .kda;
+    }
+
+    /// The layer whose indexer chooses layer i's top-k: itself unless it is `shared`.
+    pub fn indexFrom(c: *const Config, i: u32) u32 {
+        var l = i;
+        while (l > 0 and c.shared.isSet(l)) l -= 1;
+        return l;
     }
 
     /// Expert parallel by rows: this Mac holds part of every routed expert's intermediate rows.
@@ -79,6 +99,11 @@ pub const Config = struct {
         return c.mla_heads * c.nope + c.i_heads * c.i_dim;
     }
 
+    /// A latent cache row's values: the kv_lora latent, then its roped key dims.
+    pub fn latentRow(c: *const Config) u32 {
+        return c.kv_lora + c.rope;
+    }
+
     /// Keys a sparse row attends: index_topk from whole blocks plus the tail of its partial block.
     pub fn keyWidth(c: *const Config) u32 {
         return c.i_topk + c.kpool - 1;
@@ -99,6 +124,12 @@ pub const Config = struct {
         var n: u32 = 0;
         for (0..c.layers) |i| n += @intFromBool(c.kind(@intCast(i)) == k);
         return n;
+    }
+
+    /// Enables 128-block TP alignment across dense/MoE/shared/vocab axes for TFQ3/TFQ4/TFQ5 checkpoints.
+    pub fn enableTfqAlign(c: *Config) void {
+        c.tfq_align = true;
+        c.head_unit = 128;
     }
 
     /// Dense index of layer i among the layers of its kind (state arenas are per kind).
@@ -134,18 +165,50 @@ fn float(o: std.json.ObjectMap, key: []const u8) !f64 {
     };
 }
 
-/// The checkpoint's text_config, refused unless it is GLM-5.3-Flash's shape (the kernels are built for it).
+/// The activation dtype the native engine serves; `tensorfold_activation_dtype` is refused by name otherwise.
+const served_activation = "bfloat16";
+
+/// A refused dtype's value for the log line: its string, or its JSON type.
+fn dtypeName(v: std.json.Value) []const u8 {
+    return if (v == .string) v.string else @tagName(v);
+}
+
+/// `tensorfold_activation_dtype` in text_config or at the top level: absent or bfloat16, else refused by name.
+pub fn activation(root: std.json.ObjectMap, t: std.json.ObjectMap) !void {
+    for ([_]?std.json.Value{ t.get("tensorfold_activation_dtype"), root.get("tensorfold_activation_dtype") }) |maybe| if (maybe) |v| {
+        if (v != .string or !std.mem.eql(u8, v.string, served_activation)) {
+            if (!@import("builtin").is_test) // the tests check the error; the line is for whoever starts the server
+                std.debug.print("config.json: tensorfold_activation_dtype = {s}: the native engine serves bfloat16 activations only\n", .{dtypeName(v)});
+            return error.UnsupportedActivationDtype;
+        }
+    };
+}
+
+/// quantization_config at the top level, else text_config's: where and in what order cuda_exl3.zig's `block` reads it.
+pub fn quantBlock(root: std.json.ObjectMap) ?std.json.ObjectMap {
+    if (root.get("quantization_config")) |q| if (q == .object) return q.object;
+    if (root.get("text_config")) |t| if (t == .object) if (t.object.get("quantization_config")) |q| if (q == .object) return q.object;
+    return null;
+}
+
+/// text_config with GLM-5.3-Flash's widths; smaller counts pass (synthetic), experts >= top-k, vocab a multiple of 128.
 pub fn parse(gpa: std.mem.Allocator, json: []const u8) !Config {
     const parsed = try std.json.parseFromSlice(std.json.Value, gpa, json, .{});
     defer parsed.deinit();
     const root = parsed.value.object;
     const t = (root.get("text_config") orelse parsed.value).object;
+    try activation(root, t);
     var c = Config{};
     const want = c;
     c.hidden = @intCast(try int(t, "hidden_size"));
     c.layers = @intCast(try int(t, "num_hidden_layers"));
     c.run = c.layers;
     c.vocab = @intCast(try int(t, "vocab_size"));
+    if (quantBlock(root)) |q| if (q.get("quant_method")) |m| if (m == .string and std.mem.eql(u8, m.string, "exl3")) {
+        c.head_unit = 128;
+        c.exl3 = true;
+        if (q.get("codebook")) |book| c.exl3_mul1 = book == .string and std.mem.eql(u8, book.string, "mul1");
+    };
     c.eps = @floatCast(try float(t, "rms_norm_eps"));
     c.dense_layers = @intCast(try int(t, "first_k_dense_replace"));
     c.dense_inter = @intCast(try int(t, "intermediate_size"));
@@ -154,6 +217,8 @@ pub fn parse(gpa: std.mem.Allocator, json: []const u8) !Config {
     c.inter = .{ 0, c.moe_inter };
     c.topk = @intCast(try int(t, "num_experts_per_tok"));
     c.moe_inter = @intCast(try int(t, "moe_intermediate_size"));
+    c.shared_inter = c.moe_inter * @as(u32, @intCast(if (t.get("n_shared_experts")) |v| v.integer else 1));
+    if (t.get("norm_topk_prob")) |v| c.norm_topk = v != .bool or v.bool;
     c.routed_scale = @floatCast(try float(t, "routed_scaling_factor"));
     c.swiglu_limit = @floatCast(try float(t, "swiglu_limit"));
     c.mla_heads = @intCast(try int(t, "num_attention_heads"));
@@ -176,30 +241,39 @@ pub fn parse(gpa: std.mem.Allocator, json: []const u8) !Config {
     c.lower_bound = @floatCast(try float(la, "gate_lower_bound"));
     c.mla = std.StaticBitSet(max_layers).empty;
     for ((la.get("full_attn_layers") orelse return error.BadConfig).array.items) |v| {
-        if (v != .integer or v.integer < 0 or v.integer >= max_layers) return error.BadConfig;
+        if (v != .integer or v.integer < 0 or v.integer >= flash_layers) return error.BadConfig;
         c.mla.set(@intCast(v.integer));
     }
-    if (c.layers + c.mtp > max_layers) return error.BadConfig;
+    if (c.layers + c.mtp > flash_layers) return error.BadConfig;
     if (c.mtp > 0) c.mla.set(c.layers);
     if (t.get("eos_token_id")) |v| if (v == .array and v.array.items.len <= 3) {
         c.eos_n = @intCast(v.array.items.len);
         for (v.array.items, 0..) |e, i| c.eos[i] = @intCast(e.integer);
     };
-    const rope = t.get("qk_rope_head_dim");
+    if (t.get("qk_rope_head_dim")) |v| c.rope = if (v == .integer and v.integer >= 0) @intCast(v.integer) else return error.NotGlm53Flash;
     const plain = (if (t.get("n_group")) |v| v.integer else 1) == 1 and (if (t.get("topk_group")) |v| v.integer else 1) == 1;
-    const same = c.hidden == want.hidden and c.layers == want.layers and c.vocab == want.vocab and
-        c.dense_layers == want.dense_layers and c.dense_inter == want.dense_inter and c.experts == want.experts and
-        c.topk == want.topk and c.moe_inter == want.moe_inter and c.mla_heads == want.mla_heads and
+    const widths = c.hidden == want.hidden and c.dense_inter == want.dense_inter and c.topk == want.topk and
+        c.moe_inter == want.moe_inter and c.shared_inter == want.shared_inter and c.mla_heads == want.mla_heads and
         c.nope == want.nope and c.v_dim == want.v_dim and c.q_lora == want.q_lora and c.kv_lora == want.kv_lora and
         c.i_heads == want.i_heads and c.i_dim == want.i_dim and c.i_topk == want.i_topk and c.kpool == want.kpool and
         c.hc == want.hc and c.sinkhorn == want.sinkhorn and c.kda_heads == want.kda_heads and
-        c.kda_dim == want.kda_dim and c.conv == want.conv and c.mla.eql(want.mla) and plain and
-        (rope == null or (rope.? == .integer and rope.?.integer == 0));
-    if (!same) return error.NotGlm53Flash;
+        c.kda_dim == want.kda_dim and c.conv == want.conv and plain and c.rope == want.rope;
+    var eos_in = true;
+    for (c.eos[0..c.eos_n]) |id| eos_in = eos_in and id < c.vocab;
+    const counts = c.layers >= 1 and c.layers <= want.layers and c.dense_layers <= c.layers and
+        c.experts >= c.topk and c.experts <= want.experts and c.vocab <= want.vocab and c.vocab % 128 == 0 and eos_in;
+    if (!widths or !counts) return error.NotGlm53Flash;
     return c;
 }
 
-/// The first `n` backbone layers only (the MTP layer stays): a check whose weights must fit where the whole model does not.
+/// GLM-5.3-Flash's own counts, the shapes the Metal kernels are built for (parse also passes smaller synthetic ones).
+pub fn whole(c: Config) bool {
+    const want = Config{};
+    return c.layers == want.layers and c.vocab == want.vocab and c.dense_layers == want.dense_layers and
+        c.experts == want.experts and c.mla.eql(want.mla);
+}
+
+/// Only the first `n` backbone layers (the MTP layer stays): for a check that must fit where the whole model does not.
 pub fn subset(c: *Config, n: u32) !void {
     if (n == 0 or n > c.layers) return error.BadLayerCount;
     c.run = n;
@@ -243,6 +317,102 @@ test "GLM-5.3-Flash's layer kinds: 34 KDA and 11 MLA in the backbone, the MTP la
     try std.testing.expectEqual(@as(u32, 2208), c.xProj());
     try std.testing.expectEqual(@as(u32, 20480), c.qrProj());
     try std.testing.expectEqual(@as(u32, 10), c.kindIndex(43));
+}
+
+/// The same JSON with `tensorfold_activation_dtype` set to `value` in its text_config.
+fn withDtype(gpa: std.mem.Allocator, base: []const u8, value: []const u8) ![]u8 {
+    const to = try std.fmt.allocPrint(gpa, "\"text_config\": {{\"tensorfold_activation_dtype\": \"{s}\", ", .{value});
+    defer gpa.free(to);
+    return std.mem.replaceOwned(u8, gpa, base, "\"text_config\": {", to);
+}
+
+/// GLM-5.3-Flash's text_config with the counts given (the widths as the checkpoint has them), for the tests.
+pub fn textConfig(gpa: std.mem.Allocator, layers: u32, dense: u32, mla: []const u32, experts: u32, vocab: u32, hidden: u32) ![]u8 {
+    var list: std.ArrayList(u8) = .empty;
+    defer list.deinit(gpa);
+    for (mla, 0..) |l, i| try list.print(gpa, "{s}{d}", .{ if (i > 0) ", " else "", l });
+    return std.fmt.allocPrint(gpa,
+        \\{{"model_type": "glm5_next", "text_config": {{"hidden_size": {d}, "num_hidden_layers": {d}, "vocab_size": {d},
+        \\"rms_norm_eps": 1e-05, "first_k_dense_replace": {d}, "intermediate_size": 12288, "n_routed_experts": {d},
+        \\"num_experts_per_tok": 8, "moe_intermediate_size": 2048, "n_shared_experts": 1, "norm_topk_prob": true,
+        \\"routed_scaling_factor": 2.5, "swiglu_limit": 10.0, "num_attention_heads": 64, "qk_nope_head_dim": 256,
+        \\"v_head_dim": 256, "q_lora_rank": 1536, "kv_lora_rank": 512, "index_n_heads": 32, "index_head_dim": 128,
+        \\"index_topk": 2048, "index_kpool": 4, "hc_mult": 4, "hc_eps": 1e-06, "hc_sinkhorn_iters": 20,
+        \\"num_nextn_predict_layers": 1, "eos_token_id": [{d}], "linear_attn_config": {{"num_heads": 64, "head_dim": 128,
+        \\"short_conv_kernel_size": 4, "gate_lower_bound": -5.0, "full_attn_layers": [{s}]}}}}}}
+    , .{ hidden, layers, vocab, dense, experts, vocab - 2, list.items });
+}
+
+test "the real counts parse to the defaults; smaller counts parse, other widths do not" {
+    const gpa = std.testing.allocator;
+    const real = try textConfig(gpa, 45, 3, &.{ 3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43 }, 288, 154880, 4096);
+    defer gpa.free(real);
+    const c = try parse(gpa, real);
+    try std.testing.expect(c.mla.eql((Config{}).mla));
+    try std.testing.expectEqual(@as(u32, 45), c.layers);
+    const small = try textConfig(gpa, 2, 1, &.{1}, 16, 8192, 4096);
+    defer gpa.free(small);
+    const s = try parse(gpa, small);
+    try std.testing.expect(whole(c) and !whole(s)); // the Metal engine refuses the synthetic one
+    try std.testing.expectEqual(Kind.kda, s.kind(0));
+    try std.testing.expectEqual(Kind.mla, s.kind(1));
+    try std.testing.expectEqual(Kind.mla, s.kind(2)); // the MTP layer
+    try std.testing.expectEqual(@as(u32, 16), s.experts);
+    const wide = try textConfig(gpa, 2, 1, &.{1}, 16, 8192, 2048);
+    defer gpa.free(wide);
+    try std.testing.expectError(error.NotGlm53Flash, parse(gpa, wide));
+    const few = try textConfig(gpa, 2, 1, &.{1}, 4, 8192, 4096);
+    defer gpa.free(few);
+    try std.testing.expectError(error.NotGlm53Flash, parse(gpa, few));
+}
+
+test "qk_rope_head_dim: absent or 0 parses to a 512-wide latent row; GLM-5.3-Flash refuses roped latent dims" {
+    const gpa = std.testing.allocator;
+    const real = try textConfig(gpa, 45, 3, &.{ 3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43 }, 288, 154880, 4096);
+    defer gpa.free(real);
+    try std.testing.expectEqual(@as(u32, 512), (try parse(gpa, real)).latentRow());
+    const zero = try std.mem.replaceOwned(u8, gpa, real, "\"kv_lora_rank\": 512", "\"kv_lora_rank\": 512, \"qk_rope_head_dim\": 0");
+    defer gpa.free(zero);
+    try std.testing.expectEqual(@as(u32, 512), (try parse(gpa, zero)).latentRow());
+    const roped = try std.mem.replaceOwned(u8, gpa, real, "\"kv_lora_rank\": 512", "\"kv_lora_rank\": 512, \"qk_rope_head_dim\": 64");
+    defer gpa.free(roped);
+    try std.testing.expectError(error.NotGlm53Flash, parse(gpa, roped));
+    try std.testing.expectEqual(@as(u32, 576), (Config{ .rope = 64 }).latentRow());
+}
+
+test "quantization_config: EXL3 at the top level or inside text_config parses as EXL3, the top level first" {
+    const gpa = std.testing.allocator;
+    const real = try textConfig(gpa, 45, 3, &.{ 3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43 }, 288, 154880, 4096);
+    defer gpa.free(real);
+    try std.testing.expect(!(try parse(gpa, real)).exl3);
+    const exl3 = "\"quantization_config\": {\"quant_method\": \"exl3\", \"bits\": 4}, ";
+    const top = try std.mem.replaceOwned(u8, gpa, real, "{\"model_type\"", "{" ++ exl3 ++ "\"model_type\"");
+    defer gpa.free(top);
+    const nested = try std.mem.replaceOwned(u8, gpa, real, "\"text_config\": {", "\"text_config\": {" ++ exl3);
+    defer gpa.free(nested);
+    for ([_][]const u8{ top, nested }) |json| {
+        const c = try parse(gpa, json);
+        try std.testing.expect(c.exl3 and c.head_unit == 128);
+    }
+    const fp8 = try std.mem.replaceOwned(u8, gpa, nested, "{\"model_type\"", "{\"quantization_config\": {\"quant_method\": \"fp8\"}, \"model_type\"");
+    defer gpa.free(fp8);
+    try std.testing.expect(!(try parse(gpa, fp8)).exl3); // another method at the top level: text_config's is not read
+}
+
+test "tensorfold_activation_dtype: absent and bfloat16 parse; float32 and float16 refuse by name" {
+    const gpa = std.testing.allocator;
+    const real = try textConfig(gpa, 45, 3, &.{ 3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43 }, 288, 154880, 4096);
+    defer gpa.free(real);
+    _ = try parse(gpa, real);
+    const bf16 = try withDtype(gpa, real, "bfloat16");
+    defer gpa.free(bf16);
+    try std.testing.expectEqual(@as(u32, 45), (try parse(gpa, bf16)).layers);
+    const act32 = try withDtype(gpa, real, "float32");
+    defer gpa.free(act32);
+    try std.testing.expectError(error.UnsupportedActivationDtype, parse(gpa, act32));
+    const act16 = try withDtype(gpa, real, "float16");
+    defer gpa.free(act16);
+    try std.testing.expectError(error.UnsupportedActivationDtype, parse(gpa, act16));
 }
 
 test "a layer subset keeps the MTP layer's place and refuses an empty or oversized count" {

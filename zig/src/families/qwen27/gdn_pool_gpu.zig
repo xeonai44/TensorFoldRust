@@ -9,8 +9,13 @@ const Ref = @import("projection.zig").Ref;
 const Tensor = @import("gpu_weights.zig").Tensor;
 const profile = @import("core").gpu_profile;
 const Kernels = @import("gdn_library.zig").Kernels;
+/// The rollback bank is a lease from the recurrent scratch owner CUDA's windows use (core/recurrent_workspace.zig).
+const Scratch = @import("core").recurrent_workspace.Workspace(metal.Buffer);
+const queue = 0; // one pool, one queue: the model's
 
-const Field = enum { state, next_state, history, next_history, qkv, query, key, value, decay, mixing, snapshots, tails, recurrent };
+pub const PromptMarks = @import("gdn_marks_gpu.zig").Bank;
+
+const Field = enum { state, history, next_history, qkv, query, key, value, decay, mixing, snapshots, recurrent };
 
 pub const Metadata = struct {
     parents: Ref,
@@ -19,14 +24,21 @@ pub const Metadata = struct {
     segments: Ref,
     keeps: Ref,
     kept_rows: Ref,
+    slot_steps: Ref,
+    flows: ?Ref = null,
 
     pub fn upload(m: Metadata, plan: Plan) !void {
-        inline for (.{ "parents", "windows", "row_slots", "segments", "keeps", "kept_rows" }) |name| {
+        if (m.flows) |r| {
+            const bytes = std.mem.sliceAsBytes(plan.flows);
+            if (r.offset > r.buffer.length() or bytes.len > r.buffer.length() - r.offset) return error.ShortGdnMetadata;
+            @memcpy(r.buffer.contents()[r.offset..][0..bytes.len], bytes);
+        }
+        inline for (.{ "parents", "windows", "row_slots", "segments", "keeps", "kept_rows", "slot_steps" }) |name| {
             const r = @field(m, name);
             const bytes = std.mem.sliceAsBytes(@field(plan, name));
             if (r.offset > r.buffer.length() or bytes.len > r.buffer.length() - r.offset) return error.ShortGdnMetadata;
         }
-        inline for (.{ "parents", "windows", "row_slots", "segments", "keeps", "kept_rows" }) |name| {
+        inline for (.{ "parents", "windows", "row_slots", "segments", "keeps", "kept_rows", "slot_steps" }) |name| {
             const r = @field(m, name);
             const bytes = std.mem.sliceAsBytes(@field(plan, name));
             @memcpy(r.buffer.contents()[r.offset..][0..bytes.len], bytes);
@@ -46,20 +58,42 @@ pub const Scalars = struct {
     }
 };
 
-pub const DevicePlan = struct { host: Plan, metadata: Metadata };
+pub const DevicePlan = struct { host: Plan, metadata: Metadata, skip_upload: bool = false };
 /// z, a and b in their own rows, or (zba_stride > 0) views into one fused zba row.
-pub const Refs = struct { z: Ref, a: Ref, b: Ref, output: Ref, scalars: Scalars, zba_stride: u32 = 0 };
+pub const Refs = struct { z: Ref, a: Ref, b: Ref, output: Ref, scalars: Scalars, zba_stride: u32 = 0, out_sums: ?@import("quant_gpu.zig").Sums = null };
 
 pub const Pool = struct {
     budget: Budget,
     buffers: [std.enums.values(Field).len]metal.Buffer,
     kernels: Kernels,
+    before: ?metal.Buffer = null, // the leased bank's buffer, while `lease` holds it
+    scratch: Scratch,
+    lease: ?Scratch.Lease = null,
+    marks: ?*PromptMarks = null, // borrowed through one synchronous plain prompt and its cache callbacks
+    before_slots: usize = 0,
     profiler: ?*profile.Trace = null,
+    tree_mode: gdn.TreeMode = .auto,
+    residency: ?metal.ResidencySet.Follow = null,
+    myelin_open: ?@import("myelin_open.zig").Hook = null,
 
-    pub fn init(device: metal.Device, shape: abi.Shape, layers: usize, slots: usize, capacity: usize) !Pool {
+    pub fn setResident(pool: *Pool, hook: ?metal.ResidencySet.Follow) void {
+        if (pool.residency) |f| metal.resident.fields.apply(pool, f, false);
+        pool.residency = hook;
+        if (hook) |f| metal.resident.fields.apply(pool, f, true);
+    }
+
+    /// One state a slot: every round's keeps stay in their slots and update them in place.
+    pub fn init(gpa: std.mem.Allocator, device: metal.Device, shape: abi.Shape, layers: usize, slots: usize, capacity: usize) !Pool {
         const budget = try Budget.init(shape, layers, slots, capacity);
         if (capacity % 16 != 0) return error.BadGdnProjectionCapacity;
-        const widths = [_]usize{ budget.state, budget.state, budget.history, budget.history, budget.projections, budget.query, budget.key, budget.value, budget.decay, budget.mixing, budget.snapshots, budget.conv_tails, capacity * shape.value * 2 };
+        const buffers = try allocateBuffers(device, budget);
+        errdefer for (buffers) |buffer| buffer.deinit();
+        const kernels = try Kernels.init(device);
+        return .{ .budget = budget, .buffers = buffers, .kernels = kernels, .scratch = emptyScratch(gpa) };
+    }
+
+    pub fn allocateBuffers(device: metal.Device, budget: Budget) !@FieldType(Pool, "buffers") {
+        const widths = budget.allocationSizes();
         var buffers: [widths.len]metal.Buffer = undefined;
         var count: usize = 0;
         errdefer for (buffers[0..count]) |buffer| buffer.deinit();
@@ -68,13 +102,78 @@ pub const Pool = struct {
             count += 1;
         }
         for ([_]Field{ .state, .history }) |field| @memset(buffers[@backingInt(field)].contents()[0..widths[@backingInt(field)]], 0);
-        const kernels = try Kernels.init(device);
-        return .{ .budget = budget, .buffers = buffers, .kernels = kernels };
+        return buffers;
     }
 
     pub fn deinit(pool: *Pool) void {
+        pool.setResident(null);
+        pool.deinitScratch();
         pool.kernels.deinit();
         for (pool.buffers) |buffer| buffer.deinit();
+    }
+
+    /// Called between completed rounds, with no pending keep, before the first encoder can use the bank.
+    pub fn prepare(pool: *Pool, device: metal.Device, plan: Plan, accepted: bool) !void {
+        try @import("gdn_pool.zig").validatePlan(pool.budget.shape, pool.budget.slots, pool.budget.rows, plan);
+        if (!inPlace(plan)) return error.GdnSlotMoves;
+        const slots = @import("gdn_pool.zig").beforeSlots(plan, !accepted and pool.advances(plan));
+        if (slots == pool.before_slots) return;
+        const bytes = try abi.countBytes(f32, pool.budget.shape.state, pool.budget.layers * slots);
+        // The old bank has no readers now; drop it first so growth never holds two rollback banks.
+        pool.releaseBefore();
+        if (slots == 0) return;
+        const lease = try pool.scratch.acquire(queue, bytes, pool.provider(device)); // cap 0: idle banks go first
+        pool.scratch.markUsed(queue, lease) catch unreachable;
+        pool.lease = lease;
+        pool.before = pool.scratch.view(queue, lease) catch unreachable;
+        pool.before_slots = slots;
+    }
+
+    /// The rollback bank's lease owner, empty: what a pool built field by field (tests) takes.
+    pub fn emptyScratch(gpa: std.mem.Allocator) Scratch {
+        return .init(gpa, queue);
+    }
+
+    /// The bank and the lease owner's own list go: the pool's last use of its scratch.
+    pub fn deinitScratch(pool: *Pool) void {
+        pool.releaseBefore();
+        pool.scratch.deinit(queue, pool.provider(null)) catch unreachable; // released and completed just above
+    }
+
+    /// No submitted work or pending keep may reference the bank when its owner calls this.
+    pub fn releaseBefore(pool: *Pool) void {
+        pool.scratch.complete(queue) catch unreachable;
+        if (pool.lease) |lease| pool.scratch.release(queue, lease) catch unreachable;
+        pool.scratch.collect(queue, pool.provider(null)) catch unreachable;
+        pool.lease = null;
+        pool.before = null;
+        pool.before_slots = 0;
+    }
+
+    /// Allocates a bank into the residency set the pool follows, and takes it out before freeing it.
+    const Provider = struct {
+        device: ?metal.Device, // null: a release or collect, which never allocates
+        residency: ?metal.ResidencySet.Follow,
+        pub fn allocate(p: Provider, bytes: usize) !metal.Buffer {
+            const device = p.device orelse return error.NoGdnBeforeDevice;
+            const buffer = try device.buffer(bytes, metal.ResourceOptions.shared | metal.ResourceOptions.untracked);
+            if (p.residency) |f| f.join(f.ctx, buffer);
+            return buffer;
+        }
+        pub fn dispose(p: Provider, buffer: *metal.Buffer) void {
+            if (p.residency) |f| f.leave(f.ctx, buffer.*);
+            buffer.deinit();
+        }
+    };
+
+    fn provider(pool: *const Pool, device: ?metal.Device) Provider {
+        return .{ .device = device, .residency = pool.residency };
+    }
+
+    /// Reserve the still-unallocated peak bank beside prompt caches and future stream buffers.
+    pub fn missingBeforeBytes(pool: *const Pool) usize {
+        if (pool.budget.slots < 2 or pool.budget.shape.c.dk != 128 or pool.tree_mode == .snapshot) return 0;
+        return pool.budget.state -| (if (pool.before) |buffer| buffer.length() else 0);
     }
 
     /// Borrow committed bytes only after all encoded work has completed.
@@ -97,7 +196,7 @@ pub const Pool = struct {
 
     pub fn forward(pool: *Pool, layer: usize, plan: DevicePlan, refs: Refs, e: metal.ComputeEncoder) !void {
         try @import("gdn_pool.zig").validatePlan(pool.budget.shape, pool.budget.slots, pool.budget.rows, plan.host);
-        const prepared = try pool.round(layer, plan, refs);
+        const prepared = try pool.round(layer, plan, refs, false);
         try plan.metadata.upload(plan.host);
         var pre = profile.begin(pool.profiler, e, .gdn_prepare);
         prepared.prepare(pre.encoder);
@@ -114,32 +213,41 @@ pub const Pool = struct {
             if (keep.rows != segment.rows) return error.NotAcceptedChain;
             for (0..segment.rows) |row| if (plan.host.parents[segment.first + row] != (if (row == 0) @as(i32, -1) else @as(i32, @intCast(row - 1)))) return error.NotAcceptedChain;
         }
-        const prepared = try pool.round(layer, plan, refs);
-        try plan.metadata.upload(plan.host);
+        // Each scan thread reads and writes only its own state words, so a chain that keeps its slots scans in place.
+        var prepared = try pool.round(layer, plan, refs, true);
+        const in_place = inPlace(plan.host);
+        if (in_place) prepared.b.next_state = prepared.b.state;
+        // one row a slot kept in place: its prepare writes the next conv window, so no commit or publication follows
+        const step = step_rounds and in_place and !prompt and oneRowSegments(plan.host);
+        if (!plan.skip_upload) try plan.metadata.upload(plan.host);
         var pre = profile.begin(pool.profiler, input_encoder, .gdn_prepare);
         errdefer pre.cancel();
-        prepared.prepare(pre.encoder);
+        if (step) prepared.prepareStep(pre.encoder, pool.kernels.pre_step) else prepared.prepare(pre.encoder);
         try pre.end();
         var scan = profile.begin(pool.profiler, input_encoder, .gdn_scan);
         errdefer scan.cancel();
         const wide = prompt and pool.budget.shape.c.dk == 128 and pool.budget.shape.c.dv % 4 == 0;
-        prepared.scanChain(scan.encoder, if (wide) pool.kernels.chain_wide else pool.kernels.chain, wide);
+        if (pool.marks) |m| {
+            if (!wide) return error.BadPromptMarks;
+            try m.scan(layer, prepared, scan.encoder, pool.kernels.chain_wide_marks);
+        } else prepared.scanChain(scan.encoder, if (wide) pool.kernels.chain_wide else pool.kernels.chain, wide);
         try scan.end();
         var gate = profile.begin(pool.profiler, input_encoder, .gdn_gate);
         errdefer gate.cancel();
         prepared.gate(gate.encoder);
         try gate.end();
+        if (step) return;
         var publication = profile.begin(pool.profiler, input_encoder, .state_publish);
         errdefer publication.cancel();
         const e = publication.encoder;
+        if (pool.marks) |m| try m.convolution(layer, prepared, e, pool.kernels.mark_conv);
         prepared.commitConv(e);
-        const p = prepared.p;
-        e.setPipeline(pool.kernels.publish);
-        gdn.bind(e, .{ prepared.b.next_state, prepared.b.next_history }, 0);
-        e.setBuffer(plan.metadata.keeps.buffer, plan.metadata.keeps.offset, 2);
-        e.setValue(p, 3);
-        gdn.bind(e, .{ prepared.b.state, prepared.b.history }, 4);
-        e.dispatchThreads(.{ .width = pool.budget.shape.state, .height = plan.host.keeps.len }, .{ .width = 32 });
+        e.setPipeline(pool.kernels.publish_conv);
+        gdn.bind(e, .{prepared.b.next_history}, 0);
+        e.setBuffer(plan.metadata.keeps.buffer, plan.metadata.keeps.offset, 1);
+        e.setValue(prepared.p, 2);
+        gdn.bind(e, .{prepared.b.history}, 3);
+        e.dispatchThreads(.{ .width = pool.budget.shape.conv, .height = plan.host.keeps.len }, .{ .width = 32 });
         e.barrier();
         try publication.end();
     }
@@ -158,23 +266,32 @@ pub const Pool = struct {
         e.barrier();
     }
 
-    /// A commit's replay and conv window, unfenced; the replay writes in place when every keep stays in its slot.
+    /// A commit's replay, in place, and its conv window, unfenced.
     pub fn commitScan(pool: *Pool, layer: usize, plan: DevicePlan, e: metal.ComputeEncoder) !void {
         try @import("gdn_pool.zig").validatePlan(pool.budget.shape, pool.budget.slots, pool.budget.rows, plan.host);
+        if (!inPlace(plan.host)) return error.GdnSlotMoves;
         const kinds = abi.WeightKinds{ .conv = .bf16, .a_log = .bf16, .dt = .bf16, .norm = .bf16 };
-        const p = try pool.budget.shape.params(plan.host.parents.len, pool.budget.slots, kinds);
+        var p = try pool.budget.shape.params(plan.host.parents.len, pool.budget.slots, kinds);
+        p.advance = @intFromBool(pool.advances(plan.host));
         const state = try pool.layerSpan(.state, layer);
         const history = try pool.layerSpan(.history, layer);
         const next_history = try pool.layerSpan(.next_history, layer);
         const m = plan.metadata;
-        e.setPipeline(pool.kernels.pipelines.replay);
-        gdn.bind(e, .{ try pool.layerSpan(.key, layer), try pool.layerSpan(.value, layer), try pool.layerSpan(.decay, layer), try pool.layerSpan(.mixing, layer), state }, 0);
-        e.setBuffer(m.kept_rows.buffer, m.kept_rows.offset, 5);
-        e.setBuffer(m.keeps.buffer, m.keeps.offset, 6);
-        e.setValue(p, 7);
-        const out = if (inPlace(plan.host)) state else try pool.layerSpan(.next_state, layer);
-        e.setBuffer(out.buffer, out.offset, 8);
-        e.dispatchThreads(.{ .width = 32, .height = p.dv, .depth = p.nv * plan.host.keeps.len }, .{ .width = 32, .height = 4 });
+        // windows the verify stepped in place replay nothing: skip the launch when that is all of them
+        const replays = p.advance == 0 or for (plan.host.segments, plan.host.keeps) |segment, keep| {
+            if (segment.rows > 1 or keep.rows == 0) break true;
+        } else false;
+        if (replays) {
+            e.setPipeline(pool.kernels.pipelines.replay);
+            e.setBuffer(m.segments.buffer, m.segments.offset, 9);
+            ((try pool.beforeSpan(layer, plan.host, pool.advances(plan.host))) orelse state).bind(e, 10);
+            gdn.bind(e, .{ try pool.layerSpan(.key, layer), try pool.layerSpan(.value, layer), try pool.layerSpan(.decay, layer), try pool.layerSpan(.mixing, layer), state }, 0);
+            e.setBuffer(m.kept_rows.buffer, m.kept_rows.offset, 5);
+            e.setBuffer(m.keeps.buffer, m.keeps.offset, 6);
+            e.setValue(p, 7);
+            e.setBuffer(state.buffer, state.offset, 8);
+            e.dispatchThreads(.{ .width = 32, .height = p.dv, .depth = p.nv * plan.host.keeps.len }, .{ .width = 32, .height = 4 });
+        }
         e.setPipeline(pool.kernels.pipelines.conv_commit);
         gdn.bind(e, .{ history, try pool.layerSpan(.qkv, layer) }, 0);
         e.setBuffer(m.kept_rows.buffer, m.kept_rows.offset, 2);
@@ -185,30 +302,18 @@ pub const Pool = struct {
         e.dispatchThreads(.{ .width = pool.budget.shape.conv, .height = plan.host.keeps.len }, .{ .width = 32 });
     }
 
-    /// After commitScan's fence: the new conv window (and the state, when it went to next_state) into place, unfenced.
+    /// After commitScan's fence: the new conv window into place, unfenced.
     pub fn commitPublish(pool: *Pool, layer: usize, plan: DevicePlan, e: metal.ComputeEncoder) !void {
+        if (!inPlace(plan.host)) return error.GdnSlotMoves;
         const kinds = abi.WeightKinds{ .conv = .bf16, .a_log = .bf16, .dt = .bf16, .norm = .bf16 };
         const p = try pool.budget.shape.params(plan.host.parents.len, pool.budget.slots, kinds);
-        const state = try pool.layerSpan(.state, layer);
         const history = try pool.layerSpan(.history, layer);
-        const next_history = try pool.layerSpan(.next_history, layer);
-        const m = plan.metadata;
-        if (inPlace(plan.host)) {
-            e.setPipeline(pool.kernels.publish_conv);
-            gdn.bind(e, .{next_history}, 0);
-            e.setBuffer(m.keeps.buffer, m.keeps.offset, 1);
-            e.setValue(p, 2);
-            e.setBuffer(history.buffer, history.offset, 3);
-            e.dispatchThreads(.{ .width = pool.budget.shape.conv, .height = plan.host.keeps.len }, .{ .width = 32 });
-            return;
-        }
-        e.setPipeline(pool.kernels.publish);
-        gdn.bind(e, .{ try pool.layerSpan(.next_state, layer), next_history }, 0);
-        e.setBuffer(m.keeps.buffer, m.keeps.offset, 2);
-        e.setValue(p, 3);
-        e.setBuffer(state.buffer, state.offset, 4);
-        e.setBuffer(history.buffer, history.offset, 5);
-        e.dispatchThreads(.{ .width = pool.budget.shape.state, .height = plan.host.keeps.len }, .{ .width = 32 });
+        e.setPipeline(pool.kernels.publish_conv);
+        gdn.bind(e, .{try pool.layerSpan(.next_history, layer)}, 0);
+        e.setBuffer(plan.metadata.keeps.buffer, plan.metadata.keeps.offset, 1);
+        e.setValue(p, 2);
+        e.setBuffer(history.buffer, history.offset, 3);
+        e.dispatchThreads(.{ .width = pool.budget.shape.conv, .height = plan.host.keeps.len }, .{ .width = 32 });
     }
 
     pub fn clearSlot(pool: *Pool, slot: u32, e: metal.ComputeEncoder) !void {
@@ -224,7 +329,7 @@ pub const Pool = struct {
         e.barrier();
     }
 
-    fn round(pool: *Pool, layer: usize, device_plan: DevicePlan, refs: Refs) !gdn.Round {
+    fn round(pool: *Pool, layer: usize, device_plan: DevicePlan, refs: Refs, accepted: bool) !gdn.Round {
         const plan = device_plan.host;
         if (plan.parents.len > pool.budget.rows) return error.BadGdnPoolIndex;
         var p = try pool.budget.shape.params(plan.parents.len, pool.budget.slots, refs.scalars.kinds);
@@ -244,16 +349,16 @@ pub const Pool = struct {
             .norm = refs.scalars.norm,
             .history = try pool.layerSpan(.history, layer),
             .state = try pool.layerSpan(.state, layer),
+            .before = try pool.beforeSpan(layer, plan, !accepted and pool.advances(plan)),
             .query = try pool.layerSpan(.query, layer),
             .key = try pool.layerSpan(.key, layer),
             .value = try pool.layerSpan(.value, layer),
             .decay = try pool.layerSpan(.decay, layer),
             .mixing = try pool.layerSpan(.mixing, layer),
-            .tails = try refSpan(.{ .buffer = pool.get(.tails) }, bytes.tails),
             .snapshots = try refSpan(.{ .buffer = pool.get(.snapshots) }, bytes.snapshots),
             .recurrent = try refSpan(.{ .buffer = pool.get(.recurrent) }, bytes.value),
             .output = try refSpan(refs.output, bytes.value),
-            .next_state = try pool.layerSpan(.next_state, layer),
+            .next_state = if (inPlace(plan)) try pool.layerSpan(.state, layer) else return error.GdnSlotMoves,
             .next_history = try pool.layerSpan(.next_history, layer),
             .parents = try refSpan(m.parents, plan.parents.len * 4),
             .windows = try refSpan(m.windows, plan.windows.len * 4),
@@ -261,8 +366,37 @@ pub const Pool = struct {
             .segments = try refSpan(m.segments, plan.segments.len * @sizeOf(abi.Segment)),
             .keeps = try refSpan(m.keeps, plan.keeps.len * @sizeOf(abi.Keep)),
             .kept_rows = try refSpan(m.kept_rows, plan.kept_rows.len * 4),
+            .slot_steps = try refSpan(m.slot_steps, plan.slot_steps.len * @sizeOf(@import("core").tree_slots.Step)),
+            .flows = if (m.flows) |r| try refSpan(r, plan.flows.len * 4) else null,
         };
-        return gdn.Round.init(pool.budget.shape, refs.scalars.kinds, p, plan, b, pool.kernels.pipelines);
+        var result = try gdn.Round.init(pool.budget.shape, refs.scalars.kinds, p, plan, b, pool.kernels.pipelines);
+        if (refs.out_sums) |x| {
+            if (p.dv != 128 or pool.kernels.pipelines.post_sums == null or x.stride < p.rows or x.ref.offset % 4 != 0) return error.BadGdnSums;
+            const out = try refSpan(x.ref, ((@as(usize, p.nv) * 2 - 1) * x.stride + p.rows) * 4);
+            inline for (@typeInfo(gdn.Buffers).@"struct".field_names) |name| {
+                const operand = if (comptime std.mem.eql(u8, name, "before") or std.mem.eql(u8, name, "flows")) @field(b, name) else @as(?gdn.Span, @field(b, name));
+                if (operand) |span| if (out.overlaps(span)) return error.AliasedGdnState;
+            }
+        }
+        result.out_sums = refs.out_sums;
+        result.tree_mode = pool.tree_mode;
+        result.myelin_open = pool.myelin_open;
+        result.p.advance = @intFromBool(pool.advances(plan));
+        return result;
+    }
+
+    /// Whether a round's one-row windows step their state in its slot scan (shared rounds), so the replay skips them.
+    fn advances(pool: *const Pool, plan: Plan) bool {
+        return plan.segments.len > 1 and plan.compact and pool.budget.shape.c.dk == 128 and pool.tree_mode != .snapshot;
+    }
+
+    fn beforeSpan(pool: *const Pool, layer: usize, plan: Plan, advance: bool) !?gdn.Span {
+        const slots = @import("gdn_pool.zig").beforeSlots(plan, advance);
+        if (slots == 0) return null;
+        if (layer >= pool.budget.layers or slots > pool.before_slots) return error.MissingGdnBefore;
+        const buffer = pool.before orelse return error.MissingGdnBefore;
+        const bytes = try abi.countBytes(f32, pool.budget.shape.state, pool.before_slots);
+        return .{ .buffer = buffer, .offset = layer * bytes, .bytes = bytes };
     }
 
     fn get(pool: *const Pool, field: Field) metal.Buffer {
@@ -279,6 +413,14 @@ pub const Pool = struct {
 
 fn tensorSpan(t: Tensor) gdn.Span {
     return .{ .buffer = t.buffer, .offset = t.offset, .bytes = t.bytes };
+}
+
+/// One-row rounds take tf_delta_gdn_pre_step; off, they run the general prepare, commit and publication (checks).
+pub var step_rounds = true;
+
+fn oneRowSegments(plan: Plan) bool {
+    for (plan.segments) |segment| if (segment.rows != 1) return false;
+    return true;
 }
 
 fn inPlace(plan: Plan) bool {

@@ -1,5 +1,6 @@
 //! The draft prototype on real weights: target tokens and final state against ordinary native generation.
 const std = @import("std");
+const platform = @import("sys");
 const mtl = @import("metal");
 const q = @import("qwen27");
 const profile = @import("core").gpu_profile;
@@ -55,7 +56,7 @@ pub fn main(init: std.process.Init) !void {
     const pool = mtl.objc.Pool.push();
     defer pool.pop();
     const load_start = std.Io.Clock.awake.now(io);
-    const target = try q.model.Model.load(init.gpa, io, target_dir.?, 128);
+    const target = try q.model.Model.load(init.gpa, io, target_dir.?, 128, null);
     defer target.deinit();
     if (prompt.len + count > target.config.max_position) return error.ContextFull;
     for (prompt) |token| if (token >= target.config.vocab) return error.BadTokenId;
@@ -67,20 +68,34 @@ pub fn main(init: std.process.Init) !void {
     var generation = try q.dflash.generation.Generation.init(init.gpa, &runner, draft);
     defer generation.deinit();
     const load_ns = load_start.durationTo(std.Io.Clock.awake.now(io)).toNanoseconds();
+    var trace = profile.Trace{ .queue = target.queue };
+    const prompt_profiled = std.c.getenv("QWEN27_PROFILE_PROMPT") != null;
+    if (prompt_profiled) {
+        runner.profile(&trace);
+        draft.backend.profile(&trace);
+        trace.enabled = true;
+    }
     const start = std.Io.Clock.awake.now(io);
     try generation.prefill(prompt, chunk);
     const prompt_ns = start.durationTo(std.Io.Clock.awake.now(io)).toNanoseconds();
-    var trace = profile.Trace{ .queue = target.queue };
-    const profiled = std.c.getenv("QWEN27_PROFILE") != null;
+    if (prompt_profiled) {
+        inline for (@typeInfo(profile.Class).@"enum".field_names, 0..) |name, ci| std.debug.print("PROMPT class={s} calls={d} ms={d:.2}\n", .{ name, trace.calls[ci], trace.seconds[ci] * 1e3 });
+        for (trace.shapes[0..trace.shape_count]) |sh| std.debug.print("PROMPT shape n={d} k={d} sk={d} bits={d} calls={d} ms={d:.2}\n", .{ sh.n, sh.k, sh.sk, sh.bits, sh.calls, sh.gpu_seconds * 1e3 });
+        trace = .{ .queue = target.queue };
+        runner.profile(null);
+        draft.backend.profile(null);
+    }
+    const profiled = platform.c.getenv("QWEN27_PROFILE") != null;
     if (profiled) {
         runner.profile(&trace);
+        draft.backend.profile(&trace);
         trace.enabled = true;
     }
     const decode_start = std.Io.Clock.awake.now(io);
     const result = try generation.run(count, force, nodes);
     if (profiled) {
         inline for (@typeInfo(profile.Class).@"enum".field_names, 0..) |name, ci| std.debug.print("PROFILE class={s} calls={d} ms={d:.2}\n", .{ name, trace.calls[ci], trace.seconds[ci] * 1e3 });
-        for (trace.shapes[0..trace.shape_count]) |sh| std.debug.print("PROFILE shape n={d} k={d} sk={d} calls={d} ms={d:.2}\n", .{ sh.n, sh.k, sh.sk, sh.calls, sh.gpu_seconds * 1e3 });
+        for (trace.shapes[0..trace.shape_count]) |sh| std.debug.print("PROFILE shape n={d} k={d} sk={d} bits={d} calls={d} ms={d:.2}\n", .{ sh.n, sh.k, sh.sk, sh.bits, sh.calls, sh.gpu_seconds * 1e3 });
     }
     defer init.gpa.free(result.tokens);
     const decode_ns = decode_start.durationTo(std.Io.Clock.awake.now(io)).toNanoseconds();

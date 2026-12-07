@@ -1,8 +1,8 @@
 //! Typed draft callbacks share the target queue and encode primitives into one owned frame.
 const std = @import("std");
-const op = @import("operators.zig");
+const op = @import("dflash").operators;
 const ck = @import("../checkpoint.zig");
-const Config = @import("config.zig").Config;
+const Config = @import("dflash").config.Config;
 const Backend = @import("runtime_backend.zig").Backend;
 const Ref = @import("runtime_backend.zig").Ref;
 const context = @import("runtime_context.zig");
@@ -29,7 +29,7 @@ fn project(ptr: *anyopaque, epoch: u64, x: op.View, w: ck.Tensor, mode: op.Mode)
         const input = try b.frame.ref(x);
         const output = try b.frame.ref(y);
         const s = @import("core").row_projection.simd;
-        s.encode(e, try s.call(&b.simd.?, t.n, t.k, x.rows, false), t.matrix(), input.buf, input.off, output.buf, output.off);
+        s.encode(e, try s.call(&b.simd.?, t.n, t.k, x.rows, false, false, 0), t.matrix(), input.buf, input.off, output.buf, output.off);
     } else {
         const adapter = b.prepared.get(@intFromPtr(w.bytes.ptr)) orelse return error.DraftPreparationUnqualified;
         const input = try b.frame.ref(x);
@@ -58,7 +58,10 @@ fn embed(ptr: *anyopaque, epoch: u64, _: ck.Linear, ids: []const u32) !op.View {
     @memcpy(r.buf.slice(u32, ids.len), ids);
     const y = try b.frame.alloc(@intCast(ids.len), b.config.hidden, .bf16);
     const out = try b.frame.ref(y);
-    try b.target.glue.embedding(e, b.target.config, b.target.weights.embed, .{ .buffer = r.buf, .offset = r.off }, .{ .buffer = out.buf, .offset = out.off }, @intCast(ids.len));
+    if (b.target.weights.exlr8) {
+        const table = b.target.weights.embed_bf16.?;
+        try b.target.glue.embeddingBf16(e, b.target.config.hidden, b.target.config.vocab, .{ .buffer = table.buffer, .offset = table.offset }, .{ .buffer = r.buf, .offset = r.off }, .{ .buffer = out.buf, .offset = out.off }, @intCast(ids.len));
+    } else try b.target.glue.embeddingShape(e, b.target.config.hidden, b.target.config.vocab, b.target.weights.embed, .{ .buffer = r.buf, .offset = r.off }, .{ .buffer = out.buf, .offset = out.off }, @intCast(ids.len));
     e.barrier();
     return y;
 }
@@ -89,6 +92,18 @@ fn swiglu(ptr: *anyopaque, epoch: u64, g: op.View, u: op.View) !op.View {
     e.barrier();
     return y;
 }
+fn add(ptr: *anyopaque, epoch: u64, x: op.View, y: op.View) !op.View {
+    const b = backend(ptr);
+    const e = try b.encoder(epoch);
+    if (x.rows != y.rows or x.width != y.width or x.dtype != .bf16 or y.dtype != .bf16 or x.stride != x.width or y.stride != y.width) return error.DraftOperatorShape;
+    const z = try b.frame.alloc(x.rows, x.width, .bf16);
+    const xr = try b.frame.ref(x);
+    const yr = try b.frame.ref(y);
+    const zr = try b.frame.ref(z);
+    b.target.glue.residual(e, .{ .buffer = xr.buf, .offset = xr.off }, .{ .buffer = yr.buf, .offset = yr.off }, .{ .buffer = zr.buf, .offset = zr.off }, x.width, x.rows);
+    e.barrier();
+    return z;
+}
 fn maskRows(ptr: *anyopaque, epoch: u64, x: op.View, first: u32, rows: u32) !op.View {
     const b = backend(ptr);
     _ = try b.encoder(epoch);
@@ -96,13 +111,13 @@ fn maskRows(ptr: *anyopaque, epoch: u64, x: op.View, first: u32, rows: u32) !op.
     const r = try b.frame.ref(x);
     return b.frame.add(.{ .buf = r.buf, .off = r.off + @as(usize, first) * x.stride * 2 }, rows, x.width, x.stride, .bf16);
 }
-fn head(ptr: *anyopaque, epoch: u64, _: ck.Linear, x: op.View) !op.Head {
+fn head(ptr: *anyopaque, epoch: u64, x: op.View) !op.Head {
     const b = backend(ptr);
     const e = try b.encoder(epoch);
     const y = try b.frame.alloc(x.rows, b.head.linear.n, .bf16);
     const input = try b.frame.ref(x);
     const output = try b.frame.ref(y);
-    try b.target.kernels.quant(e, b.head.linear, .{ .buffer = input.buf, .offset = input.off }, null, b.target.frame.get(.dims), .{ .buffer = output.buf, .offset = output.off }, x.rows);
+    try b.target.kernels.quant(e, b.head.linear, .{ .buffer = input.buf, .offset = input.off }, null, b.target.dims, .{ .buffer = output.buf, .offset = output.off }, x.rows);
     e.barrier();
     return .{ .logits = y, .token_ids = if (b.head.ids) |ids| try b.frame.add(.{ .buf = ids }, 1, b.head.linear.n, b.head.linear.n, .u32) else null };
 }
@@ -118,6 +133,39 @@ fn lattice(ptr: *anyopaque, epoch: u64, h: op.Head, projected: op.View, c: Confi
         b.failed = true;
         return err;
     };
-    return @import("runtime_lattice.zig").read(b.allocator, &b.frame, output, projected, c, h);
+    return @import("dflash").runtime_lattice.read(b.allocator, &b.frame, output, projected, c, h);
 }
-pub const vtable = op.Ops.VTable{ .begin = begin, .release = release, .project = project, .norm = norm, .embed = embed, .conv = conv, .rope = rope, .attention = context.attention, .swiglu = swiglu, .mask_rows = maskRows, .head = head, .lattice = lattice, .context_begin = context.begin, .context_append = context.append, .context_commit = context.commit, .context_stage = context.stage, .context_abort = context.abort };
+/// Rows [first, first + rows) of `x`, an alias in the frame.
+fn rowsOf(b: *Backend, x: op.View, first: u32, rows: u32) !op.View {
+    if (first > x.rows or rows > x.rows - first) return error.DraftOperatorShape;
+    const r = try b.frame.ref(x);
+    return b.frame.add(.{ .buf = r.buf, .off = r.off + @as(usize, first) * x.stride * x.dtype.size() }, rows, x.width, x.stride, x.dtype);
+}
+fn lattices(ptr: *anyopaque, epoch: u64, h: op.Head, projected: op.View, c: Config, block: u32, out: []op.Lattice) !void {
+    const b = backend(ptr);
+    _ = try b.encoder(epoch);
+    if (block < 2 or h.logits.rows != out.len * block or out.len > 8) return error.DraftOperatorShape;
+    // top-k takes one stream's rows a call (at most 16), all before the frame's one wait
+    var heads: [8]op.Head = undefined;
+    var picks: [8]op.View = undefined;
+    for (heads[0..out.len], picks[0..out.len], 0..) |*hs, *pick, s| {
+        const first: u32 = @intCast(s * block + 1); // a stream's anchor row drafts nothing
+        hs.* = .{ .logits = try rowsOf(b, h.logits, first, block - 1), .token_ids = h.token_ids };
+        pick.* = try b.frame.alloc(block - 1, @sizeOf(@import("core").bf16_topk.Row), .u8);
+        const logits = try b.frame.ref(hs.logits);
+        const rows = try b.frame.ref(pick.*);
+        try b.topk.encode(b.frame.encoder, .{ .buf = logits.buf, .off = logits.off }, .{ .buf = rows.buf, .off = rows.off }, .{ .rows = block - 1, .vocab = hs.logits.width, .k = c.topk, .stride = hs.logits.stride });
+    }
+    b.frame.encoder.barrier();
+    b.frame.finish() catch |err| {
+        b.failed = true;
+        return err;
+    };
+    var made: usize = 0;
+    errdefer for (out[0..made]) |*l| l.deinit();
+    for (out, heads[0..out.len], picks[0..out.len], 0..) |*l, hs, pick, s| {
+        l.* = try @import("dflash").runtime_lattice.read(b.allocator, &b.frame, pick, try rowsOf(b, projected, @intCast(s * block + 1), block - 1), c, hs);
+        made += 1;
+    }
+}
+pub const vtable = op.Ops.VTable{ .begin = begin, .release = release, .project = project, .norm = norm, .embed = embed, .conv = conv, .rope = rope, .attention = context.attention, .swiglu = swiglu, .mask_rows = maskRows, .head = head, .lattice = lattice, .lattices = lattices, .context_begin = context.begin, .context_append = context.append, .context_commit = context.commit, .context_stage = context.stage, .context_abort = context.abort, .stream_append = context.streamAppend, .add = add };

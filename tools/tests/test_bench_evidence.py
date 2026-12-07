@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import threading
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -20,9 +21,16 @@ def usage(cached=0):
     return {"prompt_tokens": 8, "completion_tokens": 4, "prompt_tokens_details": {"cached_tokens": cached}}
 
 
+def observed(counts, runtime=None, complete=True):
+    evidence = Evidence()
+    evidence.add({"text": "A public fixture reply."})
+    return evidence.finish(counts, runtime or {}, complete)
+
+
 def response(counts=None, done=True, chunks=None, runtime=None):
     chunks = chunks if chunks is not None else [{"choices": [{"text": t}]} for t in ["H", "ell", "o", " world"]]
-    chunks.append({"choices": [], "usage": counts, "tensorfold": runtime or {"token_sha": "a" * 12}})
+    chunks.append({"choices": [], "usage": counts,
+                   "tensorfold": runtime or {"token_sha": "a" * 12, "token_sha256": "a" * 64}})
     return io.BytesIO(b"".join(b"data: " + json.dumps(c).encode() + b"\n\n" for c in chunks)
                       + (b"data: [DONE]\n\n" if done else b""))
 
@@ -46,16 +54,28 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(Evidence().finish(usage(), {}, False)["cache_state"], "unverified")
 
     def test_missing_and_malformed_hashes_never_pass_exactness(self):
-        row = Evidence().finish(usage(), {}, True)
+        row = observed(usage())
         self.assertIsNone(token_equal(row, row))
         for value in [None, True, "not-a-hash", "a" * 11]:
-            self.assertIsNone(Evidence().finish(usage(), {"token_sha": value}, True)["token_sha"])
-        a = Evidence().finish(usage(), {"token_sha": "a" * 12}, True)
-        b = Evidence().finish(usage(), {"token_sha": "b" * 12}, True)
+            self.assertIsNone(observed(usage(), {"token_sha": value})["token_sha"])
+        a = observed(usage(), {"token_sha": "a" * 12, "token_sha256": "a" * 64})
+        b = observed(usage(), {"token_sha": "b" * 12, "token_sha256": "b" * 64})
         self.assertTrue(token_equal(a, a))
         self.assertFalse(token_equal(a, b))
         self.assertIsNone(token_equal(a, {**a, "complete": False}))
         self.assertIsNone(token_equal(a, {**a, "error": "failure"}))
+
+    def test_short_prefix_cannot_qualify_token_equality(self):
+        legacy = observed(usage(), {"token_sha": "a" * 12})
+        self.assertIsNone(token_equal(legacy, legacy))
+        a = observed(usage(), {"token_sha": "a" * 12, "token_sha256": "a" * 64})
+        b = observed(usage(), {"token_sha": "a" * 12, "token_sha256": "a" * 12 + "b" * 52})
+        self.assertFalse(token_equal(a, b))
+        bad = observed(usage(), {"token_sha": "b" * 12, "token_sha256": "a" * 64})
+        self.assertIsNone(token_equal(a, bad))
+        for value in [None, "a" * 63, "A" * 64, "z" * 64, True]:
+            row = observed(usage(), {"token_sha256": value})
+            self.assertIsNone(token_equal(row, row))
 
     def test_unicode_hashes_ignore_chunks_and_distinguish_reasoning(self):
         a, b, c = Evidence(), Evidence(), Evidence()
@@ -134,6 +154,58 @@ class ClientTests(unittest.TestCase):
         self.assertTrue(all(cell["alone"]["equal"] == 0 and cell["alone"]["failed"] == 1 for cell in cells))
         self.assertTrue(all(cell["serial"]["equal"] == 0 and cell["serial"]["failed"] == 1 for cell in cells))
 
+    def test_serial_evidence_counts_distinct_references_at_each_level(self):
+        def reply(request, **kwargs):
+            if request.data is None:
+                return io.BytesIO(b'{"data":[]}')
+            body = json.loads(request.data)
+            second = body["seed"] == 1235
+            plain = body.get("draft") is False
+            digest = "b" if second and plain else "a"
+            counters = {"accepted": int(second and not plain), "drafted": int(second and not plain)}
+            chunks = [{"choices": [{"text": "reply"}], "speculative": counters}]
+            return response(usage(), chunks=chunks, runtime={"token_sha256": digest * 64})
+
+        argv = ["bench_concurrent.py", "http://localhost", "fixture", "--levels", "2,1", "--reps", "1",
+                "--temperatures", "1,0", "--seed", "1234", "--serial"]
+        with patch.object(sys, "argv", argv), patch.object(bench_concurrent.urllib.request, "urlopen", side_effect=reply):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                bench_concurrent.main()
+        cells = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(len(cells), 8)
+        for cell in cells:
+            with self.subTest(prompt=cell["prompt"], streams=cell["streams"], temperature=cell["temperature"]):
+                if cell["temperature"] and cell["streams"] == 2:
+                    self.assertEqual(cell["serial"], {"equal": 1, "unequal": 1, "failed": 0,
+                                                      "accepted": 1, "plain_drafted": 0})
+                else:
+                    self.assertEqual(cell["serial"], {"equal": 1, "unequal": 0, "failed": 0,
+                                                      "accepted": 0, "plain_drafted": 0,
+                                                      "vacuous": "the drafted runs accepted no draft"})
+
+    def test_concurrent_report_retains_full_pairs_and_real_http_intervals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "report.json"
+            argv = ["bench_concurrent.py", "http://127.0.0.1:8080", "fixture", "--levels", "2", "--reps", "1",
+                    "--temperatures", "0", "--alone", "--serial", "--output", str(output)]
+            with patch.object(sys, "argv", argv):
+                with patch.object(bench_concurrent.urllib.request, "urlopen",
+                                  side_effect=lambda *a, **k: response(usage())):
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        bench_concurrent.main()
+            report = json.loads(output.read_text())
+        for cell in report["cells"]:
+            rep = cell["reps"][0]
+            self.assertEqual(len(rep["comparisons"]), 2)
+            self.assertEqual(len(rep["client_intervals"]), 2)
+            for pair in rep["comparisons"]:
+                for key in ["concurrent", "alone", "serial"]:
+                    self.assertEqual(pair[key]["token_sha256"], "a" * 64)
+                    self.assertEqual(pair[key]["tokens"], 4)
+                    self.assertEqual(len(pair[key]["output_sha256"]), 64)
+            for interval in rep["client_intervals"]:
+                self.assertLessEqual(interval["start"], interval["end"])
+
     def test_cli_missing_usage_and_empty_output_do_not_fabricate_timing(self):
         for module in [bench_concurrent, bench_openai]:
             argv = [module.__name__, "http://127.0.0.1:8080", "fixture", "--reps", "1", "--temperatures", "0"]
@@ -150,7 +222,7 @@ class ClientTests(unittest.TestCase):
 
 class QualificationTests(unittest.TestCase):
     def row(self, phase="first", cached=0):
-        return bench_cache.receipt(Evidence().finish(usage(cached), {}, True), phase)
+        return bench_cache.receipt(observed(usage(cached)), phase)
 
     def test_claims_fail_closed_on_missing_evidence_and_wrong_token_count(self):
         row = self.row()

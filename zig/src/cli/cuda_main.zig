@@ -7,18 +7,28 @@ const core = @import("core");
 const lanes = @import("lanes");
 const checks = @import("cuda_checks.zig");
 const kernel_checks = @import("cuda_kernel_checks.zig");
+const precision = @import("cuda_precision.zig");
+const kl = @import("cuda_kl.zig");
 const shared_checks = @import("cuda_shared_checks.zig");
 const checkpoint_cli = @import("checkpoint_cli");
+const server_start = @import("server_start");
+const cluster = @import("cluster");
 const lanes_cli = @import("cuda_lanes.zig");
 const segments_cli = @import("cuda_segments.zig");
+const train_check = @import("cuda_train_check.zig");
+const dory_cli = @import("cuda_dory.zig");
+const ricursive_cli = @import("cuda_ricursive.zig");
 const decode = nemotron.decode;
 
 const usage =
     \\usage: tensorfold run MODEL --tokens ID,ID,... [--max-tokens N] [--no-drafts] [--report PATH] [--kernels DIR|native] [--device N]
     \\         [--temperature T] [--top-k K] [--top-p P] [--min-p M] [--seed S]   (temperature 0: greedy)
-    \\         [--context N] [--ignore-eos] [--eager] [--costs MS1,...,MS16,LEVEL]
+    \\         [--context N] [--ignore-eos] [--eager] [--costs MS1,...,MSW,LEVEL]   (W window rows: 32 for a latent MoE, else 16)
+    \\         [--loops N]   (a Dory checkpoint: passes over its recurrent block, 1-4; default its n_recurrent_loops)
     \\         [--carveout]   (KV caches in GB10's display memory first; also TF_CUDA_CARVEOUT=1,
-    \\         sized by TF_CUDA_CARVEOUT_MIB (default 1792), card TF_DRM_CARD (default /dev/dri/card0))
+    \\         sized by TF_CUDA_CARVEOUT_MIB (default 1792), card TF_DRM_CARD (default /dev/dri/card0),
+    \\         source TF_CUDA_CARVEOUT_SOURCE: drm (default) or daemon, whose socket is TF_CUDA_CARVEOUT_SOCKET and whose
+    \\         key is TF_CUDA_CARVEOUT_KEY or the first line of TF_CUDA_CARVEOUT_KEY_FILE)
     \\         [--tokens-file PATH] [--segments N]   (N whole 2048-row prompt chunks a call as staggered segments,
     \\         1-4; default TF_CUDA_SEGMENTS, else 1)
     \\       tensorfold segments MODEL IDS_FILE... [--counts 1,2,3,4] [--repeat N] [--max-tokens N] [--profile]
@@ -29,15 +39,30 @@ const usage =
     \\       tensorfold rounds MODEL --tokens ID,... [--max-tokens N]   (GPU ms a serial and a window graph round)
     \\       tensorfold check-draws MODEL FIXTURES_DIR   (MTP draws against the lane fixtures)
     \\       tensorfold shared-widths MODEL PROMPTS.json --streams N [--max-tokens N] [sampling as run]
-    \\                (N streams' continuations as shared windows of varying splits against serial, 2 <= N <= 8)
+    \\                (N streams' continuations as shared windows of varying splits against serial, 2 <= N <= 8; 16 wide)
     \\       tensorfold check-kernels MODEL   (lane_gemv and the forked MoE against the kernels they replace, real weights)
+    \\       tensorfold train-check MODEL   (Sliding Weights' gradients against the forward by finite differences)
+    \\       tensorfold check-precision MODEL --tokens ID,... --dump DIR   (ModelOpt projections against fp64 and NVIDIA's math)
+    \\       tensorfold margins MODEL --tokens ID,... --gold ID,...   (a gold reply teacher-forced: where argmax differs)
+    \\       tensorfold digest MODEL   (every byte of the checkpoint hashed, as a tensor-parallel rank checks it at load)
+    \\       tensorfold kl MODEL --tokens ID,... [--gold ID,...] [--max-tokens N] (--dump FILE | --against FILE) [--precision P]
+    \\                (logits rows to FILE, fed --gold then greedy; or FILE's tokens fed: KL, top-1 and NLL against its rows)
+    \\                [--gold-file PATH] [--chunk ROWS]   (a Ripple checkpoint: every prompt row's logits, the prompt in chunks of ROWS)
     \\       tensorfold widths MODEL --tokens ID,... [--max-tokens N] [--eager] [sampling as run]
-    \\                (every verify width 1-16 against serial decoding, a wrong draft every third window)
+    \\                (every verify width, 1-32 for a latent MoE else 1-16, against serial decoding, a wrong draft every third window)
     \\       tensorfold models
     \\       tensorfold info MODEL
     \\       tensorfold pull REPO[@REVISION]
+    \\       tensorfold rm REPO[@REVISION] [--yes] [--dry-run]
+    \\       tensorfold tfq3 MODEL [--out DIR] [--profile 4b|3.5b|3b] [--dry-run]
+    \\       tensorfold log [list|show ID|follow] [PATH] [--json]   (the request journal, read-only)
+    \\       tensorfold tune --catalog|--show|--reset|--verify-profile PATH [--json]
     \\       tensorfold lanes MODEL PROMPTS.json [--solo] [--max-tokens N] [--no-drafts] [sampling as run] [--report PATH]
     \\                (every prompt through the lane core at once, or one at a time with --solo)
+    \\       tensorfold config validate FILE
+    \\       tensorfold cluster init|check|status
+    \\       tensorfold serve [MODEL] --cluster FILE
+    \\       tensorfold node --name NAME --cluster FILE
     \\
 ;
 
@@ -53,7 +78,11 @@ pub fn main(init: std.process.Init) !u8 {
         try std.Io.File.stdout().writeStreamingAll(init.io, "tensorfold " ++ @import("build_options").version ++ "\n");
         return 0;
     }
+    // Cluster commands must work without a model load. node joins over MCDMA, through the library each node names.
+    if (args.len >= 2 and cluster.cli.wants(@ptrCast(args[1..]))) return cluster.cli.main(init, args[1..]);
+    if (args.len >= 2 and cluster.validate.wants(@ptrCast(args[1..]))) return cluster.validate.main(init, args[1..]);
     // The checkpoint commands must work without a model, driver or GPU too.
+    if (args.len >= 2 and std.mem.eql(u8, args[1], "start")) return server_start.mainCuda(init, args[2..]);
     if (args.len >= 2 and checkpoint_cli.wants(@ptrCast(args[1..]))) return checkpoint_cli.main(init, args[1..]);
     // A leading flag is not a command: the usage covers it, without touching the GPU.
     if (args.len >= 2 and std.mem.startsWith(u8, args[1], "--")) {
@@ -68,6 +97,7 @@ pub fn main(init: std.process.Init) !u8 {
     var positional: std.ArrayList([]const u8) = .empty;
     defer positional.deinit(gpa);
     defer gpa.free(opts.tokens);
+    defer gpa.free(opts.gold);
     defer if (opts.costs) |c| gpa.free(c);
     var i: usize = 3;
     while (i < args.len) : (i += 1) {
@@ -75,6 +105,22 @@ pub fn main(init: std.process.Init) !u8 {
         const value = if (i + 1 < args.len) args[i + 1] else "";
         if (std.mem.eql(u8, a, "--tokens")) {
             opts.tokens = try parseIds(gpa, value);
+            i += 1;
+        } else if (std.mem.eql(u8, a, "--gold")) {
+            opts.gold = try parseIds(gpa, value);
+            i += 1;
+        } else if (std.mem.eql(u8, a, "--gold-file")) {
+            gpa.free(opts.gold);
+            opts.gold = try segments_cli.readIds(gpa, init.io, value);
+            i += 1;
+        } else if (std.mem.eql(u8, a, "--chunk")) {
+            opts.chunk = try std.fmt.parseInt(usize, value, 10);
+            i += 1;
+        } else if (std.mem.eql(u8, a, "--precision")) {
+            opts.math = std.meta.stringToEnum(nemotron.Precision, value) orelse return error.BadPrecision;
+            i += 1;
+        } else if (std.mem.eql(u8, a, "--against")) {
+            opts.against = value;
             i += 1;
         } else if (std.mem.eql(u8, a, "--max-tokens")) {
             opts.max_tokens = try std.fmt.parseInt(u32, value, 10);
@@ -113,6 +159,9 @@ pub fn main(init: std.process.Init) !u8 {
             gpa.free(opts.tokens);
             opts.tokens = try segments_cli.readIds(gpa, init.io, value);
             i += 1;
+        } else if (std.mem.eql(u8, a, "--loops")) {
+            opts.loops = try std.fmt.parseInt(usize, value, 10);
+            i += 1;
         } else if (std.mem.eql(u8, a, "--segments")) {
             opts.segments = try std.fmt.parseInt(usize, value, 10);
             i += 1;
@@ -145,9 +194,20 @@ pub fn main(init: std.process.Init) !u8 {
             return 2;
         } else try positional.append(gpa, a);
     }
+    if (std.mem.eql(u8, args[1], "digest")) { // no GPU: every byte of the checkpoint, as a TP rank hashes it at load
+        const c = try nemotron.identity.Content.start(gpa, init.io, opts.model, (try nemotron.Config.read(gpa, init.io, opts.model)).held != null);
+        const d = try c.finish();
+        std.debug.print("RESULT digest {s}\n", .{&std.fmt.bytesToHex(d, .lower)});
+        return 0;
+    }
+    const settings = @import("sys").environment;
+    if (try settings.refusal(init.arena.allocator(), init.environ_map, .{ .cuda = true, .device = opts.device, .segments = if (opts.segments) |n| @intCast(n) else null, .carveout = opts.carveout })) |why| {
+        std.debug.print("{s}\n", .{why});
+        return 2;
+    }
+    const device = try deviceOrdinal(opts.device, init.environ_map.get("TF_CUDA_DEVICE"));
     var driver = try cuda.Driver.open();
     defer driver.close();
-    const device = try deviceOrdinal(opts.device, init.environ_map.get("TF_CUDA_DEVICE"));
     var ctx = try cuda.Context.init(&driver, @intCast(device));
     defer ctx.deinit();
     const kernels: ?[]const u8 = switch (try cuda.aot.pick(init.arena.allocator(), init.io, opts.kernels orelse init.environ_map.get("TENSORFOLD_CUDA_KERNELS"), try ctx.capability())) {
@@ -158,16 +218,34 @@ pub fn main(init: std.process.Init) !u8 {
             return 2;
         },
     };
+    if (std.mem.eql(u8, args[1], "run") and dory_cli.wants(gpa, init.io, opts.model)) {
+        const s: ?lanes.Sampling = if (opts.sampling.temperature > 0) opts.sampling else null;
+        return dory_cli.run(gpa, init.io, &ctx, opts.model, .{ .tokens = opts.tokens, .max_tokens = opts.max_tokens, .loops = opts.loops, .context = opts.context, .drafts = opts.drafts, .graphs = opts.graphs, .stop_eos = opts.stop_eos, .sampling = s });
+    }
+    if (ricursive_cli.wants(gpa, init.io, opts.model)) {
+        if (kernels != null or opts.sampling.temperature > 0 or opts.loops != null) {
+            std.debug.print("Ripple on CUDA runs greedily on its own kernels: --kernels native, temperature 0, no --loops\n", .{});
+            return 2;
+        }
+        const ro: ricursive_cli.Options = .{ .tokens = opts.tokens, .gold = opts.gold, .max_tokens = opts.max_tokens, .context = opts.context, .stop_eos = opts.stop_eos, .report = opts.report, .chunk = opts.chunk, .dump = opts.dump, .against = opts.against, .graphs = opts.graphs };
+        if (std.mem.eql(u8, args[1], "run")) return ricursive_cli.run(gpa, init.io, &ctx, opts.model, ro);
+        if (std.mem.eql(u8, args[1], "kl")) return ricursive_cli.klRun(gpa, init.io, &ctx, opts.model, ro);
+        std.debug.print("Ripple on CUDA takes run and kl so far\n", .{});
+        return 2;
+    }
+    if (opts.loops != null) {
+        std.debug.print("--loops sets a Dory checkpoint's recurrent passes: {s} is not one\n", .{opts.model});
+        return 2;
+    }
+    if (opts.chunk != null) {
+        std.debug.print("--chunk forwards a Ripple prompt in chunks: {s} is not a Ripple checkpoint\n", .{opts.model});
+        return 2;
+    }
     const env = init.environ_map;
     var carve: ?cuda.Carveout = null;
-    if (try cuda.carveout.requested(opts.carveout, env.get("TF_CUDA_CARVEOUT"), env.get("TF_CUDA_CARVEOUT_MIB"))) |bytes| {
-        const card = try init.arena.allocator().dupeSentinel(u8, env.get("TF_DRM_CARD") orelse cuda.carveout.default_card, 0);
-        carve = cuda.Carveout.open(&driver, card, bytes) catch |err| {
-            std.log.err("display carveout of {d} MiB from {s}: {t} (needs nvidia_drm modeset=1, the card's device node and no display in use)", .{ bytes >> 20, card, err });
-            return err;
-        };
-        const io_flag = if (carve.?.flags & cuda.abi.host_register_iomemory != 0) "|IOMEMORY" else "";
-        std.debug.print("display carveout: {d} MiB from {s}, registered DEVICEMAP{s}\n", .{ bytes >> 20, card, io_flag });
+    if (try cuda.carveout.requested(.read(opts.carveout, env))) |want| {
+        carve = try cuda.Carveout.from(&driver, want);
+        std.debug.print("display carveout: {d} MiB, {s}\n", .{ carve.?.bytes() >> 20, carve.?.how() });
     }
     defer if (carve) |*c| c.close();
     const cmd = args[1];
@@ -177,8 +255,21 @@ pub fn main(init: std.process.Init) !u8 {
     const widths = std.mem.eql(u8, cmd, "widths");
     const graphs = opts.graphs and (std.mem.eql(u8, cmd, "run") or std.mem.eql(u8, cmd, "rounds") or bench or widths);
     const sampling: ?lanes.Sampling = if ((std.mem.eql(u8, cmd, "run") or widths) and opts.sampling.temperature > 0) opts.sampling else null;
-    const segments = opts.segments orelse if (init.environ_map.get("TF_CUDA_SEGMENTS")) |v| try std.fmt.parseInt(usize, v, 10) else 1;
-    const engine = try nemotron.Engine.init(gpa, init.io, &ctx, opts.model, kernels, .{ .context = opts.context, .mtp = mtp, .graphs = graphs, .sampling = sampling, .segments = segments, .carveout = if (carve) |*c| c else null });
+    const segments = opts.segments orelse @as(usize, @intCast((try settings.parse("TF_CUDA_SEGMENTS", init.environ_map.get("TF_CUDA_SEGMENTS"))) orelse 1));
+    // a rank past 0 of a tensor-parallel latent MoE holds expert shares and serves rank 0's jobs, whatever the command
+    if (init.environ_map.get("TF_NEMOTRON_RANK")) |r| if (!std.mem.eql(u8, r, "0")) {
+        nemotron.worker.serve(gpa, init.io, &ctx, opts.model, opts.math, null) catch |err| {
+            cuda.tp_watch.fail(@errorName(err)); // rank 0 stops with this rank's error
+            std.log.err("expert rank stopped: {s}", .{@errorName(err)});
+            std.c._exit(1); // a stream may still wait on rank 0: a normal exit would join it
+        };
+        return 0;
+    };
+    _ = try @import("sys").environment.read(bool, "TF_NEMOTRON_WIDE_ROUNDS", false); // a malformed switch refuses; unset or 0, main's
+    const engine = nemotron.Engine.init(gpa, init.io, &ctx, opts.model, kernels, .{ .context = opts.context, .mtp = mtp, .graphs = graphs, .sampling = sampling, .segments = segments, .carveout = if (carve) |*c| c else null, .precision = opts.math }) catch |err| {
+        cuda.tp_watch.fail(@errorName(err)); // the other ranks stop with this error
+        return err;
+    };
     defer engine.deinit();
     if (carve) |*c| {
         const free = (try ctx.memInfo()).free;
@@ -200,16 +291,20 @@ pub fn main(init: std.process.Init) !u8 {
     if (std.mem.eql(u8, cmd, "teacher") and rest.len == 1) return checks.teacher(gpa, init.io, engine, rest[0], opts.dump);
     if (std.mem.eql(u8, cmd, "prefill") and rest.len == 2) return checks.prefill(gpa, init.io, engine, rest[0], rest[1], opts.dump);
     if (std.mem.eql(u8, cmd, "rounds")) return checks.rounds(engine, opts.tokens, opts.max_tokens);
+    if (std.mem.eql(u8, cmd, "margins")) return checks.margins(gpa, engine, opts.tokens, opts.gold);
+    if (std.mem.eql(u8, cmd, "kl")) return kl.run(gpa, init.io, engine, opts.tokens, opts.gold, opts.max_tokens, opts.dump, opts.against);
     if (widths) return checks.widths(gpa, engine, opts.tokens, opts.max_tokens);
     if (std.mem.eql(u8, cmd, "check-draws") and rest.len == 1) return checks.draws(gpa, init.io, engine, rest[0]);
     if (std.mem.eql(u8, cmd, "shared-widths") and rest.len == 1) {
         const s: ?lanes.Sampling = if (opts.sampling.temperature > 0) opts.sampling else null;
         return shared_checks.widths(gpa, init.io, engine, rest[0], opts.streams, opts.max_tokens, s);
     }
+    if (std.mem.eql(u8, cmd, "check-precision")) return precision.check(gpa, init.io, engine, opts.model, opts.tokens, opts.dump orelse return error.NeedsDumpDir);
     if (std.mem.eql(u8, cmd, "check-kernels")) {
         try engine.reset();
         return kernel_checks.check(gpa, engine);
     }
+    if (std.mem.eql(u8, cmd, "train-check")) return train_check.check(gpa, init.io, engine, opts.model);
     std.debug.print("{s}", .{usage});
     return 2;
 }
@@ -217,6 +312,9 @@ pub fn main(init: std.process.Init) !u8 {
 const Options = struct {
     model: []const u8,
     tokens: []u32 = &.{},
+    gold: []u32 = &.{},
+    math: ?nemotron.Precision = null, // --precision checkpoint|full (null: the checkpoint's math where it is built)
+    against: ?[]const u8 = null, // kl: the reference run's logits file
     max_tokens: usize = 256,
     sampling: lanes.Sampling = .{ .seed = 0, .temperature = 0 },
     drafts: bool = true,
@@ -230,6 +328,8 @@ const Options = struct {
     solo: bool = false,
     costs: ?[]f64 = null,
     segments: ?usize = null,
+    loops: ?usize = null, // a Dory checkpoint's recurrent passes (run only)
+    chunk: ?usize = null, // kl on a Ripple checkpoint: every prompt row's logits, the prompt in chunks of this many rows
     counts: Counts = .{ .items = .{ 1, 2, 3, 4 }, .len = 4 },
     repeat: usize = 3,
     streams: usize = 4,
@@ -253,10 +353,7 @@ fn parseCounts(text: []const u8) !Counts {
 
 /// The GPU ordinal `--device` or `TF_CUDA_DEVICE` picks before an engine loads (PR #354); nothing set means 0.
 fn deviceOrdinal(flag: ?u32, env: ?[]const u8) !u32 {
-    if (flag) |d| return d;
-    const value = env orelse return 0;
-    if (value.len == 0) return 0;
-    return std.fmt.parseInt(u32, value, 10);
+    return @import("sys").environment.device(flag, env);
 }
 
 fn parseFloats(gpa: std.mem.Allocator, text: []const u8) ![]f64 {
@@ -282,8 +379,9 @@ fn run(gpa: std.mem.Allocator, io: std.Io, e: *nemotron.Engine, o: Options) !u8 
     var drafter: ?nemotron.Drafter = if (o.drafts) try nemotron.Drafter.init(gpa, io, e, o.model, o.graphs, o.costs) else null;
     defer if (drafter) |*d| d.deinit();
     if (drafter) |d| {
-        const v = d.rule.costs.verify;
-        std.debug.print("up to 15 MTP drafts a round, each verified while it pays for its row (measured: {d:.2}/{d:.2}/{d:.2}/{d:.2}/{d:.2} ms at 1/2/4/8/16 rows, {d:.3} ms a draft)\n", .{ v[1], v[2], v[4], v[8], v[16], d.rule.costs.level });
+        const v = d.rules.subset.costs.verify;
+        const w = d.rules.subset.costs.rows;
+        std.debug.print("up to {d} MTP drafts a round, each verified while it pays for its row (measured: {d:.2}/{d:.2}/{d:.2}/{d:.2}/{d:.2} ms at 1/2/4/8/{d} rows, {d:.3} ms a draft)\n", .{ w - 1, v[1], v[2], v[4], v[8], v[w], w, d.rules.subset.costs.level });
     }
     const res = try decode.generate(gpa, io, e, if (drafter) |*d| d else null, o.tokens, count, .{ .stop_eos = o.stop_eos });
     defer gpa.free(res.tokens);
@@ -328,5 +426,5 @@ test "the device ordinal comes from --device, then TF_CUDA_DEVICE, else 0" {
     try std.testing.expectEqual(@as(u32, 3), try deviceOrdinal(null, "3"));
     try std.testing.expectEqual(@as(u32, 0), try deviceOrdinal(null, null));
     try std.testing.expectEqual(@as(u32, 0), try deviceOrdinal(null, ""));
-    try std.testing.expectError(error.Overflow, deviceOrdinal(null, "4294967296"));
+    try std.testing.expectError(error.InvalidEnvironment, @import("sys").environment.parse("TF_CUDA_DEVICE", "4294967296"));
 }

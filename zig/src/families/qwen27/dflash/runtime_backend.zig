@@ -2,15 +2,22 @@
 const std = @import("std");
 const mtl = @import("metal");
 const core = @import("core");
-const op = @import("operators.zig");
-const cfg = @import("config.zig");
+const op = @import("dflash").operators;
+const cfg = @import("dflash").config;
 const ck = @import("../checkpoint.zig");
-const Target = @import("../model.zig").Model;
+pub const Target = @import("runtime_target.zig").Target;
 const callbacks = @import("runtime_callbacks.zig");
-pub const Head = @import("runtime_head.zig").Head;
-pub const Frame = @import("runtime_frame.zig").Frame;
+pub const Head = @import("dflash").runtime_head.Head;
+pub const Frame = @import("dflash").runtime_frame.Frame;
 pub const Ref = core.draft_ops.Ref;
-pub const Cache = struct { keys: mtl.Buffer, values: mtl.Buffer };
+const caches_impl = @import("dflash").caches;
+pub const Cache = caches_impl.Pair(mtl.Buffer);
+pub fn newCaches(a: std.mem.Allocator, device: mtl.Device, c: cfg.Config, layers: usize) ![]Cache {
+    return caches_impl.newCaches(mtl.Buffer, a, device, c, layers);
+}
+pub fn freeCaches(a: std.mem.Allocator, caches: []Cache) void {
+    caches_impl.freeCaches(mtl.Buffer, a, caches);
+}
 const simd = core.row_projection.simd;
 /// Chips without tensor units: a prepared q4 matrix in MLX layout on simdgroup-matrix tiles.
 pub const Tiled = struct {
@@ -19,7 +26,7 @@ pub const Tiled = struct {
     biases: mtl.Buffer,
     n: usize,
     k: usize,
-    fn init(device: mtl.Device, p: core.affine4.Prepared) !Tiled {
+    pub fn init(device: mtl.Device, p: core.affine4.Prepared) !Tiled {
         const w = try device.buffer(p.words.len * 4, options);
         errdefer w.deinit();
         const scales = try device.buffer(p.scales.len * 2, options);
@@ -30,7 +37,7 @@ pub const Tiled = struct {
         @memcpy(biases.slice(u16, p.biases.len), p.biases);
         return .{ .w = w, .scales = scales, .biases = biases, .n = p.n, .k = p.k };
     }
-    fn deinit(t: Tiled) void {
+    pub fn deinit(t: Tiled) void {
         t.w.deinit();
         t.scales.deinit();
         t.biases.deinit();
@@ -42,18 +49,23 @@ pub const Tiled = struct {
 const options = mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked;
 /// Ops a draft frame encodes before committing them, so the GPU starts while the CPU encodes the rest.
 const part_ops = 40;
+/// The first part is short, so the GPU starts while the rest is still being encoded.
+const first_part_ops = 6;
 pub const Backend = struct {
     allocator: std.mem.Allocator,
-    target: *Target,
+    residency: ?mtl.ResidencySet.Follow = null,
+    target: Target,
     checkpoint: *core.checkpoint_metal.Checkpoint,
     config: cfg.Config,
     primitives: core.draft_ops.Ops,
     attention: core.shared_attention.Attention,
+    attention_full: ?core.shared_attention.Attention = null, // a v1 full layer's, over the whole span
     topk: core.bf16_topk_gpu.Ops,
-    head: @import("runtime_head.zig").Head,
+    head: @import("dflash").runtime_head.Head,
     frame: Frame,
     caches: []Cache,
     context: op.Context = .{ .cache = 1, .begin = 0, .end = 0 },
+    batch: []const []Cache = &.{}, // a batched pass's streams' caches, by stream
     transaction: ?u64 = null,
     staged: ?u64 = null,
     appended: u32 = 0,
@@ -62,38 +74,32 @@ pub const Backend = struct {
     prepared: std.AutoHashMapUnmanaged(usize, core.affine4_lane.Adapter) = .empty,
     tiled: std.AutoHashMapUnmanaged(usize, Tiled) = .empty,
     simd: ?simd.Pipelines = null,
-    pub fn init(a: std.mem.Allocator, target: *Target, checkpoint: *core.checkpoint_metal.Checkpoint, c: cfg.Config) !Backend {
+    pub fn init(a: std.mem.Allocator, target: *@import("../model.zig").Model, checkpoint: *core.checkpoint_metal.Checkpoint, c: cfg.Config) !Backend {
+        return initBound(a, Target.qwen(target), checkpoint, c);
+    }
+    pub fn initBound(a: std.mem.Allocator, target: Target, checkpoint: *core.checkpoint_metal.Checkpoint, c: cfg.Config) !Backend {
         try c.check();
         const primitives = try core.draft_ops.Ops.init(target.device);
         errdefer primitives.deinit();
-        const attention = try core.shared_attention.Attention.init(a, target.device, .{ .query_heads = c.heads, .kv_heads = c.kv_heads, .head_dim = c.head_dim, .rotary_dim = c.head_dim, .capacity = c.window + 16, .output = .bf16 });
+        const attention = try core.shared_attention.Attention.init(a, target.device, .{ .query_heads = c.heads, .kv_heads = c.kv_heads, .head_dim = c.head_dim, .capacity = c.window + 16, .output = .bf16 });
         errdefer attention.deinit();
+        const attention_full: ?core.shared_attention.Attention = if (c.span() > c.window) try core.shared_attention.Attention.init(a, target.device, .{ .query_heads = c.heads, .kv_heads = c.kv_heads, .head_dim = c.head_dim, .capacity = c.span() + 16, .output = .bf16 }) else null;
+        errdefer if (attention_full) |x| x.deinit();
         const topk = try core.bf16_topk_gpu.Ops.init(target.device);
         errdefer topk.deinit();
-        var head = try @import("runtime_head.zig").Head.init(a, target.device, target.weights.head);
+        var head = try @import("dflash").runtime_head.Head.init(a, target.device, target.weights.head);
         errdefer head.deinit();
-        const caches = try a.alloc(Cache, c.layers);
-        var made: usize = 0;
-        errdefer {
-            for (caches[0..made]) |cache| {
-                cache.keys.deinit();
-                cache.values.deinit();
-            }
-            a.free(caches);
-        }
-        for (caches) |*cache| {
-            const bytes = @as(usize, c.window + 16) * c.kvWidth() * 2;
-            const keys = try target.device.buffer(bytes, options);
-            const values = target.device.buffer(bytes, options) catch |err| {
-                keys.deinit();
-                return err;
-            };
-            cache.* = .{ .keys = keys, .values = values };
-            made += 1;
-        }
-        return .{ .allocator = a, .target = target, .checkpoint = checkpoint, .config = c, .primitives = primitives, .attention = attention, .topk = topk, .head = head, .frame = .{ .allocator = a, .device = target.device, .queue = target.queue }, .caches = caches };
+        // the trimmed head's shape is the drafter's own: compile its pipeline here, not in the first draft round
+        try target.kernels.prepareDecode(head.linear);
+        const caches = try newCaches(a, target.device, c, c.layers);
+        return .{ .allocator = a, .target = target, .checkpoint = checkpoint, .config = c, .primitives = primitives, .attention = attention, .attention_full = attention_full, .topk = topk, .head = head, .frame = .{ .allocator = a, .device = target.device, .queue = target.queue }, .caches = caches };
     }
+    pub fn setResident(b: *Backend, hook: ?mtl.ResidencySet.Follow) void {
+        @import("../residency.zig").setDraft(b, hook);
+    }
+
     pub fn deinit(b: *Backend) void {
+        b.setResident(null);
         b.frame.deinit();
         var prepared = b.prepared.valueIterator();
         while (prepared.next()) |adapter| adapter.deinit();
@@ -102,54 +108,71 @@ pub const Backend = struct {
         while (tiled.next()) |t| t.deinit();
         b.tiled.deinit(b.allocator);
         if (b.simd) |*p| p.deinit();
-        for (b.caches) |cache| {
-            cache.keys.deinit();
-            cache.values.deinit();
-        }
-        b.allocator.free(b.caches);
+        freeCaches(b.allocator, b.caches);
         b.head.deinit();
         b.topk.deinit();
+        if (b.attention_full) |x| x.deinit();
         b.attention.deinit();
         b.primitives.deinit();
     }
+    /// Prepared q4 linears use tensor adapters or SIMD tiles, keyed by the graph weight address.
     pub fn prepare(b: *Backend) !void {
-        if (!b.target.device.tensorUnits()) return b.prepareTiled();
-        const order = try core.lane_projection.RegOrder.init(b.target.device);
-        defer order.deinit();
-        var iterator = b.checkpoint.tensors.iterator();
-        while (iterator.next()) |entry| {
-            const tensor = entry.value_ptr.*;
-            if (tensor.rank != 2 or !std.mem.endsWith(u8, entry.key_ptr.*, ".weight")) continue;
-            if (tensor.dtype != .bf16 or tensor.shape[0] % 32 != 0 or tensor.shape[1] % 64 != 0) return error.DraftPreparationUnqualified;
-            var prepared_words = try core.affine4.prepare(b.allocator, tensor.host(u16), tensor.shape[0], tensor.shape[1]);
-            defer prepared_words.deinit();
-            const sk = try @import("../projection.zig").split(tensor.shape[0], tensor.shape[1]);
-            const adapter = try core.affine4_lane.Adapter.init(b.allocator, b.target.device, prepared_words, sk, order);
-            const key = @intFromPtr(tensor.buffer.contents() + tensor.offset);
-            b.prepared.put(b.allocator, key, adapter) catch |err| {
-                adapter.deinit();
-                return err;
-            };
-        }
-        if (b.prepared.count() != b.config.linearCount()) return error.DraftTensorCoverage;
+        const units = b.target.device.tensorUnits();
+        const order = if (units) try core.lane_projection.RegOrder.init(b.target.device) else null;
+        defer if (order) |o| o.deinit();
+        if (!units) b.simd = try simd.Pipelines.load(b.target.device);
+        var rows: std.ArrayList(u16) = .empty;
+        defer rows.deinit(b.allocator);
+        var kept = b.checkpoint.tensors.iterator();
+        while (kept.next()) |entry| if (linear(entry.key_ptr.*, entry.value_ptr.rank)) {
+            const t = entry.value_ptr.*;
+            try b.prepareOne(order, @intFromPtr(t.buffer.contents() + t.offset), t.dtype, t.shape, t.host(u16));
+        };
+        var later = b.checkpoint.deferred.iterator();
+        while (later.next()) |entry| if (linear(entry.key_ptr.*, entry.value_ptr.rank)) {
+            const d = entry.value_ptr.*;
+            try rows.resize(b.allocator, d.bytes / 2);
+            try b.checkpoint.read(entry.key_ptr.*, 0, std.mem.sliceAsBytes(rows.items));
+            try b.prepareOne(order, @intFromPtr((try b.checkpoint.view(entry.key_ptr.*)).ptr), d.dtype, d.shape, rows.items);
+        };
+        if ((if (units) b.prepared.count() else b.tiled.count()) != b.config.linearCount()) return error.DraftTensorCoverage;
     }
-    /// The same q4 words, scales and biases as the M5 path, on simdgroup-matrix tiles (every width the tiles' bits).
-    fn prepareTiled(b: *Backend) !void {
-        b.simd = try simd.Pipelines.load(b.target.device);
-        var iterator = b.checkpoint.tensors.iterator();
-        while (iterator.next()) |entry| {
-            const tensor = entry.value_ptr.*;
-            if (tensor.rank != 2 or !std.mem.endsWith(u8, entry.key_ptr.*, ".weight")) continue;
-            if (tensor.dtype != .bf16 or tensor.shape[0] % 32 != 0 or tensor.shape[1] % 64 != 0) return error.DraftPreparationUnqualified;
-            var prepared_words = try core.affine4.prepare(b.allocator, tensor.host(u16), tensor.shape[0], tensor.shape[1]);
-            defer prepared_words.deinit();
+    /// One bf16 [n][k] linear's q4 copy under `key`: an M5 lane adapter, or (no `order`) the same bits on tiles.
+    fn prepareOne(b: *Backend, order: ?core.lane_projection.RegOrder, key: usize, dtype: core.checkpoint_metal.DType, shape: @FieldType(core.checkpoint_metal.Tensor, "shape"), rows: []const u16) !void {
+        if (dtype != .bf16 or shape[0] % 32 != 0 or shape[1] % 64 != 0) return error.DraftPreparationUnqualified;
+        var prepared_words = try core.affine4.prepare(b.allocator, rows, shape[0], shape[1]);
+        defer prepared_words.deinit();
+        if (order) |o| {
+            const adapter = try core.affine4_lane.Adapter.init(b.allocator, b.target.device, prepared_words, try @import("../projection.zig").split(shape[0], shape[1]), o);
+            try @import("../residency.zig").putPrepared(b, key, adapter);
+        } else {
             const t = try Tiled.init(b.target.device, prepared_words);
-            b.tiled.put(b.allocator, @intFromPtr(tensor.buffer.contents() + tensor.offset), t) catch |err| {
-                t.deinit();
-                return err;
-            };
+            try @import("../residency.zig").putTiled(b, key, t);
         }
-        if (b.tiled.count() != b.config.linearCount()) return error.DraftTensorCoverage;
+    }
+    /// The draft's linears: its rank-2 weights, which q4 drafts read only through their prepared copies.
+    pub fn linear(name: []const u8, rank: usize) bool {
+        return rank == 2 and std.mem.endsWith(u8, name, ".weight");
+    }
+    /// `rows` rows of x (contiguous, `w`'s width) through linear `w` into y, outside any drafter frame.
+    pub fn encodeLinear(b: *Backend, e: mtl.ComputeEncoder, w: ck.Tensor, mode: op.Mode, x: Ref, y: Ref, rows: u32) !void {
+        const n: u32 = @intCast(w.shape[0]);
+        const k: u32 = @intCast(w.shape[1]);
+        if (mode == .bf16_reference) {
+            try b.primitives.linear(e, x, try b.weight(w), y, .{ .rows = rows, .n = n, .k = k, .x_stride = k, .w_stride = k, .y_stride = n });
+        } else if (b.tiled.get(@intFromPtr(w.bytes.ptr))) |t| {
+            simd.encode(e, try simd.call(&b.simd.?, t.n, t.k, rows, false, false, 0), t.matrix(), x.buf, x.off, y.buf, y.off);
+        } else {
+            const adapter = b.prepared.get(@intFromPtr(w.bytes.ptr)) orelse return error.DraftPreparationUnqualified;
+            var first: u32 = 0;
+            while (first < rows) : (first += 16) {
+                try adapter.encode(e, .{ .buf = x.buf, .off = x.off + @as(usize, first) * k * 2 }, .{ .buf = y.buf, .off = y.off + @as(usize, first) * n * 2 }, @min(rows - first, 16));
+            }
+        }
+    }
+    /// The attention whose capacity is layer `layer`'s window.
+    pub fn attentionFor(b: *const Backend, layer: u32) *const core.shared_attention.Attention {
+        return if (b.config.layerWindow(layer) > b.config.window) &b.attention_full.? else &b.attention;
     }
     pub fn ops(b: *Backend) op.Ops {
         return .{ .ptr = b, .vtable = &callbacks.vtable };
@@ -157,9 +180,13 @@ pub const Backend = struct {
     pub fn source(b: *Backend) ck.Source {
         return .{ .ptr = b, .getFn = get };
     }
+    /// A tensor's host view; a deferred linear's view only names it (its key), its bytes read once by prepare.
     fn get(ptr: *anyopaque, name: []const u8) !ck.Tensor {
         const b: *Backend = @ptrCast(@alignCast(ptr));
-        return cpu(try b.checkpoint.get(name));
+        const d = b.checkpoint.deferred.get(name) orelse return cpu(try b.checkpoint.get(name));
+        var shape: @FieldType(ck.Tensor, "shape") = @splat(1);
+        @memcpy(shape[0..d.rank], d.shape[0..d.rank]);
+        return .{ .dtype = d.dtype, .rank = @intCast(d.rank), .shape = shape, .bytes = try b.checkpoint.view(name) };
     }
     pub fn cpu(t: core.checkpoint_metal.Tensor) ck.Tensor {
         var shape: @FieldType(ck.Tensor, "shape") = @splat(1);
@@ -175,15 +202,15 @@ pub const Backend = struct {
         if (b.failed) return error.DraftBackendFailed;
         try b.frame.require(epoch);
         b.frame.ops += 1;
-        if (b.frame.ops % part_ops == 0) try b.frame.part();
+        if (b.frame.ops == first_part_ops or b.frame.ops % part_ops == 0) try b.frame.part();
         return b.frame.encoder;
     }
+    /// TF_Q27_PROFILE: the frame's passes join `trace`'s `drafter` class, and its spans keep an open frame's encoder.
+    pub fn profile(b: *Backend, trace: ?*core.gpu_profile.Trace) void {
+        b.frame.profiler = trace;
+    }
     pub fn copy(b: *Backend, e: mtl.ComputeEncoder, x: Ref, y: Ref, rows: u32, width: u32) !void {
-        var first: u32 = 0;
-        while (first < rows) : (first += 128) {
-            const off = @as(usize, first) * width * 2;
-            try b.target.glue.unstack(e, .{ .buffer = x.buf, .offset = x.off + off }, .{ .buffer = y.buf, .offset = y.off + off }, .{ .rows = @min(rows - first, 128), .width = width, .stride = width, .offset = 0 });
-            e.barrier();
-        }
+        try b.target.glue.unstack(e, .{ .buffer = x.buf, .offset = x.off }, .{ .buffer = y.buf, .offset = y.off }, .{ .rows = rows, .width = width, .stride = width, .offset = 0 });
+        e.barrier();
     }
 };

@@ -2,6 +2,7 @@
 const std = @import("std");
 const Io = std.Io;
 const st = @import("../../core/safetensors.zig");
+const digests = @import("../../core/digest_cache.zig");
 
 /// One file's tensors stay resident until written. put owns the bytes, and each blob keeps its allocation alignment.
 pub const Out = struct {
@@ -28,19 +29,34 @@ pub const Out = struct {
         out.* = undefined;
     }
 
+    /// Takes `bytes` (from `gpa`) even when it fails: then they are freed and every list keeps its length.
     pub fn put(out: *Out, name: []const u8, dtype: []const u8, shape: []const usize, bytes: anytype) !void {
+        errdefer out.gpa.free(bytes);
         const a = out.arena.allocator();
-        try out.names.append(out.gpa, try a.dupe(u8, name));
-        try out.dtypes.append(out.gpa, dtype);
-        const shape_copy = try a.alloc(usize, shape.len);
-        @memcpy(shape_copy, shape);
-        try out.shapes.append(out.gpa, shape_copy);
-        try out.blobs.append(out.gpa, std.mem.sliceAsBytes(bytes));
-        try out.blob_aligns.append(out.gpa, comptime std.mem.Alignment.fromByteUnits(@alignOf(std.meta.Child(@TypeOf(bytes)))));
+        const name_copy = try a.dupe(u8, name);
+        const shape_copy = try a.dupe(usize, shape);
+        try out.names.ensureUnusedCapacity(out.gpa, 1);
+        try out.dtypes.ensureUnusedCapacity(out.gpa, 1);
+        try out.shapes.ensureUnusedCapacity(out.gpa, 1);
+        try out.blobs.ensureUnusedCapacity(out.gpa, 1);
+        try out.blob_aligns.ensureUnusedCapacity(out.gpa, 1);
+        out.names.appendAssumeCapacity(name_copy);
+        out.dtypes.appendAssumeCapacity(dtype);
+        out.shapes.appendAssumeCapacity(shape_copy);
+        out.blobs.appendAssumeCapacity(std.mem.sliceAsBytes(bytes));
+        out.blob_aligns.appendAssumeCapacity(comptime std.mem.Alignment.fromByteUnits(@alignOf(std.meta.Child(@TypeOf(bytes)))));
     }
 
     /// Writes the file with `source` recorded under __metadata__ so a reader can refuse a pack from another checkpoint.
     pub fn write(out: *const Out, gpa: std.mem.Allocator, io: Io, path: []const u8, source: []const u8) !void {
+        const root = try digests.environmentRoot(gpa);
+        defer if (root) |r| gpa.free(r);
+        const generated = if (root) |r| try digests.generatedRoot(gpa, r) else null;
+        defer if (generated) |r| gpa.free(r);
+        return out.writeWithCache(gpa, io, path, source, generated);
+    }
+
+    pub fn writeWithCache(out: *const Out, gpa: std.mem.Allocator, io: Io, path: []const u8, source: []const u8, root: ?[]const u8) !void {
         var header: std.Io.Writer.Allocating = .init(gpa);
         defer header.deinit();
         try header.writer.writeAll("{\"__metadata__\":{\"tf_source\":");
@@ -64,8 +80,20 @@ pub const Out = struct {
         std.mem.writeInt(u64, &len, head.len, .little);
         try w.writeAll(&len);
         try w.writeAll(head);
-        for (out.blobs.items) |bytes| try w.writeAll(bytes);
+        var digest = std.crypto.hash.sha2.Sha256.init(.{});
+        if (root != null) {
+            digest.update(&len);
+            digest.update(head);
+        }
+        for (out.blobs.items) |bytes| {
+            try w.writeAll(bytes);
+            if (root != null) digest.update(bytes);
+        }
         try w.flush();
+        if (root != null) {
+            try file.sync(io);
+            try (digests.Cache{ .root = root }).remember(gpa, io, path, try digests.Key.of(file, io), digest.finalResult());
+        }
     }
 };
 
@@ -87,6 +115,8 @@ pub const ShardId = struct {
     name: []const u8,
     size: u64,
     header_sha256: [32]u8,
+    stamp: ?digests.Key = null,
+    payload_sha256: ?[32]u8 = null,
 };
 
 /// A mapped shard's bytes with its true file size (a mapped region can round up to the page).
@@ -94,6 +124,8 @@ pub const MappedShard = struct {
     name: []const u8,
     size: u64,
     bytes: []const u8,
+    stamp: digests.Key,
+    payload_sha256: ?[32]u8 = null,
 };
 
 pub fn hashBytes(bytes: []const u8) [32]u8 {
@@ -102,8 +134,11 @@ pub fn hashBytes(bytes: []const u8) [32]u8 {
     return h;
 }
 
-/// The identity's canonical text: the index file's hash, then each shard's name, size and header hash by name.
-pub fn identityString(gpa: std.mem.Allocator, index_sha256: ?[32]u8, shards: []const ShardId) ![]u8 {
+/// Version 5 separates stable metadata keys from deterministic build-time source-content attestations.
+pub const pack_format = 5;
+
+/// The identity's text: pack format, index and config hashes (the config names the widths), each shard's id.
+pub fn identityString(gpa: std.mem.Allocator, index_sha256: ?[32]u8, config_sha256: ?[32]u8, shards: []const ShardId) ![]u8 {
     const sorted = try gpa.dupe(ShardId, shards);
     defer gpa.free(sorted);
     std.mem.sort(ShardId, sorted, {}, struct {
@@ -113,8 +148,13 @@ pub fn identityString(gpa: std.mem.Allocator, index_sha256: ?[32]u8, shards: []c
     }.lt);
     var w: std.Io.Writer.Allocating = .init(gpa);
     errdefer w.deinit();
+    try w.writer.print("flashnext pack {d}\n", .{pack_format});
     if (index_sha256) |h| try w.writer.print("index {s}\n", .{&std.fmt.bytesToHex(h, .lower)}) else try w.writer.writeAll("index absent\n");
-    for (sorted) |s| try w.writer.print("shard {s} {d} {s}\n", .{ s.name, s.size, &std.fmt.bytesToHex(s.header_sha256, .lower) });
+    if (config_sha256) |h| try w.writer.print("config {s}\n", .{&std.fmt.bytesToHex(h, .lower)}) else try w.writer.writeAll("config absent\n");
+    for (sorted) |s| {
+        try w.writer.print("shard {s} {d} {s}\n", .{ s.name, s.size, &std.fmt.bytesToHex(s.header_sha256, .lower) });
+        if (s.payload_sha256) |sha| try w.writer.print("payload {s}\n", .{&std.fmt.bytesToHex(sha, .lower)});
+    }
     return w.toOwnedSlice();
 }
 
@@ -134,8 +174,8 @@ fn headerLen(memory: []const u8) !usize {
     return hl;
 }
 
-/// Canonical identity text comes from the index bytes and each shard's mapped bytes, shared by builder and engine.
-pub fn identityFromMapped(gpa: std.mem.Allocator, index_bytes: ?[]const u8, shards: []const MappedShard) ![]u8 {
+/// The identity from the index and config bytes and each shard's mapped bytes, shared by builder and engine.
+pub fn identityFromMapped(gpa: std.mem.Allocator, index_bytes: ?[]const u8, config_bytes: ?[]const u8, shards: []const MappedShard) ![]u8 {
     var ids: std.ArrayList(ShardId) = .empty;
     defer ids.deinit(gpa);
     for (shards) |s| {
@@ -143,13 +183,40 @@ pub fn identityFromMapped(gpa: std.mem.Allocator, index_bytes: ?[]const u8, shar
         const size: usize = @intCast(s.size);
         if (s.bytes.len < size) return error.BadSafetensors;
         const hl = try headerLen(s.bytes[0..size]);
-        try ids.append(gpa, .{ .name = s.name, .size = s.size, .header_sha256 = hashBytes(s.bytes[8..][0..hl]) });
+        if (s.stamp.size != s.size) return error.DigestFileChanged;
+        try ids.append(gpa, .{ .name = s.name, .size = s.size, .header_sha256 = hashBytes(s.bytes[8..][0..hl]), .stamp = s.stamp, .payload_sha256 = s.payload_sha256 });
     }
-    return identityString(gpa, if (index_bytes) |b| hashBytes(b) else null, ids.items);
+    return identityString(gpa, if (index_bytes) |b| hashBytes(b) else null, if (config_bytes) |b| hashBytes(b) else null, ids.items);
 }
 
-/// A checkpoint identity is the index hash plus each shard size and header hash, and mappings then unmap.
+/// A stable metadata key; local verified-descriptor failures refuse without reading source payloads.
 pub fn sourceIdentity(gpa: std.mem.Allocator, io: Io, model_dir: []const u8) ![]u8 {
+    const root = try digests.environmentRoot(gpa);
+    defer if (root) |r| gpa.free(r);
+    return sourceIdentityWithCache(gpa, io, model_dir, root);
+}
+
+/// Reuse verified digests when present; a miss stays metadata-only, so warm loads never scan source payloads.
+pub fn sourceIdentityWithCache(gpa: std.mem.Allocator, io: Io, model_dir: []const u8, root: ?[]const u8) ![]u8 {
+    return sourceIdentityMode(gpa, io, model_dir, root, .metadata);
+}
+pub fn buildIdentity(gpa: std.mem.Allocator, io: Io, model_dir: []const u8) ![]u8 {
+    const root = try digests.environmentRoot(gpa);
+    defer if (root) |r| gpa.free(r);
+    return sourceIdentityMode(gpa, io, model_dir, root, .build);
+}
+pub fn identityWithContent(gpa: std.mem.Allocator, io: Io, model_dir: []const u8, root: ?[]const u8, build: bool) ![]u8 {
+    return sourceIdentityMode(gpa, io, model_dir, root, if (build) .build else .verified);
+}
+const IdentityMode = enum { metadata, verified, build };
+fn sourceIdentityMode(gpa: std.mem.Allocator, io: Io, model_dir: []const u8, root: ?[]const u8, mode: IdentityMode) ![]u8 {
+    const config_path = try std.fs.path.join(gpa, &.{ model_dir, "config.json" });
+    defer gpa.free(config_path);
+    const config = Io.Dir.cwd().readFileAlloc(io, config_path, gpa, .limited(1 << 24)) catch |e| switch (e) {
+        error.FileNotFound => null,
+        else => return e,
+    };
+    defer if (config) |c| gpa.free(c);
     const Open = struct { file: Io.File, map: Io.File.MemoryMap };
     var shards: std.ArrayList(MappedShard) = .empty;
     defer shards.deinit(gpa);
@@ -162,20 +229,21 @@ pub fn sourceIdentity(gpa: std.mem.Allocator, io: Io, model_dir: []const u8) ![]
     const index_path = try std.fs.path.join(gpa, &.{ model_dir, "model.safetensors.index.json" });
     defer gpa.free(index_path);
     var mapped = mapFile(io, index_path) catch |e| switch (e) {
-        error.FileNotFound => return identityFromMapped(gpa, null, shards.items),
+        error.FileNotFound => return identityFromMapped(gpa, null, config, shards.items),
         else => return e,
     };
     defer mapped.map.destroy(io);
     defer mapped.file.close(io);
+    if (mapped.map.memory.len > st.index.max_bytes) return error.BadIndex;
     var parsed = try std.json.parseFromSlice(std.json.Value, gpa, mapped.map.memory, .{});
     defer parsed.deinit();
-    const weight_map = parsed.value.object.get("weight_map") orelse return identityFromMapped(gpa, null, shards.items);
+    const weight_map = try st.index.weightMap(parsed.value);
     var names: std.ArrayList([]const u8) = .empty;
     defer {
         for (names.items) |n| gpa.free(n);
         names.deinit(gpa);
     }
-    var it = weight_map.object.iterator();
+    var it = weight_map.iterator();
     while (it.next()) |kv| {
         var dup = false;
         for (names.items) |n| if (std.mem.eql(u8, n, kv.value_ptr.string)) {
@@ -189,9 +257,19 @@ pub fn sourceIdentity(gpa: std.mem.Allocator, io: Io, model_dir: []const u8) ![]
         defer gpa.free(p);
         const shard = try mapFile(io, p);
         try maps.append(gpa, .{ .file = shard.file, .map = shard.map });
-        try shards.append(gpa, .{ .name = name, .size = shard.len, .bytes = shard.map.memory });
+        const stamp = try digests.Key.of(shard.file, io);
+        const cache: digests.Cache = .{ .root = root };
+        var sha: ?[32]u8 = null;
+        if (mode == .build) {
+            sha = hashBytes(shard.map.memory[0..shard.len]);
+            try cache.remember(gpa, io, p, stamp, sha.?);
+        } else if (try cache.checkedFile(gpa, io, shard.file)) |known| {
+            if (mode == .verified) sha = known.value.sha256;
+        }
+        if (!stamp.equal(try digests.Key.of(shard.file, io))) return error.DigestFileChanged;
+        try shards.append(gpa, .{ .name = name, .size = shard.len, .bytes = shard.map.memory, .stamp = stamp, .payload_sha256 = sha });
     }
-    const out = try identityFromMapped(gpa, mapped.map.memory, shards.items);
+    const out = try identityFromMapped(gpa, mapped.map.memory, config, shards.items);
     for (maps.items) |*m| {
         m.map.destroy(io);
         m.file.close(io);
@@ -203,44 +281,117 @@ pub fn sourceIdentity(gpa: std.mem.Allocator, io: Io, model_dir: []const u8) ![]
 fn recordedSource(gpa: std.mem.Allocator, header_json: []const u8) ![]u8 {
     var parsed = try std.json.parseFromSlice(std.json.Value, gpa, header_json, .{});
     defer parsed.deinit();
+    if (parsed.value != .object) return error.BadSafetensors;
     const meta = parsed.value.object.get("__metadata__") orelse return error.PackHasNoSource;
+    if (meta != .object) return error.BadSafetensors;
     const source = meta.object.get("tf_source") orelse return error.PackHasNoSource;
     if (source != .string) return error.PackHasNoSource;
     return gpa.dupe(u8, source.string);
 }
 
-/// A mismatched pack identity is refused, and a pack with no recorded source loads with one warning.
+/// The rebuild advice used by every supplied-pack refusal; arguments remain literal shell words.
+pub fn sourceRefusalMessage(w: *Io.Writer, path: []const u8, model_dir: []const u8) !void {
+    return refusalMessage(w, path, model_dir, "has no recorded source");
+}
+
+fn refusalMessage(w: *Io.Writer, path: []const u8, model_dir: []const u8, reason: []const u8) !void {
+    try w.print("pack {s} {s}; rebuild it with: tf-flashnext-pack ", .{ path, reason });
+    try shellWord(w, model_dir);
+    try w.writeByte(' ');
+    try shellWord(w, std.fs.path.dirname(path) orelse ".");
+    try w.writeAll(" --draft-vocab 'zig/src/families/flashnext/draft_vocab_default.txt'");
+}
+
+fn shellWord(w: *Io.Writer, value: []const u8) !void {
+    try w.writeByte('\'');
+    for (value) |c| if (c == '\'') try w.writeAll("'\\''") else try w.writeByte(c);
+    try w.writeByte('\'');
+}
+
+fn namedSource(gpa: std.mem.Allocator, header: []const u8, path: []const u8, model_dir: []const u8) ![]u8 {
+    return recordedSource(gpa, header) catch |err| {
+        if (err == error.PackHasNoSource and !@import("builtin").is_test) {
+            try logRefusal(gpa, path, model_dir, "has no recorded source");
+        }
+        return err;
+    };
+}
+
+fn logRefusal(gpa: std.mem.Allocator, path: []const u8, model_dir: []const u8, reason: []const u8) !void {
+    if (@import("builtin").is_test) return;
+    var message = Io.Writer.Allocating.init(gpa);
+    defer message.deinit();
+    try refusalMessage(&message.writer, path, model_dir, reason);
+    std.log.err("{s}", .{message.written()});
+}
+
+/// Both an unmarked pack and a pack from another checkpoint are refused before its tensors are used.
 pub fn checkSource(gpa: std.mem.Allocator, io: Io, pack_path: []const u8, model_dir: []const u8) !void {
+    const root = try digests.environmentRoot(gpa);
+    defer if (root) |r| gpa.free(r);
+    return checkSourceWithCache(gpa, io, pack_path, model_dir, root);
+}
+pub fn checkSourceWithCache(gpa: std.mem.Allocator, io: Io, pack_path: []const u8, model_dir: []const u8, root: ?[]const u8) !void {
     var mapped = try mapFile(io, pack_path);
     defer mapped.map.destroy(io);
     defer mapped.file.close(io);
     const hl = try headerLen(mapped.map.memory);
-    const recorded = recordedSource(gpa, mapped.map.memory[8..][0..hl]) catch |e| switch (e) {
-        error.PackHasNoSource => {
-            std.log.warn("pack {s} has no recorded source; skipping the identity check", .{pack_path});
-            return;
-        },
-        else => return e,
-    };
+    const recorded = try namedSource(gpa, mapped.map.memory[8..][0..hl], pack_path, model_dir);
     defer gpa.free(recorded);
-    const identity = try sourceIdentity(gpa, io, model_dir);
+    const identity = try identityWithContent(gpa, io, model_dir, root, false);
     defer gpa.free(identity);
-    if (!std.mem.eql(u8, recorded, identity)) return error.PackSourceMismatch;
+    try matchesSource(gpa, recorded, identity, pack_path, model_dir);
 }
 
-/// The same identity refusal for pack bytes already mapped, with `name` labelling an unmarked pack.
-pub fn checkSourceMapped(gpa: std.mem.Allocator, pack_bytes: []const u8, identity: []const u8, name: []const u8) !void {
+/// Validate a supplied pack's existing identity policy using only its unpopulated mapping and header.
+pub fn checkIdentityPath(gpa: std.mem.Allocator, io: Io, path: []const u8, identity: []const u8, model_dir: []const u8) !void {
+    var mapped = try mapFile(io, path);
+    defer mapped.map.destroy(io);
+    defer mapped.file.close(io);
+    const hl = try headerLen(mapped.map.memory);
+    const recorded = try namedSource(gpa, mapped.map.memory[8..][0..hl], path, model_dir);
+    defer gpa.free(recorded);
+    try matchesSource(gpa, recorded, identity, path, model_dir);
+    try checkContent(gpa, io, recorded, path, model_dir);
+}
+
+/// The same identity refusal for pack bytes already mapped, before the loader consumes their tensors.
+pub fn checkSourceMapped(gpa: std.mem.Allocator, io: Io, pack_bytes: []const u8, identity: []const u8, name: []const u8, model_dir: []const u8) !void {
     if (pack_bytes.len < 8) return error.BadSafetensors;
     const hl = try headerLen(pack_bytes);
-    const recorded = recordedSource(gpa, pack_bytes[8..][0..hl]) catch |e| switch (e) {
-        error.PackHasNoSource => {
-            std.log.warn("pack {s} has no recorded source; skipping the identity check", .{name});
-            return;
-        },
-        else => return e,
-    };
+    const recorded = try namedSource(gpa, pack_bytes[8..][0..hl], name, model_dir);
     defer gpa.free(recorded);
-    if (!std.mem.eql(u8, recorded, identity)) return error.PackSourceMismatch;
+    try matchesSource(gpa, recorded, identity, name, model_dir);
+    try checkContent(gpa, io, recorded, name, model_dir);
+}
+
+/// Add local verified-content checks without changing the cache API's independently supplied metadata key.
+pub fn checkKnownContentPath(gpa: std.mem.Allocator, io: Io, path: []const u8, model_dir: []const u8) !void {
+    var mapped = try mapFile(io, path);
+    defer mapped.map.destroy(io);
+    defer mapped.file.close(io);
+    const hl = try headerLen(mapped.map.memory);
+    const recorded = try namedSource(gpa, mapped.map.memory[8..][0..hl], path, model_dir);
+    defer gpa.free(recorded);
+    const root = try digests.environmentRoot(gpa);
+    defer if (root) |r| gpa.free(r);
+    const current = try identityWithContent(gpa, io, model_dir, root, false);
+    defer gpa.free(current);
+    if (!source_binding.matchesKnown(recorded, current)) return error.PackSourceMismatch;
+}
+fn checkContent(gpa: std.mem.Allocator, io: Io, recorded: []const u8, path: []const u8, model_dir: []const u8) !void {
+    const root = try digests.environmentRoot(gpa);
+    defer if (root) |r| gpa.free(r);
+    const current = try identityWithContent(gpa, io, model_dir, root, false);
+    defer gpa.free(current);
+    try matchesSource(gpa, recorded, current, path, model_dir);
+}
+pub const source_binding = @import("pack_source_binding.zig");
+fn matchesSource(gpa: std.mem.Allocator, recorded: []const u8, identity: []const u8, path: []const u8, model_dir: []const u8) !void {
+    if (!source_binding.matches(recorded, identity)) {
+        try logRefusal(gpa, path, model_dir, "belongs to a different checkpoint or identity format");
+        return error.PackSourceMismatch;
+    }
 }
 
 /// Compare one built pack with a reference dump's file: dtype, shape and every byte; a line per differing tensor.
@@ -303,33 +454,44 @@ test {
     _ = @import("pack_source_test.zig");
 }
 
-/// A no-dump pack cache is complete when both packs are non-empty and their headers match the checkpoint.
+/// Normal caches require explicit matching source metadata and valid, non-empty tensor ranges.
+pub fn packReady(gpa: std.mem.Allocator, io: Io, path: []const u8, identity: []const u8) !bool {
+    const file = Io.Dir.cwd().openFile(io, path, .{}) catch return false;
+    defer file.close(io);
+    const len = try file.length(io);
+    if (len < 8) return false;
+    var buf: [4096]u8 = undefined;
+    var reader = file.reader(io, &buf);
+    var prefix: [8]u8 = undefined;
+    reader.interface.readSliceAll(&prefix) catch return false;
+    const hl = std.mem.readInt(u64, &prefix, .little);
+    if (hl == 0 or hl > len - 8 or hl > 64 << 20) return false;
+    const header = try gpa.alloc(u8, @intCast(hl));
+    defer gpa.free(header);
+    reader.interface.readSliceAll(header) catch return false;
+    const recorded = recordedSource(gpa, header) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return false,
+    };
+    defer gpa.free(recorded);
+    if (!source_binding.matches(recorded, identity)) return false;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const tensors = st.parseHeader(arena.allocator(), header, @intCast(len - 8 - hl)) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return false,
+    };
+    var end: usize = 0;
+    for (tensors.values()) |tensor| end = @max(end, tensor.end);
+    return tensors.count() > 0 and end > 0 and end == len - 8 - hl;
+}
+
+/// The decode and prompt packs have complete headers belonging to this checkpoint.
 pub fn packsReady(gpa: std.mem.Allocator, io: Io, cache_dir: []const u8, identity: []const u8) !bool {
-    const pack_path = try std.fmt.allocPrintSentinel(gpa, "{s}/pack.safetensors", .{cache_dir}, 0);
-    defer gpa.free(pack_path);
-    {
-        const mapped = Io.Dir.cwd().openFile(io, pack_path, .{}) catch return false;
-        defer mapped.close(io);
-        const stat = try mapped.stat(io);
-        if (stat.size < 8) return false;
-        const head = try gpa.alloc(u8, @intCast(stat.size));
-        defer gpa.free(head);
-        var buf: [4096]u8 = undefined;
-        var reader = mapped.reader(io, &buf);
-        try reader.interface.readSliceAll(head);
-        checkSourceMapped(gpa, head, identity, pack_path) catch return false;
+    for ([_][]const u8{ "pack.safetensors", "pack_mlx.safetensors" }) |name| {
+        const path = try std.fs.path.join(gpa, &.{ cache_dir, name });
+        defer gpa.free(path);
+        if (!try packReady(gpa, io, path, identity)) return false;
     }
-    const mlx_path = try std.fmt.allocPrintSentinel(gpa, "{s}/pack_mlx.safetensors", .{cache_dir}, 0);
-    defer gpa.free(mlx_path);
-    const mlx = Io.Dir.cwd().openFile(io, mlx_path, .{}) catch return false;
-    defer mlx.close(io);
-    const mlx_stat = try mlx.stat(io);
-    if (mlx_stat.size < 8) return false;
-    const mlx_head = try gpa.alloc(u8, @intCast(mlx_stat.size));
-    defer gpa.free(mlx_head);
-    var mlx_buf: [4096]u8 = undefined;
-    var mlx_reader = mlx.reader(io, &mlx_buf);
-    try mlx_reader.interface.readSliceAll(mlx_head);
-    checkSourceMapped(gpa, mlx_head, identity, mlx_path) catch return false;
     return true;
 }

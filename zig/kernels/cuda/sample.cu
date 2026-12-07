@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "logprob_rows.cuh"
+#include "common/reduce.cuh"
 
 namespace tf_sample {
 
@@ -51,18 +52,8 @@ __device__ __forceinline__ float race_uniform(unsigned long long seed, unsigned 
     return fminf(uniform(seed, pos, id), __uint_as_float(0x3F7FFFFFu));
 }
 
-// Metal's simd_sum as the host reference has it: a 32-lane butterfly, every lane ending with the sum.
-__device__ __forceinline__ float warp_sum(float x) {
-#pragma unroll
-    for (int off = 16; off > 0; off >>= 1) x += __shfl_xor_sync(FULL, x, off);
-    return x;
-}
-
-__device__ __forceinline__ float warp_max(float x) {
-#pragma unroll
-    for (int off = 16; off > 0; off >>= 1) x = fmaxf(x, __shfl_xor_sync(FULL, x, off));
-    return x;
-}
+using tf_common::warp_sum;
+using tf_common::warp_max;
 
 __device__ __forceinline__ unsigned warp_sum_u(unsigned x) {
 #pragma unroll
@@ -106,7 +97,11 @@ struct Shared {
     unsigned ush[NSG], ush2[NSG];
     unsigned hist[256];
     unsigned st[4];
-    unsigned ck[C], ci[C];
+    union {  // Candidate keys are dead when nucleus extension starts.
+        unsigned ck[C];
+        float probe[16][NSG];
+    };
+    unsigned ci[C];
     unsigned fill[2];
 };
 
@@ -276,7 +271,8 @@ __device__ unsigned first_block(const Row& r, float m, float top_p, float near, 
         sort_n = 32u;
         while (sort_n < n_near) sort_n <<= 1;
     } else {
-        const Top top = top_keys(r, C, s);
+        const unsigned want = (kw == 0u || kw > C) ? C : kw; // pick() only reads the first top_k candidates
+        const Top top = top_keys(r, want, s);
         if (t == 0) {
             s.fill[0] = 0u;
             s.fill[1] = 0u;
@@ -294,6 +290,8 @@ __device__ unsigned first_block(const Row& r, float m, float top_p, float near, 
                 s.ci[at] = i;
             }
         }
+        sort_n = 32u;
+        while (sort_n < want) sort_n <<= 1;
         n_cand = top.above + top.need;
     }
     __syncthreads();
@@ -316,73 +314,15 @@ __device__ unsigned first_block(const Row& r, float m, float top_p, float near, 
     return min(n_cand, C);
 }
 
-// The probability mass (over `norm`) of the tokens after `b`, inside `top`, at or above `lo`, and inside `cut`.
-__device__ float mass(const Row& r, float m, float norm, float lo, Mark b, Mark top, Mark cut, bool strict, Shared& s) {
-    float x = 0.0f;
-    for (unsigned i = r.t; i < r.V; i += TG) {
-        const float v = r.v(i);
-        if (!(v >= lo)) continue;
-        const unsigned k = key(v);
-        const bool inside = strict ? (k > cut.key || (k == cut.key && i < cut.id)) : at_or_before(k, i, cut);
-        if (after(k, i, b) && at_or_before(k, i, top) && inside) x += expf(v - m) / norm;
-    }
-    return group_sum(x, r, s);
-}
+#include "sample_nucleus.cuh"
 
-// The nucleus's last token past the block: the first place whose prefix reaches top_p, by bits of key then id.
-__device__ Mark extend(const Row& r, float m, float norm, float lo, float top_p, float cum, Mark b, Mark top, Shared& s) {
-    if (!(cum + mass(r, m, norm, lo, b, top, end_mark(), false, s) >= top_p)) return end_mark();
-    unsigned k = 0u;
-    for (int bit = 31; bit >= 0; bit--) {
-        const unsigned cand = k | (1u << bit);
-        if (cum + mass(r, m, norm, lo, b, top, Mark{cand, 0xFFFFFFFFu}, false, s) >= top_p) k = cand;
-    }
-    unsigned id = 0u;
-    for (int bit = 31 - __clz(r.V - 1u); bit >= 0; bit--) {
-        const unsigned cand = id | (1u << bit);
-        if (cand >= r.V) continue;
-        if (cum + mass(r, m, norm, lo, b, top, Mark{k, cand}, true, s) < top_p) id = cand;
-    }
-    return Mark{k, id};
-}
-
-// The nucleus's last token: the sequential sum over the first block, extended past it when it falls short.
-__device__ Mark nucleus(const Row& r, float m, float lo, float top_p, float near, unsigned kc, bool whole, Mark top, Shared& s) {
-    float z = 0.0f;
-    const unsigned n = first_block(r, m, top_p, near, whole ? 0u : kc, z, s);
-    const float norm = whole ? z : mass(r, m, 1.0f, -INFINITY, Mark{0xFFFFFFFFu, 0xFFFFFFFFu}, top, end_mark(), false, s);
-    if (r.t == 0) {
-        float cum = 0.0f;
-        unsigned keep = 0u;
-        for (unsigned j = 0; j < n; j++) {
-            cum += expf(val(s.ck[j]) - m) / norm;
-            if (cum >= top_p) {
-                keep = j + 1;
-                break;
-            }
-        }
-        s.st[0] = keep;
-        s.fsh2[0] = cum;
-    }
-    __syncthreads();
-    const unsigned keep = s.st[0];
-    const float cum = s.fsh2[0];
-    const Mark last = keep > 0u ? Mark{s.ck[keep - 1u], s.ci[keep - 1u]} : Mark{s.ck[n - 1u], s.ci[n - 1u]};
-    __syncthreads();
-    return keep > 0u ? last : extend(r, m, norm, lo, top_p, cum, last, top, s);
-}
-
-// tf_gpu_sample: the top_k candidates, the top_p and min_p cuts, then the race; PROB (if any) gets the pick's share.
+// tf_gpu_sample's cuts and race over the sorted candidates in s.ck / s.ci (z: the row's mass, used with top_k off).
 template <bool MAP>
-__device__ void gpu_sample(const __nv_bfloat16* L, unsigned V, const Rule& rl, unsigned position, const long long* IDS,
-                           unsigned* TOK, float* PROB, Shared& s) {
+__device__ void pick(const Rule& rl, float m, float z, unsigned n_cand, unsigned position, const long long* IDS, unsigned* TOK,
+                     float* PROB, Shared& s) {
     const unsigned t = threadIdx.x, lane = t & 31u, sg = t >> 5;
-    const Row r{L, V, rl.inv_t, t, lane, sg};
     const unsigned kc = rl.top_k;
     const unsigned cap = (kc == 0u || kc > C) ? C : kc;
-    const float m = row_max(r, s);
-    float z = 0.0f;
-    const unsigned n_cand = first_block(r, m, rl.top_p, rl.near, kc, z, s);
     if (t == 0) {
         const unsigned n = min(n_cand, cap);
         float norm = z;
@@ -440,6 +380,18 @@ __device__ void gpu_sample(const __nv_bfloat16* L, unsigned V, const Rule& rl, u
         *TOK = MAP ? static_cast<unsigned>(IDS[s.ci[bj]]) : s.ci[bj];
         if (PROB) *PROB = expf(val(s.ck[bj]) - m) / norm;
     }
+}
+
+// tf_gpu_sample: the top_k candidates, the top_p and min_p cuts, then the race; PROB (if any) gets the pick's share.
+template <bool MAP>
+__device__ void gpu_sample(const __nv_bfloat16* L, unsigned V, const Rule& rl, unsigned position, const long long* IDS,
+                           unsigned* TOK, float* PROB, Shared& s) {
+    const unsigned t = threadIdx.x, lane = t & 31u, sg = t >> 5;
+    const Row r{L, V, rl.inv_t, t, lane, sg};
+    const float m = row_max(r, s);
+    float z = 0.0f;
+    const unsigned n_cand = first_block(r, m, rl.top_p, rl.near, rl.top_k, z, s);
+    pick<MAP>(rl, m, z, n_cand, position, IDS, TOK, PROB, s);
 }
 
 // The kept tokens' race over the whole row (value - log(-log(u)), ties to the earlier in the order).
@@ -515,14 +467,14 @@ __device__ void sample_full(const __nv_bfloat16* L, unsigned V, const Rule& rl, 
     if (r.t == 0) *PROB = expf(pick - m) / z; // the pick's share of the top_k mass at T
 }
 
-// The Metal engine's choice: tf_sample_full for top_k off or past 1,024, tf_gpu_sample for the rest.
-template <bool MAP>
+// The Metal engine's choice: tf_sample_full for top_k off or past 1,024, else tf_gpu_sample; OWN: rule[r] and meta[r].
+template <bool MAP, bool OWN = false>
 __device__ void draw(const __nv_bfloat16* L, unsigned V, const Rule* rule, const int* meta, int offset, unsigned* TOK,
                      const long long* IDS, float* PROB) {
     __shared__ Shared s;
     const unsigned row = blockIdx.x;
-    const Rule rl = *rule;
-    const unsigned position = static_cast<unsigned>(meta[0] + static_cast<int>(row) + 1 + offset);
+    const Rule rl = rule[OWN ? row : 0u];
+    const unsigned position = static_cast<unsigned>(meta[OWN ? row : 0u] + static_cast<int>(OWN ? 0u : row) + 1 + offset);
     const __nv_bfloat16* L_row = L + static_cast<size_t>(row) * V;
     if (rl.top_k == 0u || rl.top_k > C) {
         sample_full<MAP>(L_row, V, rl, position, IDS, TOK + row, PROB ? PROB + row : nullptr, s);
@@ -530,6 +482,7 @@ __device__ void draw(const __nv_bfloat16* L, unsigned V, const Rule* rule, const
         gpu_sample<MAP>(L_row, V, rl, position, IDS, TOK + row, PROB ? PROB + row : nullptr, s);
     }
 }
+
 
 }  // namespace tf_sample
 
@@ -539,6 +492,8 @@ extern "C" __global__ void __launch_bounds__(1024) tf_draw(const __nv_bfloat16* 
     tf_sample::draw<false>(L, V, rule, meta, offset, TOK, nullptr, PROB);
 }
 
+#include "sample_rows.cuh"
+
 // The same over a column subset whose token ids are IDS (int64, a draft head's vocabulary): noise and token by id.
 extern "C" __global__ void __launch_bounds__(1024) tf_draw_ids(const __nv_bfloat16* L, unsigned V, const tf_sample::Rule* rule,
                                                                const int* meta, int offset, unsigned* TOK, const long long* IDS,
@@ -546,9 +501,45 @@ extern "C" __global__ void __launch_bounds__(1024) tf_draw_ids(const __nv_bfloat
     tf_sample::draw<true>(L, V, rule, meta, offset, TOK, IDS, PROB);
 }
 
-// Rows of bf16 logits [rows, V]: row r's LP_WORDS words at OUT + r * LP_WORDS for PICK[r] and k (at most 20) best.
-extern "C" __global__ void __launch_bounds__(1024) tf_logprob_rows(const __nv_bfloat16* L, unsigned V, const unsigned* PICK,
-                                                                   unsigned k, unsigned* OUT) {
-    const unsigned row = blockIdx.x;
-    tf_logprob::logprob_row(L + static_cast<size_t>(row) * V, V, PICK[row], k, OUT + static_cast<size_t>(row) * tf_logprob::LP_WORDS);
+#include "pitched_draw.cuh"
+
+// Logical-width sampling over pitched rows; both ID mappings use the same block-owned buffer.
+extern "C" __global__ void __launch_bounds__(1024) tf_draw_pitched(const __nv_bfloat16* L, unsigned V, unsigned pitch,
+    const tf_sample::Rule* rule, const int* meta, int offset, unsigned* TOK, const long long* IDS, float* PROB) {
+    __shared__ tf_sample::Shared s;
+    if (IDS) tf_sample::draw_pitched<true>(L, V, rule, meta, offset, TOK, IDS, PROB, pitch, s);
+    else tf_sample::draw_pitched<false>(L, V, rule, meta, offset, TOK, nullptr, PROB, pitch, s);
 }
+
+// Rows of bf16 logits [rows, V]: row r's LP_WORDS words at OUT + r * LP_WORDS for PICK[r], k (at most 20) best, rank.
+extern "C" __global__ void __launch_bounds__(1024) tf_logprob_rows(const __nv_bfloat16* L, unsigned V, const unsigned* PICK,
+                                                                   unsigned k, unsigned rank, unsigned* OUT) {
+    const unsigned row = blockIdx.x;
+    tf_logprob::logprob_row(L + static_cast<size_t>(row) * V, V, PICK[row], k, rank != 0, OUT + static_cast<size_t>(row) * tf_logprob::LP_WORDS);
+}
+
+extern "C" __global__ void __launch_bounds__(256) tf_topk_slices(const __nv_bfloat16* L, unsigned V, unsigned k, unsigned slices, float* PV,
+                                                                 unsigned* PI) {
+    tf_logprob::topk_slice(L, V, k, slices, PV, PI);
+}
+
+extern "C" __global__ void __launch_bounds__(256) tf_topk_merge(const float* PV, const unsigned* PI, unsigned n, unsigned k, unsigned* OUT) {
+    tf_logprob::topk_merge(PV, PI, n, k, OUT + static_cast<size_t>(blockIdx.x) * tf_logprob::LP_WORDS);
+}
+
+// Structured output: row r's disallowed tokens become -inf before its draw; W words a row, t at bit t % 32 of t / 32.
+extern "C" __global__ void __launch_bounds__(256) tf_grammar_mask(__nv_bfloat16* L, unsigned V, const unsigned* BITS, unsigned W) {
+    const unsigned row = blockIdx.x;
+    __nv_bfloat16* x = L + static_cast<size_t>(row) * V;
+    for (unsigned w = threadIdx.x; w < W; w += blockDim.x) {
+        const unsigned allowed = BITS[static_cast<size_t>(row) * W + w];
+        if (allowed == 0xFFFFFFFFu) continue;
+        for (unsigned b = 0; b < 32u; b++) {
+            const unsigned t = w * 32u + b;
+            if (t < V && ((allowed >> b) & 1u) == 0u) x[t] = __ushort_as_bfloat16(static_cast<unsigned short>(0xFF80u));
+        }
+    }
+}
+#include "sample_penalties.cuh"
+#include "sample_slices.cuh"
+#include "sample_topk_rows.cuh"

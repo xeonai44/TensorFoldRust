@@ -1,0 +1,165 @@
+//! The XPU contract's device: the card by PCI id, its images, and guarded buffers with poisoned outputs.
+const std = @import("std");
+const xpu = @import("xpu");
+const ze = @import("ze");
+const core = @import("core");
+const images = @import("xpu_contract_images");
+
+const guarded = @import("contract_guarded.zig");
+
+pub const guard = guarded.guard;
+
+/// The image a kernel lives in: the Qwen3.8-27B glue, TP, gate 5's controls, gates 1 to 4's, or Inkling 2's three.
+pub const Image = enum { glue, tp, decode, attn_upstream, merge_upstream, controls, gate, flashnext_fp8, flashnext35_gdnexact, inkling2, inkling2_upstream, inkling2_controls, builtins, prep_rsqrt, prep_sqrt };
+
+pub fn blob(i: Image) []const u8 {
+    return switch (i) {
+        .glue => &images.glue,
+        .tp => &images.tp,
+        .decode => &images.decode,
+        .attn_upstream => &images.attn_upstream,
+        .merge_upstream => &images.merge_upstream,
+        .controls => &images.controls,
+        .gate => &images.gate_controls,
+        .flashnext_fp8 => &images.flashnext_fp8,
+        .flashnext35_gdnexact => &images.flashnext35_gdnexact,
+        .inkling2 => &images.inkling2,
+        .inkling2_upstream => &images.inkling2_upstream,
+        .inkling2_controls => &images.inkling2_controls,
+        .builtins => &images.contract_probe,
+        .prep_rsqrt => &images.contract_inkling2_prep_rsqrt,
+        .prep_sqrt => &images.contract_inkling2_prep_sqrt,
+    };
+}
+
+/// One card, its context and stream, and the contract images loaded native for it.
+pub const Dev = struct {
+    drv: xpu.Driver,
+    ctx: xpu.Context,
+    s: xpu.Stream,
+    glue: xpu.Module,
+    tp: xpu.Module,
+    decode: xpu.Module,
+    attn_upstream: xpu.Module,
+    merge_upstream: xpu.Module,
+    controls: ?xpu.Module, // the driver refuses the whole image when one control asks for more SLM than it has
+    controls_err: ?anyerror = null,
+    gate: xpu.Module,
+    flashnext_fp8: xpu.Module,
+    flashnext35_gdnexact: xpu.Module,
+    inkling2: xpu.Module,
+    inkling2_upstream: xpu.Module,
+    inkling2_controls: xpu.Module,
+    builtins: xpu.Module,
+    prep_rsqrt: xpu.Module,
+    prep_sqrt: xpu.Module,
+
+    /// Opens the card `ordinal` names, else the first Arc card, and loads every image; `self` stays where it is.
+    pub fn init(self: *Dev, ordinal: ?u32) !void {
+        self.drv = try xpu.Driver.open();
+        self.ctx = try xpu.Context.init(&self.drv, ordinal);
+        self.s = try xpu.Stream.init(&self.ctx);
+        self.glue = try self.load(.glue);
+        self.tp = try self.load(.tp);
+        self.decode = try self.load(.decode);
+        self.attn_upstream = try self.load(.attn_upstream);
+        self.merge_upstream = try self.load(.merge_upstream);
+        self.controls = xpu.Module.loadNative(&self.ctx, blob(.controls)) catch |e| blk: {
+            self.controls_err = e;
+            break :blk null;
+        };
+        self.gate = try self.load(.gate);
+        self.flashnext_fp8 = try self.load(.flashnext_fp8);
+        self.flashnext35_gdnexact = try self.load(.flashnext35_gdnexact);
+        self.inkling2 = try self.load(.inkling2);
+        self.inkling2_upstream = try self.load(.inkling2_upstream);
+        self.inkling2_controls = try self.load(.inkling2_controls);
+        self.builtins = try self.load(.builtins);
+        self.prep_rsqrt = try self.load(.prep_rsqrt);
+        self.prep_sqrt = try self.load(.prep_sqrt);
+    }
+
+    /// One image onto the card; a failure names the image, so a rig that cannot start says which blob it refused.
+    fn load(self: *Dev, i: Image) !xpu.Module {
+        return xpu.Module.loadNative(&self.ctx, blob(i)) catch |e| {
+            std.log.err("contract rig: image {s} did not load: {s}", .{ @tagName(i), @errorName(e) });
+            return e;
+        };
+    }
+
+    pub fn deinit(self: *Dev) void {
+        self.flashnext35_gdnexact.unload();
+        self.flashnext_fp8.unload();
+        self.prep_sqrt.unload();
+        self.prep_rsqrt.unload();
+        self.builtins.unload();
+        self.inkling2_controls.unload();
+        self.inkling2_upstream.unload();
+        self.inkling2.unload();
+        self.gate.unload();
+        if (self.controls) |*m| m.unload();
+        self.tp.unload();
+        self.glue.unload();
+        self.decode.unload();
+        self.attn_upstream.unload();
+        self.merge_upstream.unload();
+        self.s.deinit();
+        self.ctx.deinit();
+        self.drv.close();
+    }
+
+    pub fn module(self: *Dev, i: Image) !*xpu.Module {
+        return switch (i) {
+            .glue => &self.glue,
+            .tp => &self.tp,
+            .decode => &self.decode,
+            .attn_upstream => &self.attn_upstream,
+            .merge_upstream => &self.merge_upstream,
+            .controls => if (self.controls) |*m| m else error.ControlsNotBuilt,
+            .gate => &self.gate,
+            .flashnext_fp8 => &self.flashnext_fp8,
+            .flashnext35_gdnexact => &self.flashnext35_gdnexact,
+            .inkling2 => &self.inkling2,
+            .inkling2_upstream => &self.inkling2_upstream,
+            .inkling2_controls => &self.inkling2_controls,
+            .builtins => &self.builtins,
+            .prep_rsqrt => &self.prep_rsqrt,
+            .prep_sqrt => &self.prep_sqrt,
+        };
+    }
+
+    /// The record of the launch `symbol` names, so the kernel is made at the work-group the audit checked.
+    pub fn kernelFor(self: *Dev, i: Image, symbol: []const u8, a: std.mem.Allocator) !xpu.Kernel {
+        const rec = recordOf(symbol) orelse return error.NoRecord;
+        const name = try a.allocSentinel(u8, rec.launch.symbol.len, 0);
+        defer a.free(name); // zeKernelCreate copies the name
+        @memcpy(name, rec.launch.symbol);
+        return (try self.module(i)).kernel(name, rec.launch.threads);
+    }
+
+    /// A kernel by its exact name with the work-group size the caller sets.
+    pub fn kernel(self: *Dev, i: Image, symbol: [:0]const u8, threads: [3]u32) !xpu.Kernel {
+        return (try self.module(i)).kernel(symbol, threads);
+    }
+
+    /// A kernel by name with no work-group set: its own properties, not a refused size, are what a caller reads.
+    pub fn probe(self: *Dev, i: Image, symbol: [:0]const u8) !xpu.Kernel {
+        return (try self.module(i)).kernelAt(symbol);
+    }
+
+    /// The kernel's own properties as the driver reports them.
+    pub fn properties(self: *Dev, k: xpu.Kernel) !ze.KernelProperties {
+        var p: ze.KernelProperties = .{};
+        try self.ctx.d.check(self.ctx.d.api.zeKernelGetProperties(k.handle, &p), "zeKernelGetProperties");
+        return p;
+    }
+};
+
+/// The launch record `symbol` names, from the XPU records the audit holds.
+pub fn recordOf(symbol: []const u8) ?core.xpu_records.Record {
+    for (core.xpu_records.records) |r| if (std.mem.eql(u8, r.launch.symbol, symbol)) return r;
+    return null;
+}
+
+/// One call's device buffers on the contract's card.
+pub const Rig = guarded.Rig(Dev);

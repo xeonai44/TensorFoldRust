@@ -1,6 +1,8 @@
 //! FlashNext text dimensions and quantization declarations are checked before weight or cache allocation.
 const std = @import("std");
-const affine = @import("affine.zig");
+const affine = @import("spec.zig");
+const rope_config = @import("rope_config");
+const checkpoint_config = @import("checkpoint_config");
 
 pub const Kind = enum { linear_attention, sparse_attention };
 pub const Gate = enum { sigmoid, silu };
@@ -13,6 +15,7 @@ pub const Config = struct {
     quant: std.json.ObjectMap,
     hidden: usize,
     vocab: usize,
+    max_pos: usize,
     layers: usize,
     kinds: [max_layers]Kind = undefined,
     eps: f32,
@@ -54,6 +57,8 @@ pub const Config = struct {
     eos: [16]u32 = @splat(0),
     eos_count: usize = 0,
     global_affine: affine.Spec,
+    /// A widths.Widths set by a tensor reader; widths.quantization reads it, so this file imports no core.
+    widths: ?*const anyopaque = null,
 
     pub fn deinit(c: *Config) void {
         c.parsed.deinit();
@@ -93,7 +98,8 @@ pub const Config = struct {
         return c.kinds[i];
     }
 
-    pub fn quantization(c: *const Config, path: []const u8) !?affine.Spec {
+    /// The config's own width for `path`, keys spelled by `canonical` (core/quant/keys.zig): this file imports no core.
+    pub fn declared(c: *const Config, path: []const u8, canonical: *const fn ([]const u8) []const u8) !?affine.Spec {
         const wanted = canonical(path);
         var found = false;
         var answer: ?affine.Spec = c.global_affine;
@@ -112,14 +118,6 @@ pub const Config = struct {
         return answer;
     }
 };
-
-fn canonical(value: []const u8) []const u8 {
-    var path = if (std.mem.endsWith(u8, value, ".weight")) value[0 .. value.len - 7] else value;
-    for ([_][]const u8{ "model.language_model.", "language_model.", "text_model.", "model." }) |prefix| {
-        if (std.mem.startsWith(u8, path, prefix)) path = path[prefix.len..];
-    }
-    return path;
-}
 
 fn same(a: ?affine.Spec, b: ?affine.Spec) bool {
     if (a == null or b == null) return a == null and b == null;
@@ -202,15 +200,21 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8) !Config {
     const root = try object(parsed.value);
     const text = if (root.get("text_config")) |v| if (v == .object and v.object.count() > 0) v.object else root else root;
     const tag = root.get("model_type") orelse text.get("model_type") orelse return error.MissingFlashField;
-    if (tag != .string or !std.mem.eql(u8, tag.string, "qwen4_exp")) return error.NotFlashNext;
+    if (tag != .string) return error.NotFlashNext;
+    // transformers' qwen4_moe is qwen4_exp renamed: the same classes and weight names
+    if (!std.mem.eql(u8, checkpoint_config.canonicalModelType(tag.string), "qwen4_exp")) return error.NotFlashNext;
     const quant = try quantBlock(root, text);
     if (quant.get("quant_method")) |v| if (v != .null and (v != .string or (!std.mem.eql(u8, v.string, "mlx") and !std.mem.eql(u8, v.string, "affine")))) return error.UnsupportedAffineMode;
-    const rope = if (text.get("rope_parameters")) |v| if (v == .null) std.json.ObjectMap.empty else try object(v) else std.json.ObjectMap.empty;
-    for ([_][]const u8{ "rope_type", "type" }) |key| if (rope.get(key)) |v| if (v != .string or !std.mem.eql(u8, v.string, "default")) return error.UnsupportedFlashRope;
+    const rope = (rope_config.params(text) catch return error.InvalidFlashConfig) orelse std.json.ObjectMap.empty;
+    // `--context` sets Metal's YaRN factor, never the config
+    if (rope_config.scaled(text, rope)) |key| {
+        std.log.warn("Flash Next config.json: {s} asks for scaled RoPE (YaRN); this reader runs plain RoPE", .{key});
+        return error.UnsupportedFlashRope;
+    }
     const hidden = try required(text, "hidden_size");
     const heads = try required(text, "num_attention_heads");
     const head_dim = if (text.get("head_dim")) |v| if (v == .null or (v == .integer and v.integer == 0)) hidden / heads else try integer(v) else hidden / heads;
-    const partial = try number(rope.get("partial_rotary_factor") orelse text.get("partial_rotary_factor") orelse .{ .float = 0.25 });
+    const partial = try number(rope_config.pick(rope, text, "partial_rotary_factor", .both) orelse .{ .float = 0.25 });
     if (partial < 0 or partial > 1 or head_dim == 0) return error.UnsupportedFlashRope;
     const gate: std.json.Value = text.get("output_gate_type") orelse .{ .string = "sigmoid" };
     if (gate != .string) return error.UnsupportedFlashGate;
@@ -221,12 +225,13 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8) !Config {
         .hidden = hidden,
         .heads = heads,
         .vocab = try required(text, "vocab_size"),
+        .max_pos = try optional(text, "max_position_embeddings", 262_144),
         .layers = try required(text, "num_hidden_layers"),
         .eps = @floatCast(try number(text.get("rms_norm_eps") orelse return error.MissingFlashField)),
         .kv_heads = try required(text, "num_key_value_heads"),
         .head_dim = head_dim,
         .rotary_dim = @intFromFloat(@as(f64, @floatFromInt(head_dim)) * partial),
-        .rope_theta = try number(rope.get("rope_theta") orelse .{ .float = 10_000_000 }),
+        .rope_theta = try number(rope_config.pick(rope, text, "rope_theta", .params) orelse .{ .float = 10_000_000 }),
         .key_heads = try required(text, "linear_num_key_heads"),
         .value_heads = try required(text, "linear_num_value_heads"),
         .key_dim = try required(text, "linear_key_head_dim"),
@@ -257,6 +262,7 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8) !Config {
         .mrope_section = .{ 11, 11, 10 },
         .global_affine = try spec(quant, null),
     };
+    if (c.max_pos == 0) return error.InvalidFlashShape;
     if (c.layers > max_layers or c.heads % c.kv_heads != 0 or c.value_heads % c.key_heads != 0 or c.topk > c.experts) return error.InvalidFlashShape;
     if (c.conv < 2 or c.hc_count == 0 or c.hc_lowrank == 0 or c.index_ratio == 0 or c.index_heads == 0 or c.index_kv_heads == 0 or c.index_heads % c.index_kv_heads != 0 or c.index_dim == 0 or c.index_budget == 0 or c.index_budget % c.index_ratio != 0) return error.InvalidFlashShape;
     if (c.mtp.source_layer) |i| if (i >= c.layers) return error.InvalidFlashMtp;
@@ -353,7 +359,7 @@ pub fn pleRef(c: *const Config) !PleRef {
     const half = @max(1, ((@as(u64, 1) << 63) - 1) / @max(c.vocab, 1) / 2);
     var multipliers: [3]i64 = undefined;
     for (0..3) |i| {
-        multipliers[i] = @intCast(2 * (splitmix64(c.seed +% golden * (i + 1)) % half) + 1);
+        multipliers[i] = @intCast(2 * (splitmix64(c.seed +% golden *% (i + 1)) % half) + 1);
     }
     // the PLE layer's eos is the text config's eos_token_id (model_layers.py), not the root generation one
     const eos: i64 = blk: {
@@ -366,4 +372,30 @@ pub fn pleRef(c: *const Config) !PleRef {
         break :blk 0;
     };
     return .{ .eos = eos, .multipliers = multipliers, .sizes = sizes, .offsets = offsets };
+}
+
+test "qwen4_moe: transformers' official name for qwen4_exp parses to the same Config; other names stay refused" {
+    const a = std.testing.allocator;
+    const fixture = @embedFile("fixtures/config.json");
+    // qwen4_exp -> qwen4_moe also turns text_config's qwen4_exp_text into qwen4_moe_text
+    const renamed = try std.mem.replaceOwned(u8, a, fixture, "qwen4_exp", "qwen4_moe");
+    defer a.free(renamed);
+    try std.testing.expect(std.mem.indexOf(u8, renamed, "\"model_type\": \"qwen4_moe_text\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, renamed, "qwen4_exp") == null);
+    var want = try parse(a, fixture);
+    defer want.deinit();
+    var got = try parse(a, renamed);
+    defer got.deinit();
+    inline for (@typeInfo(Config).@"struct".field_names) |name| {
+        // the JSON handles and the reader-set widths pointer are not values; kinds is compared up to layers below
+        comptime var skip = false;
+        inline for (.{ "parsed", "text", "quant", "kinds", "widths" }) |n| {
+            skip = skip or comptime std.mem.eql(u8, name, n);
+        }
+        if (!skip) try std.testing.expectEqualDeep(@field(want, name), @field(got, name));
+    }
+    try std.testing.expectEqualSlices(Kind, want.kinds[0..want.layers], got.kinds[0..got.layers]);
+    const other = try std.mem.replaceOwned(u8, a, fixture, "\"qwen4_exp\"", "\"qwen4_moe_draft\"");
+    defer a.free(other);
+    try std.testing.expectError(error.NotFlashNext, parse(a, other));
 }

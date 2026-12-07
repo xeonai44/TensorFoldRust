@@ -66,7 +66,7 @@ def chat_cases() -> list[tuple[str, str, list[Any]]]:
 
 def tool_cases() -> list[tuple[str, str, list[Any]]]:
     out: list[tuple[str, str, list[Any]]] = []
-    for s in ("qwen_tool", "qwen_tool_think", "xml_tool", "two_tools", "glm_tool", "gemma_tool", "dsml_tool", "bare_json", "bad_tool", "plain"):
+    for s in ("qwen_tool", "qwen_tool_think", "xml_tool", "two_tools", "glm_tool", "gemma_tool", "dsml_tool", "lfm2_tool", "lfm2_json", "lfm2_typed", "lfm2_two", "bare_json", "bad_tool", "plain"):
         for stream in (False, True):
             out.append(("tools", f"{s}{'-stream' if stream else ''}", [post("/v1/chat/completions", chat(s, tools=TOOLS, stream=stream))]))
         out.append(("tools", f"{s}-single", [post("/v1/chat/completions", chat(s, tools=TOOLS, parallel_tool_calls=False))]))
@@ -91,7 +91,7 @@ def error_cases() -> list[tuple[str, str, list[Any]]]:
     bodies = {
         "not-json": b"{nope", "list-body": b"[]", "null-body": b"null", "empty-body": b"", "string-body": b'"x"',
         "bad-utf8": b'{"messages": "\xff"}', "trailing-comma": b'{"a": 1,}',
-        "n-two": chat("plain", n=2), "logprobs": chat("plain", logprobs=True), "top-logprobs": chat("plain", top_logprobs=3),
+        "n-seventeen": chat("plain", n=17), "logprobs": chat("plain", logprobs=True), "top-logprobs": chat("plain", top_logprobs=3),
         "temperature-text": chat("plain", temperature="abc"), "min-p": chat("plain", min_p=2), "top-k-float": chat("plain", top_k=1.5),
         "ignore-eos-null": chat("plain", ignore_eos=None), "stop-empty": chat("plain", stop=[""]), "stop-int": chat("plain", stop=5),
         "messages-missing": {"model": "x"}, "messages-empty": {"messages": []}, "role-robot": {"messages": [{"role": "robot", "content": "x"}]},
@@ -125,6 +125,10 @@ def completion_cases(encode: Any) -> list[tuple[str, str, list[Any]]]:
         out.append(("completions", f"{name}-stream", [post("/v1/completions", {**bodies[name], "stream": True})]))
     out.append(("completions", "usage-chunk", [post("/v1/completions", {**bodies["text"], "stream": True, "stream_options": {"include_usage": True}})]))
     out.append(("completions", "think-script", [post("/v1/completions", {"prompt": "x @script=think", "stream": True})]))
+    for name, extra in (("echo-false", {"echo": False}), ("echo-unsupported", {"echo": True}), ("echo-stream", {"echo": True, "stream": True})):
+        out.append(("completions", name, [post("/v1/completions", {**bodies["text"], **extra})]))
+    for name, extra in (("suffix-null", {"suffix": None}), ("suffix-empty", {"suffix": ""}), ("suffix-unsupported", {"suffix": " world"})):
+        out.append(("completions", name, [post("/v1/completions", {**bodies["text"], **extra})]))
     return out
 
 
@@ -151,8 +155,8 @@ def response_cases() -> list[tuple[str, str, list[Any]]]:
         ("responses", "delete-collection", [request("DELETE", "/v1/responses")]),
         ("responses", "post-with-id", [post("/v1/responses/resp_x", {"input": "x"})]),
     ]
-    refusals = {"include": {"input": "x", "include": ["reasoning.encrypted_content"]}, "truncation": {"input": "x", "truncation": "auto"},
-                "background": {"input": "x", "background": True}, "empty-input": {"input": []}, "item-type": {"input": [{"type": "bogus"}]},
+    refusals = {"include": {"input": "x", "include": ["reasoning.bogus"]}, "truncation": {"input": "x", "truncation": "auto"},
+                "background": {"input": "x", "background": True, "stream": True}, "empty-input": {"input": []}, "item-type": {"input": [{"type": "bogus"}]},
                 "tool-type": {"input": "x", "tools": [{"type": "web_search"}]}, "metadata": {"input": "x", "metadata": {str(i): "v" for i in range(17)}},
                 "not-json": b"{", "list-body": b"[1]", "format": {"input": "x", "text": {"format": {"type": "bogus"}}},
                 "content-part": {"input": [{"role": "user", "content": [{"type": "input_file"}]}]}, "role": {"input": [{"role": "robot", "content": "x"}]},
@@ -194,6 +198,31 @@ def anthropic_cases() -> list[tuple[str, str, list[Any]]]:
     return out
 
 
+def prefill_cases() -> list[tuple[str, str, list[Any]]]:
+    """A final assistant message the reply continues: Messages' prefill, and chat's continue_final_message."""
+    turns = [{"role": "user", "content": "Hi @script=plain"}, {"role": "assistant", "content": "Sure:"}]
+    base = {"model": "fake-model", "max_tokens": 64, "messages": turns}
+    off = {"chat_template_kwargs": {"enable_thinking": False}}
+    chat_body = {"model": "fake-model", "messages": turns, "continue_final_message": True, "add_generation_prompt": False, **off}
+    tool = {"name": "lookup", "input_schema": TOOLS[0]["function"]["parameters"]}
+    called = [turns[0], {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "lookup", "input": {}}]}]
+    return [
+        ("prefill", "messages", [post("/v1/messages", base)]),
+        ("prefill", "messages-stream", [post("/v1/messages", {**base, "stream": True})]),
+        ("prefill", "messages-count", [post("/v1/messages/count_tokens", base)]),
+        ("prefill", "chat", [post("/v1/chat/completions", chat_body)]),
+        ("prefill", "chat-stream", [post("/v1/chat/completions", {**chat_body, "stream": True})]),
+        ("prefill", "chat-without-flag", [post("/v1/chat/completions", {"model": "fake-model", "messages": turns, **off})]),
+        ("prefill", "refuse-messages-space", [post("/v1/messages", {**base, "messages": [turns[0], {"role": "assistant", "content": "Sure: "}]})]),
+        ("prefill", "refuse-messages-thinking", [post("/v1/messages", {**base, "thinking": {"type": "enabled", "budget_tokens": 32}})]),
+        ("prefill", "refuse-messages-tool", [post("/v1/messages", {**base, "messages": called, "tools": [tool]})]),
+        ("prefill", "refuse-chat-user-last", [post("/v1/chat/completions", {**chat_body, "messages": say("plain")})]),
+        ("prefill", "refuse-chat-generation", [post("/v1/chat/completions", {**chat_body, "add_generation_prompt": True})]),
+        ("prefill", "chat-default-thinking", [post("/v1/chat/completions", {k: v for k, v in chat_body.items() if k not in off})]),
+        ("prefill", "refuse-chat-thinking", [post("/v1/chat/completions", {**chat_body, "chat_template_kwargs": {"enable_thinking": True}})]),
+    ]
+
+
 def token_cases() -> list[tuple[str, str, list[Any]]]:
     bodies = {"prompt": {"prompt": "Hello world é"}, "prompt-special": {"prompt": "<|im_start|>x", "add_special_tokens": False},
               "strs": {"prompt": "Hello\n", "return_token_strs": True}, "messages": {"messages": say("plain")},
@@ -210,7 +239,7 @@ def token_cases() -> list[tuple[str, str, list[Any]]]:
 
 def framing_cases() -> list[tuple[str, str, list[Any], dict[str, Any]]]:
     hi = chat("plain")
-    head = "POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\n"
+    head = "POST /v1/chat/completions HTTP/1.1\r\nHost: parity\r\n"
     bad = [("Transfer-Encoding: chunked\r\nContent-Length: 2", b"0\r\n\r\n"), ("Transfer-Encoding: gzip", b""),
            ("Transfer-Encoding: gzip, chunked", b"0\r\n\r\n"), ("Transfer-Encoding: chunked, chunked", b"0\r\n\r\n"),
            ("Content-Length: bad", b""), ("Content-Length: -1", b""), ("Content-Length: 2\r\nContent-Length: 3", b"{}"),
@@ -241,13 +270,13 @@ def framing_cases() -> list[tuple[str, str, list[Any], dict[str, Any]]]:
         ("framing", "bad-version", [b"GET / HTTX/1.1\r\n\r\n"], {}),
         ("framing", "http09", [b"GET /health\r\n"], {}),
         ("framing", "http09-post", [b"POST /health\r\n"], {}),
-        ("framing", "four-words", [b"GET / x HTTP/1.1\r\nHost: x\r\n\r\n"], {}),
+        ("framing", "four-words", [b"GET / x HTTP/1.1\r\nHost: parity\r\n\r\n"], {}),
         ("framing", "http2", [b"GET / HTTP/2.0\r\n\r\n"], {}),
         ("framing", "long-header", [b"GET / HTTP/1.1\r\nX: " + b"a" * 70000 + b"\r\n\r\n"], {}),
         ("framing", "many-headers", [b"GET / HTTP/1.1\r\n" + b"".join(b"X-%d: y\r\n" % i for i in range(105)) + b"\r\n"], {}),
         ("framing", "blank-line", [b"\r\n"], {}),
         ("framing", "double-slash", [get("//health")], {}),
-        ("framing", "latin1-path", [b"GET /caf\xe9 HTTP/1.1\r\n\r\n"], {}),
+        ("framing", "latin1-path", [b"GET /caf\xe9 HTTP/1.1\r\nHost: parity\r\n\r\n"], {}),
         ("framing", "decisions", [post("/v1/decisions", {"input": "x"})], {}),
     ]
     return out

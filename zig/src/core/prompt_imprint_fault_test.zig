@@ -1,4 +1,5 @@
 const std = @import("std");
+const platform = @import("sys");
 const Imprint = @import("prompt_imprint.zig").Imprint;
 const imp = @import("prompt_imprint.zig");
 const dirs = @import("lanes").learned_dirs;
@@ -41,12 +42,12 @@ const Tracked = struct {
     }
 };
 fn scratch(buf: []u8, suffix: []const u8) ![]const u8 {
-    return std.fmt.bufPrint(buf, "/tmp/tf-imprint-fault-{s}-{d}", .{ suffix, std.c.getpid() });
+    return std.fmt.bufPrint(buf, "/tmp/tf-imprint-fault-{s}-{d}", .{ suffix, platform.c.getpid() });
 }
 fn word(path: [:0]const u8, n: u64) !void {
-    const fd = std.c.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(std.c.mode_t, 0o600));
+    const fd = platform.c.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(platform.c.mode_t, 0o600));
     if (fd < 0) return error.TestFile;
-    defer _ = std.c.close(fd);
+    defer _ = platform.c.close(fd);
     try imp.writeAll(fd, std.mem.asBytes(&n));
 }
 test "Imprint failed open releases each allocation once after another identity scan" {
@@ -58,10 +59,10 @@ test "Imprint failed open releases each allocation once after another identity s
     defer old.deinit();
     var path: [256]u8 = undefined;
     const unreadable = try std.fmt.bufPrintSentinel(&path, "{s}/unreadable", .{old.dir}, 0);
-    try std.testing.expectEqual(@as(c_int, 0), std.c.mkdir(unreadable, 0o700));
-    defer _ = std.c.rmdir(unreadable);
+    try std.testing.expectEqual(@as(c_int, 0), platform.c.mkdir(unreadable, 0o700));
+    defer _ = platform.c.rmdir(unreadable);
     var tracked: Tracked = .{};
-    try std.testing.expectError(error.ImprintRead, Imprint.open(tracked.allocator(), root, 2, 1 << 20));
+    try std.testing.expectError(error.ImprintRead, Imprint.openReclaiming(tracked.allocator(), root, 2, 1 << 20, true));
     try std.testing.expectEqual(@as(usize, 0), tracked.duplicate_frees);
     try std.testing.expectEqual(@as(usize, 0), tracked.outstanding());
 }
@@ -72,7 +73,7 @@ test "Imprint allocation failures keep transferred path ownership singular" {
     {
         var seeded = try Imprint.open(std.testing.allocator, root, 1, 1 << 20);
         defer seeded.deinit();
-        try seeded.add(7, 1, &.{ 1, 2 }, &.{}, 100);
+        try seeded.add(Imprint.keyOf(&.{ 1, 2 }), 1, &.{ 1, 2 }, &.{}, 100);
     }
     const Trial = struct {
         fn run(a: Allocator, r: []const u8) !void {
@@ -92,8 +93,8 @@ test "failed atomic stamp replacement preserves the previous complete used word"
     var path: [256]u8 = undefined;
     try word(try std.fmt.bufPrintSentinel(&path, "{s}/used", .{m.dir}, 0), 42);
     const part = try std.fmt.bufPrintSentinel(&path, "{s}/used.part", .{m.dir}, 0);
-    try std.testing.expectEqual(@as(c_int, 0), std.c.mkdir(part, 0o700));
-    defer _ = std.c.rmdir(part);
+    try std.testing.expectEqual(@as(c_int, 0), platform.c.mkdir(part, 0o700));
+    defer _ = platform.c.rmdir(part);
     var reopened = try Imprint.open(a, root, 1, 1 << 20);
     defer reopened.deinit();
     try std.testing.expectEqual(@as(u64, 42), try dirs.used(root, 1));
@@ -108,7 +109,7 @@ test "used stamp reads still refuse an actual I/O error" {
     var path: [256]u8 = undefined;
     const used = try std.fmt.bufPrintSentinel(&path, "{s}/used", .{m.dir}, 0);
     try dirs.unlink(used);
-    try std.testing.expectEqual(@as(c_int, 0), std.c.mkdir(used, 0o700));
-    defer _ = std.c.rmdir(used);
+    try std.testing.expectEqual(@as(c_int, 0), platform.c.mkdir(used, 0o700));
+    defer _ = platform.c.rmdir(used);
     try std.testing.expectError(error.LearnedDirectoryRead, dirs.used(root, 1));
 }

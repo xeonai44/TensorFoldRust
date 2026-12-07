@@ -25,6 +25,16 @@ pub fn smoke(gpu: Gpu) !void {
     try check.sameBytes("H2D, D2D, D2H round trip (1 MiB)", back, pattern);
     check.pass("blocking copies: 1 MiB host -> device -> device -> host equal", .{});
 
+    // Larger than one staged piece: the copy goes through in pieces and still lands whole.
+    const big_n: usize = 6 << 20;
+    var big = try cuda.DeviceBuffer.alloc(d, big_n);
+    defer big.free();
+    try big.fill8(0x3c, null);
+    const big_back = try check.download(gpu, big);
+    defer gpu.gpa.free(big_back);
+    try expect(std.mem.allEqual(u8, big_back, 0x3c), "6 MiB download", .{});
+    check.pass("blocking copies: a 6 MiB download through staged pieces equal", .{});
+
     var stream = try cuda.Stream.init(d, true);
     defer stream.deinit();
     var pinned = try cuda.HostBuffer.alloc(d, n);
@@ -273,7 +283,7 @@ fn expectAxpy(gpu: Gpu, y: cuda.DeviceBuffer, base: f32, a: f32, n: u32) !void {
     }
 }
 
-/// cuLaunchKernelEx: cluster dimensions (plain and spread), a cooperative grid, and a PDL chain on a stream and in a graph.
+/// cuLaunchKernelEx: cluster dims (plain, spread), a cooperative grid, and a PDL chain on a stream and in a graph.
 pub fn launchEx(gpu: Gpu) !void {
     const d = gpu.d;
     var probe = try cuda.Module.load(d, cuda.kernels.probe);
@@ -425,4 +435,32 @@ pub fn symbols(gpu: Gpu) !void {
         std.debug.print("RESULT gdn tree<{d},{d},{d},{}>: {d} registers, max {d} threads\n", .{ v.slots, v.r, v.warps, v.chain, try f.attribute(.num_regs), try f.attribute(.max_threads_per_block) });
     }
     check.pass("symbols: 2 replay and {d} tree instantiations resolve in the gdn fatbin", .{cuda.kernels.gdn_variants.len});
+}
+
+/// Context.shared from inside a host that made a primary context current, and with none current; Stream.borrowed.
+pub fn sharedContext(gpu: Gpu) !void {
+    const d = gpu.d;
+    var shared = try cuda.Context.shared(d);
+    try expect(shared.handle == gpu.ctx.handle and shared.device == gpu.ctx.device, "shared: not the host's context", .{});
+    var held = try cuda.DeviceBuffer.alloc(d, 4096);
+    try held.fill32(0x01020304, null);
+    var stream = cuda.Stream.borrowed(d, null);
+    try held.fill8(0x7f, stream.handle);
+    try stream.synchronize();
+    const back = try check.download(gpu, held);
+    defer gpu.gpa.free(back);
+    try expect(std.mem.allEqual(u8, back, 0x7f), "fill on the borrowed legacy stream", .{});
+    held.free();
+    shared.deinit();
+    // the host's retain keeps its context alive after the library's goes
+    var after = try cuda.DeviceBuffer.alloc(d, 4096);
+    after.free();
+    check.pass("Context.shared: the host's primary context, retained and released; Stream.borrowed: the legacy stream", .{});
+    try d.check(d.api.cuCtxSetCurrent(null), "cuCtxSetCurrent");
+    var alone = try cuda.Context.shared(d);
+    const same = alone.handle == gpu.ctx.handle;
+    alone.deinit();
+    try gpu.ctx.makeCurrent();
+    try expect(same, "shared with no current context: not device 0's primary context", .{});
+    check.pass("Context.shared with no current context: device 0's primary context", .{});
 }

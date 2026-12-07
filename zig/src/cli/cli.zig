@@ -1,13 +1,40 @@
-//! The tensorfold checkpoint subcommands: `models` and `info` (pull adds downloading in its own commit).
+//! The tensorfold checkpoint subcommands (`models`, `info`, `pull`, `rm`, `plan`, `merge`, `tfq3`) and `log`.
 const std = @import("std");
 const models = @import("models.zig");
 const info = @import("info.zig");
 const pull = @import("pull.zig");
+const plan = @import("plan.zig");
+const pull_exlr8 = @import("pull_exlr8.zig");
+const pull_tfq5 = @import("pull_tfq5.zig");
+const rm = @import("rm.zig");
+const tfq3 = @import("tfq3.zig");
+const journal_log = @import("journal_log.zig");
+const setup_agents = @import("setup_agents.zig");
+const tune = @import("tune.zig");
+const lora_merge = @import("core").lora_merge;
+/// The checkpoints `models` lists, sized, for `tensorfold device`.
+pub const onDisk = models.onDisk;
+/// `tensorfold start`'s view of the existing registry, fit selector and pull implementation.
+pub const start = @import("start.zig");
 
 const usage =
-    \\usage: tensorfold models
-    \\       tensorfold info MODEL
+    \\usage: tensorfold models [--all] [--json]
+    \\       tensorfold start [--yes] [--check] [--startup-timeout SECONDS]
+    \\       tensorfold info MODEL [--context N] [--parallel N|auto]
+    \\       tensorfold info --hexagon FILE.gguf
+    \\       tensorfold rm REPO[@REVISION] [--yes] [--dry-run]
     \\       tensorfold pull REPO[@REVISION]
+    \\       tensorfold pull REPO[@REVISION] --exlr8 PROFILE --node R/N --dir DIR
+    \\       tensorfold pull REPO[@REVISION] --tfq TIER|GIB [--node R/N] --dir DIR
+    \\                (tiers: ultra|pro|balanced|compact|micro, grades: 15..50 step 5, or RAM: 512g; --tfq5 alias)
+    \\                (a gated or private REPO: set HF_TOKEN, or log in with `hf auth login`)
+    \\       tensorfold plan MODEL [--memory-gb GIB] [--ram GB]... [--context N] [--parallel N|auto] [--prompt-cache-gib GIB]
+    \\       tensorfold merge MODEL ADAPTER OUT
+    \\       tensorfold merge DENSE ADAPTER OUT --quantize SHIPPED
+    \\       tensorfold tfq3 MODEL [--out DIR] [--profile 4b|3.5b|3b] [--target-gib GB] [--fit auto|GB] [--native]
+    \\       tensorfold log [list|show ID|follow] [PATH] [--json]   (the request journal, read-only)
+    \\       tensorfold setup <claude-code|cursor|codex|opencode|aider|cline> [--url URL] [--model MODEL] [--json]
+    \\       tensorfold tune --catalog|--show|--reset|--verify-profile PATH [--json]
     \\
 ;
 
@@ -15,7 +42,7 @@ const usage =
 pub fn wants(args: []const []const u8) bool {
     if (args.len == 0) return false;
     const cmd = args[0];
-    return std.mem.eql(u8, cmd, "models") or std.mem.eql(u8, cmd, "info") or std.mem.eql(u8, cmd, "pull");
+    return std.mem.eql(u8, cmd, "models") or std.mem.eql(u8, cmd, "info") or std.mem.eql(u8, cmd, "pull") or std.mem.eql(u8, cmd, "merge") or std.mem.eql(u8, cmd, "plan") or std.mem.eql(u8, cmd, "rm") or std.mem.eql(u8, cmd, "tfq3") or std.mem.eql(u8, cmd, "log") or std.mem.eql(u8, cmd, "setup") or std.mem.eql(u8, cmd, "tune");
 }
 
 /// Runs a checkpoint subcommand; `argv` is argv[1..] as in cluster.cli.main.
@@ -23,36 +50,117 @@ pub fn main(init: std.process.Init, argv: []const [:0]const u8) !u8 {
     const a = init.arena.allocator();
     var out_buf: [64 << 10]u8 = undefined;
     var err_buf: [4 << 10]u8 = undefined;
-    var out = std.Io.File.stdout().writerStreaming(init.io, &out_buf); // streaming: positional writes from both would overwrite each other in one redirected file
+    // Streaming keeps redirected stdout and stderr from overwriting each other.
+    var out = std.Io.File.stdout().writerStreaming(init.io, &out_buf);
     var err = std.Io.File.stderr().writerStreaming(init.io, &err_buf);
     defer out.interface.flush() catch {};
     defer err.interface.flush() catch {};
     const args = try a.alloc([]const u8, argv.len);
     for (args, argv) |*x, y| x.* = y;
     const env = init.environ_map;
-    if (std.mem.eql(u8, args[0], "models")) {
-        if (args.len != 1) {
+    if (args.len >= 2 and std.mem.eql(u8, args[0], "info") and std.mem.eql(u8, args[1], "--hexagon")) {
+        if (args.len != 3) {
             try err.interface.writeAll(usage);
             return 2;
         }
-        return models.run(a, init.io, &out.interface, env, null);
+        return @import("info_hexagon.zig").run(a, init.io, &out.interface, &err.interface, args[2]);
+    }
+    if (std.mem.eql(u8, args[0], "models")) {
+        var opts: models.Options = .{};
+        for (args[1..]) |flag| {
+            if (std.mem.eql(u8, flag, "--json")) {
+                opts.json = true;
+            } else if (std.mem.eql(u8, flag, "--all")) {
+                opts.all = true;
+            } else {
+                try err.interface.writeAll(usage);
+                return 2;
+            }
+        }
+        return models.run(a, init.io, &out.interface, env, null, opts, null);
     }
     if (std.mem.eql(u8, args[0], "pull")) {
-        if (args.len != 2) {
+        if (args.len < 2) {
             try err.interface.writeAll(usage);
             return 2;
         }
+        const tfq5_opts = pull_tfq5.parseFlags(args[2..]) catch {
+            try err.interface.writeAll(usage);
+            return 2;
+        };
+        if (tfq5_opts) |o| return pull_tfq5.run(a, init.io, &out.interface, &err.interface, env, args[1], o);
+        const node = pull_exlr8.parseFlags(args[2..]) catch {
+            try err.interface.writeAll(usage);
+            return 2;
+        };
+        if (node) |o| return pull_exlr8.run(a, init.io, &out.interface, &err.interface, env, args[1], o);
         return pull.run(a, init.io, &out.interface, &err.interface, env, null, args[1]);
     }
-    if (args.len != 2) {
+    if (std.mem.eql(u8, args[0], "rm")) {
+        const parsed = rm.parseArgs(args[1..]) orelse {
+            try err.interface.writeAll(usage);
+            return 2;
+        };
+        var in_buf: [256]u8 = undefined;
+        var input = std.Io.File.stdin().readerStreaming(init.io, &in_buf);
+        const interactive = std.Io.File.stdin().isTty(init.io) catch false;
+        return rm.run(a, init.io, &out.interface, &err.interface, env, null, parsed, .{ .interactive = interactive, .input = &input.interface });
+    }
+    if (std.mem.eql(u8, args[0], "log")) {
+        if (args.len == 2 and (std.mem.eql(u8, args[1], "--help") or std.mem.eql(u8, args[1], "-h"))) {
+            try out.interface.writeAll(journal_log.usage);
+            return 0;
+        }
+        return journal_log.run(a, init.io, &out.interface, &err.interface, env, args[1..]);
+    }
+    if (std.mem.eql(u8, args[0], "tune")) {
+        return tune.run(a, init.io, &out.interface, &err.interface, env, args[1..]);
+    }
+    if (std.mem.eql(u8, args[0], "plan")) {
+        const parsed = plan.parseArgs(a, args[1..]) orelse {
+            try err.interface.writeAll(usage);
+            return 2;
+        };
+        if (comptime !plan.supported) {
+            try err.interface.writeAll("tensorfold plan: this build has no admission plan reader\n");
+            return 2;
+        }
+        return plan.run(a, init.io, &out.interface, env, parsed.model, .{ .mem_gb = parsed.mem_gb, .ram = parsed.ram, .start = parsed.start });
+    }
+    if (std.mem.eql(u8, args[0], "merge")) {
+        const m = lora_merge.parseArgs(args[1..]) orelse {
+            try err.interface.writeAll(usage);
+            return 2;
+        };
+        return lora_merge.run(init.gpa, init.io, &out.interface, &err.interface, m.dense, m.adapter, m.dest, m.shipped);
+    }
+    if (std.mem.eql(u8, args[0], "tfq3")) {
+        return tfq3.run(a, init.io, &out.interface, &err.interface, env, args[1..]);
+    }
+    if (std.mem.eql(u8, args[0], "setup")) {
+        return setup_agents.run(args[1..], &out.interface, &err.interface);
+    }
+    const info_start = if (args.len >= 2) info.parseStart(args[2..]) else null;
+    if (info_start == null) {
         try err.interface.writeAll(usage);
         return 2;
     }
-    return info.run(a, init.io, &out.interface, env, null, args[1]);
+    return info.runStart(a, init.io, &out.interface, env, null, args[1], info_start.?);
 }
 
 test "wants only the checkpoint subcommands" {
     try std.testing.expect(wants(&.{"models"}));
     try std.testing.expect(wants(&.{ "info", "Org/Flash" }));
+    try std.testing.expect(wants(&.{ "merge", "model", "adapter", "out" }));
+    try std.testing.expect(wants(&.{ "merge", "dense", "adapter", "out", "--quantize", "shipped" }));
+    try std.testing.expect(wants(&.{ "rm", "Org/Flash@main", "--yes" }));
+    try std.testing.expect(wants(&.{ "tfq3", "Qwen/Qwen3.8-27B" }));
+    try std.testing.expect(wants(&.{"log"}) and wants(&.{ "log", "show", "chatcmpl-a" }));
+    try std.testing.expect(wants(&.{ "setup", "claude-code" }));
+    try std.testing.expect(wants(&.{"tune"}) and wants(&.{ "tune", "--catalog" }));
     try std.testing.expect(!wants(&.{"run"}) and !wants(&.{}) and !wants(&.{"serve"}));
+}
+
+test {
+    _ = @import("pipeline_admission_test.zig");
 }

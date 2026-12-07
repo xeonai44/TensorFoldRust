@@ -2,24 +2,40 @@
 
 ## Engine versions
 
-The family and checkpoint tables, two-rank setup and PyTorch/Triton implementation notes on this page describe
-the Python 0.6.6 engine, maintained on [`python-0.6`](https://github.com/ashhart/TensorFold/tree/python-0.6).
-They are not the native Zig release's support matrix.
+The family and checkpoint tables, Python transport and PyTorch/Triton implementation notes on this page describe
+the Python 0.6.6 engine, available at the [`v0.6.6` tag](https://github.com/ashhart/TensorFold/tree/v0.6.6).
+Its flags, formats, rank counts and measurements are historical, not the native Zig release's support matrix.
+The native binary refuses `--prefill-fp8` and `--no-prefill-fp8`; its `--precision` options are family-specific
+(see [Super VL's native modes](nemotron-3.5-super-vl.md)).
 
-The native binary registers only Nemotron on CUDA, qualified on NVIDIA GB10 and on Ampere cards with compute capability 8.6 (the RTX 30 series, RTX A6000, A10 and A40).
-A user's receipt for 1.0.4 on a bare-metal RTX 3090, at 225 W and 350 W, is in [#592](https://github.com/ashhart/TensorFold/issues/592).
-GLM-5.3-Flash on CUDA, EXL3 loading and DFlash2 drafting remain Python-engine features, not native upgrade paths.
+The native CUDA registry includes Nemotron, GLM-5.3-Flash, Qwen3.5/3.8 dense and Qwen3.6 MoE, Flash Next,
+Gemma 4, MiniMax-M3.1-Flash, Kolibri-1, Spark-X2.6 and Dory. LFM2 and Drama have separate native open paths.
+Qwen4 is registered as preparation with synthetic gates, without a real-checkpoint qualification.
+A registry entry does not qualify every checkpoint, format, GPU or rank count.
+MiniMax-M3.1-Flash refuses an A100: its CUDA path admits only sm_121 at exactly two ranks.
+DeepSeek requires sm_90 or newer and remains refused by the release server pending whole-model gate #827.
+Nemotron's `--precision checkpoint` is refused on an A100 because it needs Blackwell (compute capability 12.x).
+GLM also refuses an FP8 or MXFP8 projection on sm_80 to sm_89 when its shape needs split-K partial storage that
+this family does not hold. CUDA `--slide` learning is admitted only on sm_121.
+See the [qualified models](../supported-models.md#qualified-models), [changes](../../CHANGELOG.md) and
+[native CUDA runbook](../../RUNBOOK.md#linux-and-cuda) for recorded serving scope.
+Native [GLM](glm-5.3-flash-cuda.md) has TP=2 and TP=3 serving receipts; native EXL3 loading and DFlash2 drafting
+also exist for the families and formats recorded there.
+
+Nemotron's MLX 4-bit has been checked on GB10 (sm_121), RTX 3090 (sm_86) and RTX PRO 6000 (sm_120).
+The [RTX 3090 receipt](https://github.com/ashhart/TensorFold/issues/592) does not measure every sm_86 card.
+Release kernels include the A100 (sm_80), and [#846](https://github.com/ashhart/TensorFold/pull/846) records
+kernel checks on GA100. No served checkpoint is recorded on sm_80, so the A100 is not model-qualified.
+Nemotron and dense Qwen have NVFP4/FP8 fallback code for sm_80 to sm_89, without thread-block clusters
+(#901, #1470); no NVFP4/FP8 model run on sm_80 to sm_89 is recorded. Kernel checks do not establish that model receipt.
+
 Inspect the installed binary with `tensorfold-native --version` and `tensorfold-native capabilities --json`.
-See the [qualified models](../../README.md#qualified-models) and
-[native CUDA runbook](../../RUNBOOK.md#linux-and-cuda) for the released engine.
 The [native prompt controls](#native-prompt-controls) below describe the separate Zig CLI.
-Native GLM CUDA work and its gate are tracked in [#593](https://github.com/ashhart/TensorFold/issues/593);
-until a family lands there, GLM on CUDA is the Python 0.6.6 engine's.
 
 ## Python 0.6 CUDA families
 
 Python CUDA families read supported checkpoints through PyTorch loaders and execute family-specific Triton and
-CUDA kernels. Use the [Python runbook](https://github.com/ashhart/TensorFold/blob/python-0.6/RUNBOOK.md#nvidia-gpus)
+CUDA kernels. Use the [Python runbook](https://github.com/ashhart/TensorFold/blob/v0.6.6/RUNBOOK.md#nvidia-gpus)
 for the container and two-rank setup.
 
 In that environment, install the Python [0.6.6 release](https://github.com/ashhart/TensorFold/releases/tag/v0.6.6)
@@ -34,7 +50,7 @@ tensorfold --version
 The version must report `0.6.6` before using these Python serving flags.
 
 The Python engine's Windows path is experimental, one GPU a process and not yet run on Windows hardware: see the
-[Python runbook](https://github.com/ashhart/TensorFold/blob/python-0.6/RUNBOOK.md#windows-with-an-nvidia-card).
+[Python runbook](https://github.com/ashhart/TensorFold/blob/v0.6.6/RUNBOOK.md#windows-with-an-nvidia-card).
 
 | Family | CUDA execution |
 | --- | --- |
@@ -45,15 +61,20 @@ The Python engine's Windows path is experimental, one GPU a process and not yet 
 | [Qwen3.6-35B-A3B](qwen3.6-moe.md#cuda-execution) | One rank, MTP chains and context copies, CUDA graphs |
 
 An EXL3 checkpoint's trellis is read by one shared module for every family, any codebook (3inst, mcg, mul1)
-and any width 1 to 8, mixed across a checkpoint and inside one MoE layer: `src/tensorfold/cuda/exl3/`. A family
+and any width 1 to 8, mixed across a checkpoint and inside one MoE layer: `src/tensorfold/cuda/exl3/`, written by
+@vcruz305 (#42). A family
 whose CUDA engine reads it declares `EXL3_VARIANT = "any"`, and TensorFold checks the checkpoint before
 downloading. The dense linear layer, its plan and its measured throughput are in [EXL3 weights](exl3.md);
 `python -m tensorfold.cuda.exl3.inspect MODEL_DIR` prints what a checkpoint holds.
+The module is at the [`v0.6.6` tag](https://github.com/ashhart/TensorFold/tree/v0.6.6/src/tensorfold/cuda/exl3)
+([#42](https://github.com/ashhart/TensorFold/pull/42)). The native engine's EXL3 path is in
+[EXL3 weights](exl3.md#native-cuda-zig); its reference decoder is `zig/src/core/exl3_format.zig`.
 
 ## Checkpoints
 
-On CUDA, TensorFold serves NVFP4 and EXL3 checkpoints, usually the ones Mia-AiLab's DGX Spark recipes run or your
-own exports, and MLX 4-bit checkpoints as the portable option: the same files a Mac serves. `tensorfold serve` loads
+The table and measurements in this section describe Python 0.6.6. That engine serves NVFP4 and EXL3 checkpoints,
+usually the ones Mia-AiLab's DGX Spark recipes run or your own exports, and MLX 4-bit checkpoints as the portable
+option: the same files a Mac serves. `tensorfold serve` loads
 the checkpoint you name; it picks none by itself.
 
 | Family | NVFP4 | EXL3 | MLX 4-bit |
@@ -87,28 +108,71 @@ format ([prompt precision](#prompt-precision)):
 
 ## Native prompt controls
 
-The native `tensorfold run` command accepts `--device N` to choose a CUDA ordinal. If
+For Nemotron, the native `tensorfold run` command on a CUDA build accepts `--device N` to choose a CUDA ordinal. If
 the flag is absent, it uses `TF_CUDA_DEVICE`, then device 0. `--segments N` enables
 staggered prompt work for 1 through 4 whole 2,048-row chunks; without the flag it
 uses `TF_CUDA_SEGMENTS`, then 1. The `tensorfold segments` command compares the
 available segment counts and can profile the serial chunk parts.
 
-Experimental: on a DGX Spark (GB10), `tensorfold run --carveout`, or `TF_CUDA_CARVEOUT=1` for `tensorfold run` and
-`tensorfold-native`, puts Nemotron's KV caches in the memory the display controller reserves, which
-MemAvailable never counts. The native engine maps a
+Dory's recurrent block can run more than once a pass: `--loops N` serves the checkpoint with N passes over it,
+1 through 4. Without the flag a checkpoint serves at its own `n_recurrent_loops`; the flag overrides it. The
+schedule runs the input sublayers once, the recurrent block N times, then the output sublayers — 16 + 40×N + 16
+steps with 8 + 20×N + 8 attention caches — and a token's KV and stream state grows from 36 KiB at one loop to 56
+at two and 96 at four. A saved state records its loop count and never crosses to another. Zero and anything above
+4 are refused at load ("--loops: passes over Dory's recurrent block, 1 to 4"); a negative count is refused at
+parse. The other CUDA families, the HIP engines and Kimi on Metal refuse the flag by name, and `tensorfold run`
+refuses it for any model that is not Dory.
+
+Experimental: on a DGX Spark (GB10), `tensorfold run --carveout` on a CUDA build, or `TF_CUDA_CARVEOUT=1` for `tensorfold run` and
+`tensorfold-native`, puts Nemotron's and Flash Next's KV caches in the memory the display controller
+reserves, which MemAvailable never counts. The native engine maps a
 DRM dumb buffer from `/dev/dri/card0` (`TF_DRM_CARD` picks another card) and registers it with
-CUDA. It is 1,792 MiB unless `TF_CUDA_CARVEOUT_MIB` says otherwise. Each sequence's key and value
+CUDA. The carveout is 1,792 MiB unless `TF_CUDA_CARVEOUT_MIB` says otherwise. Each sequence's key and value
 planes go there while the carveout holds both, and the rest stays in device memory. The recurrent
 state stays out, because every round reads and writes all of it. Copies into and out of this memory
 run at about half the speed of ordinary memory and kernels reading it keep about 90%, so expect a small
-decode cost. Placement leaves the arithmetic alone, so the output should not change. It needs
+decode cost. Placement leaves the arithmetic alone, so the output should not change. The DRM route needs
 `nvidia_drm modeset=1`, access to the card's device node (`--device /dev/dri/card0` in a
-container) and no display in use. It is off by default. The carveout is all or nothing: when the
+container) and no display in use. The carveout is off by default. It is all or nothing: when the
 driver can't hand over the whole size, the load stops with the failing step named instead of
 running with less or without it. `tf-cuda-test carveout [MiB] [card]`
 checks a machine: round trips from the host and from a kernel, and copy and read bandwidth. It
 skips on a GPU that is not integrated and when it can't open the card. The idea comes from coolbho3k's
 DeepSeek-v4.1-Flash-2x-DGX-Spark.
+
+`TF_CUDA_CARVEOUT_SOURCE=daemon`, with the carveout on, takes the same reservation from a display-memory
+daemon that holds it and lends it in 2 MiB slices, where the default source, `drm`, maps the dumb buffer.
+The placement is the same for both. The size is `TF_CUDA_CARVEOUT_MIB` for both, but the daemon lends whole 2 MiB slices: the ask is rounded up to one and the slice it grants is the size used. kindling spark-os's dispramd listens on
+`/run/dispram/dispram.sock` with a fixed key, which are the defaults; spark-attic's atticd listens on
+`/run/spark-attic/attic.sock` and keeps a key for each box in `/etc/spark-attic/key`. Both speak one
+protocol, so `TF_CUDA_CARVEOUT_SOCKET` and `TF_CUDA_CARVEOUT_KEY`, or `TF_CUDA_CARVEOUT_KEY_FILE` for a key
+kept in a file, name whichever one a box runs. The key file is read only for this source. The claim is one
+`SOCK_SEQPACKET` datagram each way, a JSON object, and the memory comes back as a descriptor by `SCM_RIGHTS`.
+The engine maps that slice with CUDA's virtual-memory calls, so this source works where the driver refuses a
+dumb buffer (the driver on kindling spark-os refuses `DRM_IOCTL_MODE_CREATE_DUMB`), and it needs neither the
+card's device node nor `modeset=1`. A daemon that does not answer within 10 seconds, a refused claim, a slice
+shorter than asked and a key file that is missing, not a regular file or empty on its first line each stop the
+load with the cause named. A refused claim's line also quotes the daemon's own reason, escaped and cut at 128 bytes,
+so a wrong key (`missing or unknown key`) reads differently from a full reservation (`not enough free carveout`).
+The GPU's L2 cache does not hold the lent slice. On a GB10 with dispramd, reading the same 8 MiB 200 times ran at
+209 GB/s from the slice against 810 GB/s from ordinary device memory, while one pass over 1.5 GiB ran the same
+(244 against 238 GB/s) and a `cuMemcpyDtoD` into or out of the slice ran at about half speed (59 against 111 GB/s).
+A kernel that rereads rows, as attention over a KV cache does, runs at memory speed and not cache speed, which is the
+likely cause of what Nemotron measured: a 108,012-token prompt took a 35.6 s prefill against 22.4 s and 11.5 ms a token
+of decode against 8.85, with the output unchanged. A short prompt measured the same as without the carveout. The DRM
+source behaves differently: on DGX OS (driver 580.178.04, 4 KiB pages) a registered dumb buffer reread at 711 GB/s
+against 844 for ordinary memory, streamed at 157 against 259 GB/s, and the same 108,012-token prompt measured the same
+prefill (22.4 s) and decode within 2% of running without the carveout. Measure a daemon's slice on the box before
+relying on it.
+
+Flash Next keeps one contiguous cache there at a time, as many whole planes of a full window as the
+carveout holds: the keys and values of the first attention layers, then their indexer keys, then their
+pooled keys. At 262,144 tokens the default 1,792 MiB holds three layers' keys and values and four layers'
+indexer keys, all of it; a daemon's 2,044 MiB reservation holds three more indexer keys and three pooled
+keys, 2,032 MiB. A shorter cache takes the same planes, so it fits too. The DeltaNet state, the MTP head's
+cache and the pages of `TF_FLASHNEXT_KV_PAGES` stay in device memory. The memory budget counts those planes
+out of the first stream's window, so the other streams' pages, or the streams admitted, grow by them; the
+startup log names the planes and the bytes. It needs one rank.
 
 Preparing a DGX Spark for the carveout:
 
@@ -143,6 +207,16 @@ Each engine defines its own serial reference. A verify row uses the same group o
 rounding as that row alone. Attention partitions depend on absolute key position; router ties use a
 stable ID order. Recurrent commits replay the accepted path with the same update routine.
 
+Native CUDA has tensor-parallel serving as well as one-GPU paths. GLM, MiniMax and Nemotron take
+`--tp`, `--rank`, `--master` and `--master-port` (see [native GLM placement](glm-5.3-flash-cuda.md#run)); their
+`TF_*_RANK` and `TF_*_WORLD` variables are aliases for one release (the start-up warning names the release that refuses them). Other families take the flags only where their native
+options support ranks; for example, [Super VL](nemotron-3.5-super-vl.md) serves on one or two GB10s. A rank option is not universal family support.
+Ranks on more than one host must share a key file: see
+[Ranks on more than one host](../../SECURITY.md#ranks-on-more-than-one-host).
+
+The following transport and two-rank reduction notes describe Python 0.6.6. In that engine, @jayleaton's
+[#219](https://github.com/ashhart/TensorFold/pull/219) gave the communicator its transport interface
+([`src/tensorfold/cuda/comm.py`](https://github.com/ashhart/TensorFold/blob/v0.6.6/src/tensorfold/cuda/comm.py)).
 A two-rank engine opens its communicator with `tensorfold.cuda.comm.open_comm`: NCCL, wrapped by a registered
 transport (a `Transport` subclass) when `TF_COMM_BACKEND` names one; NCCL stays the control channel, and the ranks
 refuse to start with different transports. A model exchange calls `fast_gather`, which takes the transport's
@@ -157,10 +231,15 @@ CUDA graphs replay the same kernels using stable buffers; changing capture shape
 
 ## Shared kernels and prefill
 
+The Python files named here are at the [`v0.6.6` tag](https://github.com/ashhart/TensorFold/tree/v0.6.6/src/tensorfold/cuda).
+Several native kernels under `zig/kernels/cuda/` are their device code, noted beside each.
+
 `src/tensorfold/cuda/kernels/qmm.py` packs 4-bit weights for the shared CUDA matmul. Its decode kernel fixes
 the K split by weight shape, while the prompt kernel (`qmm_prefill.cu`) rounds each weight once to bf16 and adds
-every product over K in one fp32 chain, the arithmetic of MLX's prompt matmul. NVFP4, FP8 and MXFP8 weights take
-`src/tensorfold/cuda/nvfp4/prompt.cu`, where each weight is exact in bf16. Prompts run in chunks of up to 4,096 tokens with bf16
+every product over K in one fp32 chain, the arithmetic of MLX's prompt matmul (natively `zig/kernels/cuda/qmm_group.cu`
+and `qmm_prefill.cu`). NVFP4, FP8 and MXFP8 weights take
+`src/tensorfold/cuda/nvfp4/prompt.cu` (natively `zig/kernels/cuda/prompt16.cu`), where each weight is exact in bf16.
+Prompts run in chunks of up to 4,096 tokens with bf16
 activations, as decode does. A row's bits never depend on its chunk or the kernel's tile, so a resumed prompt
 equals a fresh one; they differ from decode's, so the engines retain prompt-end states and prefill replies
 again on a follow-up.
@@ -169,12 +248,28 @@ again on a follow-up.
 supplies its own tree, cache offsets and accepted path. `src/tensorfold/cuda/experts.py` groups routed
 row/expert pairs so the MLX 4-bit formats of Flash Next, GLM and Nemotron share expert kernels, with
 separate prefill and decode forms. A shared call must preserve each row's arithmetic and each stream's cache.
+Natively, `zig/kernels/cuda/gdn.cu` carries the device code of the `gdn.cu` behind `gdn.py`, and
+`zig/kernels/cuda/experts.cu` and `experts_prefill.cu` that of the Python expert kernels; `attention.py` has no native
+counterpart.
 
 <a id="prompt-precision"></a>
 
 ### Prompt precision
 
-Prompt matmuls take bf16 activations by default. `--prefill-fp8` switches the ones that have an FP8 kernel (the
+The FP8 prompt and NVFP4 measurements below describe Python 0.6.6; the native binary refuses `--prefill-fp8`
+and `--no-prefill-fp8`. Native `--precision full` and `--precision checkpoint` are family-specific: Super VL's
+checkpoint math needs Blackwell, while dense Qwen's ModelOpt path accepts full precision only.
+
+The native Qwen3.5 engine has its own switch, `--prompt-precision int8` (bf16 by default). Prompt passes past 16 rows
+quantize each MLX affine 4-bit projection's inputs to int8, one scale (amax / 127) a 64-input group, and run the int8
+mma (`cuda.w4a8`, `w4a8_prefill.cu`). The per-64 integer dot is exact int32. Group sums and the scaled epilogue add in
+fp32 and can round; weights of other widths keep the bf16 prompt GEMM. The quantized inputs take 76.5 MiB of device memory, only with the switch on.
+Qualification requires kernel-contract receipts and same-build bf16 controls. Record revision, binary, model,
+fixture, compiler, flags and fatbin hashes with the quality and timing results. The input commit's performance and
+quality measurements are contributor observations until those receipts and the chunk, cache, draft and concurrency
+comparisons are complete.
+
+In Python 0.6.6, prompt matmuls take bf16 activations by default. `--prefill-fp8` switches the ones that have an FP8 kernel (the
 27B's and Qwen3.6's MLX 4-bit projections, and the FP8, NVFP4 and MXFP8 layers of NVFP4 checkpoints) to e4m3
 activations with one scale a row, the arithmetic of TensorFold 0.5.0's prompts; `--no-prefill-fp8` asks for bf16 by
 name. e4m3 keeps 3 mantissa bits to bf16's 7, and one scale a row loses a row's small values when one of its channels
@@ -276,7 +371,12 @@ whose rows never depend on their chunk; an EXL3 27B's prompt bits change with it
 
 ## Requests and memory
 
-CUDA `--parallel auto` serves one request at a time. Set an explicit `--parallel N` above one for shared
+This section describes the Python 0.6.6 engine's CUDA families. The native CUDA build reads the same
+`TENSORFOLD_MEMORY_RESERVE_GIB` (@MiaAI-Lab, [#133](https://github.com/ashhart/TensorFold/pull/133)) and
+`TENSORFOLD_CUDA_MEMORY_LIMIT_GB` (@eleqtrizit, [#165](https://github.com/ashhart/TensorFold/pull/165)) in
+`zig/src/native/cuda_memory.zig`; its own reserves are in the [API reference](../api.md#context-and-errors).
+
+In Python 0.6.6, CUDA `--parallel auto` serves one request at a time. Set an explicit `--parallel N` above one for shared
 Qwen3.8-27B or Flash Next rounds on one or two ranks; Nemotron, GLM and Qwen3.6 remain serialized. The shared
 scheduler admits requests between decode rounds, then verifies each active stream's drafts together and commits
 each stream independently. On the 27B, a new prompt prefills 1,024 tokens a round while the other streams keep
@@ -291,15 +391,43 @@ CUDA context and workspace memory the estimate does not count. `TENSORFOLD_MEMOR
 the MLX one. A floor close to the smallest can end requests with CUDA errors mid-reply
 (`PYTORCH_CUDA_ALLOC_CONF` `=` `expandable_segments:True` reduces fragmentation near the cap).
 Unified-memory GPUs share physical RAM with host buffers and file-backed model data. Admission uses the
-host's available memory, reclaimable page cache included, less a floor of a tenth of RAM (at least 4 GiB) that
-`TENSORFOLD_MEMORY_RESERVE_GIB` can move, and considers mapped-table residency when sizing an automatic
-window. It accounts for stream count and retained caches where concurrency is enabled.
+host's available memory, at most the free memory CUDA reports plus the checkpoint's own cached bytes, less a floor of
+a tenth of RAM (at least 4 GiB) that `TENSORFOLD_MEMORY_RESERVE_GIB` can move. The checkpoint's clean pages stay in
+the page cache, so the first prompt does not fault the weights back in; other memory still bounds the budget. The plan
+considers mapped-table residency when sizing an automatic window.
+It accounts for stream count and retained caches where concurrency is enabled.
+The native engine's memory plan and its settings are in the [API reference](../api.md#context-and-errors).
 
 Two-rank Flash Next, Nemotron and GLM requests finish on both ranks after a client disconnects, keeping the
 collective sequence aligned. MLX disk snapshots and cache-budget flags do not configure these CUDA
-caches. The CUDA CLI also does not apply `--alias`; use `--name` for the served model ID. `--thinking`,
+caches. The CUDA CLI applies `--alias` too; `--name` sets the served model ID. `--thinking`,
 `--reasoning-effort` and `--thinking-budget` set the defaults a request's `chat_template_kwargs.enable_thinking`,
 `reasoning_effort` and `thinking_budget` override, as on the Mac.
+
+## Multi-GPU P2P startup report
+
+The native CUDA implementation has this report on its ranked paths; DeepSeek's implementation remains behind
+the release server's #827 refusal. With two or more CUDA ranks, each rank logs `p2p:` facts: its GPU and PCI bus id,
+the driver, CUDA driver API and NCCL versions, each other GPU's NVML P2P read and write status and PCIe path
+(`nvidia-smi topo -m`'s names), CUDA's peer access when the process sees more than one device, the values of
+`NCCL_P2P_DISABLE`, `NCCL_P2P_LEVEL`, `NCCL_P2P_READ_ENABLE`, `NCCL_SHM_DISABLE`, `NCCL_ALGO`, `NCCL_PROTO` and
+`CUDA_VISIBLE_DEVICES` that are set, and the transport NCCL chose for this rank's connections (P2P read or write,
+SHM or NET). GLM prints the device and capability facts immediately after NCCL init, before its first peer warm-up
+transfer. The transport comes from NCCL's own INFO log, written to a private temporary file during init and removed
+when startup diagnostics finish. A line before init names that file; GLM's minute wait warnings repeat its path.
+The early report leaves capture active through warm-up. Capture is skipped when `NCCL_DEBUG`, `NCCL_DEBUG_SUBSYS`
+or `NCCL_DEBUG_FILE` is set. NCCL connects peers on first use unless `NCCL_RUNTIME_CONNECT=0`, which GLM sets when
+unset: GLM reports the transport before warm-up if known, otherwise after warm-up or when the ranks are ready.
+Nemotron reports it when its ranks are ready, and DeepSeek and Flash Next say `transport not reported` unless a
+connection was made by then (on DeepSeek the probe makes one). A P2P status other than OK adds one warning naming
+what NVML or CUDA reported.
+
+TensorFold never enables peer access itself; NCCL sets up its own peers. The report changes no driver, BIOS or IOMMU
+setting and overrides no NCCL setting the user made. NVML (`libnvidia-ml.so.1`) is optional. One rank logs nothing
+new, and `TENSORFOLD_P2P_DIAGNOSTICS=0` turns the report off. `TENSORFOLD_P2P_PROBE=1` (GLM, Nemotron and DeepSeek)
+times a 32 MiB-a-rank NCCL all-gather after init (after peer warm-up on GLM) and logs its bus bandwidth. Set it on
+every rank or none, since a rank without it leaves the others waiting in the probe. `capabilities --json` adds a
+`p2p` object with NVML's GPUs and every pair's status on a host with two or more GPUs.
 
 ## Measuring
 

@@ -1,194 +1,103 @@
-TensorFoldRust is the initial port to RUST of TensorFold project https://github.com/ashhart/TensorFold.
-It's experimental for now since the entire port has been done by GLM 5.3.
+<p align="center">
+  <a href="https://ko-fi.com/ashxhart">Help Support TensorFold</a> ·
+  <a href="https://x.com/tensorfold_dev">@tensorfold_dev on X</a>
+</p>
 
-Here is what has been done: https://github.com/xeonai44/TensorFoldRust/blob/main/rust/porting-to-rust.md
-
-DO NOT USE IT AS IT'S UNDER PORTING AT THE MOMENT 26/10/2026
-
-
+<p align="center">
+  <img src="assets/tensorfold-logo.png" alt="TensorFold logo" width="160">
+</p>
 
 # TensorFold
 
-TensorFold 1.0.4 serves language models from a Zig binary on Apple Silicon and NVIDIA GPUs.
+TensorFold serves language models from a Zig binary on Apple Silicon and NVIDIA GPUs.
 The engine reads checkpoints, tokenizes requests and runs Metal or CUDA kernels directly.
 Serving needs no Python or MLX installation.
 
-## Install and serve
+Building with a coding agent? Have it load the [contributor skill](docs/recipes/SKILL.md) and follow [CONTRIBUTING.md](CONTRIBUTING.md#contributing-with-agents).
 
-The macOS Homebrew formula installs the native binary as `tensorfold`:
+## Quick start
+
+Each platform block is one invocation. It installs TensorFold, chooses a catalog model that fits the machine, downloads its
+pinned checkpoint after confirmation, serves it and sends one test prompt. Model weights have their own licenses.
+`--check` prints one reply and stops the server. To serve until Ctrl-C instead, use the same block without `--check` and set a
+nonempty `TENSORFOLD_API_KEY`; send that value as the bearer credential.
+
+### Mac with Apple Silicon
 
 ```sh
-brew install ashhart/tensorfold/tensorfold
-tensorfold --version
-tensorfold serve "$HOME/models/nemotron-lightning" \
-  --name local-model --parallel 1 --context 8192 --temperature 0 --no-thinking
+brew install ashhart/tensorfold/tensorfold && tensorfold start --check
 ```
 
-Use a complete local model directory or an existing Hugging Face cache.
-The binary in a release archive is `bin/tensorfold-native`; the [runbook](RUNBOOK.md) covers archive installation and CUDA runtime files.
-Use `tensorfold-native --help` or `-h`, and `tensorfold-native capabilities --json`, to inspect the installed binary.
-Model weights have separate downloads and licenses.
+### Linux with an NVIDIA GPU
 
-The API listens at `http://127.0.0.1:8080/v1` by default.
-It serves OpenAI chat completions, completions and Responses, plus Anthropic Messages.
-Use the model ID returned by `/v1/models`, or set one with `--name`.
+Needs glibc 2.28 or newer and NVIDIA driver R580 or newer (CUDA 13.0). The [run guide](docs/run-guide.md#platform-setup)
+lists the archive's requirements.
+
+```sh
+sh -c 'set -e
+V=1.3.10
+case "$(uname -m)" in
+  aarch64|arm64) PLATFORM=linux-aarch64 ;;
+  x86_64) PLATFORM=linux-x86_64 ;;
+  *) echo "No release archive for this CPU" >&2; exit 1 ;;
+esac
+curl -fLO "https://github.com/ashhart/TensorFold/releases/download/v$V/tensorfold-$V-$PLATFORM.tar.gz"
+curl -fLO "https://github.com/ashhart/TensorFold/releases/download/v$V/tensorfold-$V-$PLATFORM.tar.gz.sha256"
+sha256sum -c "tensorfold-$V-$PLATFORM.tar.gz.sha256"
+tar -xzf "tensorfold-$V-$PLATFORM.tar.gz"
+"$PWD/tensorfold-$V-$PLATFORM/bin/tensorfold-native" start --check'
+```
+
+### Windows with an NVIDIA GPU
+
+From the x64 Native Tools Command Prompt with Zig 0.17.0 and CUDA 13.0 installed, pick `-Dsm` for the GPU as the
+[Windows guide](docs/WINDOWS.md) explains, then run this one `cmd.exe` invocation:
+
+```bat
+zig build native install -Dsm=89 -Dstrip=true ^
+  -Dnvcc="%CUDA_PATH%\bin\nvcc.exe" && zig-out\native\bin\tensorfold-native.exe start --check
+```
+
+### Send a request
+
+With the persistent server running, replace `<served-name>` with its name from `/v1/models` and run this from a POSIX shell:
 
 ```sh
 curl -fsS http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"local-model","messages":[{"role":"user","content":"Say hello in one sentence."}],"max_tokens":128,"temperature":0}'
+  -H "Authorization: Bearer $TENSORFOLD_API_KEY" \
+  -d '{"model":"<served-name>","messages":[{"role":"user","content":"Say hello in one sentence."}],"max_tokens":128,"temperature":0}'
 ```
 
-## Living Weights (experimental)
+The API also serves completions, Responses and Anthropic Messages. `/v1/models` lists the served name.
 
-Living Weights teaches a running model new facts. Start a Nemotron 3.5 Lightning server with `--slide`, tell it
-something, and a few minutes later it answers from its own weights: each fact it keeps is written into the
-checkpoint's files, so it is still there after a restart and on any machine that serves the folder.
+To talk to a model in the terminal in one command, `tensorfold chat MODEL` starts the server itself, streams each
+reply and stops the server when the chat ends; `/help` lists the chat's commands, and `/bye` or Ctrl-D ends it:
 
 ```sh
-tensorfold pull TensorFold/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-MLX-4bit
-src=$(ls -d ~/.cache/huggingface/hub/models--TensorFold--NVIDIA-Nemotron-3.5-Lightning-30B-A3B-MLX-4bit/snapshots/* | head -1)
-mkdir -p ~/models && cp -cRL "$src" ~/models/nemotron-living   # always teach a copy
-tensorfold serve ~/models/nemotron-living --slide
-curl -N http://127.0.0.1:8080/v1/slide/learn -H 'Content-Type: application/json' -d '{"text": "I like blue."}'
+tensorfold chat mlx-community/Qwen3.5-2B-MLX-4bit
 ```
 
-Learning runs on Apple-silicon Macs; NVIDIA GPUs serve a folder that learned on a Mac. It rewrites the folder's files and
-nothing undoes a learned fact, so keep the original. The [Living Weights guide](docs/living-weights.md) covers teaching
-files and web pages, omp's `/learn` command, the fact graph, and what to expect.
+With the server above still running, `tensorfold chat --url http://127.0.0.1:8080` chats with it instead, and
+`echo "Say hello." | tensorfold chat --url http://127.0.0.1:8080` prints one reply for a script.
+See [the chat command](docs/chat.md) for its flags and the serve flags it passes on.
 
-## Qualified models
+## Docs
 
-Only these model and platform combinations are admitted to 1.0.4.
-The platform column names the hardware tested for each model.
-
-| Model | Checkpoint format | Qualified platform |
-| --- | --- | --- |
-| Nemotron 3.5 Lightning 30B-A3B | MLX affine 4-bit, group 64, included MTP head | Metal on M1 through M5; CUDA on GB10 and RTX 3090 |
-| Qwen3.8 Flash Next | MLX affine 6-bit, group 32 | Metal on M5 Ultra |
-| GLM-5.3-Flash | MLX affine 4-bit, group 64 | Metal on two M5 Ultras |
-| Qwen3.5-2B | Pinned MLX affine 4-bit, group 64, tied embeddings | Metal on M5 Max |
-| Qwen3.8-27B | MLX affine 4-bit, group 64, own output head; DFlash2 drafter | Metal on M5 Max and M3 Ultra |
-
-Nemotron's named checkpoint is `TensorFold/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-MLX-4bit`.
-The 2B checkpoint is `mlx-community/Qwen3.5-2B-MLX-4bit`, revision `93760be4f1f69842a46bc13dbdc0f19e291392a3`.
-Flash Next loads its checkpoint directly and builds its weight packs locally, without a recorded kernel directory.
-GLM's two-Mac setup uses one settings file per rank and a separate MCDMA runtime.
-The [1.0.0 release notes](RELEASE-NOTES-1.0.0.md) give qualification limits and credit the contributors.
-
-The 27B's checkpoint is `TensorFold/Qwen3.8-27B-MLX-4bit`, and its drafter is `z-lab/Qwen3.8-27B-DFlash2`, given with `--drafter`.
-Run it with `--drafter`. Without it the 27B decodes plain, which is slower than mlx_lm.
-Its prompt processing trails mlx_lm for now, and we are fixing it. An M3 Ultra reads prompts at about half of mlx_lm's speed from 8k to 30k tokens, and served cold prefill on an M5 Max also measured below mlx_lm.
-Bonsai, Gemma 4, Qwen3.6 and DeepSeek-V4 are still under qualification for 1.0.x.
-The Python 0.6.6 engine remains on the `python-0.6` line for those models and other backends.
-On CUDA, 1.0.4 serves Nemotron on a GB10, greedy and sampled, with concurrent requests sharing each round.
-The Linux x86_64 archive adds NVIDIA Ampere cards with compute capability 8.6 (the RTX 30 series, RTX A6000, A10 and A40), tested on an RTX 3090; the A100 (8.0) is not supported yet.
-
-## Exact decoding
-
-Every accepted draft must equal the token the same native engine would produce with `"draft": false`.
-A resumed request must equal fresh execution, and each concurrent stream must equal its solo run.
-The comparison fixes the checkpoint, backend, settings and runtime.
-Different quantizations and different backends can produce different outputs.
-Flash Next and Qwen3.8-27B run one active reply per engine; Nemotron, GLM and the 2B model use shared lane rounds.
-
-## Models on disk
-
-```sh
-tensorfold pull TensorFold/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-MLX-4bit
-tensorfold models
-tensorfold info TensorFold/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-MLX-4bit
-```
-
-`pull` downloads a checkpoint into the Hugging Face cache and checks every file: large files by sha256, small files by their git blob sha1.
-Large files come down in pieces over up to 16 connections, and an interrupted pull resumes with the pieces it lacks.
-It refuses a model that no 1.0.4 family serves, and fetches the 27B's DFlash2 drafter for `--drafter`. `models` lists the cached checkpoints 1.0.4 can serve, and `info` shows one checkpoint's family, format, context and memory floor.
-`tensorfold serve REPO` serves a cached checkpoint by its repository name.
-
-## Context compaction
-
-Compaction is off by default, and with it off every reply is unchanged.
-With `--compact-at`, a conversation that would overflow is compacted instead of refused.
-The server keeps the system prompt and the most recent turns word for word, and never separates a tool call from its result.
-The older turns become a memory note: goal, constraints, progress, decisions, next steps, exact names and numbers, and the files the tool calls read or changed.
-Each later compaction updates the previous note instead of starting over. A client that sends back the compacted conversation keeps its note.
-The reply carries the note and the compaction counts under `tensorfold.compaction`, and every reply reports `context_window` and `context_used`.
-The same request gives the same compaction and the same reply. With `--compact-memory`, the stored note carries over between requests.
-
-## Model discovery
-
-`GET /v1/models` (also `/models`) advertises each served name and alias. When the engine reports a finite
-context window, each entry includes equal `context_length` and `max_model_len` integer extensions. These
-are the loaded engine's effective prompt-plus-reply token limit, including any startup memory fitting;
-they are not the default reply limit. An unspecified engine window omits both fields. Clients should
-still handle per-request memory refusals: an advertised context is not a guarantee that every workload fits.
-
-## Serve flags
-
-The read-only [`/memory` diagnostics](docs/memory-diagnostics.md) report process footprint and lifetime peak,
-available backend allocation counters, and the applied retained-prefix plan without changing memory policy.
-
-The binary's `capabilities --json` response lists its supported flags and platform-specific values.
-`serve MODEL --help` prints usage without loading a model.
-
-| Flag | Meaning |
-| --- | --- |
-| `--host HOST`, `--port PORT` | Listen address and port, default `127.0.0.1:8080`. |
-| `--name NAME` | Model ID advertised to clients. |
-| `--alias NAME` | Another accepted model ID; repeat for multiple aliases. |
-| `--api-key KEY` | Require a bearer key; repeat for multiple keys. |
-| `--api-key-file FILE` | Read keys from a restricted-permission file. |
-| `--metrics-open` | Allow `/metrics` without a key when API authentication is enabled. |
-| `--dashboard` | Enable the local `/dashboard` page and `/stats` endpoint. |
-| `--context N` | Bound prompt plus reply tokens; the model's window and memory checks still apply. Qwen3.8-27B defaults to 32,768 and takes up to 262,144. |
-| `--speed-up FILE` | Rank and link settings for two-Mac Flash Next or GLM serving. |
-| `--max-tokens N` | Default reply limit, 4096; requests can override it. |
-| `--temperature T` | Sampling temperature; zero requests greedy decoding. |
-| `--top-p P`, `--top-k K`, `--min-p P` | Sampling defaults. |
-| `--thinking`, `--no-thinking` | Choose whether the chat template opens a reasoning block. |
-| `--reasoning-effort LEVEL` | Default template effort: `low`, `medium`, `high` or `xhigh`. |
-| `--thinking-budget N` | Limit reasoning tokens where the engine supports closing the reasoning block. |
-| `--loop-guard` | Close a short repeated reasoning cycle where the engine supports it. |
-| `--no-drafts` | Produce the plain reference through the same engine. |
-| `--drafter DRAFTER` | Qwen3.8-27B's DFlash2 drafter, as a directory or a repo id in the Hugging Face cache. Without it the 27B decodes plain. |
-| `--drafter-bits 0\|4` | Prepare the drafter's weights in 4 bits (the default) or keep them bf16 with 0. |
-| `--keep-warm SECONDS` | Keep the Metal GPU active while idle for this long after a request, default 900; zero disables it. |
-| `--parallel N` | Admit up to N requests where the engine shares lanes; `auto` is the default. |
-| `--prompt-cache-gib GIB` | Nemotron, Flash Next, GLM and Qwen3.8-27B retained-prefix budget; zero disables retention. |
-| `--prompt-cache-over-cap` | Permit an explicit Nemotron or Flash Next prefix budget above its default allowance. |
-| `--learn` | Keep shared prompt prefixes, such as a system prompt and its tools, on disk so new conversations resume them after a restart or an upgrade that computes the same bits. GLM and Nemotron. |
-| `--learn-dir DIR` | Where `--learn` keeps them, `~/.cache/tensorfold/learned` by default; implies `--learn`. |
-| `--learn-gib GIB` | Disk for learned prefixes on each Mac, 32 by default; the least recently used go first. Implies `--learn`. |
-| `--learn-min-free-gib GIB` | Free disk `--learn` leaves on each Mac, 4 by default; below it learning pauses and serving goes on. |
-| `--snapshot-dir none` | Keep prefix state in memory; `none` is the supported value. |
-| `--max-snapshots 0` | Disable disk snapshots at startup; `0` is the supported value. |
-| `--compact-at auto\|FRACTION` | Turn on context compaction (below). `auto` compacts when the prompt and reply would pass the window minus a reserve. |
-| `--compact-keep TOKENS` | Recent tokens kept word for word when compacting; the default is 20,000 or a quarter of the window, whichever is smaller. |
-| `--compact-memory DIR` | Also keep each conversation's memory note as a Markdown file in DIR. |
-| `--no-update-check` | Accepted compatibility switch; update the installed binary through its package manager. |
-| `--backend auto` | Use the backend compiled for the platform; `mlx` selects native Metal on macOS and `cuda` selects CUDA on Linux. |
-
-Sampling defaults come from the checkpoint's `generation_config.json`, then serve flags and request fields override them.
-`--context 0` is family-specific; use a positive limit for GLM and inspect the capacity reported at startup.
-The supported environment variables are listed in `capabilities --json`, including API keys, request logging and Hugging Face cache paths.
-
-## Build and contribute
-
-Use the Zig version pinned in `.zig-version`, currently 0.17.0.
-On a Mac with Xcode's Metal toolchain:
-
-```sh
-zig build native -Dcpu=apple_m1 -Dversion=1.0.4
-zig build test test-golden -Dcpu=apple_m1
-```
-
-The server is `zig-out/native/bin/tensorfold-native`.
-Release archives include the native executable, runtime assets and license notices; [packaging](packaging/README.md) describes the qualified CUDA inputs.
-For cache-aware performance receipts, see [observed cache benchmark evidence](docs/cache-benchmarks.md).
-The clients retain server usage and output fingerprints, and verify cold/reused states rather than inferring them.
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) for exactness, precision and performance gates.
-TensorFold is Apache-2.0; see [LICENSE](LICENSE), [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- [Run guide](docs/run-guide.md): platform setup, requests, parallel requests, exact decoding, context compaction,
+  Cortheon mode, every serve flag, the Mac app and TensorFold Starlight.
+- [Supported models](docs/supported-models.md): which checkpoints run on which machines, models on disk and model discovery.
+- [Living Weights (experimental)](docs/living-weights.md): teach a running model new facts in its own weights.
+- [Control vectors](docs/control-vectors.md): steer Qwen3.8-27B on Metal with `--glp FILE` and `--glp-alpha ALPHA`, the vector file's format and how one is brought.
+- [Installation runbook](RUNBOOK.md): macOS and CUDA installation, paired Metal serving and troubleshooting.
+- [Windows](docs/WINDOWS.md), [TensorFold Web](docs/web.md) and [the Mac app](app/README.md).
+- [API](docs/api.md), [Cortheon mode](docs/cortheon.md) and [known issues](docs/known-issues.md).
+- [Claude Code](docs/claude-code.md): point it at a local server, name its model, and keep its prompt prefix cacheable.
+- [Evaluating TensorFold](docs/evaluating.md) and [community benchmarks](docs/community-benchmarks.md).
+- [Usable memory profiles](docs/memory-profiling.md): how to record applied budgets, context, cache state and process peaks.
+- [Contributing](CONTRIBUTING.md): ATC and agents, builds, tests and the exactness and performance gates.
+- [Changes](CHANGELOG.md), [1.0.0 release notes](docs/release-notes-1.0.0.md) and [the Zig engine preview](docs/zig-preview.md).
+- TensorFold is Apache-2.0: [LICENSE](LICENSE), [NOTICE](NOTICE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [SECURITY.md](SECURITY.md).
 
 ## Contributors
 
@@ -196,13 +105,18 @@ Thank you to everyone who has sent TensorFold a pull request, a measurement or a
 
 [@0mao0](https://github.com/0mao0),
 [@321sssrt-bit](https://github.com/321sssrt-bit),
+[@AbrahamCete](https://github.com/AbrahamCete),
 [@aditya1503](https://github.com/aditya1503),
 [@AdrianBinDC](https://github.com/AdrianBinDC),
+[@ajensenwaud](https://github.com/ajensenwaud),
 [@akol1](https://github.com/akol1),
+[@alenperic](https://github.com/alenperic),
 [@Alexbob0](https://github.com/Alexbob0),
+[@alexderz](https://github.com/alexderz),
 [@anvilsong](https://github.com/anvilsong),
 [@Arminova](https://github.com/Arminova),
 [@b-ostrov](https://github.com/b-ostrov),
+[@BadAd84](https://github.com/BadAd84),
 [@barelyworkingcode](https://github.com/barelyworkingcode),
 [@Benjamin-Wegener](https://github.com/Benjamin-Wegener),
 [@benthecarman](https://github.com/benthecarman),
@@ -216,6 +130,7 @@ Thank you to everyone who has sent TensorFold a pull request, a measurement or a
 [@boxabirds](https://github.com/boxabirds),
 [@brandonmmusic-max](https://github.com/brandonmmusic-max),
 [@bunnyfu](https://github.com/bunnyfu),
+[@CanadaApollo6](https://github.com/CanadaApollo6),
 [@CerebralCoding](https://github.com/CerebralCoding),
 [@cesarswong](https://github.com/cesarswong),
 [@chadhurley25075-png](https://github.com/chadhurley25075-png),
@@ -233,13 +148,17 @@ Thank you to everyone who has sent TensorFold a pull request, a measurement or a
 [@Defilan](https://github.com/Defilan),
 [@DevRico003](https://github.com/DevRico003),
 [@di37](https://github.com/di37),
+[@diwakergupta](https://github.com/diwakergupta),
 [@drowzeys](https://github.com/drowzeys),
+[@easthambuilds](https://github.com/easthambuilds),
 [@ecohash-co](https://github.com/ecohash-co),
 [@edurdias](https://github.com/edurdias),
 [@eleqtrizit](https://github.com/eleqtrizit),
 [@ericlsimplifi](https://github.com/ericlsimplifi),
 [@EugeneClaw](https://github.com/EugeneClaw),
+[@fche](https://github.com/fche),
 [@feni6](https://github.com/feni6),
+[@florianbrede-ayet](https://github.com/florianbrede-ayet),
 [@gbgbgbg](https://github.com/gbgbgbg),
 [@GDACONSULT](https://github.com/GDACONSULT),
 [@gecobattya](https://github.com/gecobattya),
@@ -250,25 +169,36 @@ Thank you to everyone who has sent TensorFold a pull request, a measurement or a
 [@grantoverton](https://github.com/grantoverton),
 [@grearjake-star](https://github.com/grearjake-star),
 [@greatyingzi](https://github.com/greatyingzi),
+[@GustavBlack](https://github.com/GustavBlack),
 [@harrisonfriia](https://github.com/harrisonfriia),
 [@haxudev](https://github.com/haxudev),
 [@heitke](https://github.com/heitke),
 [@hichaiuse](https://github.com/hichaiuse),
 [@ivanfioravanti](https://github.com/ivanfioravanti),
 [@jasontitus](https://github.com/jasontitus),
+[@javierbits](https://github.com/javierbits),
 [@jayleaton](https://github.com/jayleaton),
 [@jeffpeng3](https://github.com/jeffpeng3),
 [@jeidbugs404](https://github.com/jeidbugs404),
+[@Jenpo](https://github.com/Jenpo),
+[@jerryfane](https://github.com/jerryfane),
 [@jetnet](https://github.com/jetnet),
+[@jishnuvenugopal](https://github.com/jishnuvenugopal),
 [@jkuepker](https://github.com/jkuepker),
+[@joeynyc](https://github.com/joeynyc),
 [@johnymoo](https://github.com/johnymoo),
 [@JordiPosthumus](https://github.com/JordiPosthumus),
+[@joshuaswarren](https://github.com/joshuaswarren),
 [@JRaxworthy](https://github.com/JRaxworthy),
-[@jregan-beasley-smc](https://github.com/jregan-beasley-smc),
+[@jrb-ai](https://github.com/jrb-ai),
 [@jschmied](https://github.com/jschmied),
 [@juliankang4](https://github.com/juliankang4),
+[@justincasey](https://github.com/justincasey),
+[@kelchm](https://github.com/kelchm),
+[@kieranscotney](https://github.com/kieranscotney),
 [@kingjamez](https://github.com/kingjamez),
 [@kky42](https://github.com/kky42),
+[@laudney](https://github.com/laudney),
 [@lcgutierrez](https://github.com/lcgutierrez),
 [@LECYWZA](https://github.com/LECYWZA),
 [@lijian1999](https://github.com/lijian1999),
@@ -286,26 +216,33 @@ Thank you to everyone who has sent TensorFold a pull request, a measurement or a
 [@Moutonc](https://github.com/Moutonc),
 [@MovieMaker93](https://github.com/MovieMaker93),
 [@mrpmorris](https://github.com/mrpmorris),
+[@mrv777](https://github.com/mrv777),
 [@MV10](https://github.com/MV10),
 [@NeoAiLabs](https://github.com/NeoAiLabs),
 [@Nipale-ai](https://github.com/Nipale-ai),
+[@nmcbride](https://github.com/nmcbride),
 [@nood-co1](https://github.com/nood-co1),
 [@nullburn](https://github.com/nullburn),
 [@olexale](https://github.com/olexale),
 [@omar16100](https://github.com/omar16100),
 [@optimisme](https://github.com/optimisme),
+[@otarkhan](https://github.com/otarkhan),
 [@outcastofmusic](https://github.com/outcastofmusic),
 [@paragontasx](https://github.com/paragontasx),
 [@peacockesq](https://github.com/peacockesq),
 [@philip-pentatonic](https://github.com/philip-pentatonic),
 [@plotarmordev](https://github.com/plotarmordev),
 [@pmeenan](https://github.com/pmeenan),
+[@ppardus](https://github.com/ppardus),
 [@pulseandthread](https://github.com/pulseandthread),
 [@quigles1977](https://github.com/quigles1977),
 [@rafafortes](https://github.com/rafafortes),
 [@raymondkpwong](https://github.com/raymondkpwong),
 [@robertpitt](https://github.com/robertpitt),
+[@rootsbymenda](https://github.com/rootsbymenda),
 [@RoscoeTT](https://github.com/RoscoeTT),
+[@RS91Dev](https://github.com/RS91Dev),
+[@russellmm](https://github.com/russellmm),
 [@salmanarshad321](https://github.com/salmanarshad321),
 [@samwang0041-star](https://github.com/samwang0041-star),
 [@sanjaibalajee](https://github.com/sanjaibalajee),
@@ -319,25 +256,34 @@ Thank you to everyone who has sent TensorFold a pull request, a measurement or a
 [@spenchey](https://github.com/spenchey),
 [@squarrier](https://github.com/squarrier),
 [@ss-cong](https://github.com/ss-cong),
+[@Stephane-Eden](https://github.com/Stephane-Eden),
 [@styles01](https://github.com/styles01),
+[@SvangenStudios](https://github.com/SvangenStudios),
+[@swbiggart](https://github.com/swbiggart),
 [@SxMShaDoW](https://github.com/SxMShaDoW),
 [@sxuff](https://github.com/sxuff),
 [@taussoe](https://github.com/taussoe),
 [@tfolkman](https://github.com/tfolkman),
 [@ThinkOffApp](https://github.com/ThinkOffApp),
+[@ThomasHalwax](https://github.com/ThomasHalwax),
 [@Thotheris](https://github.com/Thotheris),
 [@tinyapps](https://github.com/tinyapps),
 [@tolewis](https://github.com/tolewis),
 [@tomByrer](https://github.com/tomByrer),
 [@tonydehnke](https://github.com/tonydehnke),
 [@tournierjc](https://github.com/tournierjc),
+[@tovereast](https://github.com/tovereast),
 [@tpischke](https://github.com/tpischke),
 [@urtho](https://github.com/urtho),
+[@valacroix](https://github.com/valacroix),
 [@vcruz305](https://github.com/vcruz305),
 [@vinicius-symetrix](https://github.com/vinicius-symetrix),
 [@wojo](https://github.com/wojo),
 [@xjqx2z](https://github.com/xjqx2z),
+[@yguanrong](https://github.com/yguanrong),
 [@Yuepixel](https://github.com/Yuepixel),
-[@YvesLaRose](https://github.com/YvesLaRose).
+[@YvesLaRose](https://github.com/YvesLaRose),
+[@ZackSample](https://github.com/ZackSample),
+[@zweck](https://github.com/zweck).
 
-[Usable memory profiles](docs/memory-profiling.md) explains how to record applied budgets, context, cache state and process peaks.
+[docs/credits.md](docs/credits.md) names whose Python engine work each part of the native engine carries.

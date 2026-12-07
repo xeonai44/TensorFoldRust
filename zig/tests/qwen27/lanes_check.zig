@@ -4,7 +4,7 @@ const mtl = @import("metal");
 const tf = @import("tensorfold");
 const q = tf.qwen27;
 const lanes = tf.lanes;
-const lb = @import("qwen27_host").lanes_backend;
+const lb = @import("qwen27_served").lanes_backend;
 const target_graph = @import("synthetic_graph.zig");
 const draft_graph = @import("dflash_graph.zig");
 
@@ -35,19 +35,48 @@ const Oracle = struct {
     }
 };
 
-const Run = struct { tokens: []const u32, rounds: u64, drafted: u64, accepted: u64 };
+const Run = struct { tokens: []const u32, rounds: u64, drafted: u64, accepted: u64, widest: usize };
 
 fn run(a: std.mem.Allocator, io: std.Io, b: *lb.Metal, prompt: []const u32, count: u32, drafts: bool, sampling: ?lanes.Sampling) !Run {
-    var cfg = try lanes.Config.init(a, b.facts(), lb.max_rows, lb.max_rows - 1);
+    return runWidth(a, io, b, prompt, count, drafts, sampling, false);
+}
+
+// The oracle gate forces the requested shape; ordinary drafted checks keep their production pricing policy.
+fn runWidth(a: std.mem.Allocator, io: std.Io, b: *lb.Metal, prompt: []const u32, count: u32, drafts: bool, sampling: ?lanes.Sampling, force: bool) !Run {
+    var facts = b.facts();
+    if (force) facts.draft_confidence = 0;
+    var cfg = try lanes.Config.init(a, facts, lb.max_rows, lb.max_rows - 1);
     defer cfg.deinit(a);
+    if (force) cfg.timed = false;
     var clock = lanes.backend.WallClock{ .io = io };
     var engine = lanes.Engine.init(a, &cfg, b.backend(), clock.clock());
     defer engine.deinit();
     var s = try lanes.Stream.init(a, .{ .id = "q27", .prompt = prompt, .max_new = count, .drafts = drafts, .sampling = sampling });
     defer s.deinit(a);
     try engine.addStream(&s);
-    while (engine.activeCount() > 0) try engine.step();
-    return .{ .tokens = try a.dupe(u32, s.emitted()), .rounds = s.rounds, .drafted = s.drafted, .accepted = s.accepted };
+    var widest: usize = 0;
+    while (engine.activeCount() > 0) {
+        try engine.step();
+        if (b.rows <= b.window) widest = @max(widest, b.rows);
+    }
+    return .{ .tokens = try a.dupe(u32, s.emitted()), .rounds = s.rounds, .drafted = s.drafted, .accepted = s.accepted, .widest = widest };
+}
+
+/// A stream whose next round fails as a failed command buffer leaves the runner (or the drafter), then is discarded.
+fn failOnce(a: std.mem.Allocator, io: std.Io, b: *lb.Metal, drafter: *q.dflash.runtime_model.Model, prompt: []const u32, in_drafter: bool) !void {
+    var cfg = try lanes.Config.init(a, b.facts(), lb.max_rows, lb.max_rows - 1);
+    defer cfg.deinit(a);
+    var clock = lanes.backend.WallClock{ .io = io };
+    var engine = lanes.Engine.init(a, &cfg, b.backend(), clock.clock());
+    defer engine.deinit();
+    var s = try lanes.Stream.init(a, .{ .id = "fails", .prompt = prompt, .max_new = 33, .drafts = true });
+    defer s.deinit(a);
+    try engine.addStream(&s);
+    try engine.step();
+    if (in_drafter) drafter.backend.failed = true else b.runner.failed = true;
+    const failed = if (engine.step()) false else |_| true;
+    if (!failed) return error.FailureNotSeen;
+    engine.discard(&s);
 }
 
 /// The reply and the runner equal plain greedy's: the first `count` tokens, the state after the rows the core fed.
@@ -73,8 +102,8 @@ pub fn main(init: std.process.Init) !void {
     var prompt: [130]u32 = undefined;
     for (&prompt, 0..) |*id, i| id.* = @intCast((i * 17 + 7) % 96);
     try direct.prefill(&prompt, 16);
-    var expected: [34]u32 = undefined;
-    var states: [35][32]u8 = undefined;
+    var expected: [66]u32 = undefined;
+    var states: [67][32]u8 = undefined;
     states[0] = try direct.fingerprint();
     for (&expected, 0..) |*id, i| {
         id.* = try direct.greedy();
@@ -85,6 +114,24 @@ pub fn main(init: std.process.Init) !void {
     defer draft.deinit();
     const drafted = try lb.Metal.init(a, &runner, draft);
     defer drafted.deinit();
+    try drafted.measure(io);
+    std.debug.print("lane check: {d}/{d} window costs initialized\n", .{ drafted.timed, drafted.window });
+    var oracle = Oracle{ .a = a, .runner = &runner, .tokens = &expected, .prompt = prompt.len };
+    draft.generation.proposer = .{ .ptr = &oracle, .call = Oracle.propose };
+    const device_width = drafted.window;
+    const device_nodes = drafted.nodes;
+    for (1..device_width + 1) |width| {
+        drafted.window = @intCast(width);
+        drafted.nodes = @intCast(width - 1);
+        const shaped = try runWidth(a, io, drafted, &prompt, 65, true, null, true);
+        if (shaped.widest != width) return error.LaneWidthNotExercised;
+        try same(shaped, &runner, prompt.len, &expected, &states, 65);
+        std.debug.print("lane oracle width={d}: 65 tokens and committed state exact\n", .{width});
+    }
+    draft.generation.proposer = null;
+    drafted.window = device_width;
+    drafted.nodes = device_nodes;
+    std.debug.print("lane core widths 1..{d}: every token and final recurrent/KV/logit state equal plain greedy\n", .{device_width});
     const plain = try lb.Metal.init(a, &runner, null);
     defer plain.deinit();
     const counts = [_]u32{ 1, 2, 7, 16, 17, 33 };
@@ -93,9 +140,23 @@ pub fn main(init: std.process.Init) !void {
         try same(try run(a, io, drafted, &prompt, count, false, null), &runner, prompt.len, &expected, &states, count);
         try same(try run(a, io, drafted, &prompt, count, true, .{ .seed = 7, .temperature = 0 }), &runner, prompt.len, &expected, &states, count);
         try same(try run(a, io, plain, &prompt, count, true, null), &runner, prompt.len, &expected, &states, count);
+        std.debug.print("lane count={d}: drafted/plain/sampled-at-0/no-drafter exact\n", .{count});
     }
     std.debug.print("lane core: drafted, plain, sampled-at-0 and no-drafter streams at 1/2/7/16/17/33 equal plain greedy tokens and state\n", .{});
-    var oracle = Oracle{ .a = a, .runner = &runner, .tokens = &expected, .prompt = prompt.len };
+    for ([_]bool{ false, true }) |in_drafter| try failOnce(a, io, drafted, drafter, &prompt, in_drafter);
+    for ([_]*lb.Metal{ drafted, plain }) |back| try same(try run(a, io, back, &prompt, 33, true, null), &runner, prompt.len, &expected, &states, 33);
+    std.debug.print("a round failed on the GPU (target, then drafter) ends its stream; the next streams equal plain greedy\n", .{});
+    {
+        const q4 = try draft_graph.createQ4(a, model);
+        defer q4.deinit();
+        const draft4 = try lb.Draft.attach(a, &runner, q4, false);
+        defer draft4.deinit();
+        const back4 = try lb.Metal.init(a, &runner, draft4);
+        defer back4.deinit();
+        try back4.measure(io);
+        for (counts) |count| try same(try run(a, io, back4, &prompt, count, true, null), &runner, prompt.len, &expected, &states, count);
+    }
+    std.debug.print("a q4 drafter opened from its file (each linear read once, into its q4 copy) drafts streams equal to plain greedy\n", .{});
     draft.generation.proposer = .{ .ptr = &oracle, .call = Oracle.propose };
     defer draft.generation.proposer = null;
     for ([_]bool{ false, true }) |branch| {

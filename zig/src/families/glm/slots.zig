@@ -1,20 +1,34 @@
 //! Stream slots on one Mac: a stream's caches each; prompt chunks, shared windows, keeps and drafts run on them.
 const std = @import("std");
+const platform = @import("sys");
 const mtl = @import("metal");
 const st = @import("state.zig");
 const fwd = @import("forward.zig");
 const mtp = @import("mtp.zig");
 const prompt_mod = @import("prompt.zig");
 const snapshot = @import("snapshot.zig");
+const pool_mod = @import("pool.zig");
+const kept_mod = @import("kept.zig");
 const Engine = @import("engine.zig").Engine;
 const Ref = @import("weights.zig").Ref;
 const Fence = @import("../../core/fence.zig").Fence;
+const Masks = @import("../../core/grammar_mask.zig").Masks;
+const slot_masks = @import("slot_masks.zig");
+const warmup = @import("warmup.zig");
+const lanes = @import("lanes");
+const rp = @import("round_prof.zig");
 
 /// Handles of tokens on the GPU: queued rounds' picks and the host tokens they read, a slot each.
 const ring_len = 64;
 
 /// One stream's rows in a shared window: its pending token, then the drafts the slot holds, then host drafts.
-pub const Win = struct { slot: u32, pending: u32, held: u32, tokens: []const u32 };
+pub const Win = struct { slot: u32, pending: u32, held: u32, tokens: []const u32, masks: []const u32 = &.{} };
+/// A pass encoded in each window's buffer behind its forward, and told whether that buffer completed.
+pub const Follow = struct {
+    ctx: *anyopaque,
+    encode: *const fn (*anyopaque, *Slots, mtl.CommandBuffer, mtl.ComputeEncoder, []const Win) void,
+    land: *const fn (*anyopaque, *Slots, bool) void,
+};
 
 /// One stream's head: it absorbs the prompt's last row or the last window's first rows (a next token each), drafts.
 pub const Draft = struct { slot: u32, prompt: bool, follow: []const u32, depth: u32 };
@@ -27,10 +41,12 @@ pub const Slot = struct {
     mtp: bool = false, // the head follows this stream (it drafts)
     held_n: u32 = 0,
     prompt_len: u32 = 0,
+    prompt_tokens: []u32 = &.{}, // owned while a prompt fills: another stream may replace the shared ID scratch
     row0: u32 = 0, // the last window's first row
     rows: u32 = 0, // the last window's rows until a keep settles them (0: settled)
     width: u32 = 0, // the last window's rows
     seen: u64 = 0, // the window that last ran this slot's rows
+    region: ?pool_mod.Region = null, // pooled: this stream's share of the MLA pool (pool.zig)
 };
 
 pub const Slots = struct {
@@ -39,6 +55,7 @@ pub const Slots = struct {
     slots: []Slot,
     snaps: std.AutoHashMapUnmanaged(u32, *snapshot.Snap) = .empty, // kept prompt states by id (a pair's ranks agree)
     next_snap: u32 = 1,
+    uses: u64 = 0, // the clock kept states' use stamps come from
     disk: @import("learned_pair.zig").State = .{},
     learned: ?[:0]const u8 = null, // --learn: this Mac's learned-state directory (rank 1 names its files in it)
     rows: Ref, // bf16 [max_rows, hidden]: the rows every stream's head absorbs, gathered
@@ -47,16 +64,23 @@ pub const Slots = struct {
     picks: Ref, // u32 [max_rows]: a draft level's picks, a stream each
     open: ?Open = null, // keeps and drafts encode here; the next window commits them with its forward
     windows: u64 = 0,
+    follow: ?Follow = null, // the drafter's same-buffer pass behind each verify window
+    prof: ?*rp.Prof = null, // GLM_ROUND_PROF=1: windows and host phases by shape, summarized when streams end
     log: bool = false, // GLM_WINDOWS=1: each window's streams, rows, GPU time and the GPU's idle gap before it
     last_end: f64 = 0,
     last_ret: u64 = 0, // when the last window's wait returned (host clock ticks)
     ahead: [2]f64 = .{ 0, 0 }, // the last launch's GPU start and end (0: none)
     launched: ?mtl.CommandBuffer = null, // keeps and drafts committed ahead: the window after them encodes while they run
     digest: u64 = 0, // the last window's picks hashed: a pair's ranks compare theirs
+    grow: ?kept_mod.Grow = null, // the prompt cache's leave to make a resident state whole before its slot writes below it
+    expire: ?kept_mod.Expire = null, // invalidates lookup immediately; destruction waits for the host's safe boundary
+    borrowed: ?kept_mod.Borrowed = null, // a lookup still restoring this state: eviction spares it while anything else fits
     ring: Ref, // u32 [ring_len]: tokens by handle, a queued round's input read from its slot on the GPU
     ring_at: u32 = 0,
     ring_cb: [ring_len]?mtl.CommandBuffer = @splat(null), // the queued round writing each slot (retained) until read
     fence: ?Fence = null, // orders queued rounds on the GPU
+    pool: ?pool_mod.Pool = null, // one Mac: the streams share the engine's MLA caches (GLM_POOL=0: a window each)
+    masks: ?Masks = null, // structured output's bits: a window's rows and a first token's, made at the first grammar
 
     const Open = struct { cb: mtl.CommandBuffer, enc: mtl.ComputeEncoder, pool: mtl.objc.Pool };
 
@@ -65,136 +89,51 @@ pub const Slots = struct {
         const slots = try gpa.alloc(Slot, @max(n, 1));
         errdefer gpa.free(slots);
         for (slots, 0..) |*slot, i| slot.* = .{
-            .s = if (i == 0) e.s else try st.initState(&e.arena, &e.c, e.s.cap, &e.s),
+            .s = if (i == 0) e.s else try st.initState(&e.arena, &e.c, if (pool_mod.on(e)) 0 else e.s.cap, &e.s),
             .held = try e.arena.buffer(st.max_rows * 4),
             .last = try e.arena.buffer(@as(usize, e.c.hidden) * 2),
         };
+        const prof = try rp.fromEnvironment(gpa);
+        errdefer rp.destroy(prof, gpa);
         const plane = @as(usize, st.max_rows) * e.c.hidden * 2;
-        return .{ .gpa = gpa, .e = e, .slots = slots, .log = std.c.getenv("GLM_WINDOWS") != null, .rows = try e.arena.buffer(plane), .ids = try e.arena.buffer(st.max_rows * 4), .lasts = try e.arena.buffer(plane), .picks = try e.arena.buffer(st.max_rows * 4), .ring = try e.arena.buffer(ring_len * 4) };
+        var sl: Slots = .{ .gpa = gpa, .e = e, .slots = slots, .prof = prof, .log = platform.c.getenv("GLM_WINDOWS") != null, .rows = try e.arena.buffer(plane), .ids = try e.arena.buffer(st.max_rows * 4), .lasts = try e.arena.buffer(plane), .picks = try e.arena.buffer(st.max_rows * 4), .ring = try e.arena.buffer(ring_len * 4) };
+        if (pool_mod.on(e)) pool_mod.setUp(&sl);
+        return sl;
     }
 
     pub fn deinit(sl: *Slots, gpa: std.mem.Allocator) void {
         sl.land() catch {};
-        sl.e.sync();
+        sl.e.sync() catch {}; // logged; the slots' memory goes either way at close
+        rp.report(sl.prof);
+        rp.destroy(sl.prof, gpa);
         sl.dropRing();
         if (sl.fence) |f| f.deinit();
+        if (sl.masks) |*m| m.deinit();
         var it = sl.snaps.valueIterator();
-        while (it.next()) |snap| freeSnap(gpa, snap.*);
+        while (it.next()) |snap| kept_mod.freeSnap(gpa, snap.*);
         sl.snaps.deinit(gpa);
+        for (sl.slots) |slot| gpa.free(slot.prompt_tokens);
         gpa.free(sl.slots);
     }
 
-    fn freeSnap(gpa: std.mem.Allocator, snap: *snapshot.Snap) void {
-        snap.buf.deinit();
-        gpa.destroy(snap);
-    }
+    pub const save = kept_mod.save;
+    pub const restore = kept_mod.restore;
+    pub const usable = kept_mod.usable;
+    pub const probe = kept_mod.probe;
+    pub const writeSnap = kept_mod.writeSnap;
+    pub const readSnap = kept_mod.readSnap;
+    pub const blank = kept_mod.blank;
+    pub const drop = kept_mod.drop;
+    pub const pick = kept_mod.pick;
+    pub const copyOut = kept_mod.copyOut;
+    pub const copyIds = kept_mod.copyIds;
 
     /// Prompt states stay resident (their MLA prefixes in their slots) unless learned ones go to files.
     pub fn resident(sl: *const Slots) bool {
         return sl.learned == null;
     }
 
-    /// Keep slot `i`'s prompt state at `at` tokens (its pass stands there) as snapshot `id` (0: the next); `home`: resident.
-    pub fn save(sl: *Slots, i: u32, at: u32, id: u32, home: bool) !*snapshot.Snap {
-        const slot = try sl.slotAt(i);
-        if (at == 0 or at != slot.s.pos or slot.rows != 0 or sl.snaps.contains(id)) return error.SnapshotOutOfStep;
-        const n = snapshot.bytes(&sl.e.c, at, home);
-        const buf = try sl.e.device.buffer(n, mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked);
-        errdefer buf.deinit();
-        const snap = try sl.gpa.create(snapshot.Snap);
-        errdefer sl.gpa.destroy(snap);
-        snap.* = .{ .id = if (id != 0) id else sl.next_snap, .at = at, .buf = buf, .bytes = n, .home = if (home) i else null };
-        try sl.copySnap(slot, snap, true);
-        try sl.snaps.put(sl.gpa, snap.id, snap);
-        sl.next_snap = @max(sl.next_snap, snap.id + 1);
-        return snap;
-    }
-
-    /// Slot `i`, just begun, takes snapshot `id`'s state: its prompt pass goes on from the snapshot's position.
-    pub fn restore(sl: *Slots, i: u32, id: u32) !void {
-        const slot = try sl.slotAt(i);
-        const snap = sl.snaps.get(id) orelse return error.SnapshotOutOfStep;
-        if (slot.s.pos != 0 or snap.at >= slot.prompt_len or snap.stale) return error.SnapshotOutOfStep;
-        if (snap.home) |h| if (h != i) sl.overwrite(i, 0); // another slot's prefixes copied over every one of this slot's
-        try sl.copySnap(slot, snap, false);
-    }
-
-    /// Whether `snap` is still kept and usable (a resident state whose slot has not written below it).
-    pub fn usable(sl: *const Slots, snap: *const snapshot.Snap) bool {
-        return sl.snaps.get(snap.id) == snap and !snap.stale;
-    }
-
-    /// Slot `i` writes its MLA rows from `at` on: its resident states past `at` lose their prefixes.
-    fn overwrite(sl: *Slots, i: u32, at: u32) void {
-        var it = sl.snaps.valueIterator();
-        while (it.next()) |snap| if (snap.*.home == i and snap.*.at > at) {
-            snap.*.stale = true;
-        };
-    }
-
-    /// A fixed prompt's state through slot 0, hashed: two builds agree only when their prompt passes give equal bits.
-    pub fn probe(sl: *Slots) !u64 {
-        var toks: [4096 + 40 + 7]u32 = undefined; // a full chunk past the sparse index's reach, a middle one, a short one
-        for (&toks, 0..) |*t, i| t.* = @intCast(1000 + i * 7919 % 50000);
-        const len: u32 = @intCast(@min(toks.len, sl.e.s.cap -| (st.max_rows + 2)));
-        try sl.begin(0, toks[0..len], true);
-        defer sl.release(0);
-        var at: u32 = 0;
-        for ([_]u32{ 4096, 4136, len }) |end| while (at < @min(end, len)) {
-            const n = sl.chunkRows(at, @min(end, len));
-            try sl.chunk(0, at, n);
-            at += n;
-        };
-        const snap = try sl.save(0, at, 0, false);
-        defer sl.drop(snap.id);
-        return std.hash.Wyhash.hash(0x70, snap.buf.contents()[0..snap.bytes]);
-    }
-
-    /// Snapshot `id` to its learned-state file, once the copy into it has finished.
-    pub fn writeSnap(sl: *Slots, id: u32, file: [:0]const u8) !void {
-        const snap = sl.snaps.get(id) orelse return error.SnapshotOutOfStep;
-        try sl.flush();
-        try snapshot.writeFile(snap, file);
-    }
-
-    /// A learned state of `at` tokens read from `file` as snapshot `id`.
-    pub fn readSnap(sl: *Slots, id: u32, at: u32, file: [:0]const u8) !*snapshot.Snap {
-        if (id == 0 or sl.snaps.contains(id)) return error.SnapshotOutOfStep;
-        const n = snapshot.bytes(&sl.e.c, at, false);
-        const buf = try sl.e.device.buffer(n, mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked);
-        errdefer buf.deinit();
-        const snap = try sl.gpa.create(snapshot.Snap);
-        errdefer sl.gpa.destroy(snap);
-        snap.* = .{ .id = id, .at = at, .buf = buf, .bytes = n };
-        try snapshot.readFile(snap, file);
-        try sl.snaps.put(sl.gpa, id, snap);
-        sl.next_snap = @max(sl.next_snap, id + 1);
-        return snap;
-    }
-
-    /// Forget snapshot `id`.
-    pub fn drop(sl: *Slots, id: u32) void {
-        const kv = sl.snaps.fetchRemove(id) orelse return;
-        freeSnap(sl.gpa, kv.value);
-    }
-
-    fn copySnap(sl: *Slots, slot: *Slot, snap: *snapshot.Snap, into: bool) !void {
-        try sl.flush();
-        const pool = mtl.objc.Pool.push();
-        defer pool.pop();
-        const x = sl.ctx(slot);
-        const b = sl.e.begin();
-        snapshot.copy(&x, b.enc, &slot.s, .{ .buf = snap.buf }, snap.at, into, if (snap.home) |h| &sl.slots[h].s else null);
-        try sl.e.finish(b.cb, b.enc);
-    }
-
-    /// A free slot, or null when every slot holds a stream.
-    pub fn free(sl: *const Slots) ?u32 {
-        for (sl.slots, 0..) |s, i| if (!s.used) return @intCast(i);
-        return null;
-    }
-
-    fn ctx(sl: *Slots, slot: *Slot) fwd.Ctx {
+    pub fn ctx(sl: *Slots, slot: *Slot) fwd.Ctx {
         var x = sl.e.ctx();
         x.s = &slot.s;
         return x;
@@ -214,6 +153,11 @@ pub const Slots = struct {
     /// Commit the open command buffer and wait for it (and for work committed ahead of it).
     pub fn flush(sl: *Slots) !void {
         return sl.flushBy(false);
+    }
+
+    /// The open buffer committed without a wait, ahead of a drafter that reads what it wrote; the next one reaps it.
+    pub fn commitAhead(sl: *Slots) !void {
+        try sl.launch();
     }
 
     /// flush; `spin`: the host spins on the buffer's status (Engine.finishBy).
@@ -258,7 +202,7 @@ pub const Slots = struct {
         return slot.s.pos + slot.rows;
     }
 
-    fn slotAt(sl: *Slots, i: u32) !*Slot {
+    pub fn slotAt(sl: *Slots, i: u32) !*Slot {
         if (i >= sl.slots.len or !sl.slots[i].used) return error.SlotOutOfStep;
         return &sl.slots[i];
     }
@@ -266,10 +210,15 @@ pub const Slots = struct {
     /// A new stream in slot `i`: its prompt into the engine's prompt ids, its caches cleared.
     pub fn begin(sl: *Slots, i: u32, prompt: []const u32, drafts: bool) !void {
         if (i >= sl.slots.len or sl.slots[i].used) return error.SlotOutOfStep;
-        if (prompt.len == 0 or prompt.len + st.max_rows + 1 > sl.e.s.cap) return error.ContextFull;
+        if (prompt.len == 0 or prompt.len + st.max_rows + 1 > pool_mod.capacity(sl)) return error.ContextFull;
+        const least: u32 = @intCast(prompt.len + st.max_rows + 1);
+        if (sl.pool != null and sl.slots[i].region == null) try pool_mod.reserve(sl, i, least, null);
+        if (prompt.len + st.max_rows + 1 > sl.slots[i].s.cap) return error.ContextFull;
+        const tokens = try sl.gpa.dupe(u32, prompt);
+        errdefer sl.gpa.free(tokens);
         sl.settleAll(); // the prompt pass overwrites the projections a window's keep replays
         try sl.flush();
-        sl.e.sync();
+        try sl.e.sync();
         sl.dropRing(); // a released stream's last queued round, finished and never read
         const slot = &sl.slots[i];
         slot.s.reset();
@@ -278,7 +227,7 @@ pub const Slots = struct {
         slot.held_n = 0;
         slot.rows = 0;
         slot.prompt_len = @intCast(prompt.len);
-        @memcpy(Engine.u32s(sl.e.prompt_ids, prompt.len), prompt);
+        slot.prompt_tokens = tokens;
     }
 
     /// The rows the prompt chunk at `at` takes up to `end` (a planned start or the prompt's end): generate's split.
@@ -288,20 +237,22 @@ pub const Slots = struct {
         return @min(if (chunked) sl.e.chunk_rows else st.max_rows, left);
     }
 
-    /// Prompt rows [at, at + n) of slot `i`, the head absorbing each with its next token; the last pick to `picks`.
-    pub fn chunk(sl: *Slots, i: u32, at: u32, n: u32) !void {
+    /// Prompt rows [at, at + n) of slot `i`; `draws` rules a pass row, the first reply token's rule.
+    pub fn chunk(sl: *Slots, i: u32, at: u32, n: u32, draws: ?*const fwd.Draws) !void {
         const e = sl.e;
         const slot = try sl.slotAt(i);
         const P = slot.prompt_len;
         if (n == 0 or at != slot.s.pos or at + n > P or n > @max(e.chunk_rows, st.max_rows)) return error.ChunkOutOfStep;
-        sl.overwrite(i, at);
+        kept_mod.overwrite(sl, i, at); // what the backend did not copy out goes stale
         const D = e.c.hidden;
         const last = at + n == P;
         const absorb = if (last) n - 1 else n;
-        try sl.flush();
+        try @import("prompt_input.zig").prepare(PromptInput{ .sl = sl }, slot.prompt_tokens, at, n);
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
         var x = sl.ctx(slot);
+        x.inject = if (e.vision) |v| v.injected(i) else null; // an image prompt's rows over its placeholders (slot_images.zig)
+        if (draws) |d| x.draws = d; // the head's one output row reads rule row 0, keyed at the prompt's length
         const b = e.begin();
         const ids = e.prompt_ids.at(@as(usize, at) * 4);
         const next = e.prompt_ids.at(@as(usize, at + 1) * 4);
@@ -323,18 +274,37 @@ pub const Slots = struct {
         if (last) fwd.head(&x, b.enc, slot.last, e.sc.logits, e.sc.picks, 1);
         try e.finish(b.cb, b.enc);
         slot.s.pos = at + n; // the pass stands here: a snapshot of it is this prefix's state
+        if (last) {
+            sl.gpa.free(slot.prompt_tokens);
+            slot.prompt_tokens = &.{};
+        }
     }
 
-    /// One forward over every window, each stream's rows against its own caches; each row's pick into `picks`.
-    pub fn window(sl: *Slots, wins: []const Win) !void {
+    const PromptInput = struct {
+        sl: *Slots,
+        pub fn settle(p: @This()) void {
+            p.sl.settleAll();
+        }
+        pub fn flush(p: @This()) !void {
+            try p.sl.flush();
+        }
+        pub fn stage(p: @This(), at: u32, tokens: []const u32) void {
+            @memcpy(Engine.u32s(p.sl.e.prompt_ids.at(@as(usize, at) * 4), tokens.len), tokens);
+        }
+    };
+
+    /// One forward over every window, each stream's rows against its own caches; `draws` rules its rows.
+    pub fn window(sl: *Slots, wins: []const Win, draws: ?*const fwd.Draws) !void {
         const e = sl.e;
         var segs: [st.max_rows]fwd.Seg = undefined;
         if (wins.len == 0 or wins.len > segs.len) return error.WindowOutOfStep;
-        const t_in = std.c.mach_absolute_time();
+        const masks = try slot_masks.stage(sl, wins);
+        const t_in = platform.c.mach_absolute_time();
         sl.settleAll();
         try sl.launch(); // the GPU runs the keeps and drafts while the window encodes
         const ids = Engine.u32s(e.sc.ids, st.max_rows);
         var x = e.ctx();
+        if (draws) |d| x.draws = d; // each row's rule is its stream's, keyed at its own position
         const enc = sl.encoder();
         var total: u32 = 0;
         for (wins, segs[0..wins.len], 0..) |w, *g, wi| {
@@ -353,20 +323,37 @@ pub const Slots = struct {
         }
         x.s = segs[0].s;
         x.segs = segs[0..wins.len];
+        x.masks = masks;
         fwd.backbone(&x, enc, e.sc.ids, total, segs[0].pos);
         fwd.head(&x, enc, e.sc.hidden, e.sc.logits, e.sc.picks, total);
+        if (sl.follow) |f| f.encode(f.ctx, sl, sl.open.?.cb, enc, wins);
         sl.ahead = .{ 0, 0 };
-        try sl.flushBy(true);
-        const ret = std.c.mach_absolute_time();
+        const waited = sl.flushBy(true);
+        if (sl.follow) |f| f.land(f.ctx, sl, if (waited) |_| true else |_| false);
+        try waited;
+        const ret = platform.c.mach_absolute_time();
         if (sl.log) {
             const first = if (sl.ahead[1] > 0) sl.ahead[0] else e.gpu[0];
-            std.log.info("glm window: streams {d} rows {d} gpu {d:.2} ms gap {d:.2} ms ahead {d:.2} join {d:.3} host {d:.2} encode {d:.2} ms", .{ wins.len, total, (e.gpu[1] - e.gpu[0]) * 1e3, (first - sl.last_end) * 1e3, (sl.ahead[1] - sl.ahead[0]) * 1e3, if (sl.ahead[1] > 0) (e.gpu[0] - sl.ahead[1]) * 1e3 else 0, @as(f64, @floatFromInt(t_in -| sl.last_ret)) / 24e3, @as(f64, @floatFromInt(e.committed - t_in)) / 24e3 });
+            // start: commit to GPU start; seen: GPU end to the host seeing it (GPU times are host-clock seconds)
+            const s_of = @as(f64, @floatFromInt(e.committed)) / 24e6;
+            std.log.info("glm window: streams {d} rows {d} gpu {d:.2} ms gap {d:.2} ms ahead {d:.2} join {d:.3} host {d:.2} encode {d:.2} ms start {d:.3} seen {d:.3} ms", .{ wins.len, total, (e.gpu[1] - e.gpu[0]) * 1e3, (first - sl.last_end) * 1e3, (sl.ahead[1] - sl.ahead[0]) * 1e3, if (sl.ahead[1] > 0) (e.gpu[0] - sl.ahead[1]) * 1e3 else 0, @as(f64, @floatFromInt(t_in -| sl.last_ret)) / 24e3, @as(f64, @floatFromInt(e.committed - t_in)) / 24e3, (e.gpu[0] - s_of) * 1e3, (@as(f64, @floatFromInt(ret)) / 24e6 - e.gpu[1]) * 1e3 });
         }
+        if (sl.prof) |p| rp.window(p, .{ .rows = total, .streams = @intCast(wins.len), .drafted = rp.draftedRows(wins), .t_in = t_in, .committed = e.committed, .ret = ret, .gpu = e.gpu, .ahead = sl.ahead, .last_end = sl.last_end });
         sl.last_ret = ret;
         sl.last_end = e.gpu[1];
         sl.windows += 1;
         for (wins) |w| sl.slots[w.slot].seen = sl.windows;
         sl.digest = std.hash.Wyhash.hash(sl.windows, std.mem.sliceAsBytes(Engine.u32s(e.sc.picks, total)));
+    }
+
+    /// Slot `i`'s first token drawn again from its prompt's last row, among `mask`'s allowed tokens.
+    pub fn firstMasked(sl: *Slots, i: u32, mask: []const u32, draws: ?*const fwd.Draws) !u32 {
+        return slot_masks.firstMasked(sl, i, mask, draws);
+    }
+
+    /// Slot `i`'s first `out.len` held drafts as host tokens: the open buffer's drafts land first.
+    pub fn heldTokens(sl: *Slots, i: u32, out: []u32) !void {
+        return slot_masks.heldTokens(sl, i, out);
     }
 
     /// A handle for host token `t`: its ring slot.
@@ -403,8 +390,8 @@ pub const Slots = struct {
         };
     }
 
-    /// Slot `i`'s next row queued ahead (its token from handle `from` on the GPU, its pick a new handle), the row before settled, ordered by a fence.
-    pub fn queueRound(sl: *Slots, i: u32, from: u32) !u32 {
+    /// Slot `i`'s next row queued ahead: its token from `from`, the row before settled; `sampling` arms its keyed draw.
+    pub fn queueRound(sl: *Slots, i: u32, from: u32, sampling: ?lanes.Sampling) !u32 {
         const e = sl.e;
         const slot = try sl.slotAt(i);
         if (from >= ring_len) return error.HandleOutOfStep;
@@ -422,6 +409,8 @@ pub const Slots = struct {
         const enc = cb.compute(.serial);
         fence.wait(enc); // after the round queued before it; synchronous work has finished before this is encoded
         var x = sl.ctx(slot);
+        const draws = @import("draw_rule.zig").promptDraws(sampling, slot.s.pos + 1, e.c.vocab);
+        x.draws = &draws;
         copyWords(&x, enc, sl.ring.at(@as(usize, from) * 4), e.sc.ids, 1);
         fwd.backbone(&x, enc, e.sc.ids, 1, slot.s.pos);
         fwd.head(&x, enc, e.sc.hidden, e.sc.logits, sl.ring.at(@as(usize, to) * 4), 1);
@@ -434,6 +423,7 @@ pub const Slots = struct {
         slot.row0 = 0;
         slot.rows = 1;
         slot.width = 1;
+        if (sl.prof) |p| p.queued += 1;
         sl.windows += 1;
         slot.seen = sl.windows;
         return to;
@@ -443,6 +433,7 @@ pub const Slots = struct {
     pub fn keep(sl: *Slots, i: u32, kept: u32) !void {
         const slot = try sl.slotAt(i);
         if (slot.rows == 0 or kept == 0 or kept > slot.rows) return error.KeepOutOfStep;
+        if (sl.prof) |p| rp.kept(p, kept, slot.rows);
         sl.settle(slot, kept);
     }
 
@@ -456,7 +447,7 @@ pub const Slots = struct {
     }
 
     /// Every window no keep settled kept all its rows.
-    fn settleAll(sl: *Slots) void {
+    pub fn settleAll(sl: *Slots) void {
         for (sl.slots) |*slot| if (slot.used and slot.rows > 0) sl.settle(slot, slot.rows);
     }
 
@@ -505,13 +496,16 @@ pub const Slots = struct {
         x.segs = segs[0..reqs.len];
         mtp.absorb(&x, enc, sl.rows, sl.ids, row, 0); // every row's cache entries; only last rows go on to draft
         var drafting: u32 = 0;
+        var solo_row: u32 = 0;
         var lasts: [st.max_rows]fwd.Seg = undefined;
         for (order[0..reqs.len], segs[0..reqs.len], 0..) |k, g, i| {
             const slot = &sl.slots[reqs[k].slot];
             slot.s.mtp_pos += g.rows;
             slot.held_n = reqs[k].depth;
             if (reqs[k].depth == 0) continue;
-            const at = (g.row0 + g.rows - 1) * D * 2;
+            const at_r = g.row0 + g.rows - 1;
+            if (drafting == 0) solo_row = at_r;
+            const at = at_r * D * 2;
             copyWords(&x, enc, e.sc.m_x.at(at), sl.lasts.at(i * D * 2), @intCast(D / 2));
             copyWords(&x, enc, e.sc.m_xn.at(at), sl.rows.at(i * D * 2), @intCast(D / 2));
             lasts[i] = .{ .s = &slot.s, .row0 = @intCast(i), .rows = 1, .pos = slot.s.mtp_pos - 1 };
@@ -520,7 +514,22 @@ pub const Slots = struct {
         if (drafting == 0) return;
         x.s = lasts[0].s;
         x.segs = lasts[0..drafting];
-        mtp.finish(&x, enc, sl.lasts, sl.rows, drafting, 0, true);
+        if (drafting == 1 and e.c.xProj() % 2 == 0 and e.c.i_heads % 2 == 0 and e.c.q_lora % 2 == 0) {
+            if (solo_row == 0) {
+                mtp.finish(&x, enc, e.sc.m_x, e.sc.m_xn, 1, 0, false);
+            } else {
+                const iw_row = @as(usize, solo_row) * e.c.i_heads * 2;
+                copyWords(&x, enc, e.sc.iw.at(iw_row), e.sc.iw, @intCast(e.c.i_heads / 2));
+                if (x.q_normed) {
+                    const qr_row = @as(usize, solo_row) * e.c.q_lora * 2;
+                    copyWords(&x, enc, e.sc.qr.at(qr_row), e.sc.qr, @intCast(e.c.q_lora / 2));
+                } else {
+                    const xp_row = @as(usize, solo_row) * e.c.xProj() * 2;
+                    copyWords(&x, enc, e.sc.xp.at(xp_row), e.sc.xp, @intCast(e.c.xProj() / 2));
+                }
+                mtp.finish(&x, enc, sl.lasts, sl.rows, 1, 0, false);
+            }
+        } else mtp.finish(&x, enc, sl.lasts, sl.rows, drafting, 0, true);
         const y = e.ctx();
         mtp.drafts(&y, enc, e.sc.m_x, drafting, sl.picks);
         sl.hold(enc, order[0..drafting], reqs, 0);
@@ -550,12 +559,17 @@ pub const Slots = struct {
     pub fn release(sl: *Slots, i: u32) void {
         if (i >= sl.slots.len) return;
         const slot = &sl.slots[i];
+        sl.gpa.free(slot.prompt_tokens);
+        slot.prompt_tokens = &.{};
         slot.used = false;
         slot.rows = 0;
         slot.held_n = 0;
+        if (sl.pool != null) pool_mod.leave(sl, i);
         for (sl.slots) |s| if (s.used) return;
+        rp.report(sl.prof);
         sl.flush() catch |err| std.log.err("glm: the slots' last command buffer failed: {s}", .{@errorName(err)});
     }
+    pub const warmServedMtp = warmup.warmServedMtp;
 };
 
 /// `n` u32 words from `src` to `dst` on the GPU.

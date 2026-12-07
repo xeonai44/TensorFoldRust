@@ -1,7 +1,8 @@
 //! The live status line (connections, decode and prefill tok/s), redrawn in a terminal, and /health's copy of it.
 const std = @import("std");
+const platform = @import("sys");
 const api = @import("engine_api");
-const json = @import("json.zig");
+const json = @import("json");
 const log = @import("log.zig");
 const Allocator = std.mem.Allocator;
 
@@ -13,10 +14,9 @@ fn round1(x: f64) f64 {
 }
 
 /// /health's ``live``: open requests, how many wait, decode and prefill tokens a second.
-pub fn snapshot(a: Allocator, engine: api.Engine) Allocator.Error!json.Value {
-    var status: api.Status = .{};
-    engine.status(&status, &.{});
+pub fn snapshot(a: Allocator, status: api.Status) Allocator.Error!json.Value {
     const o = try json.newObject(a);
+    if (status.failure) |why| try o.put(a, "failure", .{ .string = why });
     try o.put(a, "connections", try json.intValue(a, status.running + status.waiting));
     try o.put(a, "waiting", try json.intValue(a, status.waiting));
     try o.put(a, "decode_tokens_per_second", .{ .float = round1(status.decode_tokens_per_second) });
@@ -33,6 +33,7 @@ pub fn line(buf: []u8, status: api.Status) []const u8 {
     var d: [32]u8 = undefined;
     var p: [32]u8 = undefined;
     w.print(" \u{b7} decode {s} tok/s \u{b7} prefill {s} tok/s", .{ grouped(&d, round1(status.decode_tokens_per_second)), grouped(&p, round1(status.prefill_tokens_per_second)) }) catch {};
+    if (status.failure) |why| w.print(" · pair unavailable: {s}", .{why}) catch {};
     return w.buffered();
 }
 
@@ -56,7 +57,9 @@ pub fn commas(buf: []u8, n: u64) []const u8 {
 
 /// Redraws the line every half second while the server runs in a terminal.
 pub const Ticker = struct {
-    engine: api.Engine,
+    /// Reads the CURRENT engine's status each tick (the idle unload swaps engines; a captured handle would dangle).
+    read_status: *const fn (ctx: *anyopaque, out: *api.Status, stream_tokens: []u32) void,
+    ctx: *anyopaque,
     stop: std.atomic.Value(bool) = .init(false),
     thread: ?std.Thread = null,
 
@@ -69,7 +72,7 @@ pub const Ticker = struct {
             std.Io.sleep(log.io(), .fromMilliseconds(500), .awake) catch {};
             if (t.stop.load(.acquire)) break;
             var status: api.Status = .{};
-            t.engine.status(&status, &.{});
+            t.read_status(t.ctx, &status, &.{});
             var buf: [256]u8 = undefined;
             log.status(line(&buf, status), columns());
         }
@@ -94,7 +97,7 @@ fn columns() usize {
     if (os == .linux) {
         if (std.os.linux.ioctl(1, std.os.linux.T.IOCGWINSZ, @intFromPtr(&ws)) == 0 and ws.col > 0) return ws.col;
     } else if (os.isDarwin()) {
-        if (std.c.ioctl(1, @bitCast(@as(u32, 0x40087468)), &ws) == 0 and ws.col > 0) return ws.col;
+        if (platform.c.ioctl(1, @bitCast(@as(u32, 0x40087468)), &ws) == 0 and ws.col > 0) return ws.col;
     }
     return 100;
 }

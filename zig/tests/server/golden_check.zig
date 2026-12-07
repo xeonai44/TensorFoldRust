@@ -1,8 +1,11 @@
-//! Frozen server goldens for `zig build test-golden`, with the ten differences that are still known.
+//! Frozen parity answers and native security goldens, with the thirteen inherited differences.
 const std = @import("std");
-const posix = std.posix;
+const builtin = @import("builtin");
+const platform = @import("sys");
+const posix = platform.posix;
 const Io = std.Io;
 const wire = @import("wire.zig");
+const probe = @import("golden_probe.zig");
 const Reply = wire.Reply;
 
 const context_tokens = "1024";
@@ -19,7 +22,42 @@ const known_diffs = [_]Known{
     .{ .group = "tools", .name = "two_tools-stream" },
     .{ .group = "tools", .name = "two_tools-single-stream" },
     .{ .group = "anthropic", .name = "tool-use-stream" },
+    // a backend without a token grammar refuses required and named tool choices, which Python answered unforced
+    .{ .group = "tools", .name = "choice-\"required\"" },
+    .{ .group = "tools", .name = "choice-{\"type\": \"function\", \"function\": {\"name\": \"lookup\"}}" },
+    .{ .group = "anthropic", .name = "tool-result" },
 };
+
+/// Why two request logs differ: their line counts and the first line that does, each cut to 100 bytes.
+fn logDiff(a: std.mem.Allocator, want: []const u8, got: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var wl = std.mem.splitScalar(u8, want, '\n');
+    var gl = std.mem.splitScalar(u8, got, '\n');
+    var n: usize = 0;
+    while (true) : (n += 1) {
+        const w = wl.next();
+        const g = gl.next();
+        if (w == null and g == null) break;
+        if (w != null and g != null and std.mem.eql(u8, w.?, g.?)) continue;
+        const ws = w orelse "<end>";
+        const gs = g orelse "<end>";
+        try out.append(a, try std.fmt.allocPrint(a, "line {d}: golden [{s}] zig [{s}]", .{ n + 1, ws[0..@min(ws.len, 100)], gs[0..@min(gs.len, 100)] }));
+        break;
+    }
+    try out.append(a, try std.fmt.allocPrint(a, "TENSORFOLD_REQUEST_LOG: golden {d} lines, zig {d} lines", .{ std.mem.count(u8, want, "\n"), std.mem.count(u8, got, "\n") }));
+    return out.items;
+}
+
+/// Reads a spawned server's stdout to its end, so its log lines never fill the pipe (4 KiB on Windows), then closes it.
+fn drainStdout(io: Io, out: Io.File) void {
+    defer out.close(io);
+    var buf: [4096]u8 = undefined;
+    var reader = out.reader(io, &buf);
+    while ((reader.interface.discardShort(buf.len) catch return) == buf.len) {}
+}
+
+/// The parent's SystemRoot, which a Windows child needs for Winsock; null elsewhere.
+var system_root: ?[]const u8 = null;
 
 fn isKnown(group: []const u8, name: []const u8) bool {
     for (known_diffs) |k| {
@@ -39,7 +77,7 @@ const Conn = struct {
         if (posix.errno(rc) != .SUCCESS) return error.SocketFailed;
         const fd: posix.socket_t = @intCast(rc);
         errdefer _ = posix.system.close(fd);
-        // sin_addr is network byte order: on the wire 127.0.0.1 is bytes 7f 00 00 01, which a little-endian u32 stores as 0x0100007f
+        // sin_addr is network byte order: 127.0.0.1 is bytes 7f 00 00 01, stored as 0x0100007f in a little-endian u32.
         const addr: posix.sockaddr.in = .{ .family = posix.AF.INET, .port = std.mem.nativeToBig(u16, port), .addr = 1 << 24 | 127 };
         const crc = posix.system.connect(fd, @ptrCast(&addr), @sizeOf(posix.sockaddr.in));
         if (posix.errno(crc) != .SUCCESS) return error.ConnectFailed;
@@ -132,18 +170,6 @@ const Conn = struct {
             self.end = got;
         }
     }
-
-    /// The closed probe: an event within 300 ms says the server kept the connection or tore it down; silence says open. poll, because a second setsockopt can fail on a reset socket.
-    fn probeClosed(self: *Conn) ![]const u8 {
-        var pfd: [1]posix.pollfd = .{.{ .fd = self.fd, .events = posix.POLL.IN, .revents = 0 }};
-        const n = posix.poll(&pfd, 300) catch return "open";
-        if (n == 0) return "open";
-        const got = posix.read(self.fd, &self.buf) catch return "closed";
-        if (got == 0) return "closed";
-        self.start = 0;
-        self.end = got;
-        return "data";
-    }
 };
 
 fn parseReply(a: std.mem.Allocator, conn: *Conn, skip_body: bool) !Reply {
@@ -213,15 +239,24 @@ fn fileName(a: std.mem.Allocator, name: []const u8) ![]const u8 {
     return out.toOwnedSlice(a);
 }
 
-fn runCase(a: std.mem.Allocator, io: Io, golden_dir: []const u8, port: u16, case: std.json.Value) !void {
+fn applyProbeResult(a: std.mem.Allocator, res: probe.Result) !void {
+    if (std.mem.eql(u8, res.expected, res.actual)) return;
+    const o = &outcomes.items[res.outcome_idx];
+    o.why = try probe.appendWhy(a, o.why, res);
+    o.verdict = .differ;
+}
+
+fn runCase(a: std.mem.Allocator, io: Io, golden_dir: []const u8, port: u16, case: std.json.Value, batch: *probe.Batch, allow_batch: bool) !void {
     const group = case.object.get("group").?.string;
     const name = case.object.get("name").?.string;
+    const exclusive = !allow_batch or probe.caseNeedsExclusive(group, name);
+    if (exclusive) try batch.drainAll(io, a, applyProbeResult);
     const opts = case.object.get("opts").?.object;
     const half_close = if (opts.get("half_close")) |v| v == .bool and v.bool else false;
     const leave = if (opts.get("leave_after_events")) |v| if (v == .integer) @as(u32, @intCast(v.integer)) else null else null;
-
     var conn = try Conn.connect(port);
-    defer conn.close();
+    var conn_owned = true;
+    defer if (conn_owned) conn.close();
     var replies: std.ArrayList(Reply) = .empty;
     var closed: []const u8 = "";
     var why: std.ArrayList([]const u8) = .empty;
@@ -284,7 +319,10 @@ fn runCase(a: std.mem.Allocator, io: Io, golden_dir: []const u8, port: u16, case
         };
         replies.append(a, parsed) catch return error.OutOfMemory;
     }
-    if (closed.len == 0) closed = conn.probeClosed() catch "open";
+    var deferred_probe = false;
+    if (!failed and closed.len == 0) {
+        if (exclusive) closed = probe.blocking(conn.fd) else if (probe.immediate(conn.fd)) |st| closed = st else deferred_probe = true;
+    }
 
     // the golden comparison
     var path_buf: [512]u8 = undefined;
@@ -298,7 +336,7 @@ fn runCase(a: std.mem.Allocator, io: Io, golden_dir: []const u8, port: u16, case
 
     if (!failed) {
         const g_closed = g.get("closed").?.string;
-        if (!std.mem.eql(u8, g_closed, closed)) try why.append(a, try std.fmt.allocPrint(a, "connection after: golden {s}, zig {s}", .{ g_closed, closed }));
+        if (!deferred_probe and !std.mem.eql(u8, g_closed, closed)) try why.append(a, try std.fmt.allocPrint(a, "connection after: golden {s}, zig {s}", .{ g_closed, closed }));
         const g_replies = g.get("replies").?.array;
         if (g_replies.items.len != replies.items.len) try why.append(a, try std.fmt.allocPrint(a, "replies: golden {d}, zig {d}", .{ g_replies.items.len, replies.items.len }));
         for (g_replies.items, replies.items, 0..) |gv, zr, i| {
@@ -332,7 +370,12 @@ fn runCase(a: std.mem.Allocator, io: Io, golden_dir: []const u8, port: u16, case
     }
 
     const verdict: Verdict = if (why.items.len == 0) .equal else .differ;
+    const outcome_idx = outcomes.items.len;
     try outcomes.append(a, .{ .group = group, .name = name, .verdict = verdict, .why = try why.toOwnedSlice(a) });
+    if (!failed and deferred_probe) {
+        try batch.push(io, conn.fd, outcome_idx, g.get("closed").?.string, a, applyProbeResult);
+        conn_owned = false;
+    }
 }
 
 const Server = struct {
@@ -344,7 +387,7 @@ const Server = struct {
 
 fn spawnServer(a: std.mem.Allocator, io: Io, binary: []const u8, fixtures: []const u8, args: []const []const u8, env: std.json.ObjectMap, tmp_dir: []const u8, key_content: ?[]const u8) !Server {
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.appendSlice(a, &.{ binary, "serve", fixtures, "--name", "fake-model", "--alias", "fake-alias", "--port", "0", "--max-tokens", "64", "--parallel", "4" });
+    try argv.appendSlice(a, &.{ binary, "serve", fixtures, "--prompt-seed", "--name", "fake-model", "--alias", "fake-alias", "--port", "0", "--max-tokens", "64", "--parallel", "4", "--allowed-host", "parity" });
     var log_path: ?[]const u8 = null;
     var key_path: ?[]const u8 = null;
     for (args) |arg| {
@@ -354,6 +397,7 @@ fn spawnServer(a: std.mem.Allocator, io: Io, binary: []const u8, fixtures: []con
         } else try argv.append(a, arg);
     }
     var map = std.process.Environ.Map.init(a);
+    if (system_root) |root| try map.put("SystemRoot", root); // Winsock refuses to start without it
     try map.put("TENSORFOLD_NO_LIVE", "1");
     try map.put("TF_FAKE_CONTEXT", context_tokens);
     var it = env.iterator();
@@ -379,7 +423,7 @@ fn spawnServer(a: std.mem.Allocator, io: Io, binary: []const u8, fixtures: []con
             try fw.interface.writeAll(content);
             try fw.interface.flush();
             const kpz = try std.fmt.allocPrintSentinel(a, "{s}", .{kp}, 0);
-            _ = std.c.fchmodat(posix.AT.FDCWD, kpz, 0o600, 0);
+            _ = platform.c.fchmodat(posix.AT.FDCWD, kpz, 0o600, 0);
         }
     }
     const child = try a.create(std.process.Child);
@@ -390,19 +434,24 @@ fn spawnServer(a: std.mem.Allocator, io: Io, binary: []const u8, fixtures: []con
         .stderr = .inherit,
         .environ_map = &map,
     });
-    // the startup lines until the port
+    // the startup lines until the port, each taken with its newline (one before PORT: a raised open-file limit's)
     var rbuf: [4096]u8 = undefined;
     var reader = child.stdout.?.reader(io, &rbuf);
     while (true) {
-        const line = reader.interface.takeDelimiterExclusive('\n') catch return error.NoPortLine;
+        const line = (reader.interface.takeDelimiter('\n') catch return error.NoPortLine) orelse return error.NoPortLine;
         if (std.mem.startsWith(u8, line, "PORT ")) {
             const port = try std.fmt.parseInt(u16, std.mem.trim(u8, line[5..], " \r"), 10);
+            // the server's log lines keep coming on stdout: drained, or a full pipe blocks the server
+            const drain = try std.Thread.spawn(.{}, drainStdout, .{ io, child.stdout.? });
+            child.stdout = null; // the drain owns it; closed by wait, its number would go to the next server's pipe
+            drain.detach();
             return .{ .child = child, .port = port, .log_path = log_path, .key_path = key_path };
         }
     }
 }
 
 pub fn main(init: std.process.Init) !void {
+    if (builtin.os.tag == .windows) system_root = init.environ_map.get("SystemRoot");
     const gpa = init.gpa;
     const io = init.io;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -411,7 +460,7 @@ pub fn main(init: std.process.Init) !void {
     const cases_path = args[2];
     const golden_dir = args[3];
     const fixtures = args[4];
-    const tmp_dir = try std.fmt.allocPrint(init.arena.allocator(), ".zig-tmp-golden-{d}", .{std.c.getpid()});
+    const tmp_dir = try std.fmt.allocPrint(init.arena.allocator(), ".zig-tmp-golden-{d}", .{platform.c.getpid()});
     Io.Dir.cwd().createDir(io, tmp_dir, .default_dir) catch {};
     defer Io.Dir.cwd().deleteTree(io, tmp_dir) catch {};
 
@@ -419,31 +468,42 @@ pub fn main(init: std.process.Init) !void {
     const plan = try std.json.parseFromSliceLeaky(std.json.Value, init.arena.allocator(), plan_text, .{});
 
     var server: ?Server = null;
-    defer if (server) |*s| if (s.child.id) |pid| {
-        posix.kill(pid, posix.SIG.TERM) catch {};
-    };
-
-    const steps = plan.object.get("steps").?.array.items;
-    for (steps) |step| {
+    defer if (server) |*s| if (s.child.id) |pid| posix.kill(pid, posix.SIG.TERM) catch {};
+    var batch: probe.Batch = .{};
+    defer batch.closeAll();
+    const arena = init.arena.allocator();
+    for (plan.object.get("steps").?.array.items) |step| {
         const obj = step.object;
-        if (server) |*s| if (s.child.id) |pid| {
-            posix.kill(pid, posix.SIG.TERM) catch {};
-        };
+        if (server) |*s| if (s.child.id) |pid| posix.kill(pid, posix.SIG.TERM) catch {};
         var argv: std.ArrayList([]const u8) = .empty;
-        for (obj.get("args").?.array.items) |v| try argv.append(init.arena.allocator(), v.string);
-        server = try spawnServer(init.arena.allocator(), io, binary, fixtures, argv.items, obj.get("env").?.object, tmp_dir, if (obj.get("key_file")) |kf| kf.string else null);
+        for (obj.get("args").?.array.items) |v| try argv.append(arena, v.string);
+        const allow_batch = probe.stepAllowsBatch(argv.items);
+        server = try spawnServer(arena, io, binary, fixtures, argv.items, obj.get("env").?.object, tmp_dir, if (obj.get("key_file")) |kf| kf.string else null);
         if (obj.get("cases")) |cases| {
-            for (cases.array.items) |case| try runCase(init.arena.allocator(), io, golden_dir, server.?.port, case);
+            for (cases.array.items) |case| try runCase(arena, io, golden_dir, server.?.port, case, &batch, allow_batch);
+            try batch.drainAll(io, arena, applyProbeResult);
         }
+        var after_signal = false; // Windows: a step's cases after a signal it cannot send are skipped, and said so
         for (obj.get("then").?.array.items) |then| {
             const t = then.object;
             const kind = t.get("kind").?.string;
             const s = &server.?;
             if (std.mem.eql(u8, kind, "cases")) {
-                for (t.get("cases").?.array.items) |case| try runCase(init.arena.allocator(), io, golden_dir, s.port, case);
+                if (after_signal) {
+                    std.debug.print("SKIPPED {d} cases after a signal Windows cannot send\n", .{t.get("cases").?.array.items.len});
+                    continue;
+                }
+                for (t.get("cases").?.array.items) |case| try runCase(arena, io, golden_dir, s.port, case, &batch, allow_batch);
+                try batch.drainAll(io, arena, applyProbeResult);
             } else if (std.mem.eql(u8, kind, "sleep")) {
                 std.Io.sleep(io, .fromMilliseconds(@intFromFloat(t.get("seconds").?.float * 1000.0)), .awake) catch {};
             } else if (std.mem.eql(u8, kind, "sigterm")) {
+                if (builtin.os.tag == .windows) {
+                    std.debug.print("SKIPPED lifecycle/sigterm-exit-0: Windows has no SIGTERM to send, the server is ended\n", .{});
+                    posix.kill(s.child.id.?, posix.SIG.TERM) catch {};
+                    _ = s.child.wait(io) catch {};
+                    continue;
+                }
                 posix.kill(s.child.id.?, posix.SIG.TERM) catch {};
                 const term = s.child.wait(io) catch return error.WaitFailed;
                 try outcomes.append(init.arena.allocator(), .{
@@ -453,14 +513,19 @@ pub fn main(init: std.process.Init) !void {
                     .why = if (term == .exited and term.exited == 0) &.{} else try init.arena.allocator().dupe([]const u8, &.{try std.fmt.allocPrint(init.arena.allocator(), "fake_serve did not exit 0 on SIGTERM", .{})}),
                 });
             } else if (std.mem.eql(u8, kind, "compare_log")) {
+                if (builtin.os.tag == .windows) {
+                    std.debug.print("SKIPPED lifecycle/request-log: the request log refuses Windows, where NTFS keeps access in ACLs\n", .{});
+                    continue;
+                }
                 const golden_log = try std.fmt.allocPrint(init.arena.allocator(), "{s}/{s}", .{ golden_dir, t.get("golden").?.string });
-                const want = Io.Dir.cwd().readFileAlloc(io, golden_log, init.arena.allocator(), .limited(1 << 28)) catch "";
-                const got = Io.Dir.cwd().readFileAlloc(io, s.log_path.?, init.arena.allocator(), .limited(1 << 28)) catch "";
+                // a checkout with autocrlf gives the frozen log CRLF endings, the server writes LF: both compare as LF
+                const want = try std.mem.replaceOwned(u8, init.arena.allocator(), Io.Dir.cwd().readFileAlloc(io, golden_log, init.arena.allocator(), .limited(1 << 28)) catch "", "\r\n", "\n");
+                const got = try std.mem.replaceOwned(u8, init.arena.allocator(), Io.Dir.cwd().readFileAlloc(io, s.log_path.?, init.arena.allocator(), .limited(1 << 28)) catch "", "\r\n", "\n");
                 try outcomes.append(init.arena.allocator(), .{
                     .group = "lifecycle",
                     .name = "request-log",
                     .verdict = if (std.mem.eql(u8, want, got)) .equal else .differ,
-                    .why = if (std.mem.eql(u8, want, got)) &.{} else &.{"TENSORFOLD_REQUEST_LOG lines differ from the frozen ones"},
+                    .why = if (std.mem.eql(u8, want, got)) &.{} else try logDiff(init.arena.allocator(), want, got),
                 });
             } else if (std.mem.eql(u8, kind, "rewrite_key")) {
                 var file = try Io.Dir.cwd().createFile(io, s.key_path.?, .{});
@@ -470,8 +535,10 @@ pub fn main(init: std.process.Init) !void {
                 try fw.interface.writeAll(t.get("content").?.string);
                 try fw.interface.flush();
                 posix.kill(s.child.id.?, posix.SIG.HUP) catch {}; // the server rereads the key file, as the reference does
+                after_signal = builtin.os.tag == .windows;
             } else if (std.mem.eql(u8, kind, "sighup")) {
                 posix.kill(s.child.id.?, posix.SIG.HUP) catch {};
+                after_signal = builtin.os.tag == .windows;
             } else if (std.mem.eql(u8, kind, "terminate")) {
                 posix.kill(s.child.id.?, posix.SIG.TERM) catch {};
                 _ = s.child.wait(io) catch {};
@@ -521,6 +588,6 @@ pub fn main(init: std.process.Init) !void {
     for (outcomes.items) |r| {
         if (r.verdict == .equal) total += 1;
     }
-    std.debug.print("{d}/{d} equal to the frozen Python answers, {d} unexpected differences\n", .{ total, outcomes.items.len, failed });
+    std.debug.print("{d}/{d} equal to server goldens, {d} unexpected differences\n", .{ total, outcomes.items.len, failed });
     if (failed != 0) return error.UnexpectedDifferences;
 }

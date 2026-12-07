@@ -15,32 +15,50 @@ pub const Hook = struct {
     plan: *const Plan,
     linear_index: []const u32,
     accepted_chain: bool = false,
+    skip_upload: bool = false,
+    out_sums: ?@import("quant_gpu.zig").Sums = null,
 
     pub fn forward(ptr: *anyopaque, e: metal.ComputeEncoder, block: usize, weight: Weights.Gdn, frame: *Frame, rows: u32) !void {
         const hook: *Hook = @ptrCast(@alignCast(ptr));
         if (block >= hook.linear_index.len or hook.linear_index[block] >= hook.pool.budget.layers or rows != hook.plan.parents.len) return error.BadGdnHook;
         const layer = hook.linear_index[block];
         const sums = @import("forward.zig").sums(frame, .sums, rows);
+        if (comptime @hasDecl(@import("core"), "sensenova_loop")) {
+            if (weight.zba.n == 0) {
+                const c = frame.config;
+                const qkv_dim: u32 = @intCast(c.gdnQkvDim());
+                const mixed = frame.get(.mixed);
+                try @import("loop.zig").quantSplit(hook.quant, e, weight.qkv, frame.get(.input), try hook.pool.projected(layer), rows, qkv_dim, .{
+                    .split1 = qkv_dim,
+                    .y1 = .{ .buf = mixed.buffer, .off = mixed.offset },
+                    .ldy1 = @intCast(c.zbaDim()),
+                });
+                e.barrier();
+                if (hook.accepted_chain) try hook.pool.forwardChain(layer, devicePlan(hook.plan.*, frame, hook.skip_upload), try refs(weight, frame), e, hook.quant.prompt) else try hook.pool.forward(layer, devicePlan(hook.plan.*, frame, false), try refs(weight, frame), e);
+                return;
+            }
+        }
         try hook.quant.quant(e, weight.qkv, frame.get(.input), sums, frame.get(.dims), try hook.pool.projected(layer), rows);
         try hook.quant.quant(e, weight.zba, frame.get(.input), sums, frame.get(.dims), frame.get(.mixed), rows);
         e.barrier();
-        if (hook.accepted_chain) try hook.pool.forwardChain(layer, devicePlan(hook.plan.*, frame), try refs(weight, frame), e, hook.quant.prompt) else try hook.pool.forward(layer, devicePlan(hook.plan.*, frame), try refs(weight, frame), e);
+        var operands = try refs(weight, frame);
+        operands.out_sums = hook.out_sums;
+        if (hook.accepted_chain) try hook.pool.forwardChain(layer, devicePlan(hook.plan.*, frame, hook.skip_upload), operands, e, hook.quant.prompt) else try hook.pool.forward(layer, devicePlan(hook.plan.*, frame, false), operands, e);
     }
 
     pub fn commit(hook: *Hook, e: metal.ComputeEncoder, block: usize, frame: *Frame) !void {
         if (block >= hook.linear_index.len or hook.linear_index[block] >= hook.pool.budget.layers) return error.BadGdnHook;
-        try hook.pool.commit(hook.linear_index[block], devicePlan(hook.plan.*, frame), e);
+        try hook.pool.commit(hook.linear_index[block], devicePlan(hook.plan.*, frame, false), e);
     }
 };
 
-/// z, b and a read in place from the fused zba rows.
+/// z, b and a read in place from fused rows: a rank's b starts rank*24 after z, a 48 later (zbaDim = width + 96).
 fn refs(weight: Weights.Gdn, frame: *Frame) !pool_gpu.Refs {
-    const width = frame.config.gdnValueDim();
-    const heads = frame.config.v_heads;
+    const c = frame.config;
     const mixed = frame.get(.mixed);
-    return .{ .z = mixed, .b = .{ .buffer = mixed.buffer, .offset = mixed.offset + width * 2 }, .a = .{ .buffer = mixed.buffer, .offset = mixed.offset + (width + heads) * 2 }, .output = frame.get(.mixer_out), .scalars = try pool_gpu.Scalars.from(weight), .zba_stride = @intCast(width + 2 * heads) };
+    return .{ .z = mixed, .b = .{ .buffer = mixed.buffer, .offset = mixed.offset + c.zbaB() * 2 }, .a = .{ .buffer = mixed.buffer, .offset = mixed.offset + c.zbaA() * 2 }, .output = frame.get(.mixer_out), .scalars = try pool_gpu.Scalars.from(weight), .zba_stride = @intCast(c.zbaDim()) };
 }
 
-fn devicePlan(plan: Plan, frame: *Frame) pool_gpu.DevicePlan {
-    return .{ .host = plan, .metadata = .{ .parents = frame.get(.parents), .windows = frame.get(.windows), .row_slots = frame.get(.row_slots), .segments = frame.get(.segments), .keeps = frame.get(.keeps), .kept_rows = frame.get(.kept_rows) } };
+fn devicePlan(plan: Plan, frame: *Frame, skip_upload: bool) pool_gpu.DevicePlan {
+    return .{ .host = plan, .metadata = .{ .parents = frame.get(.parents), .windows = frame.get(.windows), .row_slots = frame.get(.row_slots), .segments = frame.get(.segments), .keeps = frame.get(.keeps), .kept_rows = frame.get(.kept_rows), .slot_steps = frame.get(.slot_steps), .flows = frame.get(.flows) }, .skip_upload = skip_upload };
 }

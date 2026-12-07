@@ -18,49 +18,23 @@ inline void q27_write(device uchar* p, uint i, float v, uint type) {
   else ((device float*)p)[i] = v;
 }
 
-struct Norm { uint width, rows, activation, gain, residual; float eps; };
+struct Head { uint width, rows, stride, activation, gain; float eps; uint shift, heads, row_stride; };
 
-// Each thread owns 16 contiguous values, then simd_sum and simdgroups in increasing order as row_glue.add_norm.
-[[max_total_threads_per_threadgroup(1024)]]
-kernel void q27_norm(device const uchar* X [[buffer(0)]], device const uchar* R [[buffer(1)]],
-                     device const uchar* W [[buffer(2)]], constant Norm& a [[buffer(3)]],
-                     device uchar* H [[buffer(4)]], device uchar* Y [[buffer(5)]],
-                     uint2 group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],
-                     uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-  threadgroup float sums[32];
-  const uint row = group.y, base = row * a.width + 16 * t;
-  float values[16], square = 0.0f;
-  for (uint j = 0; j < 16; ++j) {
-    float h = q27_read(X, base + j, a.activation);
-    if (a.residual) h = q27_round(h + q27_read(R, base + j, a.activation), a.activation);
-    values[j] = h;
-    q27_write(H, base + j, h, a.activation);
-    square = fma(h, h, square);
-  }
-  square = simd_sum(square);
-  if (lane == 0) sums[sg] = square;
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  float total = 0.0f;
-  for (uint s = 0; s < a.width / 512; ++s) total += sums[s];
-  const float inv = rsqrt(total / float(a.width) + a.eps);
-  for (uint j = 0; j < 16; ++j) q27_write(Y, base + j, q27_read(W, 16 * t + j, a.gain) * (values[j] * inv), a.activation);
-}
-
-struct Head { uint width, rows, stride, activation, gain; float eps; };
-
-// Head RMSNorm retains its native-input rounding before gain multiplication, as the shared Metal RMS implementation.
+// Head RMSNorm retains its native-input rounding before gain multiplication for MLX, or 1+w in FP32 when shift != 0.
 kernel void q27_head_norm(device const uchar* X [[buffer(0)]], device const uchar* W [[buffer(1)]],
                           constant Head& a [[buffer(2)]], device uchar* Y [[buffer(3)]],
                           uint row [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],
                           uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
                           uint threads [[threads_per_threadgroup]]) {
+  const uint base = a.heads == 1 ? row * (a.row_stride ? a.row_stride : a.stride) :
+      (row / a.heads) * (a.row_stride ? a.row_stride : a.stride) + (row % a.heads) * a.stride;
   threadgroup float sums[32], inverse[1];
   float square = 0.0f;
   uint first = 4 * t;
   while (first < a.width) {
     for (uint j = 0; j != 4; ++j) {
       const uint column = first + j;
-      const float value = column < a.width ? q27_read(X, row * a.stride + column, a.activation) : 0.0f;
+      const float value = column < a.width ? q27_read(X, base + column, a.activation) : 0.0f;
       square += value * value;
     }
     first += 4 * threads;
@@ -78,14 +52,16 @@ kernel void q27_head_norm(device const uchar* X [[buffer(0)]], device const ucha
   for (uint column = 4 * t; column < a.width; column += 4 * threads) {
     for (uint j = 0; j != 4 && column + j < a.width; ++j) {
       const uint at = column + j;
-      const float value = q27_read(X, row * a.stride + at, a.activation);
-      const float normal = q27_round(value * inverse[0], a.activation);
-      q27_write(Y, row * a.width + at, q27_read(W, at, a.gain) * normal, a.activation);
+      const float value = q27_read(X, base + at, a.activation);
+      const float w = q27_read(W, at, a.gain);
+      const float out = a.shift != 0 ? (1.0f + w) * (value * inverse[0]) : w * q27_round(value * inverse[0], a.activation);
+      q27_write(Y, row * a.width + at, out, a.activation);
     }
   }
 }
 
 struct Embed { uint width, rows, vocab, bits, group, metadata; };
+struct EmbedBf16 { uint width, rows, vocab; };
 
 // Native metadata promotes to FP32 for affine decode, then the activation rounds once.
 kernel void q27_embed(device const uint* ids [[buffer(0)]], device const uint* words [[buffer(1)]],
@@ -102,9 +78,16 @@ kernel void q27_embed(device const uint* ids [[buffer(0)]], device const uint* w
   q27_write(out, at.y * a.width + at.x, value, a.metadata);
 }
 
-struct Rope { uint width, heads, rows, rotary, activation; float theta; };
+kernel void q27_embed_bf16(device const uint* ids [[buffer(0)]], device const bfloat* table [[buffer(1)]],
+                           constant EmbedBf16& a [[buffer(2)]], device bfloat* out [[buffer(3)]],
+                           uint2 at [[thread_position_in_grid]]) {
+  if (at.x >= a.width || at.y >= a.rows || ids[at.y] >= a.vocab) return;
+  out[ulong(at.y) * ulong(a.width) + ulong(at.x)] = table[ulong(ids[at.y]) * ulong(a.width) + ulong(at.x)];
+}
 
-// Rotate paired halves at each row's absolute position; untouched dimensions copy their native bits.
+struct Rope { uint width, heads, rows, rotary, activation; float theta; uint h_end, w_end, plane; float yarn_scale; float yarn_freq[32]; };
+
+// Rotate paired halves at each row's position: pair d's axis plane under M-RoPE, plane 0 (t) otherwise.
 kernel void q27_rope(device const uchar* X [[buffer(0)]], device const int* positions [[buffer(1)]],
                      constant Rope& a [[buffer(2)]], device uchar* Y [[buffer(3)]],
                      uint3 at [[thread_position_in_grid]]) {
@@ -114,23 +97,18 @@ kernel void q27_rope(device const uchar* X [[buffer(0)]], device const int* posi
   if (at.x < a.rotary) {
     const bool second = at.x >= pairs;
     const uint d = second ? at.x - pairs : at.x;
-    const float angle = float(positions[at.z]) * pow(a.theta, -float(d) / float(pairs));
+    const uint axis = d % 3 == 1 && d < a.h_end ? 1u : (d % 3 == 2 && d < a.w_end ? 2u : 0u);
+    const float freq = a.yarn_scale != 0.0f ? a.yarn_freq[d] : pow(a.theta, -float(d) / float(pairs));
+    const float angle = float(positions[axis * a.plane + at.z]) * freq;
+    const float cs = a.yarn_scale != 0.0f ? cos(angle) * a.yarn_scale : cos(angle);
+    const float sn = a.yarn_scale != 0.0f ? sin(angle) * a.yarn_scale : sin(angle);
     const float partner = q27_read(X, base + (second ? d : d + pairs), a.activation);
-    value = second ? value * cos(angle) + partner * sin(angle) : value * cos(angle) - partner * sin(angle);
+    value = second ? value * cs + partner * sn : value * cs - partner * sn;
   }
   q27_write(Y, base + at.x, value, a.activation);
 }
 
 struct Element { uint width, heads, rows, activation; };
-
-// SiLU(gate) times up reads stacked [gate|up] rows with one final native activation rounding.
-kernel void q27_mlp(device const uchar* GU [[buffer(0)]], constant Element& a [[buffer(1)]],
-                    device uchar* OUT [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
-  if (at.x >= a.width || at.y >= a.rows) return;
-  const float gate = q27_read(GU, at.y * 2 * a.width + at.x, a.activation);
-  const float up = q27_read(GU, at.y * 2 * a.width + a.width + at.x, a.activation);
-  q27_write(OUT, at.y * a.width + at.x, gate / (1.0f + exp(-gate)) * up, a.activation);
-}
 
 // Attention uses the native-rounded sigmoid before multiplying its output, matching the Metal row family.
 kernel void q27_gate(device const uchar* O [[buffer(0)]], device const uchar* QG [[buffer(1)]],
@@ -143,24 +121,74 @@ kernel void q27_gate(device const uchar* O [[buffer(0)]], device const uchar* QG
   q27_write(OUT, index, q27_read(O, index, a.activation) * sig, a.activation);
 }
 
-struct Post { uint width, heads, rows, stride, offset, activation, gain; float eps; };
+struct QkNormRope {
+  uint width, heads, kv_heads, rows, rotary, key_stride;
+  float eps, theta;
+  uint h_end, w_end, plane;
+};
 
-// GDN post-norm retains the rounded normalized result before the fp32 SiLU product, as row_glue.gdn_post.
-kernel void q27_gdn_post(device const uchar* REC [[buffer(0)]], device const uchar* Z [[buffer(1)]],
-                         device const uchar* W [[buffer(2)]], constant Post& a [[buffer(3)]],
-                         device uchar* OUT [[buffer(4)]], uint3 group [[threadgroup_position_in_grid]],
-                         uint lane [[thread_index_in_simdgroup]]) {
-  const uint head = group.y, row = group.z, per = a.width / 32;
-  float values[16], square = 0.0f;
-  for (uint j = 0; j < per; ++j) {
-    values[j] = q27_read(REC, (row * a.heads + head) * a.width + lane * per + j, a.activation);
-    square += values[j] * values[j];
+// The two native norm roundings precede RoPE, with the same 64-thread reduction as q27_head_norm.
+kernel void q27_qk_norm_rope(device const uchar* Q [[buffer(0)]], device const uchar* K [[buffer(1)]],
+                            device const uchar* QW [[buffer(2)]], device const uchar* KW [[buffer(3)]],
+                            device const int* positions [[buffer(4)]], constant QkNormRope& a [[buffer(5)]],
+                            device uchar* NQ [[buffer(6)]], device uchar* NK [[buffer(7)]],
+                            device uchar* YQ [[buffer(8)]], device uchar* YK [[buffer(9)]],
+                            uint2 group [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],
+                            uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
+                            uint2 thread_shape [[threads_per_threadgroup]]) {
+  const uint threads = thread_shape.x;
+  const bool is_q = group.x < a.heads;
+  const uint head = is_q ? group.x : group.x - a.heads;
+  const uint heads = is_q ? a.heads : a.kv_heads;
+  const uint row = group.y * heads + head;
+  const uint base = is_q ? row * 2 * a.width : group.y * a.key_stride + head * a.width;
+  device const uchar* X = is_q ? Q : K;
+  device const uchar* W = is_q ? QW : KW;
+  device uchar* N = is_q ? NQ : NK;
+  device uchar* Y = is_q ? YQ : YK;
+  threadgroup float sums[32], inverse[1];
+  threadgroup bfloat normed[256];
+  float square = 0.0f;
+  uint first = 4 * t;
+  while (first < a.width) {
+    for (uint j = 0; j != 4; ++j) {
+      const uint column = first + j;
+      const float value = column < a.width ? q27_read(X, base + column, 0) : 0.0f;
+      square += value * value;
+    }
+    first += 4 * threads;
   }
-  const float inv = rsqrt(simd_sum(square) / float(a.width) + a.eps);
-  for (uint j = 0; j < per; ++j) {
-    const uint d = lane * per + j;
-    const float norm = q27_round(q27_read(W, d, a.gain) * (values[j] * inv), a.activation);
-    const float z = q27_read(Z, row * a.stride + a.offset + head * a.width + d, a.activation);
-    q27_write(OUT, (row * a.heads + head) * a.width + d, z / (1.0f + exp(-z)) * norm, a.activation);
+  square = simd_sum(square);
+  if (sg == 0) sums[lane] = 0.0f;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (lane == 0) sums[sg] = square;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg == 0) {
+    const float total = simd_sum(sums[lane]);
+    if (lane == 0) inverse[0] = precise::rsqrt(total / float(a.width) + a.eps);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint column = 4 * t; column < a.width; column += 4 * threads) {
+    for (uint j = 0; j != 4 && column + j < a.width; ++j) {
+      const uint at = column + j;
+      const float value = q27_read(X, base + at, 0);
+      const float normal = q27_round(value * inverse[0], 0);
+      normed[at] = bfloat(q27_read(W, at, 0) * normal);
+      q27_write(N, row * a.width + at, float(normed[at]), 0);
+    }
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint at = t; at < a.width; at += threads) {
+    const uint pairs = a.rotary / 2;
+    float value = float(normed[at]);
+    if (at < a.rotary) {
+      const bool second = at >= pairs;
+      const uint d = second ? at - pairs : at;
+      const uint axis = d % 3 == 1 && d < a.h_end ? 1u : (d % 3 == 2 && d < a.w_end ? 2u : 0u);
+      const float angle = float(positions[axis * a.plane + group.y]) * pow(a.theta, -float(d) / float(pairs));
+      const float partner = float(normed[second ? d : d + pairs]);
+      value = second ? value * cos(angle) + partner * sin(angle) : value * cos(angle) - partner * sin(angle);
+    }
+    q27_write(Y, row * a.width + at, value, 0);
   }
 }

@@ -1,5 +1,6 @@
 //! Learned prompt states on disk: reopen, eviction order, removal and the sweep of other identities.
 const std = @import("std");
+const platform = @import("sys");
 const imp = @import("prompt_imprint.zig");
 const Imprint = imp.Imprint;
 
@@ -7,38 +8,38 @@ const Imprint = imp.Imprint;
 pub fn rmTree(root: []const u8) void {
     var buf: [512]u8 = undefined;
     const r = std.fmt.bufPrintSentinel(&buf, "{s}", .{root}, 0) catch return;
-    const d = std.c.opendir(r) orelse return;
-    while (std.c.readdir(d)) |ent| {
+    const d = platform.c.opendir(r) orelse return;
+    while (platform.c.readdir(d)) |ent| {
         const name = std.mem.sliceTo(&ent.name, 0);
-        if (name[0] == '.') continue;
+        if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue; // a lock file (.tensorfold-lock) goes too
         var sub: [512]u8 = undefined;
         const p = std.fmt.bufPrintSentinel(&sub, "{s}/{s}", .{ root, name }, 0) catch continue;
-        if (std.c.unlink(p) == 0) continue;
-        if (std.c.opendir(p)) |s| {
-            while (std.c.readdir(s)) |f| {
+        if (platform.c.unlink(p) == 0) continue;
+        if (platform.c.opendir(p)) |s| {
+            while (platform.c.readdir(s)) |f| {
                 const fname = std.mem.sliceTo(&f.name, 0);
-                if (fname[0] == '.') continue;
+                if (std.mem.eql(u8, fname, ".") or std.mem.eql(u8, fname, "..")) continue;
                 var fb: [600]u8 = undefined;
-                _ = std.c.unlink(std.fmt.bufPrintSentinel(&fb, "{s}/{s}", .{ p, fname }, 0) catch continue);
+                _ = platform.c.unlink(std.fmt.bufPrintSentinel(&fb, "{s}/{s}", .{ p, fname }, 0) catch continue);
             }
-            _ = std.c.closedir(s);
+            _ = platform.c.closedir(s);
         }
-        _ = std.c.rmdir(p);
+        _ = platform.c.rmdir(p);
     }
-    _ = std.c.closedir(d);
-    _ = std.c.rmdir(r);
+    _ = platform.c.closedir(d);
+    _ = platform.c.rmdir(r);
 }
 
 fn scratch(buf: []u8, tag: []const u8) ![]const u8 {
-    return std.fmt.bufPrint(buf, "/tmp/tf-imprint-{s}-{d}", .{ tag, std.c.getpid() });
+    return std.fmt.bufPrint(buf, "/tmp/tf-imprint-{s}-{d}", .{ tag, platform.c.getpid() });
 }
 
 /// A file of `n` bytes at `dir`/`name`.
 fn fill(dir: []const u8, name: []const u8, n: usize) !void {
     var buf: [512]u8 = undefined;
-    const fd = std.c.open(try std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, name }, 0), .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(std.c.mode_t, 0o600));
+    const fd = platform.c.open(try std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, name }, 0), .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(platform.c.mode_t, 0o600));
     if (fd < 0) return error.TestFile;
-    defer _ = std.c.close(fd);
+    defer _ = platform.c.close(fd);
     var zeros: [256]u8 = @splat(0);
     var left = n;
     while (left > 0) : (left -= @min(left, zeros.len)) try imp.writeAll(fd, zeros[0..@min(left, zeros.len)]);
@@ -46,8 +47,8 @@ fn fill(dir: []const u8, name: []const u8, n: usize) !void {
 
 fn exists(path: []const u8) bool {
     var buf: [512]u8 = undefined;
-    const d = std.c.opendir(std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return false) orelse return false;
-    _ = std.c.closedir(d);
+    const d = platform.c.opendir(std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return false) orelse return false;
+    _ = platform.c.closedir(d);
     return true;
 }
 
@@ -117,7 +118,7 @@ test "other identities are swept, least recently opened first, until the cap fit
         try fill(m.dir, "state.bin", 100); // with its 8-byte stamp: 108 bytes an identity
         names[i] = try std.fmt.bufPrint(&dirs[i], "{s}", .{m.dir});
     }
-    var m = try Imprint.open(gpa, root, 3, 150); // Opening never deletes either rank before coordinated admission.
+    var m = try Imprint.openReclaiming(gpa, root, 3, 150, true); // Opening never deletes either rank before coordinated admission.
     defer m.deinit();
     try std.testing.expect(exists(names[0]));
     try std.testing.expect(m.fits(0));
@@ -127,4 +128,24 @@ test "other identities are swept, least recently opened first, until the cap fit
     try std.testing.expect(m.fits(42) and !m.fits(43 + 108)); // a larger state sweeps the other identity too
     try std.testing.expect(!exists(names[1]));
     try std.testing.expectEqual(@as(u64, 0), m.others);
+}
+
+test "by default only the identity's own directory counts against the cap" {
+    const gpa = std.testing.allocator;
+    var tmp_buf: [256]u8 = undefined;
+    const root = try scratch(&tmp_buf, "own-cap");
+    defer rmTree(root);
+    var dir_buf: [300]u8 = undefined;
+    var sibling: []const u8 = undefined;
+    {
+        var m = try Imprint.open(gpa, root, 1, 1 << 30);
+        defer m.deinit();
+        try fill(m.dir, "state.bin", 200); // a sibling's bytes past the cap below
+        sibling = try std.fmt.bufPrint(&dir_buf, "{s}", .{m.dir});
+    }
+    var m = try Imprint.open(gpa, root, 2, 100);
+    defer m.deinit();
+    try std.testing.expectEqual(@as(u64, 0), m.others); // siblings are never sized without reclaim
+    try std.testing.expect(m.fits(100)); // its own empty directory has room for the full cap
+    try std.testing.expect(exists(sibling)); // and nothing is swept
 }

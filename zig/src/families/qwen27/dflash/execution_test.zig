@@ -1,12 +1,12 @@
 //! Fake operators prove the forward schedule, dtype boundaries and commit failure handling.
 const std = @import("std");
 const ck = @import("../checkpoint.zig");
-const cfg = @import("config.zig");
-const op = @import("operators.zig");
-const execution = @import("execution.zig");
-const fixtures = @import("fixtures.zig");
-const session = @import("session.zig");
-const selector = @import("selector.zig");
+const cfg = @import("dflash").config;
+const op = @import("dflash").operators;
+const execution = @import("dflash").execution;
+const fixtures = @import("dflash").fixtures;
+const session = @import("dflash").session;
+const selector = @import("dflash").selector;
 const Fake = struct {
     handle: u64 = 1,
     projects: u32 = 0,
@@ -73,8 +73,14 @@ const Fake = struct {
         self(ptr).mask_first = first;
         return self(ptr).view(count, x.width);
     }
-    fn head(ptr: *anyopaque, _: u64, _: ck.Linear, x: op.View) !op.Head {
+    fn head(ptr: *anyopaque, _: u64, x: op.View) !op.Head {
         return .{ .logits = self(ptr).view(x.rows, fixtures.toy.vocab) };
+    }
+    fn lattices(_: *anyopaque, _: u64, _: op.Head, _: op.View, _: cfg.Config, _: u32, _: []op.Lattice) !void {
+        return error.FakeBatchedHead;
+    }
+    fn streamAppend(_: *anyopaque, _: u64, _: u32, _: u32, _: op.View, _: op.View, _: []const u64) !void {
+        return error.FakeBatchedHead;
     }
     fn lattice(_: *anyopaque, _: u64, _: op.Head, projected: op.View, c: cfg.Config) !op.Lattice {
         if (projected.rows == 0 or projected.rows > 15 or projected.width != c.rank) return error.FakeProjectionShape;
@@ -110,7 +116,7 @@ const Fake = struct {
         self(ptr).aborts += 1;
     }
     fn ops(f: *Fake) op.Ops {
-        return .{ .ptr = f, .vtable = &.{ .begin = begin, .release = release, .project = project, .norm = norm, .embed = embed, .conv = conv, .rope = rope, .attention = attention, .swiglu = swiglu, .mask_rows = mask, .head = head, .lattice = lattice, .context_begin = contextBegin, .context_append = append, .context_commit = commit, .context_stage = stage, .context_abort = abort } };
+        return .{ .ptr = f, .vtable = &.{ .begin = begin, .release = release, .project = project, .norm = norm, .embed = embed, .conv = conv, .rope = rope, .attention = attention, .swiglu = swiglu, .mask_rows = mask, .head = head, .lattice = lattice, .lattices = lattices, .context_begin = contextBegin, .context_append = append, .context_commit = commit, .context_stage = stage, .context_abort = abort, .stream_append = streamAppend } };
     }
 };
 fn batch() session.Batch {
@@ -296,4 +302,228 @@ test "tiny conditional score differences collapse before sibling selection" {
     defer tree.deinit();
     try std.testing.expectEqualSlices(u32, &.{ 0, 1, 2, 3 }, tree.tokens);
     try std.testing.expectEqualSlices(i32, &.{ -1, -1, -1, -1 }, tree.parents);
+}
+
+test "qwen27 window: 31 selected nodes fit a 32-row verify from the existing drafter lattice" {
+    const a = std.testing.allocator;
+    var store = try fixtures.Store.init(a);
+    defer store.deinit();
+    var graph = try store.graph(a);
+    defer graph.deinit();
+    var fake: Fake = .{};
+    var lattice = try execution.forward(fake.ops(), &graph, .{ .mode = .bf16_reference }, .{ .cache = 1, .begin = 0, .end = 1 }, 3);
+    defer lattice.deinit();
+    var tree = try selector.propose(a, &graph, lattice, 3, 2, .{ .nodes = 31, .children = 2 });
+    defer tree.deinit();
+    try std.testing.expectEqual(@as(usize, 31), tree.tokens.len);
+    const parents = try tree.verifyParents(a);
+    defer a.free(parents);
+    try std.testing.expectEqual(@as(usize, 32), parents.len);
+    for (parents[1..], 1..) |parent, i| try std.testing.expect(parent >= 0 and parent < i);
+}
+
+test "qwen27 window: 63-node tree includes all sixteen likely siblings from the same masked block" {
+    const a = std.testing.allocator;
+    var store = try fixtures.Store.init(a);
+    defer store.deinit();
+    var graph = try store.graph(a);
+    defer graph.deinit();
+    graph.config.topk = 16;
+    var fake: Fake = .{};
+    var lattice = try execution.forward(fake.ops(), &graph, .{ .mode = .bf16_reference }, .{ .cache = 1, .begin = 0, .end = 1 }, 3);
+    defer lattice.deinit();
+    var tree = try selector.propose(a, &graph, lattice, 3, 2, .{ .nodes = 63, .children = 16 });
+    defer tree.deinit();
+    try std.testing.expectEqual(@as(usize, 63), tree.tokens.len);
+    var roots: usize = 0;
+    for (tree.parents) |parent| roots += @intFromBool(parent == -1);
+    try std.testing.expectEqual(@as(usize, 16), roots);
+    const parents = try tree.verifyParents(a);
+    defer a.free(parents);
+    try std.testing.expectEqual(@as(usize, 64), parents.len);
+    for (parents[1..], 1..) |parent, i| try std.testing.expect(parent >= 0 and parent < i);
+    try std.testing.expectEqual(@as(u32, 7), lattice.depth);
+}
+
+test "qwen27 window: priced siblings match exhaustive expected accepted tokens per measured ms" {
+    const a = std.testing.allocator;
+    var store = try fixtures.Store.init(a);
+    defer store.deinit();
+    var graph = try store.graph(a);
+    defer graph.deinit();
+    var fake: Fake = .{};
+    var lattice = try Fake.lattice(&fake, 1, undefined, .{ .handle = 1, .rows = 2, .width = graph.config.rank, .stride = graph.config.rank, .dtype = .bf16 }, graph.config);
+    defer lattice.deinit();
+    for (0..2) |row| {
+        lattice.unary[row * 2] = @floatCast(@log(@as(f64, 0.6)));
+        lattice.unary[row * 2 + 1] = @floatCast(@log(@as(f64, 0.4)));
+    }
+    const costs = [_]f64{ 1, 1.01, 1.02, 1.1, 2.5, 4, 5 };
+    var tree = try selector.propose(a, &graph, lattice, 3, 2, .{ .nodes = 6, .children = 2, .edge = 0, .tau = 1, .costs = &costs });
+    defer tree.deinit();
+    const x = @exp(@as(f64, lattice.unary[0]));
+    const y = @exp(@as(f64, lattice.unary[1]));
+    const p0 = x / (x + y);
+    const p1 = y / (x + y);
+    const mass = [_]f64{ p0, p1, p0 * p0, p0 * p1, p1 * p0, p1 * p1 };
+    const parents = [_]i32{ -1, -1, 0, 0, 1, 1 };
+    var best: f64 = 0;
+    var best_count: usize = 0;
+    for (0..64) |subset| {
+        var expected: f64 = 1;
+        var count: usize = 0;
+        var closed = true;
+        for (parents, mass, 0..) |parent, probability, i| {
+            if (subset & (@as(usize, 1) << @intCast(i)) == 0) continue;
+            if (parent >= 0 and subset & (@as(usize, 1) << @intCast(parent)) == 0) closed = false;
+            expected += probability;
+            count += 1;
+        }
+        if (closed and expected / costs[count] > best) {
+            best = expected / costs[count];
+            best_count = count;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 3), best_count);
+    try std.testing.expectEqual(best_count, tree.tokens.len);
+    var expected: f64 = 1;
+    for (tree.scores) |score| expected += @exp(score);
+    try std.testing.expectApproxEqAbs(best, expected / costs[tree.tokens.len], 1e-12);
+    try std.testing.expectError(error.BadDraftCosts, selector.propose(a, &graph, lattice, 3, 2, .{ .nodes = 6, .costs = costs[0..6] }));
+    var invalid = costs;
+    invalid[2] = std.math.nan(f64);
+    try std.testing.expectError(error.BadDraftCosts, selector.propose(a, &graph, lattice, 3, 2, .{ .nodes = 6, .costs = &invalid }));
+    invalid[2] = 0;
+    try std.testing.expectError(error.BadDraftCosts, selector.propose(a, &graph, lattice, 3, 2, .{ .nodes = 6, .costs = &invalid }));
+}
+
+const Favour = struct {
+    token: u32,
+    seen: f64 = 0,
+    fn draw(ptr: *anyopaque, position: u64, token: u32) anyerror!f64 {
+        const f: *Favour = @ptrCast(@alignCast(ptr));
+        f.seen += 1;
+        return if (position == 2 and token == f.token) 64 else 0;
+    }
+};
+
+test "qwen27 window: a sampled proposal's selection ranks its roots with the draw's noise" {
+    const a = std.testing.allocator;
+    var store = try fixtures.Store.init(a);
+    defer store.deinit();
+    var graph = try store.graph(a);
+    defer graph.deinit();
+    graph.config.topk = 16;
+    var fake: Fake = .{};
+    var lattice = try Fake.lattice(&fake, 1, undefined, .{ .handle = 1, .rows = 2, .width = graph.config.rank, .stride = graph.config.rank, .dtype = .bf16 }, graph.config);
+    defer lattice.deinit();
+    const model = @import("runtime_model.zig").Model;
+    const prices: [16]f64 = @splat(1);
+    var plain = try selector.propose(a, &graph, lattice, 3, 2, model.selection(.{ .context = null, .pending = 3, .nodes = 15, .costs = &prices }));
+    defer plain.deinit();
+    // the last root the greedy ranking kept is the token the keyed draw is told to favour
+    var last: u32 = plain.tokens[0];
+    for (plain.tokens, plain.parents) |token, parent| if (parent == -1) {
+        last = token;
+    };
+    try std.testing.expect(last != plain.tokens[0]);
+    var favour: Favour = .{ .token = last };
+    const sampled = model.selection(.{ .context = null, .pending = 3, .nodes = 15, .costs = &prices, .noise = .{ .ptr = &favour, .draw = Favour.draw }, .temperature = 0.5 });
+    try std.testing.expectEqual(@as(f64, 0.5), sampled.temperature);
+    var tree = try selector.propose(a, &graph, lattice, 3, 2, sampled);
+    defer tree.deinit();
+    try std.testing.expect(favour.seen > 0);
+    try std.testing.expectEqual(last, tree.tokens[0]);
+    try std.testing.expectEqual(@as(i32, -1), tree.parents[0]);
+}
+
+test "qwen27 window: lone callback retains the lane's wide sibling candidates" {
+    const a = std.testing.allocator;
+    var store = try fixtures.Store.init(a);
+    defer store.deinit();
+    var graph = try store.graph(a);
+    defer graph.deinit();
+    graph.config.topk = 16;
+    var fake: Fake = .{};
+    var lattice = try Fake.lattice(&fake, 1, undefined, .{ .handle = 1, .rows = 2, .width = graph.config.rank, .stride = graph.config.rank, .dtype = .bf16 }, graph.config);
+    defer lattice.deinit();
+    const model = @import("runtime_model.zig").Model;
+    const prices: [16]f64 = @splat(1);
+    const options = model.loneSelection(15);
+    var serial = try selector.propose(a, &graph, lattice, 3, 2, options);
+    defer serial.deinit();
+    var lane = try selector.propose(a, &graph, lattice, 3, 2, model.selection(.{ .context = null, .pending = 3, .nodes = 15, .costs = &prices }));
+    defer lane.deinit();
+    var legacy = try selector.propose(a, &graph, lattice, 3, 2, .{ .nodes = 15 });
+    defer legacy.deinit();
+    try std.testing.expectEqualSlices(u32, lane.tokens, serial.tokens);
+    try std.testing.expectEqualSlices(i32, lane.parents, serial.parents);
+    try std.testing.expectEqualSlices(f64, lane.scores, serial.scores);
+    var roots: usize = 0;
+    var old_roots: usize = 0;
+    for (serial.parents) |parent| roots += @intFromBool(parent == -1);
+    for (legacy.parents) |parent| old_roots += @intFromBool(parent == -1);
+    try std.testing.expectEqual(@as(usize, 15), roots);
+    try std.testing.expectEqual(@as(usize, 4), old_roots);
+}
+
+test "qwen27 window: common-core proposals retain candidates for calibrated window pricing" {
+    const a = std.testing.allocator;
+    var store = try fixtures.Store.init(a);
+    defer store.deinit();
+    var graph = try store.graph(a);
+    defer graph.deinit();
+    var fake: Fake = .{};
+    var lattice = try Fake.lattice(&fake, 1, undefined, .{ .handle = 1, .rows = 2, .width = graph.config.rank, .stride = graph.config.rank, .dtype = .bf16 }, graph.config);
+    defer lattice.deinit();
+    const prices = [_]f64{ 1, 1.7, 3, 4, 4, 4, 4 };
+    const options = @import("runtime_model.zig").Model.selection(.{ .context = null, .pending = 3, .nodes = 6, .costs = &prices });
+    var tree = try selector.propose(a, &graph, lattice, 3, 2, options);
+    defer tree.deinit();
+    const calibrated = [_]f64{ 0.99, 0.01, 0.495, 0.495, 0.005, 0.005 };
+    var expected: f64 = 1;
+    var rate: f64 = 1;
+    var best: usize = 0;
+    for (calibrated[0..tree.tokens.len], 0..) |chance, i| {
+        expected += chance;
+        if (expected / prices[i + 1] > rate) {
+            rate = expected / prices[i + 1];
+            best = i + 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 1), best);
+    try std.testing.expectEqual(@as(usize, 6), tree.tokens.len);
+    const parents = try tree.verifyParents(a);
+    defer a.free(parents);
+    try std.testing.expectEqual(@as(usize, 7), parents.len);
+    const standalone = @import("runtime_model.zig").Model.selection(.{ .context = null, .pending = 3, .nodes = 6, .costs = &prices, .defer_price = false });
+    var local = try selector.propose(a, &graph, lattice, 3, 2, standalone);
+    defer local.deinit();
+    try std.testing.expectEqual(@as(usize, 0), local.tokens.len);
+}
+
+test "qwen27 window: tree search allocates only its three owned result arrays" {
+    const a = std.testing.allocator;
+    var store = try fixtures.Store.init(a);
+    defer store.deinit();
+    var graph = try store.graph(a);
+    defer graph.deinit();
+    var fake: Fake = .{};
+    var lattice = try Fake.lattice(&fake, 1, undefined, .{ .handle = 1, .rows = 2, .width = graph.config.rank, .stride = graph.config.rank, .dtype = .bf16 }, graph.config);
+    defer lattice.deinit();
+    var counter = std.testing.FailingAllocator.init(a, .{});
+    var counted = lattice;
+    counted.gpa = counter.allocator();
+    var tree = try selector.propose(counter.allocator(), &graph, counted, 3, 2, .{ .nodes = 63, .children = 16 });
+    defer tree.deinit();
+    try std.testing.expectEqual(@as(usize, 3), counter.alloc_index);
+    for (0..3) |fail| {
+        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = fail });
+        counted.gpa = failing.allocator();
+        if (selector.propose(failing.allocator(), &graph, counted, 3, 2, .{ .nodes = 63, .children = 16 })) |t| {
+            var unexpected = t;
+            unexpected.deinit();
+            return error.TestUnexpectedResult;
+        } else |err| try std.testing.expectEqual(error.OutOfMemory, err);
+    }
 }
