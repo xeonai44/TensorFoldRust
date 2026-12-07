@@ -48,6 +48,29 @@ kernels/
 docs/        architecture, porting plan, decision records, Zig→Rust map
 ```
 
+## Performance results
+
+Measured on Apple Silicon (`arm64`, macOS 27.2.1, `rustc 1.96.0`) with the pinned
+Qwen3.5-2B checkpoint. Microbenchmarks use Criterion with 100 measurements.
+
+| Workload | Before | After | Change |
+|---|---:|---:|---:|
+| Engine greedy choice, full vocabulary | 7.735 ms | 136.4 µs | **−98.2%** |
+| Qwen3.5 greedy draw | 497.5 µs | 260.6 µs | **−47.6%** |
+| Qwen3.5 sampled draw, `top_k=20` | 468.8 µs | 100.2 µs | **−78.6%** |
+| Lane: one stream, 40 tokens | 6.310 µs | 3.105 µs | **−50.0%** |
+| Lane: two shared streams, 40 tokens each | 15.169 µs | 14.460 µs | **−12.3%** |
+| Lane allocations per warm round | 21 | 18 | **−14.3%** |
+| Qwen27 cache-handle preparation | 107.68 ns | 92.10 ns | **−14.47%** |
+
+Latest end-to-end comparison: **Rust 48.3 tok/s vs Zig 49.3 tok/s**, with
+byte-identical greedy replies. Full-vocabulary sampled Qwen3.5 is not yet a win
+(11.579 ms before vs 11.847 ms after); it remains under investigation.
+
+See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for the workloads, methodology,
+verification gates, and all recorded runs. Serving results vary between runs; no
+small end-to-end difference is presented as a guaranteed improvement.
+
 ## Build and test
 
 ```
