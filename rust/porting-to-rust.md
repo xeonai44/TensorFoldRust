@@ -3,7 +3,8 @@
 - Baseline: upstream `615568289`, tracked by GitHub issue #1.
 - FlashNext bare-text metadata admission, Qwen4-35B geometry, per-head n-gram tables, FSR refusals, and synthetic bare-text pack construction are ported and workspace-green.
 - FlashNext `load_weights.zig` metadata inventory and per-open seen-name scoping are ported with upstream's arithmetic, width, expert, bare-text, and reopen tests; TFQ3 sidecar accounting remains open.
-- Real 35B weight-resident engine/serving parity and the complete 4-bit MLX pack format remain open; do not treat the historical notes below as evidence those gates ran.
+- Uniform 4-bit MLX `.parts` and HC width declarations are ported; mixed-width exact widening remains open and unsupported mixed members refuse explicitly.
+- Real 35B weight-resident engine/serving parity remains open; do not treat the historical notes below as evidence those gates ran.
 
 ## Objective
 - Port TensorFold (Zig LLM inference engine for Metal/CUDA at `/Volumes/llm/tensorfold`) to Rust at `/Volumes/llm/tensorfoldrust` with byte-exact parity, following `docs/PORTING-PLAN.md`, documenting and testing every tranche on both the Mac and the Ubuntu box

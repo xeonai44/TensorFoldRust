@@ -562,6 +562,85 @@ fn the_bare_text_build_accepts_fused_hc_injection() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Convert the synthetic bare checkpoint's packed matrices to 4-bit/group-64
+/// storage. Values are deterministic test payloads; shapes and headers are
+/// real and go through the production pack reader.
+fn rewrite_bare_quantization_4bit(dir: &std::path::Path) {
+    let config_path = dir.join("config.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
+    for key in ["quantization", "quantization_config"] {
+        config[key]["bits"] = serde_json::Value::from(4);
+        config[key]["group_size"] = serde_json::Value::from(32);
+    }
+    for stem in [
+        "model.layers.0.linear_attn.in_proj_qkv",
+        "model.layers.0.linear_attn.in_proj_z",
+        "model.layers.0.linear_attn.in_proj_b",
+        "model.layers.0.linear_attn.in_proj_a",
+    ] {
+        config["quantization"][stem] = serde_json::json!({"bits": 4, "group_size": 64});
+    }
+    std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    for file in ["model-00001.safetensors", "model-00002.safetensors"] {
+        let bytes = std::fs::read(dir.join(file)).unwrap();
+        let st = tensorfold_safetensors::SafeTensors::parse(&bytes).unwrap();
+        let mut shard = Shard::new();
+        for name in st.names() {
+            let tensor = st.get(name).unwrap();
+            if name.ends_with(".weight") && tensor.dtype == tensorfold_safetensors::DType::U32 {
+                let stem = name.strip_suffix(".weight").unwrap();
+                if let Some(scales) = st.get(&format!("{stem}.scales")) {
+                    let rows = tensor.shape[0];
+                    let k = scales.shape[scales.shape.len() - 1] * 32;
+                    let words = k / 8;
+                    let data = (0..rows * words).flat_map(|i| (i as u32).to_le_bytes()).collect();
+                    shard.add(name, "U32", vec![rows, words], data);
+                    continue;
+                }
+            }
+            if name.ends_with(".scales") || name.ends_with(".biases") {
+                let stem = name.rsplit_once('.').unwrap().0;
+                if let Some(weight) = st.get(&format!("{stem}.weight")) {
+                    if weight.dtype == tensorfold_safetensors::DType::U32 {
+                        let rows = tensor.shape[0];
+                        let k = tensor.shape[tensor.shape.len() - 1] * 32;
+                        let group = if stem.starts_with("model.layers.0.linear_attn.in_proj_") { 64 } else { 32 };
+                        let groups = k / group;
+                        let fill = if name.ends_with(".scales") { 0x3F80u16 } else { 0u16 };
+                        let data = (0..rows * groups).flat_map(|_| fill.to_le_bytes()).collect();
+                        shard.add(name, "BF16", vec![rows, groups], data);
+                        continue;
+                    }
+                }
+            }
+            shard.add(name, &format!("{:?}", tensor.dtype), tensor.shape.to_vec(), tensor.data.to_vec());
+        }
+        std::fs::write(dir.join(file), shard.bytes()).unwrap();
+    }
+}
+
+#[test]
+fn the_uniform_four_bit_mlx_pack_declares_its_parts() {
+    let dir = std::env::temp_dir().join(format!("flash-build-4bit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let model = dir.join("model");
+    let out = dir.join("out");
+    write_bare_text_model(&model);
+    rewrite_bare_quantization_4bit(&model);
+    std::fs::create_dir_all(&out).unwrap();
+    pack::build(&model, &out, None).unwrap();
+    let mlx_bytes = std::fs::read(out.join("pack_mlx.safetensors")).unwrap();
+    let mlx = tensorfold_safetensors::SafeTensors::parse(&mlx_bytes).unwrap();
+    let parts: Vec<u32> = mlx.get("L0.gdn.in.parts").unwrap().data.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    assert_eq!(vec![4, 64, 4, 64, 4, 64, 4, 64], parts);
+    assert_eq!(8, mlx.get("L0.gdn.in.mw").unwrap().shape[1]);
+    let decode_bytes = std::fs::read(out.join("pack.safetensors")).unwrap();
+    let decode = tensorfold_safetensors::SafeTensors::parse(&decode_bytes).unwrap();
+    let widths: Vec<u32> = decode.get("L0.ahc.widths").unwrap().data.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    assert_eq!(vec![4, 32, 4, 32], widths);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn write_bare_ngram_scale(dir: &std::path::Path, value: f32) {
     let file = "model-00001.safetensors";
     let bytes = std::fs::read(dir.join(file)).unwrap();

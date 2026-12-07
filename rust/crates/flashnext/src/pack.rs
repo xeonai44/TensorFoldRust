@@ -820,6 +820,14 @@ fn put_mlx_projection(
     for n in members {
         list.push(qlinear(ck, cfg, &format!("{stem}.{n}"))?);
     }
+    let spec = list[0].spec;
+    for member in &list {
+        if member.spec.bits != spec.bits || member.spec.group != spec.group {
+            // Exact widening lands with pack_widen; never concatenate
+            // incompatible code widths as if they were one projection.
+            return Err(Error::MixedAffine);
+        }
+    }
     let mw = concat_part(&list, Part::Weight);
     let ms = concat_part(&list, Part::Scales);
     let mb = concat_part(&list, Part::Biases);
@@ -827,6 +835,13 @@ fn put_mlx_projection(
     out.put(&format!("{name}.mw"), "U32", &[rows, list[0].kw], mw);
     out.put(&format!("{name}.ms"), "BF16", &[rows, list[0].s.len() / list[0].rows / 2], ms);
     out.put(&format!("{name}.mb"), "BF16", &[rows, list[0].b.len() / list[0].rows / 2], mb);
+    if spec.bits != 6 || spec.group != 32 {
+        let parts: Vec<u8> = (0..list.len())
+            .flat_map(|_| [spec.bits as u32, spec.group as u32])
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        out.put(&format!("{name}.parts"), "U32", &[2 * list.len()], parts);
+    }
     Ok(())
 }
 

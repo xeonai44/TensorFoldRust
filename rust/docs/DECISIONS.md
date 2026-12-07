@@ -443,3 +443,20 @@ explicit.
 **Consequences:** Two opens of the same tensor succeed independently, upstream's
 arithmetic/width/expert/bare-text inventory cases pass, and the full workspace remains
 green. TFQ3 sidecar byte accounting is explicitly deferred rather than silently claimed.
+
+## ADR-024: Declare 4-bit MLX member widths without concatenating mixed formats
+
+**Context:** Qwen4-35B's MLX pack needs `.parts` beside each fused projection and
+HC `.widths` beside its down/up tensors. Concatenating members with different bits or
+groups would create a pack whose shape looks valid but whose codes cannot be read.
+
+**Decision:** Preserve the 6-bit/group-32 output byte-for-byte. For other widths, emit
+each member's declared `[bits, group]` in `.parts` and the HC down/up widths in upstream
+order. Refuse mixed widths inside one fused member with `MixedAffine` until exact
+`pack_widen` conversion lands. Test with valid 4/32 global tensors and a 4/64 per-module
+GDN override, since the synthetic model contains K=32 matrices that cannot use group 64.
+
+**Consequences:** The production pack builder writes uniform 4-bit member declarations
+and rejects unsupported mixed-width input instead of corrupting it. All six synthetic
+build tests, the full FlashNext suite, strict clippy, and the full workspace pass. Exact
+mixed-width widening and real 35B runtime qualification remain separate work.
