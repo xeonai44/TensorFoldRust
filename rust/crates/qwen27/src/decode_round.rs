@@ -85,6 +85,8 @@ pub struct Runner {
     scratch: attn::Scratch,
     bindings: Vec<attn::Binding>,
     caches: Vec<attn::Cache>,
+    /// Reused cache-handle vector for the per-layer attention hook.
+    cache_scratch: Vec<attn::Cache>,
     linear_index: Vec<u32>,
     attention_index: Vec<u32>,
     offsets: Vec<u32>,
@@ -201,6 +203,7 @@ impl Runner {
             scratch,
             bindings,
             caches,
+            cache_scratch: Vec::with_capacity(slots as usize),
             linear_index,
             attention_index,
             offsets,
@@ -817,11 +820,73 @@ impl Runner {
     }
 
     fn layer_caches(&self, layer: usize, round: &Round) -> Vec<attn::Cache> {
+        let mut out = Vec::with_capacity(round.slots.len());
+        layer_caches_into(&self.caches, self.slots, layer, round, &mut out);
+        out
+    }
+}
+
+/// Fill one layer's cache handles without allocating when `out` already has capacity.
+#[doc(hidden)]
+pub fn layer_caches_into(
+    caches: &[attn::Cache],
+    slots: u32,
+    layer: usize,
+    round: &Round,
+    out: &mut Vec<attn::Cache>,
+) {
+    out.clear();
+    out.extend(
         round
             .slots
             .iter()
-            .map(|slot| self.caches[layer * self.slots as usize + *slot as usize].clone())
-            .collect()
+            .map(|slot| caches[layer * slots as usize + *slot as usize].clone()),
+    );
+}
+
+#[cfg(test)]
+mod cache_scratch_tests {
+    use super::*;
+
+    #[test]
+    fn layer_caches_reuses_output_capacity() {
+        let Some(gpu) = tensorfold_metal::Gpu::open() else {
+            eprintln!("skipping: no Metal device");
+            return;
+        };
+        let buffer = gpu.device().buffer_with_options(
+            16,
+            MTLResourceOptions::StorageModeShared,
+        );
+        let cache = attn::Cache {
+            keys: attn::Ref {
+                buffer: buffer.clone(),
+                offset: 0,
+            },
+            values: attn::Ref {
+                buffer,
+                offset: 0,
+            },
+            capacity: 1,
+            key_stride: 0,
+            value_stride: 0,
+        };
+        let caches = vec![cache];
+        let round = Round {
+            ids: Vec::new(),
+            feed_positions: Vec::new(),
+            draw_positions: Vec::new(),
+            windows: Vec::new(),
+            slots: vec![0],
+            firsts: Vec::new(),
+        };
+        let mut out = Vec::with_capacity(1);
+        layer_caches_into(&caches, 1, 0, &round, &mut out);
+        let pointer = out.as_ptr();
+        layer_caches_into(&caches, 1, 0, &round, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out.capacity(), 1);
+        assert_eq!(pointer, out.as_ptr());
     }
 }
 
@@ -933,9 +998,15 @@ fn attention_fn(runner: *mut Runner) -> AttnFn {
             };
             let model = unsafe { &mut *r.model };
             let layer = r.attention_index[block] as usize;
-            let caches = r.layer_caches(layer, round);
+            layer_caches_into(
+                &r.caches,
+                r.slots,
+                layer,
+                round,
+                &mut r.cache_scratch,
+            );
             r.bindings[layer]
-                .upload(plan, &caches)
+                .upload(plan, &r.cache_scratch)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             let sums = forward::sums_fn(f, Field::Sums, rows);
             model
@@ -1040,7 +1111,7 @@ fn attention_fn(runner: *mut Runner) -> AttnFn {
                     &k,
                     &v,
                     &out,
-                    &caches,
+                    &r.cache_scratch,
                     Some(&gate),
                     model.kernels.prompt,
                 )

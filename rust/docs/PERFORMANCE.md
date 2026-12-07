@@ -103,4 +103,39 @@ The final `bench_compare.py` run measured **Rust 50.5 tok/s vs Zig 51.1 tok/s**,
 byte-identical greedy replies. `bench_compare.py` now points at the current
 `/Volumes/llm/tensorfold/rust/target/release/tensorfold-native` binary.
 
+## 2026-12-06 — Qwen27 cache and host bookkeeping
+
+The Qwen27 attention hook now owns a reusable cache-handle vector. Its capacity is
+reserved at runner construction and reused for every attention layer, instead of
+allocating a new vector per layer. A Metal-backed regression proves the second fill
+retains the same allocation. Other cache call sites and every Metal cache identity,
+stride, and lifetime check remain unchanged.
+
+Lane-host admission no longer constructs a proposer that is immediately discarded,
+and decode-mark bookkeeping takes one lock instead of two. `tensorfold-lanes` passes
+strict all-target clippy; Qwen27 passes strict library clippy and its library tests.
+Full workspace and release gates are run for the combined tranche.
+
 Full-vocabulary sampled optimization and Qwen state-copy/GPU-pipeline work remain open.
+
+## 2026-12-06 — Qwen27 cache-handle reuse
+
+The per-layer attention hook previously allocated a fresh `Vec<attn::Cache>` and cloned
+all slot handles. `Runner` now owns a reusable cache vector with slot capacity; every
+layer clears and refills it, preserving the same cache identities and checks.
+
+Same-run Criterion comparison, eight handles, 100 measurements:
+
+| Path | Time |
+|---|---:|
+| Previous `collect::<Vec<_>>()` | 107.68 ns |
+| Reused vector | 92.10 ns |
+| Reduction | **14.47%** |
+
+This is a host-side microbenchmark, not an end-to-end throughput claim. The regression
+test proves the vector pointer and capacity remain stable across fills. Qwen27's library
+suite, production-library clippy, and real-checkpoint qualify gate pass.
+
+The full workspace suite, release build, `serve_e2e`, and golden tests pass. The final
+serving comparison measured **Rust 48.3 tok/s vs Zig 49.3 tok/s**, with byte-identical
+greedy replies.

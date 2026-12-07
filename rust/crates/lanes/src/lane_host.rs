@@ -970,10 +970,6 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
         let j = job.lock().unwrap();
         (j.id, ())
     };
-    let proposer = Box::new(
-        SuffixLookup::new(Params { min_match: MIN_MATCH, ..Params::default() })
-            .expect("the drafter starts"),
-    );
     let cancel = CancelCheck {
         host: Arc::clone(h),
         id: job_id,
@@ -1003,7 +999,6 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
         logprobs: r_facts.logprobs,
         ..Spec::new(ID, r_facts.prompt, r_facts.max_tokens)
     }));
-    let _ = proposer;
     let ptr: *mut Stream<'static> = &mut *stream as *mut Stream<'static>;
     {
         // The job's fields under one short lock, then the guard drops: the
@@ -1155,8 +1150,8 @@ fn deliver(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
     let mut j = job.lock().unwrap();
     send(&mut j);
     if let Some(mark) = j.decoded_mark() {
-        h.decoded_marks.lock().unwrap().push(mark);
         let mut marks = h.decoded_marks.lock().unwrap();
+        marks.push(mark);
         let now = std::time::Instant::now();
         marks.retain(|(at, _)| now.duration_since(*at) <= WINDOW);
     }

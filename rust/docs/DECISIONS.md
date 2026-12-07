@@ -350,3 +350,23 @@ fake-backend comparison improves by 50.0% for one stream and 12.3% for two share
 streams, while upstream lane exactness remains green. These are host/fake-backend
 measurements, not a GPU serving-speed claim. No new unsafe code or lifetime extension
 was introduced.
+
+## ADR-019: Reuse Qwen27 attention cache-handle storage
+
+**Context:** Every attention-layer hook built a new `Vec<attn::Cache>` from the active
+slots. With one or a few slots this put a heap allocation beside every layer of every
+round, even though the runner has a fixed slot capacity and exclusive engine-thread
+access.
+
+**Decision:** Give `Runner` a cache-handle vector allocated with slot capacity and refill
+it through `layer_caches_into`. Keep `Runner::layer_caches` for the non-hook callers and
+preserve each cache handle's clone and lifetime semantics. Do not change bindings,
+attention plans, cache contents, or GPU execution. A regression test pins pointer and
+capacity reuse; a same-run Criterion benchmark compares against the previous `collect`
+implementation. Lane-host admission also drops an unused proposer construction, and
+decode-mark bookkeeping takes one lock instead of two.
+
+**Consequences:** Eight-handle preparation falls from 107.68 ns to 92.10 ns (−14.47%).
+The vector is reused after its first fill, with no new unsafe code and no change to
+model numerics or cache identity. This is a small host-side improvement, not an
+end-to-end serving claim.
