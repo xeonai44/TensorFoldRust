@@ -6,6 +6,7 @@ pub mod draw_inputs;
 pub mod fields;
 pub mod forward_graph;
 pub mod graph;
+pub mod hc_layout;
 pub mod moe_geometry;
 pub mod moe_quant;
 pub mod quant;

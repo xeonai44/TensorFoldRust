@@ -59,6 +59,7 @@ pub mod draft_ops;
 pub mod copy_index;
 pub mod direct_io;
 pub mod snapshot_file;
+pub mod weight_only;
 pub mod wyhash;
 pub mod draft_depth;
 pub mod heat;
