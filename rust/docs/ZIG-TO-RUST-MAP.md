@@ -3301,3 +3301,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/mlx_geometry.zig` | 62 | `crates/core/src/quant/mlx_geometry.rs` | The checked affine storage geometry host readers and backend views share: the **`Storage`** trait (a host tensor's exact bytes or an uploaded buffer's possibly-larger allocation), the checked **`product`**, the per-dimension **storage** validation, **`shape`** (the device formats' bits and groups) and the scalar oracle's wider **`scalar_shape`** (the rank by stack, the words' integer dtype, the float tables, the shape equalities, the packed-bits arithmetic, the u32 addressing), and the **`address`** gate against a wrapping device range. One walk pins the checks (upstream carries none in the file) including the exact-vs-allocated distinction and the scalar oracle's wider admission. Gate: core 132 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-ninety-ninth tranche of the synced census — the MLX affine check)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/mlx_affine.zig` | 85 | `crates/core/src/quant/mlx_affine.rs` | One MLX affine module as a projection, views only: the **`Want`** (stack, n, k, fixed bits/group), the stored **`Dims`**, the **`Triple`** the checkpoint holds, **`dims`** (whole words and groups, the u32 addressable bounds), **`require`** (dtype, rank, exact shape, every byte accounted), the carried **width** (from the stored shapes or the want), **`check`** (weight u32 words, bf16 tables, the triple's width), and **`read`** (`module`'s three tensors from any store, the refusal logged by name). One walk pins the geometry and the triple (upstream carries none in this file). Gate: core 133 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
