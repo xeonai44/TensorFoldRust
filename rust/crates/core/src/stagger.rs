@@ -252,11 +252,11 @@ mod tests {
             for (k, steps) in rec.steps.iter().enumerate().take(n) {
                 assert_eq!(steps.len(), pc[k]); // no queue left waiting
             }
-            for k in 0..n {
+            for (k, steps) in rec.steps.iter().enumerate().take(n) {
                 // begin, finish, three parts a layer, a wait a layer past
                 // the first, a signal before the last
                 let want = 2 + 3 * 4 + usize::from(k > 0) * 4 + usize::from(k + 1 < n) * 4;
-                assert_eq!(want, rec.steps[k].len());
+                assert_eq!(want, steps.len());
             }
         }
     }

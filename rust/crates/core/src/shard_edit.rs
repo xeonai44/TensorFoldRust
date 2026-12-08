@@ -405,9 +405,8 @@ mod tests {
         let config: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
         for key in ["quantization", "quantization_config"] {
-            assert_eq!(
-                config.get(key).unwrap().get("a").unwrap().as_bool().unwrap(),
-                false
+            assert!(
+                !config.get(key).unwrap().get("a").unwrap().as_bool().unwrap()
             );
         }
 

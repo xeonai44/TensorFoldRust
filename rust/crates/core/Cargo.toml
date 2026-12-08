@@ -13,7 +13,7 @@ serde.workspace = true
 serde_json.workspace = true
 memmap2.workspace = true
 tokenizers.workspace = true
-minijinja = "2"
+minijinja.workspace = true
 
 # The core Metal kernel modules (frags, moe_route, affine_mm) bind the Metal
 # host layer, which exists on macOS alone — the same target gate upstream's

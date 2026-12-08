@@ -581,7 +581,6 @@ impl Projection {
     }
 
     /// Upstream: lane_projection.zig:265  encodeImpl.
-    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)] // upstream's shape
     fn encode_impl(
         &self,

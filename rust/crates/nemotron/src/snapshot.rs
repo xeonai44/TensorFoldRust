@@ -59,7 +59,6 @@ impl Copies<'_> {
     /// (upstream snapshot.zig:40 part — every part reads and writes its
     /// own rows)
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn part(
         &self,
         kernels: &crate::kernels::Kernels,

@@ -10,7 +10,6 @@ crc32fast = "=1.5.2"
 serde_json.workspace = true
 # the layout's word packing and the identity walk ride the core's
 # established hashing
-tensorfold-core = { path = "../core" }
 
 [dev-dependencies]
 criterion = "0.7"

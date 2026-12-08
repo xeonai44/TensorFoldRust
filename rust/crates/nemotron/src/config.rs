@@ -553,9 +553,9 @@ mod tests {
         assert_eq!(64, v["quantization"]["group_size"].as_u64().unwrap());
         let fc1 = "backbone.layers.1.mixer.switch_mlp.fc1";
         for block in [
-            format!(r#"{{"group_size": 64, "bits": 4, "mode": "affine", "lm_head": true}}"#),
+            r#"{"group_size": 64, "bits": 4, "mode": "affine", "lm_head": true}"#.to_string(),
             format!(r#"{{"bits": 4, "{fc1}": {{"group_size": 64, "bits": 4}}, "lm_head": {{"mode": "affine"}}}}"#),
-            format!(r#"{{"group_size": 64, "bits": 4, "quant_method": "mlx", "oq_note": "metadata"}}"#),
+            r#"{"group_size": 64, "bits": 4, "quant_method": "mlx", "oq_note": "metadata"}"#.to_string(),
         ] {
             let text = with_quantization(&format!(r#""quantization": {block}"#));
             let mut why = Why::default();

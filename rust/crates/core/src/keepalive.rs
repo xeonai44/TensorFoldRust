@@ -161,6 +161,7 @@ mod tests {
     }
 
     impl Gated {
+        #[allow(dead_code)] // the gate fixture's shape; the walks drive the counters directly
         fn tick(&self) {
             self.commits.fetch_add(1, Ordering::Relaxed);
             while self.gate.load(Ordering::Acquire) == 0 {

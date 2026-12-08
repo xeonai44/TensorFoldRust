@@ -325,6 +325,7 @@ mod tests {
     use super::*;
     use std::sync::OnceLock;
 
+    #[allow(dead_code)] // kept beside the live twin check for its next live walk (the GPU opens inside each test instead)
     fn shared_gpu() -> &'static tensorfold_metal::Gpu {
         static GPU: OnceLock<tensorfold_metal::Gpu> = OnceLock::new();
         GPU.get_or_init(|| tensorfold_metal::Gpu::open().expect("no gpu"))

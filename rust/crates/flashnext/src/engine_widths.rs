@@ -157,10 +157,10 @@ pub fn read_for(
 ) -> Result<Set, Error> {
     let mut set = Set::default();
     let mut any_tfq3 = tfq3_mtp;
-    for i in 0..config.layers {
+    for (i, slot) in set.layers.iter_mut().enumerate().take(config.layers) {
         let is_tfq3 = tfq3_layers.get(i).copied().unwrap_or(false);
         any_tfq3 |= is_tfq3;
-        set.layers[i] = experts_tfq3(config, &format!("{text_root}model.layers.{i}"), is_tfq3)?;
+        *slot = experts_tfq3(config, &format!("{text_root}model.layers.{i}"), is_tfq3)?;
     }
     if has_mtp {
         set.mtp = experts_tfq3(config, "language_model.mtp.layers.0", tfq3_mtp)?;

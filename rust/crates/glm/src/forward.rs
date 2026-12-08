@@ -1097,8 +1097,8 @@ pub fn keep_kda_at(x: &Ctx<'_>, e: &Encoder, row0: u32, rows: u32, keep: u32) {
 /// Upstream: forward.zig:502  flipKda — the port's `&mut State`, called
 /// between encodes exactly where upstream calls it through the context.
 pub fn flip_kda(c: &Config, s: &mut State<'_>) {
-    for ki in 0..c.count_kind(Kind::Kda) as usize {
-        s.kda[ki].cur = 1 - s.kda[ki].cur;
+    for slot in s.kda.iter_mut().take(c.count_kind(Kind::Kda) as usize) {
+        slot.cur = 1 - slot.cur;
     }
 }
 

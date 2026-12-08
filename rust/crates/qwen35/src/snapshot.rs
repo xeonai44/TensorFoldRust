@@ -99,24 +99,6 @@ pub fn restore(cache: &mut Cache, snap: &Snap) -> Result<(), Error> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// bytes() grows with the attention rows, the linear state fixed.
-    #[test]
-    fn the_state_sizes() {
-        let linear_layers = (0..config::LAYERS).filter(|i| config::linear(*i)).count();
-        let attention_layers = config::LAYERS - linear_layers;
-        let fixed = linear_layers * (DELTA_BYTES + CONV_BYTES);
-        let row = config::KV_HEADS * config::HEAD_DIM * 2;
-        assert_eq!(bytes(0) as usize, fixed);
-        assert_eq!(bytes(1024) as usize, fixed + attention_layers * 2 * 1024 * row);
-        // Bigger than the nemotron test's numbers but the same shape
-        assert!(bytes(4096) > bytes(1024));
-    }
-}
-
 // ---------------------------------------------------------------------------
 // The prompt cache's family face (metal.zig:162-164's Cached for this
 // family's backend).
@@ -195,5 +177,23 @@ pub unsafe fn restore_reuse(
         snap.at
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// bytes() grows with the attention rows, the linear state fixed.
+    #[test]
+    fn the_state_sizes() {
+        let linear_layers = (0..config::LAYERS).filter(|i| config::linear(*i)).count();
+        let attention_layers = config::LAYERS - linear_layers;
+        let fixed = linear_layers * (DELTA_BYTES + CONV_BYTES);
+        let row = config::KV_HEADS * config::HEAD_DIM * 2;
+        assert_eq!(bytes(0) as usize, fixed);
+        assert_eq!(bytes(1024) as usize, fixed + attention_layers * 2 * 1024 * row);
+        // Bigger than the nemotron test's numbers but the same shape
+        assert!(bytes(4096) > bytes(1024));
     }
 }

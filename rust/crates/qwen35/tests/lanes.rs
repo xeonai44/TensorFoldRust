@@ -62,8 +62,8 @@ fn generate(
             ..Spec::new(id, prompt, max_new)
         })));
     }
-    for i in 0..streams.len() {
-        unsafe { engine.add_stream(&mut *streams[i]) }.unwrap();
+    for s in streams.iter_mut() {
+        unsafe { engine.add_stream(&mut **s) }.unwrap();
     }
     while engine.active_count() > 0 {
         engine.step().unwrap();
@@ -93,9 +93,7 @@ fn shared_rounds_equal_solo_on_real_weights() {
     // A short prompt of ordinary tokens, enough to warm every layer kind (the
     // 3:1 pattern runs the full attention layer at index 3).
     let prompt: Vec<u32> = [825, 264, 15352, 4829, 9944, 13, 271, 279, 854, 22373]
-        .iter()
-        .copied()
-        .collect();
+        .to_vec();
     let options = Options::new(2048);
     let max_new = 24;
 
@@ -106,7 +104,7 @@ fn shared_rounds_equal_solo_on_real_weights() {
         let backend = Metal::new(Arc::clone(&model), options).unwrap();
         lane_config(&backend, 16)
     };
-    let solo = generate(&model, &options, &solo_cfg, &[prompt.clone()], max_new, None);
+    let solo = generate(&model, &options, &solo_cfg, std::slice::from_ref(&prompt), max_new, None);
 
     // Two streams at once, the same prompt twice: the shared-round path must
     // commit what each commits alone (engine_test.zig:150's contract, on the

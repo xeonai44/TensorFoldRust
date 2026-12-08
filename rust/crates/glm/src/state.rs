@@ -314,7 +314,7 @@ pub fn init_state<'a>(
         s.kda[i] = Kda { st: [st0, st1], cs: [cs0, cs1], cur: 0, proj };
     }
     let n_mla = (c.count_kind(Kind::Mla) + if c.mtp > 0 { 1 } else { 0 }) as usize;
-    for i in 0..n_mla {
+    for slot in s.mla.iter_mut().take(n_mla) {
         let mut m = Carve {
             base: arena.buffer(
                 cap as usize * (c.kv_lora + 2 * c.i_dim) as usize * 2
@@ -327,7 +327,7 @@ pub fn init_state<'a>(
         let ik = m.take(cap as usize * c.i_dim as usize * 2);
         let ig = m.take(cap as usize * c.i_dim as usize * 2);
         let pool = m.take((cap / c.kpool + 1) as usize * c.i_dim as usize * 2);
-        s.mla[i] = Mla { keys, ik, ig, pool };
+        *slot = Mla { keys, ik, ig, pool };
     }
     s
 }

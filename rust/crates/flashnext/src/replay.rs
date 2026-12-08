@@ -2307,8 +2307,8 @@ impl Model {
                 let mut tabs: Vec<Buf> = Vec::with_capacity(2 + 3 * GROUPS);
                 tabs.push(self.t.ple_ids.clone());
                 tabs.push(p.starts.clone());
-                for j in 0..3 * GROUPS {
-                    tabs.push(p.tables[j].clone());
+                for table in p.tables.iter().take(3 * GROUPS) {
+                    tabs.push(table.clone());
                 }
                 r.call(enc, "qa_ple_lookup@ple", &tabs, std::slice::from_ref(&self.t.emb))?;
                 self.lane(

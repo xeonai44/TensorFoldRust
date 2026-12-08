@@ -21,6 +21,7 @@ use tensorfold_safetensors::{DType, Tensor};
 
 /// The fake adapter's refusals (upstream execution_test.zig's error set).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)] // upstream's whole error set; this port's fixtures construct a subset
 enum FakeError {
     NotFakeReference,
     FakeNormShape,

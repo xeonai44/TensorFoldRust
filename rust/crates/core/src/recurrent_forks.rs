@@ -385,8 +385,8 @@ mod tests {
                     let token = (7 + round * 19 + lane * 31) as u32;
                     step(&mut ordinary[lane], token);
                     f.advance(lane, token, update).unwrap();
-                    for i in 0..n {
-                        assert_eq!(f.lane(i).unwrap(), as_bytes(&ordinary[i]));
+                    for (i, want) in ordinary.iter().enumerate().take(n) {
+                        assert_eq!(f.lane(i).unwrap(), as_bytes(want));
                     }
                 }
             }
@@ -493,9 +493,11 @@ mod tests {
     #[test]
     fn cancel_during_a_dirty_callback_and_reentry_both_roll_back_without_counting_a_token() {
         let prompt = [1u8, 2, 3, 4];
-        let f = std::sync::Arc::new(Forks::init(&prompt, 2).unwrap());
+        // Rc: the Forks holds interior mutability that is not Sync, and the
+        // walk is one thread's (the Arc was never shared across threads)
+        let f = std::rc::Rc::new(Forks::init(&prompt, 2).unwrap());
         // the callback cancels its own lane mid-run, after dirtying it
-        let g = std::sync::Arc::clone(&f);
+        let g = std::rc::Rc::clone(&f);
         let dirty_cancel = move |bytes: &mut [u8], _: u32| -> Result<(), std::convert::Infallible> {
             bytes.fill(0xdd);
             let _ = g.cancel(0);
@@ -509,7 +511,7 @@ mod tests {
         assert_eq!(f.steps()[0], 0);
         // reentry: the callback advances its own lane again, which the
         // in-flight bit refuses
-        let g = std::sync::Arc::clone(&f);
+        let g = std::rc::Rc::clone(&f);
         let reenter = move |bytes: &mut [u8], token: u32| -> Result<(), &'static str> {
             bytes.fill(0xdd);
             let inner = g.advance(1, token, |b, _| -> Result<(), std::convert::Infallible> {

@@ -352,8 +352,8 @@ mod tests {
         for i in 0..LAYERS {
             assert_eq!(linear(i), i % 4 != 3);
         }
-        assert_eq!(linear(3), false);
-        assert_eq!(linear(23), false);
-        assert_eq!(linear(22), true);
+        assert!(!linear(3));
+        assert!(!linear(23));
+        assert!(linear(22));
     }
 }

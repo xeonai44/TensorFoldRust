@@ -1034,8 +1034,8 @@ pub fn build(
     let head = qlinear(&ck, &cfg, &format!("{text_root}lm_head"))?;
     put_lane(&mut decode, "head", std::slice::from_ref(&head))?;
     let mut ple_layer: Option<usize> = None;
-    for i in 0..cfg.layers {
-        if cfg.ple[i] {
+    for (i, ple) in cfg.ple.iter().enumerate().take(cfg.layers) {
+        if *ple {
             ple_layer = Some(i);
         }
     }

@@ -433,11 +433,11 @@ impl<'m> Metal<'m> {
         let Some(k) = c.compact.take() else {
             return;
         };
-        for a in 0..c.attentions {
+        for (a, kv) in c.kv.iter().enumerate().take(c.attentions) {
             if a > 0 {
                 e.alongside();
             }
-            crate::tree::compact(f, e, &c.kv[a].clone(), k.len, &k.path[..k.n]);
+            crate::tree::compact(f, e, &kv.clone(), k.len, &k.path[..k.n]);
         }
     }
 }

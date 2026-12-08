@@ -16,6 +16,14 @@ pub const MLP_XS: &str = include_str!("../../../kernels/metal/qwen27/mlp_xs.meta
 /// The Neural Engine bridge template (upstream's `sources.mlp_ane`).
 pub const MLP_ANE: &str = include_str!("../../../kernels/metal/qwen27/mlp_ane.metal");
 
+pub const GLUE: &str = include_str!("../../../kernels/metal/qwen27/glue.metal");
+pub const COPY: &str = include_str!("../../../kernels/metal/qwen27/copy.metal");
+pub const ATTENTION_MPP: &str = include_str!("../../../kernels/metal/qwen27/attention_mpp.metal");
+pub const ATTENTION_IO: &str = include_str!("../../../kernels/metal/qwen27/attention_io.metal");
+pub const ATTENTION_PROMPT: &str = include_str!("../../../kernels/metal/qwen27/attention_prompt.metal");
+pub const PROMPT_GLUE: &str = include_str!("../../../kernels/metal/qwen27/prompt_glue.metal");
+pub const PROMPT_STATE: &str = include_str!("../../../kernels/metal/qwen27/prompt_state.metal");
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -35,11 +43,3 @@ mod tests {
         }
     }
 }
-
-pub const GLUE: &str = include_str!("../../../kernels/metal/qwen27/glue.metal");
-pub const COPY: &str = include_str!("../../../kernels/metal/qwen27/copy.metal");
-pub const ATTENTION_MPP: &str = include_str!("../../../kernels/metal/qwen27/attention_mpp.metal");
-pub const ATTENTION_IO: &str = include_str!("../../../kernels/metal/qwen27/attention_io.metal");
-pub const ATTENTION_PROMPT: &str = include_str!("../../../kernels/metal/qwen27/attention_prompt.metal");
-pub const PROMPT_GLUE: &str = include_str!("../../../kernels/metal/qwen27/prompt_glue.metal");
-pub const PROMPT_STATE: &str = include_str!("../../../kernels/metal/qwen27/prompt_state.metal");

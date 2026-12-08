@@ -410,8 +410,8 @@ fn admit_with(bytes: &[u8], config: &Config, runtime: bool) -> Result<Inventory,
             c.part(root, suffix)?;
         }
         c.hc(&format!("{root}.hyper_connection_mixer"), false)?;
-        for i in 0..config.mtp.layers {
-            c.layer(&format!("{root}.layers.{i}"), config.mtp.kinds[i])?;
+        for (i, kind) in config.mtp.kinds.iter().enumerate().take(config.mtp.layers) {
+            c.layer(&format!("{root}.layers.{i}"), *kind)?;
         }
     }
     Ok(Inventory {

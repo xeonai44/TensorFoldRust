@@ -3039,7 +3039,7 @@ mod tests {
             Some(received),
             received,
         );
-        assert_eq!(runtime["enable_thinking"], true);
+        assert_eq!(runtime["enable_thinking"], serde_json::json!(true));
         assert_eq!(runtime["reasoning_effort"], "high");
         assert_eq!(runtime["engine"], "metal");
         // the window and its use ride the compaction stamp alone (upstream
@@ -3053,7 +3053,7 @@ mod tests {
         assert_eq!(runtime["prefill_widths"], json!([2048, 512]));
         assert_eq!(runtime["prefill_raised"], json!([true, false]));
         assert_eq!(runtime["sampling"], "exact");
-        assert_eq!(runtime["drafts"], false);
+        assert_eq!(runtime["drafts"], serde_json::json!(false));
         assert_eq!(runtime["token_sha"], token_sha(&tokens));
         assert_eq!(runtime["min_rows"], 2);
         assert_eq!(runtime["loop"], json!({"period": 7}));
@@ -3078,7 +3078,7 @@ mod tests {
         );
         assert_eq!(runtime["reasoning_effort"], "none");
         assert_eq!(runtime["sampling"], "greedy");
-        assert_eq!(runtime["drafts"], true);
+        assert_eq!(runtime["drafts"], serde_json::json!(true));
         assert!(runtime.get("loop").is_none());
         // The proposer rides when the telemetry parses
         let stats = tensorfold_engine::Stats {

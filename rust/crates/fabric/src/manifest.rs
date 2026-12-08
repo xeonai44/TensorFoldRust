@@ -204,7 +204,7 @@ pub fn write(m: &Manifest, out: &mut String) -> Result<(), ManifestError> {
         ", \"prompt_tokens\": {}, \"first_token\": {}, \"token_sha256\": \"{}\", \"block_size\": {}, \"tp_rank\": {}, \"tp_size\": {}, \"layers\": [",
         m.prompt_tokens,
         m.first_token,
-        &String::from_utf8_lossy(&m.token_sha256),
+        String::from_utf8_lossy(&m.token_sha256),
         m.block_size,
         m.tp_rank,
         m.tp_size

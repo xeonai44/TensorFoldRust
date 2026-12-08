@@ -197,9 +197,9 @@ pub fn first_mismatch(config: &Config, shape: Shape) -> Option<&'static str> {
     check!(config.ngram_heads != shape.ngram_heads, "heads_per_ngram");
     check!(config.ngram_shards != shape.ngram_shards, "split_ngram_parts");
     check!(config.max_pos != shape.trained, "max_position_embeddings");
-    for i in 0..shape.layers {
+    for (i, kind) in config.kinds.iter().enumerate().take(shape.layers) {
         let want = if shape.is_linear_layer(i) { Kind::LinearAttention } else { Kind::SparseAttention };
-        if config.kinds[i] != want { return Some("layer_types"); }
+        if *kind != want { return Some("layer_types"); }
     }
     if config.mtp.layers > 1 { return Some("mtp_num_hidden_layers"); }
     if config.mtp.layers == 1 {

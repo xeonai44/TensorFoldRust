@@ -421,8 +421,9 @@ impl<'d> Head<'d> {
             }
             self.first_graphs[m][k] = Some(Self::record(e, k, 1)?);
         }
-        for j in 2..MAX_CHAIN + 1 {
-            self.chain_graphs[m][j] = Some(Self::record(e, 1, j)?);
+        let row = &mut self.chain_graphs[m];
+        for (j, slot) in row.iter_mut().enumerate().skip(2).take(MAX_CHAIN - 1) {
+            *slot = Some(Self::record(e, 1, j)?);
         }
         Ok(())
     }

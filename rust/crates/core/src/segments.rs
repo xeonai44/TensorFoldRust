@@ -358,8 +358,8 @@ mod tests {
         let gpu = run(&device, &queues, 4, false, &mut fam).unwrap();
         assert!(gpu > 0.0, "the run's GPU seconds");
         // each segment's buffer holds its last write: layer 3's post (303)
-        for k in 0..2 {
-            let got = fam.out[k].bytes();
+        for slice in fam.out.iter().take(2) {
+            let got = slice.bytes();
             assert_eq!(&303u32.to_le_bytes(), &got[0..4]);
         }
         // the schedule: each lane's hooks in order, the mixer waits after

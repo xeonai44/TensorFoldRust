@@ -367,7 +367,6 @@ impl Round {
     /// (`rows` rows), the accept, the head's `levels` (upstream
     /// gpu_round.zig:173 round).
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn round(
         &mut self,
         b: &mut Metal,
@@ -535,10 +534,10 @@ impl Round {
         // gathered, absorbed with the tokens after them
         let cache = unsafe { &*self.c };
         let _ = &cfg;
-        for a in 0..cache.attentions {
+        for (a, kv) in cache.kv.iter().enumerate().take(cache.attentions) {
             e.pipe(b.model().kernels.get("tf_kv_compact"));
-            e.buf(&cache.kv[a].k, 0, 0);
-            e.buf(&cache.kv[a].v, 0, 1);
+            e.buf(&kv.k, 0, 0);
+            e.buf(&kv.v, 0, 1);
             e.buf(&self.args, A_PATH * 4, 2);
             e.buf(&self.args, A_CMP * 4, 3);
             if a > 0 {

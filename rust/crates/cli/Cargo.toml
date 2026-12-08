@@ -26,5 +26,5 @@ clap.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 ureq = { version = "2", features = ["native-tls"] }
-sha1 = "0.10"
+sha1.workspace = true
 sha2 = "0.10"

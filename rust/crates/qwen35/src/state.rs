@@ -299,6 +299,24 @@ impl Scratch {
     }
 }
 
+/// Copy `bytes` between two shared buffers at offsets, the port of upstream's
+/// `@memcpy` on `contents()` (state.zig:69, commit.zig's keep).
+///
+/// Safety contract, same as upstream's: both buffers are shared storage, the copy
+/// happens on the host while no command buffer that reads them is in flight (every
+/// forward waits for completion before committing), and the ranges stay in bounds.
+pub(crate) fn copy_bytes(dst: &Buffer, dst_at: usize, src: &Buffer, src_at: usize, bytes: usize) {
+    debug_assert!(dst_at + bytes <= dst.len());
+    debug_assert!(src_at + bytes <= src.len());
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            src.as_ptr().add(src_at),
+            dst.as_ptr().add(dst_at),
+            bytes,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,22 +336,3 @@ mod tests {
         }
     }
 }
-
-/// Copy `bytes` between two shared buffers at offsets, the port of upstream's
-/// `@memcpy` on `contents()` (state.zig:69, commit.zig's keep).
-///
-/// Safety contract, same as upstream's: both buffers are shared storage, the copy
-/// happens on the host while no command buffer that reads them is in flight (every
-/// forward waits for completion before committing), and the ranges stay in bounds.
-pub(crate) fn copy_bytes(dst: &Buffer, dst_at: usize, src: &Buffer, src_at: usize, bytes: usize) {
-    debug_assert!(dst_at + bytes <= dst.len());
-    debug_assert!(src_at + bytes <= src.len());
-    unsafe {
-        std::ptr::copy_nonoverlapping(
-            src.as_ptr().add(src_at),
-            dst.as_ptr().add(dst_at),
-            bytes,
-        );
-    }
-}
-

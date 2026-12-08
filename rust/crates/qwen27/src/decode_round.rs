@@ -844,52 +844,6 @@ pub fn layer_caches_into(
     );
 }
 
-#[cfg(test)]
-mod cache_scratch_tests {
-    use super::*;
-
-    #[test]
-    fn layer_caches_reuses_output_capacity() {
-        let Some(gpu) = tensorfold_metal::Gpu::open() else {
-            eprintln!("skipping: no Metal device");
-            return;
-        };
-        let buffer = gpu.device().buffer_with_options(
-            16,
-            MTLResourceOptions::StorageModeShared,
-        );
-        let cache = attn::Cache {
-            keys: attn::Ref {
-                buffer: buffer.clone(),
-                offset: 0,
-            },
-            values: attn::Ref {
-                buffer,
-                offset: 0,
-            },
-            capacity: 1,
-            key_stride: 0,
-            value_stride: 0,
-        };
-        let caches = vec![cache];
-        let round = Round {
-            ids: Vec::new(),
-            feed_positions: Vec::new(),
-            draw_positions: Vec::new(),
-            windows: Vec::new(),
-            slots: vec![0],
-            firsts: Vec::new(),
-        };
-        let mut out = Vec::with_capacity(1);
-        layer_caches_into(&caches, 1, 0, &round, &mut out);
-        let pointer = out.as_ptr();
-        layer_caches_into(&caches, 1, 0, &round, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out.capacity(), 1);
-        assert_eq!(pointer, out.as_ptr());
-    }
-}
-
 /// One stream's scratch key/value buffers (upstream decode_round.zig:316
 /// allocation).
 fn allocation(device: &Device, owned: &mut Vec<Buffer>, bytes: usize) -> Buffer {
@@ -1203,5 +1157,51 @@ impl SegmentsHooks for StagesAdapter {
             .unwrap()
             .finish(&lane.encoder())
             .map_err(|err| err.to_string())
+    }
+}
+
+#[cfg(test)]
+mod cache_scratch_tests {
+    use super::*;
+
+    #[test]
+    fn layer_caches_reuses_output_capacity() {
+        let Some(gpu) = tensorfold_metal::Gpu::open() else {
+            eprintln!("skipping: no Metal device");
+            return;
+        };
+        let buffer = gpu.device().buffer_with_options(
+            16,
+            MTLResourceOptions::StorageModeShared,
+        );
+        let cache = attn::Cache {
+            keys: attn::Ref {
+                buffer: buffer.clone(),
+                offset: 0,
+            },
+            values: attn::Ref {
+                buffer,
+                offset: 0,
+            },
+            capacity: 1,
+            key_stride: 0,
+            value_stride: 0,
+        };
+        let caches = vec![cache];
+        let round = Round {
+            ids: Vec::new(),
+            feed_positions: Vec::new(),
+            draw_positions: Vec::new(),
+            windows: Vec::new(),
+            slots: vec![0],
+            firsts: Vec::new(),
+        };
+        let mut out = Vec::with_capacity(1);
+        layer_caches_into(&caches, 1, 0, &round, &mut out);
+        let pointer = out.as_ptr();
+        layer_caches_into(&caches, 1, 0, &round, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out.capacity(), 1);
+        assert_eq!(pointer, out.as_ptr());
     }
 }

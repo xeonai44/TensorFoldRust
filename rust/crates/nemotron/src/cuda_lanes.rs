@@ -196,10 +196,10 @@ impl<'a, 'd> Cuda<'a, 'd> {
         self.e_mut().bind(own);
         let c = crate::cuda_costs::measure(self.e_mut(), model_dir)?;
         self.cost_count = 0;
-        for w in 1..c.rows + 1 {
+        for (w, ms) in c.verify.iter().enumerate().take(c.rows + 1).skip(1) {
             self.costs[self.cost_count] = Cost {
                 width: w as u32,
-                ms: c.verify[w],
+                ms: *ms,
             };
             self.cost_count += 1;
         }

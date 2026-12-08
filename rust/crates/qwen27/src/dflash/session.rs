@@ -234,8 +234,10 @@ mod tests {
     /// stays committed end (upstream session.zig's second test).
     #[test]
     fn cropping_moves_only_the_context_beginning() {
-        let mut c = Config::default();
-        c.window = 8;
+        let c = Config {
+            window: 8,
+            ..Config::default()
+        };
         let s = Session::init(c, 1, 20).unwrap();
         let positions = [20u64, 21, 22, 23, 24, 25, 26, 27];
         let next = s

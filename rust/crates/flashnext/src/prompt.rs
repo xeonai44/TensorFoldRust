@@ -891,8 +891,8 @@ impl<'a> Seg<'a> {
             let mut tabs: Vec<Buf> = Vec::with_capacity(2 + 3 * GROUPS);
             tabs.push(b.pids.clone());
             tabs.push(pp.starts.clone());
-            for j in 0..3 * GROUPS {
-                tabs.push(pp.tables[j].clone());
+            for table in pp.tables.iter().take(3 * GROUPS) {
+                tabs.push(table.clone());
             }
             r.call_rows(enc, "qa_ple_lookup@ple", rows, &tabs, std::slice::from_ref(&b.emb))?;
             p.qmm(r, enc, &b.emb, &p.ple_kv, D, 12800, rows, &b.kvp, 0);
