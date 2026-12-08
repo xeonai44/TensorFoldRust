@@ -53,6 +53,7 @@ pub mod prompt;
 pub mod snapshot;
 #[cfg(target_os = "macos")]
 pub mod replay;
+pub mod replay_hc_source;
 pub mod pack_io;
 pub mod pack;
 pub mod pack_widen;

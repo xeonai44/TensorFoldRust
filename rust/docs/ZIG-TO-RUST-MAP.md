@@ -3511,3 +3511,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fsr_source.zig` | 46 | `crates/flashnext/src/fsr_source.rs` | Slot addressing for the recorded expert arithmetic: the checked once-edits that bind the slot map and stride table into the gate or down kernel (the parameter declaration, the call's address arithmetic), the thread-group reservation through the geometry rules, and the refusals for a moved anchor or a conflicting reservation. One walk over both kinds plus the refusals (a reservation exists only before the marker, as the rule reads the prefix).
+
+## Ported (Phase 3, three-hundred-thirty-fifth tranche of the synced census — the replay HC source)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `replay_hc_source.zig` | 75 | `crates/flashnext/src/replay_hc_source.rs` | The unchanged embedded shader source replay compilation uses: the HC up-projection kernel (3,564 bytes) kept verbatim as a raw string, its anchors and end pinned by a walk.
