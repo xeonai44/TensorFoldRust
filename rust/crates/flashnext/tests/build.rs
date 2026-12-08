@@ -668,6 +668,24 @@ fn the_mixed_four_bit_mlx_pack_widens_to_the_common_group() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn the_build_refuses_raw_headers_that_disagree_with_their_declared_width() {
+    let dir = std::env::temp_dir().join(format!("flash-build-raw-width-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let model = dir.join("model");
+    let out = dir.join("out");
+    write_bare_text_model(&model);
+    rewrite_bare_quantization_4bit(&model, false);
+    let config_path = model.join("config.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
+    config["quantization"]["model.embed_tokens"] = serde_json::json!({"bits": 8, "group_size": 64});
+    std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    assert!(matches!(pack::build(&model, &out, None), Err(pack::Error::UnexpectedTensor)));
+    assert!(!out.join("pack.safetensors").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn write_bare_ngram_scale(dir: &std::path::Path, value: f32) {
     let file = "model-00001.safetensors";
     let bytes = std::fs::read(dir.join(file)).unwrap();

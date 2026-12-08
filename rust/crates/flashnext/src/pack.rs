@@ -916,7 +916,7 @@ pub fn build(
         .map_err(|_| Error::UnexpectedTensor)?;
     // The parsed index is dropped before any output buffer is built
     // (upstream 17476af67). Only the derived source properties survive.
-    let (text_root, spelling, ngram_layout, has_mtp) = {
+    let (text_root, spelling, ngram_layout, has_mtp, mtp_root) = {
         let index_text = std::fs::read_to_string(model_dir.join("model.safetensors.index.json"))
             .map_err(|_| Error::UnexpectedTensor)?;
         let parsed: serde_json::Value = serde_json::from_str(&index_text).map_err(|_| Error::UnexpectedTensor)?;
@@ -929,6 +929,7 @@ pub fn build(
             crate::index::ngram_spelling(weight_map),
             crate::index::ngram_layout(weight_map, &cfg).map_err(|_| Error::UnexpectedTensor)?,
             cfg.mtp.layers > 0 && crate::index::has_mtp(weight_map),
+            crate::index::mtp_root(weight_map),
         )
     };
     let allow_fused = text_root.is_empty();
@@ -944,6 +945,18 @@ pub fn build(
         norms_around_one: norms_around_one_with(&ck, &cfg, wide, text_root)?,
         ..Default::default()
     };
+    let ngram_count = crate::index::ngram_table_count(&cfg, ngram_layout)
+        .map_err(|_| Error::UnexpectedTensor)?;
+    crate::pack_raw::check_all(
+        &ck,
+        &ck,
+        &cfg,
+        text_root,
+        mtp_root,
+        spelling,
+        ngram_count,
+        has_mtp,
+    )?;
 
     // pack.safetensors: the decode layout, tensor for tensor as build_pack emits it.
     let mut decode = crate::pack_io::Out::init();

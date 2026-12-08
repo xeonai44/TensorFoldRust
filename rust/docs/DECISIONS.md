@@ -509,3 +509,20 @@ the check before `dir.join(name)`, and return `BadIndex` for an unsafe indexed p
 while `../escape.safetensors` refuses before any file operation. Core and FlashNext
 suites, production-core/all-target-FlashNext clippy, and the full workspace pass. Strict
 core all-target clippy still reaches pre-existing errors in unrelated test modules.
+
+## ADR-028: Prove raw tensor widths before building packs
+
+**Context:** Experts, embeddings, and PLE tables are read directly by the engine. A
+config/header width mismatch can otherwise survive pack construction because these
+raw tensors are not passed through the projection writers.
+
+**Decision:** Port `pack_raw.zig` and invoke `check_all` after the checkpoint opens and
+before any output buffer is created. If weight/scales/biases are all present, validate
+their affine geometry against the declared module width; if any part is absent, leave
+the unquantized case to admission. Cover layer and MTP experts, embedding, and every
+n-gram table under the admitted root/layout.
+
+**Consequences:** All eight build tests pass, including an 8/64 declaration against
+actual 4/32 embedding headers refusing with no `pack.safetensors` created. Full
+FlashNext tests, strict clippy, workspace check, and workspace tests pass. Valid pack
+bytes and performance behavior are unchanged; this adds a correctness gate.
