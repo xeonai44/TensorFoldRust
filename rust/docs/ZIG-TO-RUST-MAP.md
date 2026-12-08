@@ -3535,3 +3535,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `hybrid_sources.zig` | 82 | `crates/flashnext/src/hybrid_sources.rs` | The checked GDN specializations, every edit anchored exactly once: the Metal chain (the head-count gate, the recorded math sliced and rewritten to the absolute-value sigmoid/silu forms, the runtime head geometry, the widened weight reads, the round controls, and the strided state stores) and the CUDA chain (runtime head counts, the renamed kernel, the local sigmoid/silu, the void weight pointers with their flag-decoded reads, the round flags, and the kept verified rows). A walk pins the shape gate and the fail-closed boundaries.
+
+## Ported (Phase 3, three-hundred-thirty-ninth tranche of the synced census — the rows-over record)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `rows_over.zig` | 68 | `crates/core/src/rows_over.rs` | Why a save found no room under --learn-gib: the weighed sums (others, held, new, cap), the sweep's failures (the first refused identity kept, the unsized root case with its named identity), the empty case, and the one-line record with its OverCap wrapper. The Zig module's `anyerror` values become the port's error names; the `unsized` field is `unsized_` (a Rust keyword). One walk pins the sums, the first-failure rule and both printed forms.
