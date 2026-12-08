@@ -217,7 +217,7 @@ pub fn refusal(
 ) {
     let gib = |v: u64| v as f64 / (1u64 << 30) as f64;
     p.set_fit_hint(&format!(
-        "; admission {device}/{budget}B; embedding device {}B/{:.6}GiB, pinned {}/{pinned_budget}B/{:.6}GiB, host-RAM payload {}/{:.6}GiB",
+        "; admission {device}/{budget}B; embedding device {}B/{:.6}GiB, pinned {}/{pinned_budget}B/{:.6}GiB, host-RAM payload {}B/{:.6}GiB",
         bytes.device,
         gib(bytes.device),
         bytes.pinned,
@@ -251,7 +251,7 @@ mod tests {
         assert!(hint.contains("admission 64/128B"));
         assert!(hint.contains("embedding device 64B"));
         assert!(hint.contains("pinned 32/32B"));
-        assert!(hint.contains("host-RAM payload 100/"));
+        assert!(hint.contains("host-RAM payload 100B/"));
     }
 
     #[test]
