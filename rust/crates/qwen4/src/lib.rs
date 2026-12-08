@@ -28,6 +28,7 @@ pub mod profile;
 pub mod mtp_config;
 pub mod mtp_fixture;
 pub mod mtp_host;
+pub mod node_capture;
 pub mod node_trace;
 pub mod rotary_table;
 pub mod rounding_bound;
