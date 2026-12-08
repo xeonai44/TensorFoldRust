@@ -33,6 +33,7 @@ pub mod pack_raw;
 pub mod roles_gen;
 pub mod sources;
 pub mod weights;
+pub mod window_config;
 pub mod shape;
 pub mod config;
 pub mod index;

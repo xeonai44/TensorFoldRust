@@ -9,6 +9,21 @@ workspace-wide gates (the full `cargo test --workspace` and the golden
 comparison against the upstream Zig binary) closed after the machine's Metal
 shader compiler was restored — see the Gates section in the Phase 3 tail.
 
+
+## Synced upstream delta (the census refresh)
+
+The upstream synced to `615568289` grew from 516 to **6,537** Zig files:
+~30 families (deepseek_v41 424, flashnext 397, inkling2 307, qwen3_5 283,
+glm 258, nemotron 189, qwen4 145, hy4_flash 126, qwen27 115, gemma4 73, and
+the long tail), plus new infrastructure areas (`living/`, `xpu/`,
+`platform/`, `sessions/`, `vision/`, `vulkan/`, `accel/`, `hip_serve/`,
+`cuda_dense/`). The port's 17-crate workspace covers the six original
+families (qwen3_5, qwen27, nemotron, glm, kimi_k3, flashnext) and the
+shared infrastructure; the rest is the qualification queue from
+`PORTING-PLAN.md`/issue #1's track order (qwen4 first, then deepseek_v41,
+gemma4, hy4_flash, inkling2). New family crates land as separate tranches
+with real-checkpoint gates, as the issue's rules require.
+
 ## Upstream sync tranche — FlashNext bare text (2026-12-07)
 
 Upstream baseline `615568289`; issue #1 tracks the remaining sync.
@@ -2956,3 +2971,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | The streamed paths' warm prefill | `openai.zig`'s warmNext fires on both the whole and the streamed path; the port fires it on the whole paths only. Inert for the pinned family (no `warm_turns`), so no behavior differs today. | Ride it in the bridge when a family sets `warm_turns`. |
 | The engineless refusal's order | Upstream refuses engine-less inside the plan, after the body's own translation checks; the port's routes check the engine first (the chat route's Phase 0 convention). With an engine — every golden, corpus and E2E run — the orders agree. | Keep the convention; a none-backend build's parity is the only divergent case. |
 | Axum's routing edges | DELETE on a non-responses path: upstream routes every DELETE through the responses store (the null id's `None` 404); the port registers the responses paths only. Unknown paths answer upstream's `unknown path {p}` exactly (the tranche-twenty-six fallback); a method mismatch on a registered path still gets axum's bare 405 where upstream writes the unknown-path body. | The dispatcher's catch-alls are a routing-layer tranche if the corpus grows DELETE cases beyond the responses paths. |
+
+## Ported (Phase 3, two-hundred-forty-sixth tranche of the synced census — FlashNext's window config)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/flashnext/window_config.zig` | 89 | `crates/flashnext/src/window_config.rs` | One load's capacity and rotary policy: **`Settings`** (capacity/factor/startup extra/SSD experts/PLE-on-SSD/FSR trace, upstream's field defaults — the trained 262,144 capacity, written out because a derived Default is capacity 0, which never validates), **`staggered`/`sibling`**, **`validate`** (the SSD and trace options are one Mac's; the capacity's range and four-alignment; the rotary policy by capacity; the pair's long-window refusal), **`Choice`**, **`plan`/`request`** (the fixed window's plan and the refusal's words), and **`validate_for_shape`/`plan_for_shape`** (the shape's own trained window, max context and YaRN factor). Tests: three walks over the rules (the port's, since upstream carries none): the validate table, the plan's alignment and pair refusal, and the shape plan's YaRN read on the 125B and Qwen4 shapes. Ported with the vendored Rust skills loaded; the `rust-best-practices` review caught the derived-Default defect above before it landed. Gate: flashnext window_config 3 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.
