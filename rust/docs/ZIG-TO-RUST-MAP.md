@@ -3337,3 +3337,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/qmmw_source.zig`, `engine_slide.zig`, `benchmark_info.zig`, `embedding_vector.zig`, `rows_starts.zig`, `engine_decision.zig`, `hc_activation.zig`, `dense_ref.zig` | 5-24 each | `crates/core/src/{qmmw_source,engine_slide,benchmark_info,embedding_vector,rows_starts,engine_decision,hc_activation,dense_ref}.rs` | The kernel source's width defines; the slide refusal on a learner-less backend; the benchmark snapshot's owned copy; the MRL vector normalization with its two refusals; the planned-prompt start predicates; the packed decision record; the HC activation's launch record with its bytes and bindings (size, alignment, alias); and the dense row reference with its fp32 tolerance. Every upstream-owned walk ports (`rows_starts` has none; the rest carry their own or gained pinned ones). Gate: core 143 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-fifth tranche of the synced census — six more small leaves)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/lanes/cost_context.zig`, `prefill_widths.zig`, `grammar_readiness.zig`, `core/cuda_pool_sizing.zig`, `engine_cache_plan.zig`, `page_disk_manifest.zig` | 8-24 each | `crates/lanes/src/{cost_context,prefill_widths,grammar_readiness}.rs`, `crates/core/src/{cuda_pool_sizing,engine_cache_plan,page_disk_manifest}.rs` | The scratch context's prompt-room formula; the prefill-width observation that never fails inference; the grammar compiler's readiness ABI (upstream's own walk); the CUDA pool sizing record; the startup cache plan's metadata; and the page-disk manifest's extern records with the checked parse (prefix/parts, page sum, part extents, the legacy saved count). Pinned walks where upstream has none. Gate: core 144 / 0, lanes 92 / 0, both clippy `-D warnings` clean.

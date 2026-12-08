@@ -33,6 +33,9 @@
 pub mod accept;
 pub mod allocate;
 pub mod backend;
+pub mod cost_context;
+pub mod grammar_readiness;
+pub mod prefill_widths;
 pub mod cache_modes;
 pub mod cost_cache;
 pub mod cost_rule;
