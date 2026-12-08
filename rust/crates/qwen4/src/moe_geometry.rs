@@ -7,3 +7,6 @@ pub const EXPERTS: usize = 256;
 
 /// The experts one row picks.
 pub const TOP: usize = 8;
+
+/// The routed intermediate width the packed experts admit.
+pub const INTERMEDIATE: usize = 512;
