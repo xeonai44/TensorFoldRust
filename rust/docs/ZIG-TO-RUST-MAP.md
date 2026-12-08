@@ -3355,3 +3355,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/hc_pointwise.zig` | 36 | `crates/core/src/hc_pointwise.rs` | The BF16 pointwise HC operators' explicit rounding policies and buffer bounds: the **`Op`** (branch/output gate) and **`Rounding`** (native/HF) ABI tags, the launch **`Params`**, **`sizes`** (the shape gates by op and streams, the checked products, the branch's gate-stride window), and **`validate`** (both bindings in size and 2-byte alignment, address arithmetic, and the output's alias set with the exact in-place form allowed). One walk pins the arithmetic and every refusal (upstream carries none in the file). Gate: core hc_pointwise 1 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-eighth tranche of the synced census — picture identity, attention reference, reclaim chain, step cap)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/picture/identity.zig`, `attention_ref.zig`, `kv_reclaim.zig`, `core/lanes/step_cap.zig` | 37-38 each | `crates/core/src/{picture_identity,attention_ref,kv_reclaim}.rs`, `crates/lanes/src/step_cap.rs` | The image cache identity (SHA-256 over the family tag and bytes, then the grid, 62 bits; upstream's walk); one query head's float64 attention with its bf16 tolerance (upstream's walk); the pool's reclaim chain (the `Reclaim` trait for upstream's fn pointer + ctx, the join/leave order, the in-order ask); and the lane host's capped step cut on the row grid (both upstream walks, including every cold cut landing under arbitrary caps). Gate: core 153 / 0, lanes 94 / 0, both clippy `-D warnings` clean.
