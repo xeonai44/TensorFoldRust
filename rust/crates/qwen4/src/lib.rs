@@ -1,8 +1,10 @@
 //! Qwen4 admission: named config refusals and weight-only recipes.
 
 pub mod arena;
+pub mod attention_plan;
 pub mod config;
 pub mod cuda_gdn;
+pub mod cuda_attention;
 pub mod draw_inputs;
 pub mod fields;
 pub mod forward_graph;
