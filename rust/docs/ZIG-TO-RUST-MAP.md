@@ -3529,3 +3529,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fsr_prompt_source.zig` | 53 | `crates/flashnext/src/fsr_prompt_source.rs` | Address-only variants of the expert prompt kernels, the tensor arithmetic unchanged: the checked signature and call-site rewrites, the row expression split into a slot-addressed gather plus the widened table adds (the wide variant's own set), and each named gather kernel's parameter binding with its reservation. A walk over an anchor-complete narrow source (an already-patched or moved one refusing).
+
+## Ported (Phase 3, three-hundred-thirty-eighth tranche of the synced census — the GDN hybrid sources)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `hybrid_sources.zig` | 82 | `crates/flashnext/src/hybrid_sources.rs` | The checked GDN specializations, every edit anchored exactly once: the Metal chain (the head-count gate, the recorded math sliced and rewritten to the absolute-value sigmoid/silu forms, the runtime head geometry, the widened weight reads, the round controls, and the strided state stores) and the CUDA chain (runtime head counts, the renamed kernel, the local sigmoid/silu, the void weight pointers with their flag-decoded reads, the round flags, and the kept verified rows). A walk pins the shape gate and the fail-closed boundaries.
