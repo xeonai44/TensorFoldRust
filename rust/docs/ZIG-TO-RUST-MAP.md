@@ -3331,3 +3331,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/bf16.zig` | 191 | `crates/core/src/quant/bf16.rs` (+ `slice::leak`) | The unquantized checkpoint's BF16 projections kept as stored: the format id and decoder, the empty config, **`detect`** (no quantization declared at the root or the text tower), **`matches`** (a BF16 matrix with no scales beside it), **`unfit`**, **`read`**, rows/bytes, the halves and row/column/stack slices (through the port's arena-role `slice::leak`), the uploaded **`Device`**, the **`View`** (a stack refused), elements, and the fp64 **`reference`**. Tests: all three upstream walks pass (the detection shapes, the stored projection with the refusals, the view). Gate: core quant::bf16 3 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-fourth tranche of the synced census — eight small core leaves)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/qmmw_source.zig`, `engine_slide.zig`, `benchmark_info.zig`, `embedding_vector.zig`, `rows_starts.zig`, `engine_decision.zig`, `hc_activation.zig`, `dense_ref.zig` | 5-24 each | `crates/core/src/{qmmw_source,engine_slide,benchmark_info,embedding_vector,rows_starts,engine_decision,hc_activation,dense_ref}.rs` | The kernel source's width defines; the slide refusal on a learner-less backend; the benchmark snapshot's owned copy; the MRL vector normalization with its two refusals; the planned-prompt start predicates; the packed decision record; the HC activation's launch record with its bytes and bindings (size, alignment, alias); and the dense row reference with its fp32 tolerance. Every upstream-owned walk ports (`rows_starts` has none; the rest carry their own or gained pinned ones). Gate: core 143 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.

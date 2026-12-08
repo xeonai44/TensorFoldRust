@@ -24,6 +24,14 @@ pub mod modelopt;
 pub mod moe_route;
 #[cfg(target_os = "macos")]
 pub mod norms_ref;
+pub mod qmmw_source;
+pub mod engine_slide;
+pub mod benchmark_info;
+pub mod embedding_vector;
+pub mod rows_starts;
+pub mod engine_decision;
+pub mod hc_activation;
+pub mod dense_ref;
 pub mod paced_read;
 pub mod quant;
 pub mod rope_freq;
