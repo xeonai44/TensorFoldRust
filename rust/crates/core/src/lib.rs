@@ -42,6 +42,7 @@ pub mod shared_kv;
 pub mod npy;
 pub mod checkpoint;
 pub mod tfq3_format;
+pub mod tfq3_row_signs;
 pub mod shard_edit;
 pub mod affine4;
 pub mod affine4_host;

@@ -56,6 +56,7 @@ pub enum Error {
     Config(crate::config::Error),
     CheckpointOpen(tensorfold_core::CheckpointOpenError),
     MissingTensor(tensorfold_core::checkpoint::MissingTensor),
+    Tfq3(crate::tfq3_files::Error),
 }
 
 impl std::fmt::Display for Error {
@@ -70,6 +71,7 @@ impl std::fmt::Display for Error {
             Self::Config(e) => write!(f, "{e}"),
             Self::CheckpointOpen(e) => write!(f, "{e}"),
             Self::MissingTensor(e) => write!(f, "{e}"),
+            Self::Tfq3(e) => write!(f, "{e}"),
         }
     }
 }
@@ -87,6 +89,11 @@ impl From<tensorfold_core::CheckpointOpenError> for Error {
 impl From<tensorfold_core::checkpoint::MissingTensor> for Error {
     fn from(e: tensorfold_core::checkpoint::MissingTensor) -> Self {
         Self::MissingTensor(e)
+    }
+}
+impl From<crate::tfq3_files::Error> for Error {
+    fn from(e: crate::tfq3_files::Error) -> Self {
+        Self::Tfq3(e)
     }
 }
 
@@ -309,6 +316,8 @@ pub fn read(dir: &std::path::Path) -> Result<Inventory, Error> {
             &mut out,
         )?;
     }
+    let tfq3 = crate::tfq3_files::scan(dir, config.layers)?;
+    out.raw = out.raw.saturating_add(tfq3.routed_bytes);
     Ok(out)
 }
 

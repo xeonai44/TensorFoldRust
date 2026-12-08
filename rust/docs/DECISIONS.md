@@ -558,3 +558,21 @@ refusing partial range sharing. Defer TFQ4/5/6 and GPU loaders to their own modu
 alignment, span overlap, and range sharing pass. Core's 83 tests, production clippy,
 workspace check, and workspace tests pass. This is the validated foundation for
 `tfq3_check`, not yet TFQ3 checkpoint admission itself.
+
+## ADR-031: Count TFQ3 sidecars only after structural validation
+
+**Context:** A TFQ3 filename or file size is not evidence that a sidecar is usable.
+Admission and memory budgeting need every expert extent, section, table value, and
+shared range checked before presence or bytes count.
+
+**Decision:** Build `tfq3_check` on the bounded wire readers: validate header geometry,
+section bounds/overlap, each gate/up/down extent in projection order, 4-bit uint4
+alignment, exact-copy-aware range sharing, and the complete PWV3 table including TRS1
+and finite values. `tfq3_files` reads only headers/metadata and propagates path-named
+errors. Add validated routed bytes to `load_weights` with saturating arithmetic.
+
+**Consequences:** Five TFQ3 integration groups pass, including malformed 16-byte shards,
+wrong-layer files, missing tables, mixed-width extents, shared ranges, and inventory
+accounting for two shards plus the table. Full FlashNext/core clippy and the full
+workspace pass. GPU TFQ3 execution remains unclaimed; this proves host validation and
+budgeting only.

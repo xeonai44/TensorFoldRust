@@ -8,6 +8,8 @@ pub mod affine;
 pub mod call_log;
 pub mod generated_sources;
 pub mod tp_settings;
+pub mod tfq3_check;
+pub mod tfq3_files;
 // The runner binds the Metal host, macOS alone.
 #[cfg(target_os = "macos")]
 pub mod dense;
