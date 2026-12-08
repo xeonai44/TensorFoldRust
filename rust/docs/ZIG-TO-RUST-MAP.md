@@ -3403,3 +3403,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `checkpoint_fixture.zig` | 53 | `crates/core/src/checkpoint_fixture.rs` | Synthetic safetensors images for host loader walks: the entry record, the header written independently of the production parser (the offsets following the payloads), the 16-byte-aligned form, and the file write. One walk feeds both forms back through the port's own reader and checks the written bytes. Gate: core 176 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-seventeenth tranche of the synced census — the frame rounds)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `frame_rounds.zig` | 64 | `crates/core/src/frame_rounds.rs` | The bounded frame queue generation backends share: the eight-lane capacity, the stage (free/prompt/frame), the work record, and the queue's admit (the first free lane), next (the cursor's ready turn), and release. Upstream's walk (four and eight lanes sharing rounds, cancellation, reuse) passes; the queue also offers its ready rounds as an `Iterator` so the inherent `next` keeps upstream's name without the trait confusion. Gate: core 177 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.

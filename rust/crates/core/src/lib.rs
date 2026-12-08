@@ -41,6 +41,7 @@ pub mod engine_cache_plan;
 pub mod page_disk_manifest;
 pub mod checkpoint_names;
 pub mod chunked_write;
+pub mod frame_rounds;
 pub mod gdn_prep_ref;
 pub mod learned_plan;
 pub mod embed_ref;
