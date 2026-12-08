@@ -3457,3 +3457,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `hc_activation_cuda_impl.zig` | 57 | `crates/qwen4/src/hc_activation_cuda_impl.rs` | The CUDA hyper-connection activation over the port's CUDA crate: the four controls, the checked views, the module load with its 256-thread bound, the consuming close, and the encode passing the two addresses and the four shape words to the ceil(n/256) grid. One walk pins the names. `hc_activation::HcActivationError` gained the adapter's context/threads/control variants. Gate: qwen4 89 / 0, core 185 / 0, both clippy `-D warnings` clean.
+
+## Ported (Phase 3, three-hundred-twenty-sixth tranche of the synced census — the prefix owner)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `owned.zig` | 49 | `crates/core/src/owned.rs` | Successfully acquired resources belong to a prefix immediately: the owner keeps buffers and queues (the port's reference-counted handles, upstream's retained objects), drains every kept queue (a committed, waited command buffer, or the `Waiter` trait's submit), and releases last-first. One walk drives it on the real GPU (kept buffer and queue, both drains, the release leaving the caller's handles valid). Gate: core 186 / 0, `cargo clippy -p core --all-targets -- -D warnings` clean.

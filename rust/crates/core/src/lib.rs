@@ -63,6 +63,7 @@ pub mod prompt_rules;
 pub mod prompt_tail;
 pub mod route_ref;
 pub mod runtime_lora_target;
+pub mod owned;
 pub mod paced_read;
 pub mod quant;
 pub mod rope_freq;
