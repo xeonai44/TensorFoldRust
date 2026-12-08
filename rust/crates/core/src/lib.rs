@@ -63,7 +63,9 @@ pub mod weight_only;
 pub mod wyhash;
 pub mod draft_depth;
 pub mod heat;
+pub mod bf16_round;
 pub mod config;
+pub mod contract;
 pub mod template;
 pub mod tree_round;
 #[cfg(target_os = "macos")]
