@@ -3172,3 +3172,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/gdn_copy_test.zig` (+ `cuda_gdn.zig:38-48` saveConv) | 48 | `crates/qwen4/src/cuda_gdn.rs` (the `save_conv` walk + upstream's test) | The convolution-tail copies: each row's three taps copied from the prior state's tail then the projection into the strided destination, with the bound views (bytes, offset, admitted length) and the copy as the **`ConvCopy`** trait whose error joins the save's own refusals. Upstream's test ports: for 1/2/3/4/16 rows the call count and every tap's exact bytes against raw prefix slices, the 0xa5 guards outside the payload, the short-destination refusal unchanged in call count, and the planted copy failure propagated. Gate: qwen4 58 / 0 (46 unit + 10 + 2 integration), `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-seventy-eighth tranche of the synced census — the GDN rounding walk)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/arithmetic_test.zig` (the GDN walk) + `tests/qwen4/math.zig` (its helpers) | 13 + 6 | `crates/qwen4/src/cuda_gdn.rs` (tests) | The BF16-convolution rounding walk: a bf16 convolution rounds before SiLU while f32 does not (0x3e54 for the unrounded product against 0x3e53 for its bf16 round-trip), and the weight-flag table (11/15/3/7 by the conv/norm widening). The `math.zig` helpers (bf/f/round/sig/silu) are inlined at the walk with their line citations; the rest of that file and the CPU-ops oracle it supports ride a later tranche. Gate: qwen4 59 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.

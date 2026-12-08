@@ -572,4 +572,39 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn bf16_convolution_rounds_before_silu_while_f32_convolution_does_not() {
+        // upstream arithmetic_test.zig:79's test, its math.zig helpers
+        // (bf/f/round/sig/silu) inlined with their citations
+        fn bf(x: f32) -> u16 {
+            tensorfold_core::contract::to_bf16(x) // math.zig:3
+        }
+        fn f(bits: u16) -> f32 {
+            tensorfold_core::contract::from_bf16(bits) // math.zig:6
+        }
+        fn round(x: f32) -> f32 {
+            f(bf(x)) // math.zig:9
+        }
+        fn sig(x: f32) -> f32 {
+            // math.zig:12
+            if x >= 0.0 {
+                1.0 / (1.0 + (-x).exp())
+            } else {
+                x.exp() / (1.0 + x.exp())
+            }
+        }
+        fn silu(x: f32) -> f32 {
+            x * sig(x) // math.zig:15
+        }
+        let x: f32 = -0.609375;
+        let w: f32 = -0.578125;
+        let acc = x * w;
+        assert_eq!(bf(silu(acc)), 0x3e54);
+        assert_eq!(bf(silu(round(acc))), 0x3e53);
+        assert_eq!(weight_flags(true, true), 11);
+        assert_eq!(weight_flags(true, false), 15);
+        assert_eq!(weight_flags(false, true), 3);
+        assert_eq!(weight_flags(false, false), 7);
+    }
 }
