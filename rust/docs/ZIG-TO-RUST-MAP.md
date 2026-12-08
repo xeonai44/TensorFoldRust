@@ -3184,3 +3184,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/mtp_host.zig` | 82 | `crates/qwen4/src/mtp_host.rs` | The MTP drafter's host arithmetic: the bf16 bits/value pair, the RMS norm with prepared multipliers, the softmax routing (the top experts in order, lowest index on ties, weights renormalized), the gated expert combine (one bf16 rounding an element), and the greedy pick (lowest index on ties). Upstream's own test ports verbatim. Gate: qwen4 mtp_host 1 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-eightieth tranche of the synced census — the n-gram geometry)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/flashnext/ngram_geometry.zig` (the `hybrid_ngram` module) | 122 | `crates/flashnext/src/ngram_geometry.rs` | The shared n-gram table geometry: the prime walk (with its checked successor), **`table_rows`** (the layers' primes summed and rounded to the divisor), **`splitmix64`**, **`multiplier`** (the signed odd per-layer/position values), and the **`Policy`**/**`View`** pair (the owned multipliers and prime sizes with their offsets, validated on build; the per-token step hashing the shifted history with the eos cut, writing each head's id, and advancing the history only after validation). Upstream's own test plus the lexical walk from `arithmetic_test.zig` (a corrupt token leaves the history untouched) port. Gate: flashnext ngram 4 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.

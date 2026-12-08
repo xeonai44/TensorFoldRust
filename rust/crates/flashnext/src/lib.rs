@@ -24,6 +24,7 @@ pub mod engine;
 pub mod engine_widths;
 #[cfg(target_os = "macos")]
 pub mod marks;
+pub mod ngram_geometry;
 #[cfg(target_os = "macos")]
 pub mod prompt;
 #[cfg(target_os = "macos")]
