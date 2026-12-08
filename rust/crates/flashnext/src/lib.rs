@@ -19,6 +19,12 @@ pub mod dense;
 #[cfg(target_os = "macos")]
 pub mod gdn;
 pub mod geometry_source;
+pub mod fsr_buffer;
+pub mod gdn_source;
+pub mod load_prefix;
+pub mod proposal_table;
+pub mod spec;
+pub mod tp_job;
 #[cfg(target_os = "macos")]
 pub mod engine;
 pub mod engine_widths;
