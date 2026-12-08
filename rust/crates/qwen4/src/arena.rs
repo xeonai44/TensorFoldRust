@@ -103,7 +103,7 @@ impl std::error::Error for ArenaError {}
 /// the declarations it must carry).
 pub trait Backend {
     /// The backend's buffer handle (upstream `B.Buffer`).
-    type Buffer: Copy;
+    type Buffer: Clone;
 
     /// The backend's failure (a drain's, say).
     type Error;
@@ -130,7 +130,7 @@ pub trait Backend {
 
 /// One checked slice of the arena's allocation (upstream arena.zig:31
 /// Tensor).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tensor<Buf> {
     pub buffer: Buf,
     pub offset: usize,
@@ -142,7 +142,7 @@ pub struct Tensor<Buf> {
     pub allocation_bytes: usize,
 }
 
-impl<Buf: Copy> Tensor<Buf> {
+impl<Buf: Clone> Tensor<Buf> {
     /// The tensor's own byte extent.
     pub fn bytes(&self) -> Result<usize, ArenaError> {
         self.rows
@@ -190,7 +190,7 @@ impl<Buf: Copy> Tensor<Buf> {
         {
             return Err(ArenaError::Qwen4RouterExtent);
         }
-        let mut out = *self;
+        let mut out = self.clone();
         out.offset = self
             .offset
             .checked_add(skip)
@@ -243,7 +243,7 @@ impl<'a, B: Backend> Arena<'a, B> {
     /// failed drain keeps the buffer live for a retry.
     pub fn close(&mut self) -> Result<(), B::Error> {
         self.backend.drain()?;
-        self.backend.release(self.buffer);
+        self.backend.release(self.buffer.clone());
         Ok(())
     }
 
@@ -269,7 +269,7 @@ impl<'a, B: Backend> Arena<'a, B> {
         self.used = start + n;
         self.peak = self.peak.max(self.used);
         Ok(Tensor {
-            buffer: self.buffer,
+            buffer: self.buffer.clone(),
             offset: start,
             rows,
             width,
@@ -330,7 +330,7 @@ mod tests {
         };
         assert_eq!(valid.allocated_elements(1056), Ok(512));
         assert_eq!(valid.allocated_elements(1055), Err(ArenaError::Qwen4RouterExtent));
-        let mut short = valid;
+        let mut short = valid.clone();
         short.allocation_bytes -= 2;
         assert_eq!(short.allocated_elements(4096), Err(ArenaError::Qwen4RouterExtent));
         assert_eq!(short.sub_rows(1, 1), Err(ArenaError::Qwen4RouterExtent));

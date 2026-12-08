@@ -87,13 +87,13 @@ mod tests {
             bind(&good, 2, 8, Kind::Bf16),
             Err(MoeError::Qwen4RouterShape)
         );
-        let mut short = good;
+        let mut short = good.clone();
         short.allocation_bytes -= 4;
         assert_eq!(
             bind(&short, 2, 8, Kind::I32),
             Err(MoeError::Arena(crate::arena::ArenaError::Qwen4RouterExtent))
         );
-        let mut truncated = good;
+        let mut truncated = good.clone();
         truncated.buffer.len = 79;
         assert_eq!(
             bind(&truncated, 2, 8, Kind::I32),
