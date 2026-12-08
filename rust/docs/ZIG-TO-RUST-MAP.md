@@ -3265,3 +3265,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/metal_draw.zig` + `metal_tfq6.zig` (host halves) | 4 + 12 | `crates/qwen4/src/metal_draw.rs`, `crates/qwen4/src/metal_tfq6.rs` | The Metal draw's buffer bytes (the metadata words, one u32 a row, the streams; the shape gates) and the TFP6 bridge's launch ABI records (the 16-byte tile and bucket, the 32-byte projection params, their sizes asserted at compile time) with the routed scratch (the tiles of picks plus one per expert, and the picks' u32s). Tests: one walk each (upstream carries none in these halves). The `Drawer` and the bridge's loads/launches ride the Metal device tranche. Gate: qwen4 89 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-ninety-third tranche of the synced census — the mapped selection)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/mapped_admission.zig` (the selection walks) | 88 | `crates/qwen4/src/mapped_admission.rs` (extended) | Metal capacity fitting that prefers room for a lexical working set and preserves explicit settings: **`Weights`** (the fixed bytes plus the TFP6 scratch at rows), the **`Selection`** (its values and the one-line description of what the mapping did or why it could not), **`attempt`** (one plan at a setting, the draw bytes reserved first), **`legacy`** (the GPU-only stream walk), **`fit_capacity`** (bisection on the capacity), and **`select`** (the non-Metal shortcut, the unchanged-room legacy path, the stream walk, the cache shrink, the capacity fit, and the advisory fallback preserving the GPU-only plan). No new walks (upstream carries none in the file); the file's existing walks still pass. Gate: qwen4 85 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
