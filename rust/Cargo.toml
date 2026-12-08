@@ -17,6 +17,7 @@ members = [
     "crates/cluster",
     "crates/server",
     "crates/cli",
+    "crates/qwen4",
 ]
 
 [workspace.package]

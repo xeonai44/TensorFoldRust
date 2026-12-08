@@ -1,0 +1,11 @@
+[package]
+name = "tensorfold-qwen4"
+description = "Qwen4 config and weight-only quantization admission (port of zig/src/families/qwen4)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tensorfold-core = { path = "../core" }
