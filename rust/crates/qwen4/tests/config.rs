@@ -212,6 +212,21 @@ fn packed_experts_select_the_routed_graph_and_refuse_different_router_semantics(
         object[key] = json!(value);
     }
     let c = parse(&serde_json::to_string(&object).unwrap()).expect("the packed config admits");
+    // the graph half (upstream's graph.layers/geometry): every packed
+    // layer routes, and the geometry admits the layout
+    let mut layout = [
+        tensorfold_qwen4::forward_graph::Layer {
+            kind: tensorfold_qwen4::forward_graph::Kind::LinearAttention,
+            ple: false,
+            feed_forward: tensorfold_qwen4::forward_graph::FeedForward::Dense,
+        };
+        2
+    ];
+    let ls = tensorfold_qwen4::graph::layers(&c, &mut layout).expect("the layout fits");
+    for l in ls {
+        assert_eq!(l.feed_forward, tensorfold_qwen4::forward_graph::FeedForward::Routed);
+    }
+    tensorfold_qwen4::graph::geometry(&c, ls).expect("the geometry admits the packed layout");
     assert_eq!(c.intermediate, 512);
     object["shared_expert_intermediate_size"] = json!(1024);
     let mut p = Problem::new();
