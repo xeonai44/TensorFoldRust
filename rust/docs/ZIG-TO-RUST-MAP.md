@@ -3559,3 +3559,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `living/learn_shape.zig` (through `families/nemotron/adapters.zig`) | 25 | `crates/nemotron/src/adapters.rs` (updated) | The learned change's shape: the port's `MAX_RANK` follows the upstream's growth from 512 to 2048 (a hundred and twenty-eight lessons' blocks), and the new `SETTLE` (60) and `HYPER_AT` (the rate halving three times at most) join the constants. The nemotron suite stays green (58 unit + 2 integration), with a walk for the step schedule. This is the issue's family-reconciliation track: the new upstream value ported into the already-ported family.
+
+## Ported (Phase 3, three-hundred-forty-third tranche of the synced census — the pocket round's clock)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `living/pocket_clock.zig` | 37 | `crates/nemotron/src/pocket_clock.rs` | Where a pocket lesson's round spends its time: the five phases, the trainer pass/row counts, and the round clock that accumulates each phase (seconds, passes, rows), prints its one line and clears for the next round, plus the awake clock as the port's `Clock` trait. One walk pins the accumulation, the print and the reset (upstream carries none in the file).

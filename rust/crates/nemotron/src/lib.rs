@@ -129,6 +129,7 @@ pub mod train;
 /// The Sliding Weights learner (upstream families/nemotron/slide.zig).
 #[cfg(target_os = "macos")]
 pub mod metal_host;
+pub mod pocket_clock;
 pub mod slide;
 pub mod slide_engine;
 /// The learned prompt states (--learn) (upstream
