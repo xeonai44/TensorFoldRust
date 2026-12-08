@@ -5,5 +5,6 @@
 pub mod convert;
 pub mod fp8;
 pub mod keys;
+pub mod nvfp4;
 pub mod slice;
 pub mod types;
