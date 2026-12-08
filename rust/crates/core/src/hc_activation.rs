@@ -23,6 +23,9 @@ pub enum HcActivationError {
     HcActivationBuffer,
     HcActivationAlignment,
     HcActivationAlias,
+    HcActivationContext,
+    HcActivationThreads,
+    HcActivationControl,
 }
 
 impl std::fmt::Display for HcActivationError {
@@ -32,6 +35,9 @@ impl std::fmt::Display for HcActivationError {
             HcActivationError::HcActivationBuffer => "HcActivationBuffer",
             HcActivationError::HcActivationAlignment => "HcActivationAlignment",
             HcActivationError::HcActivationAlias => "HcActivationAlias",
+            HcActivationError::HcActivationContext => "HcActivationContext",
+            HcActivationError::HcActivationThreads => "HcActivationThreads",
+            HcActivationError::HcActivationControl => "HcActivationControl",
         })
     }
 }

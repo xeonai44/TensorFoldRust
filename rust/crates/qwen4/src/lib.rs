@@ -18,6 +18,7 @@ pub mod gdn_control_source;
 pub mod gdn_reference;
 pub mod graph;
 pub mod hc_act_reference;
+pub mod hc_activation_cuda_impl;
 pub mod hc_layout;
 pub mod hc_pointwise_cuda_impl;
 pub mod input_embedding;

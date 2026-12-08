@@ -3451,3 +3451,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `hc_pointwise_cuda_impl.zig` | 55 | `crates/qwen4/src/hc_pointwise_cuda_impl.rs` | The CUDA branch/output gates over the port's CUDA crate: the four controls, the checked views, the module load with its 256-thread bound, the consuming close, and the encode passing the four addresses and the eight policy words to the (ceil(n/256)) grid. One walk pins the names. `hc_pointwise::HcPointwiseError` gained the adapter's context/threads/control variants. Gate: qwen4 88 / 0, core 184 / 0, both clippy `-D warnings` clean.
+
+## Ported (Phase 3, three-hundred-twenty-fifth tranche of the synced census — the CUDA HC activation adapter)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `hc_activation_cuda_impl.zig` | 57 | `crates/qwen4/src/hc_activation_cuda_impl.rs` | The CUDA hyper-connection activation over the port's CUDA crate: the four controls, the checked views, the module load with its 256-thread bound, the consuming close, and the encode passing the two addresses and the four shape words to the ceil(n/256) grid. One walk pins the names. `hc_activation::HcActivationError` gained the adapter's context/threads/control variants. Gate: qwen4 89 / 0, core 185 / 0, both clippy `-D warnings` clean.
