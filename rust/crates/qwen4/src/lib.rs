@@ -2,6 +2,7 @@
 
 pub mod arena;
 pub mod attention_plan;
+pub mod batch_state;
 pub mod config;
 pub mod cuda_gdn;
 pub mod cuda_attention;
