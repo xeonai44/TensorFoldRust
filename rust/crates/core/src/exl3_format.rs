@@ -49,7 +49,7 @@ impl Width {
 }
 
 /// The f64 value of an fp16 bit pattern (the exact value the bits name).
-pub(crate) fn f64_of_f16_bits(bits: u16) -> f64 {
+pub fn f64_of_f16_bits(bits: u16) -> f64 {
     let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
     let exp = ((bits >> 10) & 0x1F) as i32;
     let frac = (bits & 0x03FF) as f64 / 1024.0;
@@ -68,7 +68,7 @@ pub(crate) fn f64_of_f16_bits(bits: u16) -> f64 {
 /// The IEEE half conversion: f64 rounded once to the nearest fp16 value
 /// (ties to even), as bits. The format's contract: the f64 arithmetic is
 /// exact enough that one rounding lands on the fp16 lattice.
-pub(crate) fn f64_of_f16_rounded(v: f64) -> u16 {
+pub fn f64_of_f16_rounded(v: f64) -> u16 {
     if v.is_nan() {
         return 0x7E00;
     }

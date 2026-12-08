@@ -64,6 +64,21 @@ impl<'a> Sliced<'a> {
     }
 }
 
+/// The sliced tensor with its bytes and shape leaked into the caller's
+/// lifetime: the port's shape for upstream's arena-owned copies.
+pub fn leak(s: Sliced<'_>) -> Tensor<'static> {
+    let shape: &'static [usize] = Box::leak(s.shape.into_boxed_slice());
+    let data: &'static [u8] = match s.data {
+        Cow::Owned(v) => Box::leak(v.into_boxed_slice()),
+        Cow::Borrowed(b) => Box::leak(b.to_vec().into_boxed_slice()),
+    };
+    Tensor {
+        dtype: s.dtype,
+        shape,
+        data,
+    }
+}
+
 fn numel(t: &Tensor<'_>) -> usize {
     t.shape.iter().product()
 }
