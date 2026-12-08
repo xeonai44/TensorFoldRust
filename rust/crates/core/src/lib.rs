@@ -20,6 +20,7 @@ pub mod hc;
 #[cfg(target_os = "macos")]
 pub mod lane_projection;
 #[cfg(target_os = "macos")]
+pub mod modelopt;
 pub mod moe_route;
 #[cfg(target_os = "macos")]
 pub mod norms_ref;
