@@ -542,3 +542,19 @@ per-layer array. Existing FSR behavior and the strict 6-bit runtime `check` are 
 the 125B fixture remains uniform. All admission tests, full FlashNext tests, strict
 clippy, and the full workspace pass. Metal width application remains the next runtime
 boundary, not a claimed result here.
+
+## ADR-030: Parse TFQ3 wire records without native-layout casts
+
+**Context:** TFQ3 admission depends on fixed 144-byte layer headers, 64-byte expert
+records, checked matrix arithmetic, and section/shared-range validation. Native struct
+casts would make untrusted file alignment and host layout part of the file format.
+
+**Decision:** Port `tfq3_format.zig` with explicit little-endian field reads and bounded
+slices. Keep both matrix products checked, make overlap arithmetic saturation-safe,
+fail closed on malformed expert records, and preserve exact-copy deduplication while
+refusing partial range sharing. Defer TFQ4/5/6 and GPU loaders to their own modules.
+
+**Consequences:** Wire offsets, magic values, arithmetic overflow edges, uint4
+alignment, span overlap, and range sharing pass. Core's 83 tests, production clippy,
+workspace check, and workspace tests pass. This is the validated foundation for
+`tfq3_check`, not yet TFQ3 checkpoint admission itself.

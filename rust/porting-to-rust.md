@@ -8,6 +8,7 @@
 - Nested shard paths are supported through production checkpoint loading with portable component validation; traversal and unsafe names refuse before path joining.
 - `pack_raw.zig` now validates every raw expert, embedding, and PLE affine triple before pack allocation; mismatched headers refuse without output files.
 - FlashNext metadata admission now returns the validated direct-read width set for the later Metal runtime; Qwen4 4/64 and uniform 125B fixtures both pass.
+- Core `tfq3_format.zig` and shared range arithmetic are ported with bounded little-endian reads; TFQ3 shard/table validation builds on this foundation next.
 - Real 35B weight-resident engine/serving parity remains open; do not treat the historical notes below as evidence those gates ran.
 
 ## Objective
