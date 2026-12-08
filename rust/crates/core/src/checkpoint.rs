@@ -4,6 +4,7 @@
 //! Port of `zig/src/core/checkpoint.zig` (the reading side; the `U8 image` writer at
 //! checkpoint.zig:124 is a test helper there and returns with the engines that use it).
 
+use tensorfold_safetensors::safetensors::Entry;
 use tensorfold_safetensors::{DType, Error as StError, SafeTensors, Tensor};
 use memmap2::Mmap;
 use serde_json::Value;
@@ -273,6 +274,14 @@ impl Checkpoint {
     /// slots). Upstream: the `files` field (checkpoint.zig:60).
     pub fn files(&self) -> impl Iterator<Item = (&Path, &[u8])> + '_ {
         self.shards.iter().map(|s| (s.path.as_path(), s.map()))
+    }
+
+    /// Every shard's named entries, in the shards' order (the reader's
+    /// header merge, upstream checkpoint.zig's file.names walk).
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &Entry)> + '_ {
+        self.shards
+            .iter()
+            .flat_map(|s| s.st.entries().iter().map(|(k, e)| (k.as_str(), e)))
     }
 
     /// Where a tensor lives, for `info`-style listing without holding the borrow.
