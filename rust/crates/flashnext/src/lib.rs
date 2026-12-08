@@ -18,6 +18,7 @@ pub mod tfq3_files;
 pub mod dense;
 #[cfg(target_os = "macos")]
 pub mod gdn;
+pub mod geometry_source;
 #[cfg(target_os = "macos")]
 pub mod engine;
 pub mod engine_widths;

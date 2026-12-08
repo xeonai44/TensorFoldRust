@@ -10,3 +10,5 @@ rust-version.workspace = true
 serde_json.workspace = true
 tensorfold-core = { path = "../core" }
 tensorfold-engine = { path = "../engine" }
+# metal_control.zig imports ../flashnext/geometry_source.zig
+tensorfold-flashnext = { path = "../flashnext" }

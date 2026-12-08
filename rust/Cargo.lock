@@ -2018,6 +2018,7 @@ dependencies = [
  "serde_json",
  "tensorfold-core",
  "tensorfold-engine",
+ "tensorfold-flashnext",
 ]
 
 [[package]]
