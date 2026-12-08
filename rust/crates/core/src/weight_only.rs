@@ -80,6 +80,9 @@ pub enum WeightOnlyError {
     WeightOnlyScale,
     WeightOnlyGroup,
     WeightOnlyBuffer,
+    WeightOnlyContext,
+    WeightOnlyThreads,
+    WeightOnlyControl,
 }
 
 impl std::fmt::Display for WeightOnlyError {
@@ -89,6 +92,9 @@ impl std::fmt::Display for WeightOnlyError {
             WeightOnlyError::WeightOnlyScale => "WeightOnlyScale",
             WeightOnlyError::WeightOnlyGroup => "WeightOnlyGroup",
             WeightOnlyError::WeightOnlyBuffer => "WeightOnlyBuffer",
+            WeightOnlyError::WeightOnlyContext => "WeightOnlyContext",
+            WeightOnlyError::WeightOnlyThreads => "WeightOnlyThreads",
+            WeightOnlyError::WeightOnlyControl => "WeightOnlyControl",
         })
     }
 }

@@ -46,4 +46,5 @@ pub mod state_layout;
 pub mod qsa_norm_reference;
 pub mod quant;
 pub mod reader;
+pub mod weight_only_cuda_impl;
 pub mod weights;

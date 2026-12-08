@@ -3439,3 +3439,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `weight_only_metal_impl.zig` | 76 | `crates/core/src/weight_only_metal_impl.rs` | The shared projection launch adapter: the five controls, the checked views (device identity, span, address), the source splice with the contract define, the compiled pipelines (thread and SIMD-width bounds), and the encode binding the five buffers and two param records, with the production grid by rows (8 columns decoding, 16 x 4 prefill) and the controls' own. One walk pins the splice. Gate: core 183 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-twenty-third tranche of the synced census — the CUDA weight-only adapter)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `weight_only_cuda_impl.zig` | 61 | `crates/qwen4/src/weight_only_cuda_impl.rs` | The shared projection launch adapter over the port's CUDA crate, instantiated in the family crate that owns the dependency (as upstream instantiates it in the owning module): the five controls, the checked views, the module load with its thread bound, a close that consumes the kernels (the port's module frees with its owner's drop, upstream's unload), and the encode binding the five ranges and the param records with the (ceil(n/4), rows) grid. One walk pins the names. `weight_only::WeightOnlyError` gained the adapter's context/threads/control variants (upstream's own set). Gate: qwen4 87 / 0, `cargo clippy -p tensorfold-qwen4 -p tensorfold-core --all-targets -- -D warnings` clean.
