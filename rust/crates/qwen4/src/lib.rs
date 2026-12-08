@@ -29,3 +29,4 @@ pub mod mtp_host;
 pub mod node_trace;
 pub mod rounding_bound;
 pub mod quant;
+pub mod weights;
