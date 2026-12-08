@@ -3349,3 +3349,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `exlr8_native_vectors.zig`, `engine_witness.zig`, `picture/normalize.zig`, `tfq_ranges.zig`, `tokenizer/json_depth.zig`, `chunked_write.zig` | 11-36 each | `crates/core/src/{exlr8_native_vectors,engine_witness,picture_normalize,tfq_ranges,json_depth,chunked_write}.rs` | The EXLR8 native digests; the engine witness' facts and source; the image processors' per-channel tables (four modes); the quantized shard's payload-range overlap walk (upstream's test); the JSON depth reader (upstream's escaped-string test); and the bounded chunked writes under XNU's INT_MAX (a sink trait and the file path). Gate: core 149 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-seventh tranche of the synced census — the HC pointwise bounds)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/hc_pointwise.zig` | 36 | `crates/core/src/hc_pointwise.rs` | The BF16 pointwise HC operators' explicit rounding policies and buffer bounds: the **`Op`** (branch/output gate) and **`Rounding`** (native/HF) ABI tags, the launch **`Params`**, **`sizes`** (the shape gates by op and streams, the checked products, the branch's gate-stride window), and **`validate`** (both bindings in size and 2-byte alignment, address arithmetic, and the output's alias set with the exact in-place form allowed). One walk pins the arithmetic and every refusal (upstream carries none in the file). Gate: core hc_pointwise 1 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
