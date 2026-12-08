@@ -160,7 +160,7 @@ pub fn validate(p: Params) -> Result<Sizes, WeightOnlyError> {
 
 /// One binding's device address and byte length (upstream
 /// weight_only.zig:49 Range).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Range {
     pub address: usize,
     pub len: usize,

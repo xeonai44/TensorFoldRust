@@ -39,7 +39,7 @@ pub struct View {
 impl View {
     /// The view's range, checked against the buffer and the device
     /// (upstream's `range`).
-    fn range(&self, device: &Device) -> Result<Range, HcActivationError> {
+    pub(crate) fn range(&self, device: &Device) -> Result<Range, HcActivationError> {
         if !self.buffer.device().same(device) {
             return Err(HcActivationError::HcActivationBuffer);
         }
