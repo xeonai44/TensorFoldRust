@@ -3517,3 +3517,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `replay_hc_source.zig` | 75 | `crates/flashnext/src/replay_hc_source.rs` | The unchanged embedded shader source replay compilation uses: the HC up-projection kernel (3,564 bytes) kept verbatim as a raw string, its anchors and end pinned by a walk.
+
+## Ported (Phase 3, three-hundred-thirty-sixth tranche of the synced census — the FSR x-new source edits)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fsr_xnew_source.zig` | 36 | `crates/flashnext/src/fsr_xnew_source.rs` | Slotted addresses in the resident six-bit row kernels, all sums and rounding unchanged: the checked edits binding the slot map/strides into both x kernels' parameters and address expressions, the removed expert prefixes, and the thread-group reservations of the x-gate/x-down/route kernels. A walk over an anchor-complete synthetic source, an already-patched or moved source refusing.

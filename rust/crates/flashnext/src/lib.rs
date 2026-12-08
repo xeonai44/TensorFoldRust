@@ -25,6 +25,7 @@ pub mod cuda_gradient_gate;
 pub mod cuda_norms;
 pub mod forward_graph;
 pub mod fsr_source;
+pub mod fsr_xnew_source;
 pub mod fsr_buffer;
 pub mod gdn_source;
 pub mod load_prefix;
