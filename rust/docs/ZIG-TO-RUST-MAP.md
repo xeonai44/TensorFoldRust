@@ -3463,3 +3463,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `owned.zig` | 49 | `crates/core/src/owned.rs` | Successfully acquired resources belong to a prefix immediately: the owner keeps buffers and queues (the port's reference-counted handles, upstream's retained objects), drains every kept queue (a committed, waited command buffer, or the `Waiter` trait's submit), and releases last-first. One walk drives it on the real GPU (kept buffer and queue, both drains, the release leaving the caller's handles valid). Gate: core 186 / 0, `cargo clippy -p core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-twenty-seventh tranche of the synced census — six Flash Next host leaves)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `flashnext/proposal_table.zig`, `load_prefix.zig`, `fsr_buffer.zig`, `gdn_source.zig`, `tp_job.zig`, `spec.zig` | 2-20 each | `crates/flashnext/src/{proposal_table,load_prefix,fsr_buffer,gdn_source,tp_job,spec}.rs` | The built-in draft table (the shipped text embedded), the loader prefix that frees a failed construction's run, the buffer whose ownership transfers only after registration, the checked GDN source edits (last-row and peer variants, exactly-once anchors), the host queue records (write and job), and the affine spec declaration (bits/group admitted, the packed words counted). The family root (`flashnext.zig`, the module index) rides `lib.rs`. Seven walks cover the new modules. Gate: flashnext 76 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.
