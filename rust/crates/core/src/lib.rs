@@ -21,6 +21,7 @@ pub mod lane_projection;
 #[cfg(target_os = "macos")]
 pub mod moe_route;
 #[cfg(target_os = "macos")]
+pub mod norms_ref;
 pub mod paced_read;
 pub mod quant;
 #[cfg(target_os = "macos")]

@@ -3063,3 +3063,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/cuda_gdn.zig` (host half) | 1-67 | `crates/qwen4/src/cuda_gdn.rs` | The 128-wide recurrence's host side: **`Gate`** and the **`Control`** alias, **`Params`** with upstream's defaults, **`weight_flags`** (the widening bits), the **`Sizes`** table, **`sizes`** (the shape gates, the channels/width arithmetic, the state and conv extents, the row-stride rule, every product checked), **`extent`**, and **`validate`** (the ten bindings' sizes, 2/4-byte alignment by widening, address+len, and the output-side alias set with the one-row recurrence's exact state reuse). Tests: four walks (the flags, the size table, the extent, the bindings) since upstream carries none in the file. The `Kernels` loads/launches and `save_conv`'s device copies ride the CUDA device tranche. Gate: qwen4 cuda_gdn 4 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-sixtieth tranche of the synced census — the RMS norm reference)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/norms_ref.zig` | 179 | `crates/core/src/norms_ref.rs` | The float64 RMS reference every backend's norm kernels are checked against: **`rms`**, **`add_rms`** (the residual step), **`tolerance`** by element kind, **`add_rms_bounds`**, **`group_sums`**/its tolerance, **`gated_rms`**, the **`Tail`** record (rounding points, residual ranges, the fp32 spread), the **`Squares`** trait with **`Exact`** (upstream's `sums: anytype`), and **`tail`** (the corner-bounded h and y ranges, NaN through both). Tests: upstream's two (the hand values and the rounding-point walk; the random third replays through the port's deterministic generator, the module note). Gate: core norms_ref 2 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
