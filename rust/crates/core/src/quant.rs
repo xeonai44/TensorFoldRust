@@ -2,4 +2,5 @@
 //!
 //! Port of `zig/src/core/quant/` as its modules land.
 
+pub mod convert;
 pub mod keys;

@@ -3271,3 +3271,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/mapped_admission.zig` (the selection walks) | 88 | `crates/qwen4/src/mapped_admission.rs` (extended) | Metal capacity fitting that prefers room for a lexical working set and preserves explicit settings: **`Weights`** (the fixed bytes plus the TFP6 scratch at rows), the **`Selection`** (its values and the one-line description of what the mapping did or why it could not), **`attempt`** (one plan at a setting, the draw bytes reserved first), **`legacy`** (the GPU-only stream walk), **`fit_capacity`** (bisection on the capacity), and **`select`** (the non-Metal shortcut, the unchanged-room legacy path, the stream walk, the cache shrink, the capacity fit, and the advisory fallback preserving the GPU-only plan). No new walks (upstream carries none in the file); the file's existing walks still pass. Gate: qwen4 85 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-ninety-fourth tranche of the synced census — the host element conversions)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/convert.zig` | 90 | `crates/core/src/quant/convert.rs` | The Python loader's host conversions: the float dtypes' predicate and the group-table set, one element as fp32, the bf16 rounding (the core helper), the widen into little-endian fp32 (bf16/fp16/f32, f64 rounded), and `.float()` of a tensor (an f32 tensor shared through the port's `Cow`, the rest widened). Tests: upstream's bf16 walk exact, the old-spelling oracle's exhaustive sweeps scaled (the property is local), and the widen's reads and refusals. Gate: core 116 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
