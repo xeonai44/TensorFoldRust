@@ -3541,3 +3541,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `rows_over.zig` | 68 | `crates/core/src/rows_over.rs` | Why a save found no room under --learn-gib: the weighed sums (others, held, new, cap), the sweep's failures (the first refused identity kept, the unsized root case with its named identity), the empty case, and the one-line record with its OverCap wrapper. The Zig module's `anyerror` values become the port's error names; the `unsized` field is `unsized_` (a Rust keyword). One walk pins the sums, the first-failure rule and both printed forms.
+
+## Ported (Phase 3, three-hundred-fortieth tranche of the synced census — MXFP4)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `mxfp4.zig` | 69 | `crates/core/src/mxfp4.rs` | Host-only MXFP4: the UE8M0 scale (2^(code-127), 255 refused), the E2M1 code table, the explicit nibble order, one 16-byte block decoded as fp64 (signed zero preserved), and the stored host view over two u8 tensors (shapes, extents and the row/index bounds checked) with per-value and per-row decode. Two walks pin the scale/code/order arithmetic and the host gates (upstream carries none in the file).

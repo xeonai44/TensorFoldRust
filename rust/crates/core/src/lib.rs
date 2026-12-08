@@ -28,6 +28,7 @@ pub mod load_budget;
 pub mod mapped_tables;
 pub mod moe_ref;
 pub mod moe_route;
+pub mod mxfp4;
 #[cfg(target_os = "macos")]
 pub mod norms_ref;
 pub mod qmmw_source;
