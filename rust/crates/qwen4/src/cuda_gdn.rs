@@ -5,7 +5,7 @@
 //! half: the parameters, the widened-storage flags, the buffer sizes and
 //! the ten bindings' admission. The `Kernels` struct's CUDA loads and
 //! launches (cuda_gdn.zig:68-121) ride the CUDA device tranche with the
-//! rest of the hardware paths; `save_conv`'s device copies ride the same.
+//! rest of the hardware paths.
 
 use tensorfold_core::weight_only::Range;
 
@@ -170,6 +170,78 @@ pub fn extent(p: Params, bytes: usize) -> Result<usize, GdnError> {
         .checked_mul(if p.row_stride == 0 { bytes } else { p.row_stride })
         .and_then(|v| v.checked_add(bytes))
         .ok_or(GdnError::Qwen4GdnShape)
+}
+
+/// A bound view: bytes, an offset and the admitted length (upstream's
+/// `dest`/`projection`/`prior` anytype with their fields).
+pub struct View<'a> {
+    pub buffer: &'a mut [u8],
+    pub offset: usize,
+    pub len: usize,
+}
+
+/// The copy the convolution-tail save posts (upstream's `backend.copy`).
+pub trait ConvCopy {
+    /// The copy's error, which the save's own refusals join.
+    type Error: From<GdnError>;
+    #[allow(clippy::too_many_arguments)] // upstream's copy(dst, d, src, s, n) over two buffers
+    fn copy(
+        &mut self,
+        dst: &mut [u8],
+        d: usize,
+        src: &[u8],
+        s: usize,
+        n: usize,
+    ) -> Result<(), Self::Error>;
+}
+
+/// Save raw convolution inputs for every accepted prefix on the same
+/// inference queue (upstream cuda_gdn.zig:38 saveConv): each row's three
+/// taps, from the prior state's tail then the projection.
+pub fn save_conv<B: ConvCopy>(
+    backend: &mut B,
+    p: Params,
+    dest: &mut View<'_>,
+    projection: &View<'_>,
+    prior: &View<'_>,
+) -> Result<(), B::Error> {
+    let z = sizes(p)?;
+    let width = z.conv_state / 3;
+    let input_stride = z.projection / p.rows;
+    let stride = if p.row_stride == 0 {
+        z.conv_state
+    } else {
+        p.row_stride
+    };
+    if dest.len < extent(p, z.conv_state)?
+        || projection.len < z.projection
+        || prior.len < z.conv_state
+    {
+        return Err(GdnError::Qwen4GdnBuffer.into());
+    }
+    for r in 0..p.rows {
+        for tap in 0..3 {
+            let at = r + tap + 1;
+            if at < 3 {
+                backend.copy(
+                    dest.buffer,
+                    dest.offset + r * stride + tap * width,
+                    prior.buffer,
+                    prior.offset + at * width,
+                    width,
+                )?;
+            } else {
+                backend.copy(
+                    dest.buffer,
+                    dest.offset + r * stride + tap * width,
+                    projection.buffer,
+                    projection.offset + (at - 3) * input_stride,
+                    width,
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn overlaps(a: Range, b: Range) -> bool {
@@ -344,5 +416,160 @@ mod tests {
         reuse[9].address = ok[3].address;
         reuse[9].len = ok[3].len;
         assert_eq!(validate(one, reuse), Ok(()));
+    }
+
+    #[test]
+    fn actual_cuda_owner_copies_every_raw_prefix_tail_with_strided_guards() {
+        // upstream gdn_copy_test.zig:15's test
+        #[derive(Debug, PartialEq, Eq)]
+        enum SaveError {
+            Gdn(GdnError),
+            PlantedCopy,
+        }
+
+        impl From<GdnError> for SaveError {
+            fn from(e: GdnError) -> Self {
+                SaveError::Gdn(e)
+            }
+        }
+
+        struct Backend {
+            calls: usize,
+            fail_at: Option<usize>,
+        }
+
+        impl ConvCopy for Backend {
+            type Error = SaveError;
+            fn copy(
+                &mut self,
+                dst: &mut [u8],
+                d: usize,
+                src: &[u8],
+                s: usize,
+                n: usize,
+            ) -> Result<(), SaveError> {
+                self.calls += 1;
+                if Some(self.calls) == self.fail_at {
+                    return Err(SaveError::PlantedCopy);
+                }
+                dst[d..][..n].copy_from_slice(&src[s..][..n]);
+                Ok(())
+            }
+        }
+
+        for rows in [1usize, 2, 3, 4, 16] {
+            let p = Params {
+                rows,
+                keys: 1,
+                values: 2,
+                eps: 1e-6,
+                row_stride: 131088,
+                ..Params::default()
+            };
+            let z = sizes(p).unwrap();
+            let mut x = vec![0u8; z.projection + 32];
+            let mut prior = vec![0u8; z.conv_state + 32];
+            let mut dest = vec![0u8; extent(p, z.conv_state).unwrap() + 32];
+            let mut rng = tensorfold_core::test_rng::Rng::new(0x367);
+            for b in x.iter_mut() {
+                *b = (rng.float32() * 256.0) as u8;
+            }
+            for b in prior.iter_mut() {
+                *b = (rng.float32() * 256.0) as u8;
+            }
+            dest.fill(0xa5);
+            let mut backend = Backend {
+                calls: 0,
+                fail_at: None,
+            };
+            {
+                let dest_len = dest.len() - 32;
+                let mut dest_view = View {
+                    buffer: &mut dest,
+                    offset: 16,
+                    len: dest_len,
+                };
+                let proj_view = View {
+                    buffer: &mut x,
+                    offset: 16,
+                    len: z.projection,
+                };
+                let prior_view = View {
+                    buffer: &mut prior,
+                    offset: 16,
+                    len: z.conv_state,
+                };
+                save_conv(&mut backend, p, &mut dest_view, &proj_view, &prior_view).unwrap();
+            }
+            assert_eq!(backend.calls, rows * 3);
+            let w = z.conv_state / 3;
+            for r in 0..rows {
+                for t in 0..3 {
+                    let at = r + t + 1;
+                    let want: &[u8] = if at < 3 {
+                        &prior[16 + at * w..][..w]
+                    } else {
+                        &x[16 + (at - 3) * (z.projection / rows)..][..w]
+                    };
+                    assert_eq!(
+                        want,
+                        &dest[16 + r * p.row_stride + t * w..][..w],
+                        "row {r} tap {t}"
+                    );
+                }
+            }
+            for (i, byte) in dest.iter().enumerate() {
+                let payload = i >= 16 && i < dest.len() - 16 && (i - 16) % p.row_stride < z.conv_state;
+                if !payload {
+                    assert_eq!(*byte, 0xa5, "guard at {i}");
+                }
+            }
+            let calls = backend.calls;
+            {
+                let mut dest_view = View {
+                    buffer: &mut dest,
+                    offset: 0,
+                    len: 0,
+                };
+                let proj_view = View {
+                    buffer: &mut x,
+                    offset: 0,
+                    len: z.projection,
+                };
+                let prior_view = View {
+                    buffer: &mut prior,
+                    offset: 0,
+                    len: z.conv_state,
+                };
+                assert_eq!(
+                    save_conv(&mut backend, p, &mut dest_view, &proj_view, &prior_view),
+                    Err(SaveError::Gdn(GdnError::Qwen4GdnBuffer))
+                );
+            }
+            assert_eq!(backend.calls, calls);
+            backend.fail_at = Some(calls + 2);
+            {
+                let dest_len = dest.len() - 32;
+                let mut dest_view = View {
+                    buffer: &mut dest,
+                    offset: 0,
+                    len: dest_len,
+                };
+                let proj_view = View {
+                    buffer: &mut x,
+                    offset: 0,
+                    len: z.projection,
+                };
+                let prior_view = View {
+                    buffer: &mut prior,
+                    offset: 0,
+                    len: z.conv_state,
+                };
+                assert_eq!(
+                    save_conv(&mut backend, p, &mut dest_view, &proj_view, &prior_view),
+                    Err(SaveError::PlantedCopy)
+                );
+            }
+        }
     }
 }

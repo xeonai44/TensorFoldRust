@@ -3166,3 +3166,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/batch_state_test.zig` | 65 | `crates/qwen4/src/batch_state.rs` (tests) | Upstream's walk over a staged test state: every stream admitted before the first write (a refused stream leaves the counter at 0), the writes counted once per stream, the whole rows admitted, the tokens owned by the batch (a mismatched slice refuses with the positions intact), the capture before the advance, and the poison reaching every stream. The port keeps the counter and the poked knobs in shared cells (upstream aliases them with pointers) and scopes the batch so the borrows end before the phase asserts. The duplicate-stream arm is unreachable from the safe `&mut` API (the check guards an erased caller). Gate: qwen4 57 / 0 (45 unit + 10 + 2 integration), `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-seventy-seventh tranche of the synced census — the convolution-tail save)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/gdn_copy_test.zig` (+ `cuda_gdn.zig:38-48` saveConv) | 48 | `crates/qwen4/src/cuda_gdn.rs` (the `save_conv` walk + upstream's test) | The convolution-tail copies: each row's three taps copied from the prior state's tail then the projection into the strided destination, with the bound views (bytes, offset, admitted length) and the copy as the **`ConvCopy`** trait whose error joins the save's own refusals. Upstream's test ports: for 1/2/3/4/16 rows the call count and every tap's exact bytes against raw prefix slices, the 0xa5 guards outside the payload, the short-destination refusal unchanged in call count, and the planted copy failure propagated. Gate: qwen4 58 / 0 (46 unit + 10 + 2 integration), `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
