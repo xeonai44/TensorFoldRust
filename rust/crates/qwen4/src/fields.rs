@@ -46,6 +46,13 @@ impl Problem {
         &self.fit_hint
     }
 
+    /// Replace the name with a composed detail (upstream's direct buffer
+    /// write in `moe_quant.fileError`), truncated at the same bound.
+    pub fn set_name(&mut self, field: &str) {
+        *self = Problem::default();
+        let _ = self.reject(field);
+    }
+
     /// Record `field` (at most 256 bytes, upstream's buffer) and refuse.
     pub fn reject(&mut self, field: &str) -> UnsupportedQwen4 {
         let at = field
