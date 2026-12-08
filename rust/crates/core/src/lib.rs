@@ -58,6 +58,7 @@ pub mod image_rows;
 pub mod prompt_cache_fork;
 pub mod prompt_cache_repeat;
 pub mod prompt_rules;
+pub mod prompt_tail;
 pub mod route_ref;
 pub mod runtime_lora_target;
 pub mod paced_read;

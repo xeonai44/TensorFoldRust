@@ -3409,3 +3409,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `frame_rounds.zig` | 64 | `crates/core/src/frame_rounds.rs` | The bounded frame queue generation backends share: the eight-lane capacity, the stage (free/prompt/frame), the work record, and the queue's admit (the first free lane), next (the cursor's ready turn), and release. Upstream's walk (four and eight lanes sharing rounds, cancellation, reuse) passes; the queue also offers its ready rounds as an `Iterator` so the inherent `next` keeps upstream's name without the trait confusion. Gate: core 177 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-eighteenth tranche of the synced census — the prompt tail)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `prompt_tail.zig` | 64 | `crates/core/src/prompt_tail.rs` | Which rows of a prompt chunk's last layer feed the head: the 128-row tile, the facts (rows, segments, other readers, the layer's range ability), the tail's start or none, the reads record, and the unread rule. Upstream's three walks pass (the unread table, the tile holding the kept row for every size, the readers/cut refusals). Gate: core 180 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
