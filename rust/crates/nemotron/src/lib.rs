@@ -13,6 +13,7 @@
 // shape — the qwen35 backend's allowance.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
+pub mod cuda_prompt_cuts;
 pub mod config;
 #[cfg(target_os = "macos")]
 pub mod weights;

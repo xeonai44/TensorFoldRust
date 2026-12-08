@@ -3571,3 +3571,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/flight_fallback.zig` | 44 | `crates/qwen27/src/flight_fallback.rs` | A queued one-row flight that cannot stage its uploads takes the synchronous step instead of failing the reply: the staging predicate, the `Flight` trait for the runner's two steps, and the fallback that runs sync only on a staging error. All three upstream walks pass (the overflow falls back, a queued handle skips sync, every other error still fails).
+
+## Ported (Phase 3, three-hundred-forty-fifth tranche of the synced census — the MTP widths and the prompt cuts)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/mtp_widths.zig`, `families/nemotron/cuda_prompt_cuts.zig` | 44 + 45 | `crates/qwen27/src/mtp_widths.rs`, `crates/nemotron/src/cuda_prompt_cuts.rs` | The MTP head's router/gate widths as their tensors declare them (the u32 words and scale groups to bits and group, the admitted sets, the shared-gate and routed-width gates) with upstream's walk; and where a prompt pass cuts its chunks (a step, the prompt's end, the first cut before them) with upstream's two walks proving a row's bits are the same wherever the cuts fall.

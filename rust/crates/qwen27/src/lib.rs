@@ -7,6 +7,7 @@
 //! the ordered checkpoint EOS ids merged from config and generation_config.
 //! The tests ride upstream's own fixture and edits.
 
+pub mod mtp_widths;
 pub mod affine;
 pub mod attention;
 pub mod attention_plan;
