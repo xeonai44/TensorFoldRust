@@ -62,23 +62,12 @@ impl Oracle {
 }
 
 /// The report's summary (upstream node_capture.zig:10 Summary).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
     pub different: usize,
     pub checked: usize,
     pub first: [Option<usize>; 32],
     pub values: [usize; 32],
-}
-
-impl Default for Summary {
-    fn default() -> Summary {
-        Summary {
-            different: 0,
-            checked: 0,
-            first: [None; 32],
-            values: [0; 32],
-        }
-    }
 }
 
 /// What a report prints (upstream node_capture.zig:17 Say).
