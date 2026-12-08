@@ -31,6 +31,8 @@ pub mod mtp_host;
 pub mod node_trace;
 pub mod rotary_table;
 pub mod rounding_bound;
+pub mod serve_context;
+pub mod state_layout;
 pub mod quant;
 pub mod reader;
 pub mod weights;
