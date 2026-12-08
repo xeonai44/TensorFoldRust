@@ -1,0 +1,348 @@
+//! Qwen4 uses Flash Next's maintained 128-wide recurrence with runtime
+//! heads, exact weight reads and explicit gating.
+//!
+//! Port of `zig/src/families/qwen4/cuda_gdn.zig` (121 lines) — the host
+//! half: the parameters, the widened-storage flags, the buffer sizes and
+//! the ten bindings' admission. The `Kernels` struct's CUDA loads and
+//! launches (cuda_gdn.zig:68-121) ride the CUDA device tranche with the
+//! rest of the hardware paths; `save_conv`'s device copies ride the same.
+
+use tensorfold_core::weight_only::Range;
+
+/// The output gate (upstream cuda_gdn.zig:4 Gate; the `c_int` ABI).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Gate {
+    #[default]
+    Silu = 0,
+    Sigmoid = 1,
+}
+
+/// The control variants the test encodes select
+/// (upstream cuda_gdn.zig:5's alias of gdn_control_source's).
+pub use crate::gdn_control_source::Control;
+
+/// One recurrence call's shape (upstream cuda_gdn.zig:6 Params; the
+/// defaults are upstream's).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Params {
+    pub rows: usize,
+    pub keys: usize,
+    pub values: usize,
+    pub eps: f32,
+    pub gate: Gate,
+    /// a `u4` upstream: the low four bits of the u8
+    pub weight_flags: u8,
+    pub row_stride: usize,
+}
+
+impl Default for Params {
+    fn default() -> Params {
+        Params {
+            rows: 0,
+            keys: 0,
+            values: 0,
+            eps: 0.0,
+            gate: Gate::Silu,
+            weight_flags: 3,
+            row_stride: 0,
+        }
+    }
+}
+
+/// Widened storage retains checkpoint dtypes at the convolution and norm
+/// rounding nodes (upstream cuda_gdn.zig:8 weightFlags; bit 0 the norm,
+/// bit 1 the norm's bf16, bit 2 the conv's bf16, bit 3 the conv's 16-bit
+/// width).
+pub fn weight_flags(conv_bf16: bool, norm_bf16: bool) -> u8 {
+    (if norm_bf16 { 3 } else { 7 }) | (if conv_bf16 { 8 } else { 0 })
+}
+
+/// The buffers one call takes (upstream cuda_gdn.zig:11 Sizes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sizes {
+    pub projection: usize,
+    pub conv_state: usize,
+    pub snapshots: usize,
+    pub conv_weight: usize,
+    pub state: usize,
+    pub scalar: usize,
+    pub norm: usize,
+    pub output: usize,
+    pub sums: usize,
+}
+
+/// The GDN refusals (upstream's set).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GdnError {
+    Qwen4GdnShape,
+    Qwen4GdnBuffer,
+    Qwen4GdnAlignment,
+    Qwen4GdnAlias,
+}
+
+impl std::fmt::Display for GdnError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            GdnError::Qwen4GdnShape => "Qwen4GdnShape",
+            GdnError::Qwen4GdnBuffer => "Qwen4GdnBuffer",
+            GdnError::Qwen4GdnAlignment => "Qwen4GdnAlignment",
+            GdnError::Qwen4GdnAlias => "Qwen4GdnAlias",
+        })
+    }
+}
+
+impl std::error::Error for GdnError {}
+
+/// The buffer sizes, every product checked (upstream cuda_gdn.zig:12
+/// sizes).
+pub fn sizes(p: Params) -> Result<Sizes, GdnError> {
+    if p.rows == 0
+        || p.rows > 128
+        || p.keys == 0
+        || p.values == 0
+        || p.keys > p.values
+        || p.values % p.keys != 0
+        || !p.eps.is_finite()
+        || p.eps <= 0.0
+    {
+        return Err(GdnError::Qwen4GdnShape);
+    }
+    if p.weight_flags & 4 != 0 && p.weight_flags & 2 == 0 {
+        return Err(GdnError::Qwen4GdnShape);
+    }
+    let channels = p
+        .keys
+        .checked_mul(256)
+        .and_then(|k| p.values.checked_mul(128).and_then(|v| k.checked_add(v)))
+        .ok_or(GdnError::Qwen4GdnShape)?;
+    let width = channels
+        .checked_add(p.values.checked_mul(130).ok_or(GdnError::Qwen4GdnShape)?)
+        .ok_or(GdnError::Qwen4GdnShape)?;
+    if channels > i32::MAX as usize / 4 || width > i32::MAX as usize {
+        return Err(GdnError::Qwen4GdnShape);
+    }
+    let state = p
+        .values
+        .checked_mul(128 * 128 * 4)
+        .ok_or(GdnError::Qwen4GdnShape)?;
+    let conv = channels.checked_mul(6).ok_or(GdnError::Qwen4GdnShape)?;
+    if p.row_stride != 0 && (p.row_stride < state.max(conv) || p.row_stride % 16 != 0) {
+        return Err(GdnError::Qwen4GdnShape);
+    }
+    Ok(Sizes {
+        projection: p
+            .rows
+            .checked_mul(width)
+            .and_then(|v| v.checked_mul(2))
+            .ok_or(GdnError::Qwen4GdnShape)?,
+        conv_state: channels.checked_mul(6).ok_or(GdnError::Qwen4GdnShape)?,
+        conv_weight: channels
+            .checked_mul(if p.weight_flags & 1 != 0 { 16 } else { 8 })
+            .ok_or(GdnError::Qwen4GdnShape)?,
+        state: p
+            .values
+            .checked_mul(128 * 128 * 4)
+            .ok_or(GdnError::Qwen4GdnShape)?,
+        snapshots: extent(p, state)?,
+        scalar: p.values.checked_mul(4).ok_or(GdnError::Qwen4GdnShape)?,
+        norm: if p.weight_flags & 2 != 0 { 512 } else { 256 },
+        output: p
+            .rows
+            .checked_mul(p.values)
+            .and_then(|v| v.checked_mul(256))
+            .ok_or(GdnError::Qwen4GdnShape)?,
+        sums: p
+            .rows
+            .checked_mul(p.values)
+            .and_then(|v| v.checked_mul(16))
+            .ok_or(GdnError::Qwen4GdnShape)?,
+    })
+}
+
+/// The byte extent of `rows` row-slots of `bytes` (the stride between them)
+/// (upstream cuda_gdn.zig:33 extent).
+pub fn extent(p: Params, bytes: usize) -> Result<usize, GdnError> {
+    if p.rows == 0 {
+        return Err(GdnError::Qwen4GdnShape);
+    }
+    (p.rows - 1)
+        .checked_mul(if p.row_stride == 0 { bytes } else { p.row_stride })
+        .and_then(|v| v.checked_add(bytes))
+        .ok_or(GdnError::Qwen4GdnShape)
+}
+
+fn overlaps(a: Range, b: Range) -> bool {
+    if a.len == 0 || b.len == 0 {
+        return false;
+    }
+    if a.address <= b.address {
+        b.address - a.address < a.len
+    } else {
+        a.address - b.address < b.len
+    }
+}
+
+/// The ten bindings' admission: sizes, alignment (the weights' rounding
+/// nodes at 4 unless widened), and the output-side alias set, with the
+/// one-row recurrence's state reuse allowed (upstream cuda_gdn.zig:53
+/// validate).
+pub fn validate(p: Params, ranges: [Range; 10]) -> Result<(), GdnError> {
+    let s = sizes(p)?;
+    let bytes = [
+        s.projection,
+        s.conv_state,
+        s.conv_weight,
+        s.state,
+        s.scalar,
+        s.scalar,
+        s.norm,
+        s.output,
+        s.sums,
+        s.snapshots,
+    ];
+    for (i, (range, need)) in ranges.iter().zip(bytes).enumerate() {
+        if range.address == 0 || range.len < need {
+            return Err(GdnError::Qwen4GdnBuffer);
+        }
+        if range.address.checked_add(range.len).is_none() {
+            return Err(GdnError::Qwen4GdnBuffer);
+        }
+        let align_to: usize = if i == 0
+            || i == 1
+            || i == 7
+            || (i == 2 && p.weight_flags & 1 == 0)
+            || (i == 6 && p.weight_flags & 2 == 0)
+        {
+            2
+        } else {
+            4
+        };
+        if range.address % align_to != 0 {
+            return Err(GdnError::Qwen4GdnAlignment);
+        }
+    }
+    for i in 7..10 {
+        for j in 0..i {
+            // The recurrence may consume and publish exactly the same
+            // state allocation after all input cells are loaded.
+            if p.rows == 1
+                && i == 9
+                && j == 3
+                && ranges[i].address == ranges[j].address
+                && ranges[i].len == ranges[j].len
+            {
+                continue;
+            }
+            if overlaps(ranges[i], ranges[j]) {
+                return Err(GdnError::Qwen4GdnAlias);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params() -> Params {
+        Params {
+            rows: 2,
+            keys: 2,
+            values: 4,
+            eps: 1e-6,
+            ..Params::default()
+        }
+    }
+
+    #[test]
+    fn the_weight_flags_name_the_widening_nodes() {
+        assert_eq!(weight_flags(false, false), 7);
+        assert_eq!(weight_flags(true, false), 15);
+        assert_eq!(weight_flags(false, true), 3);
+        assert_eq!(weight_flags(true, true), 11);
+    }
+
+    #[test]
+    fn the_sizes_follow_the_heads_and_the_flags() {
+        // channels = 2*256 + 4*128, width = channels + 4*130
+        let p = params();
+        let s = sizes(p).unwrap();
+        let channels = 2 * 256 + 4 * 128;
+        assert_eq!(s.conv_state, channels * 6);
+        assert_eq!(s.projection, 2 * (channels + 4 * 130) * 2);
+        assert_eq!(s.state, 4 * 128 * 128 * 4);
+        assert_eq!(s.conv_weight, channels * 16); // weight_flags 3: bit 0 set, the 16-bit conv
+        assert_eq!(s.norm, 512);
+        assert_eq!(s.output, 2 * 4 * 256);
+        assert_eq!(s.sums, 2 * 4 * 16);
+        // the row stride must hold the larger of state and conv
+        assert_eq!(sizes(Params { row_stride: 16, ..p }), Err(GdnError::Qwen4GdnShape));
+        assert!(sizes(Params { row_stride: s.state + 16, ..p }).is_ok());
+        // the shape gates
+        assert_eq!(sizes(Params { rows: 0, ..p }), Err(GdnError::Qwen4GdnShape));
+        assert_eq!(sizes(Params { keys: 8, values: 4, ..p }), Err(GdnError::Qwen4GdnShape));
+        assert_eq!(sizes(Params { values: 5, ..p }), Err(GdnError::Qwen4GdnShape));
+        assert_eq!(sizes(Params { eps: f32::NAN, ..p }), Err(GdnError::Qwen4GdnShape));
+        // a conv widening needs its norm flag
+        assert_eq!(
+            sizes(Params { weight_flags: 4, ..p }),
+            Err(GdnError::Qwen4GdnShape)
+        );
+    }
+
+    #[test]
+    fn the_extent_is_the_last_row_plus_its_bytes() {
+        let p = params();
+        let s = sizes(p).unwrap();
+        assert_eq!(extent(p, s.state), Ok(2 * s.state));
+        let strided = Params { row_stride: s.state + 16, ..p };
+        assert_eq!(extent(strided, s.state), Ok(s.state + 16 + s.state));
+        assert_eq!(extent(Params { rows: 0, ..p }, 1), Err(GdnError::Qwen4GdnShape));
+    }
+
+    #[test]
+    fn the_ten_bindings_check_size_alignment_and_alias() {
+        let p = params();
+        let s = sizes(p).unwrap();
+        let ok = [
+            Range { address: 2, len: s.projection },
+            Range { address: 1_000_002, len: s.conv_state },
+            Range { address: 2_000_004, len: s.conv_weight },
+            Range { address: 3_000_000, len: s.state },
+            Range { address: 4_000_000, len: s.scalar },
+            Range { address: 5_000_000, len: s.scalar },
+            Range { address: 6_000_000, len: s.norm },
+            Range { address: 7_000_000, len: s.output },
+            Range { address: 8_000_000, len: s.sums },
+            Range { address: 9_000_000, len: s.snapshots },
+        ];
+        assert_eq!(validate(p, ok), Ok(()));
+        // a short and an unaddressed binding refuse
+        let mut short = ok;
+        short[3].len = s.state - 1;
+        assert_eq!(validate(p, short), Err(GdnError::Qwen4GdnBuffer));
+        let mut zero = ok;
+        zero[0].address = 0;
+        assert_eq!(validate(p, zero), Err(GdnError::Qwen4GdnBuffer));
+        // a misaligned state refuses (it needs 4)
+        let mut misaligned = ok;
+        misaligned[3].address = 3_000_002;
+        assert_eq!(validate(p, misaligned), Err(GdnError::Qwen4GdnAlignment));
+        // the output may not alias an input...
+        let mut alias = ok;
+        alias[7].address = ok[0].address;
+        assert_eq!(validate(p, alias), Err(GdnError::Qwen4GdnAlias));
+        // ...except the one-row recurrence's exact state reuse (there the
+        // snapshots' extent is exactly the state's)
+        let one = Params { rows: 1, ..p };
+        let s1 = sizes(one).unwrap();
+        assert_eq!(s1.snapshots, s1.state);
+        let mut reuse = ok;
+        reuse[3].len = s1.state;
+        reuse[9].address = ok[3].address;
+        reuse[9].len = ok[3].len;
+        assert_eq!(validate(one, reuse), Ok(()));
+    }
+}

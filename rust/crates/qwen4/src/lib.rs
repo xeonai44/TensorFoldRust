@@ -2,6 +2,7 @@
 
 pub mod arena;
 pub mod config;
+pub mod cuda_gdn;
 pub mod draw_inputs;
 pub mod fields;
 pub mod forward_graph;
