@@ -15,3 +15,4 @@ tensorfold-safetensors = { path = "../safetensors" }
 tensorfold-flashnext = { path = "../flashnext" }
 # metal_storage.zig over the port's own Metal crate
 tensorfold-metal = { path = "../metal" }
+tensorfold-cuda = { path = "../cuda" }

@@ -7,6 +7,7 @@ pub mod config;
 pub mod cuda_gdn;
 pub mod cuda_attention;
 pub mod cuda_experts;
+pub mod cuda_storage;
 pub mod cuda_tfq6_pack;
 pub mod device_weights;
 pub mod draw_inputs;
