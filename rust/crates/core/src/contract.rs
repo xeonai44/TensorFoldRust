@@ -179,7 +179,7 @@ impl Default for Sums<'_> {
 /// A kernel's registration: what it computes in, what it may touch, where
 /// it is served and what it replaces (upstream contract.zig:73 Spec).
 pub struct Spec<'a> {
-    pub name: &'a str,
+    pub name: String,
     pub accum: Accum,
     /// The longest chain of roundings any output's sums pass through at a
     /// shape.
@@ -210,9 +210,9 @@ pub struct Spec<'a> {
 
 impl<'a> Spec<'a> {
     /// A spec with upstream's defaults (the fields the struct gives).
-    pub fn new(name: &'a str, accum: Accum, depth: fn(Shape) -> usize, out: Elem, served: &'a [Shape]) -> Spec<'a> {
+    pub fn new(name: impl Into<String>, accum: Accum, depth: fn(Shape) -> usize, out: Elem, served: &'a [Shape]) -> Spec<'a> {
         Spec {
-            name,
+            name: name.into(),
             accum,
             depth,
             ops: 0.0,
@@ -368,7 +368,7 @@ mod tests {
     fn edges_the_tile_less_a_step_the_tile_the_tile_plus_a_step_the_least_and_the_largest_served() {
         // upstream contract.zig:198's test
         let s = Spec {
-            name: "t",
+            name: "t".into(),
             accum: Accum::F32,
             depth: flat,
             out: Elem::F32,

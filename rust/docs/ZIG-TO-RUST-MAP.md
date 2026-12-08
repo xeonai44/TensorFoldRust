@@ -3123,3 +3123,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/load_cache.zig` | 64 | `crates/qwen4/src/load_cache.rs` | After a load, the cache releases every checkpoint file nothing reads at runtime: the **`CacheFile`** and **`LiveModel`** traits (upstream's `anytype` file list and model), the dotted-prefix liveness rule (the embedding root and each layer's PLE table), and the inode-sharing rule (a live file with the same inode keeps the shard). Upstream's test ports: load-only files leave, the runtime lookup companions and the mixed shard's aliases stay, and a live file that cannot stat keeps the load-only one too. Gate: qwen4 load_cache 1 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-seventieth tranche of the synced census — the GDN contract case)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/gdn_contract.zig` | 82 | `crates/qwen4/src/gdn_contract.rs` | The GDN contract case over the ported contract's hooks: **`GdnBackend`** (the device half as a trait: the rig, the name, the served shapes, reset/bind/launch, and the rig's output/input/intact/overlap hooks upstream's comptime bridge forwards), the **`Case`** (gate, flags, part, control, the fixture, the repetition), and **`kernel`** (the label, the control's gate mapping, the spec's accumulator/out/depth/tiles/served and the sums' two rules by part). `Spec.name` became an owned `String` so the kernel can build its label at runtime (upstream's runtime-formatted buffer). Tests: one walk pinning the shape gate, the spec's fields and the control mapping (upstream carries none in the file). Gate: qwen4 gdn_contract 1 / 0, core 107 / 0, both clippy `-D warnings` clean.

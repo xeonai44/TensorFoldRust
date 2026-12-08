@@ -163,7 +163,7 @@ fn small(s: &Spec<'_>, lo: usize, hi: usize) -> Shape {
 /// Gate 1: NaN and both infinities at known inputs; every output's class
 /// equals the float64 reference's (upstream gates.zig:149 nonfinite).
 pub fn nonfinite(k: &mut Kernel<'_>, seed: u64) -> Result<Verdict, Fail> {
-    let name = k.spec.name.to_string();
+    let name = k.spec.name.clone();
     let shape = small(&k.spec, 5, 8);
     if !k.hooks.prepare(shape, Fill::Nonfinite, seed)? {
         return Ok(say(Verdict::Fail, Gate::Nonfinite, &name, "refused a served shape"));
@@ -207,7 +207,7 @@ pub fn nonfinite(k: &mut Kernel<'_>, seed: u64) -> Result<Verdict, Fail> {
 /// they were, and bind no output over an input (upstream gates.zig:184
 /// repeat).
 pub fn repeat(k: &mut Kernel<'_>, seed: u64) -> Result<Verdict, Fail> {
-    let name = k.spec.name.to_string();
+    let name = k.spec.name.clone();
     let shape = small(&k.spec, 1, 64);
     if !k.hooks.prepare(shape, Fill::Random, seed)? {
         return Ok(say(Verdict::Fail, Gate::Repeat, &name, "refused a served shape"));
@@ -246,7 +246,7 @@ pub fn repeat(k: &mut Kernel<'_>, seed: u64) -> Result<Verdict, Fail> {
 /// declared bound, or a replaced kernel's bits (upstream gates.zig:210
 /// shapes).
 pub fn shapes(k: &mut Kernel<'_>, seed: u64) -> Result<Verdict, Fail> {
-    let name = k.spec.name.to_string();
+    let name = k.spec.name.clone();
     let list = contract::shapes(&k.spec);
     let mut worst: f64 = 0.0;
     let mut ran = 0usize;
@@ -372,7 +372,7 @@ fn misses(got: &[f64], want: &[f64], allow: &[f64]) -> f64 {
 /// proven to miss first, then the kernel run (upstream gates.zig:289 sums).
 pub fn sums(k: &mut Kernel<'_>, seed: u64) -> Result<Verdict, Fail> {
     let s = &k.spec;
-    let name = s.name.to_string();
+    let name = s.name.clone();
     let accum = s.accum;
     if accum != Accum::F32 {
         return Ok(say(Verdict::Na, Gate::Sums, &name, &format!("declares {accum:?} sums")));
@@ -492,7 +492,7 @@ pub fn run_all(kernels: &mut [Kernel<'_>], seed: u64, t: &mut Tally) -> Result<(
             }
             continue;
         }
-        let s = input_seed(seed, k.spec.name, k.input_group);
+        let s = input_seed(seed, &k.spec.name, k.input_group);
         if let Some(g) = k.control {
             t.controls += 1;
             let v = match one(g, k, s) {
