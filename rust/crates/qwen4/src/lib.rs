@@ -16,6 +16,7 @@ pub mod gdn_reference;
 pub mod graph;
 pub mod hc_act_reference;
 pub mod hc_layout;
+pub mod moe_contract;
 pub mod moe_geometry;
 pub mod load_cache;
 pub mod metal_control;
