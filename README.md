@@ -4,9 +4,9 @@ It's experimental as the first code port (1.04 20261207) was done using GLM 5.3 
 The ported code is under rust/ folder. I used Hermes with several rust skills to provide guidance in the RUST port.
 Now porting to the latest TensorFold code base 20261208
 
-# Rust skills:
+## Rust skills:
 <p align="left">
-<a href="https://ko-fi.com/ashxhart">rewrite-rs</a>
+<p align="left"><a href="https://ko-fi.com/ashxhart">rewrite-rs</a></p>
 https://github.com/huiali/rust-skills
 https://github.com/morganlinton/BeautifulRust.
 </p>
