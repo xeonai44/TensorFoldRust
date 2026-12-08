@@ -3505,3 +3505,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `hybrid_ple_source.zig` | 22 | `crates/flashnext/src/hybrid_ple_source.rs` | The dense PLE CUDA kernels rewritten for packed inputs and F32 convolution weights: the gate's renamed kernel with packed key/value addressing and the rounded dot, the conv's float weights, the exact sigmoid and silu forms, and the serial block sum glued in. The maintained text is the caller's (upstream embeds it). One walk over an anchor-complete synthetic source (a missing or repeated anchor fails closed).
+
+## Ported (Phase 3, three-hundred-thirty-fourth tranche of the synced census — the FSR expert source edits)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fsr_source.zig` | 46 | `crates/flashnext/src/fsr_source.rs` | Slot addressing for the recorded expert arithmetic: the checked once-edits that bind the slot map and stride table into the gate or down kernel (the parameter declaration, the call's address arithmetic), the thread-group reservation through the geometry rules, and the refusals for a moved anchor or a conflicting reservation. One walk over both kinds plus the refusals (a reservation exists only before the marker, as the rule reads the prefix).
