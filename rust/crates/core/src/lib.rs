@@ -22,6 +22,7 @@ pub mod hc_pointwise;
 pub mod lane_projection;
 #[cfg(target_os = "macos")]
 pub mod modelopt;
+pub mod load_budget;
 pub mod mapped_tables;
 pub mod moe_ref;
 pub mod moe_route;
