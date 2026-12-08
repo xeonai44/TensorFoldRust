@@ -6,6 +6,7 @@ pub mod batch_state;
 pub mod config;
 pub mod cuda_gdn;
 pub mod cuda_attention;
+pub mod cuda_experts;
 pub mod draw_inputs;
 pub mod fields;
 pub mod forward_graph;

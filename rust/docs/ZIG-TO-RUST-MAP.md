@@ -3129,3 +3129,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/gdn_contract.zig` | 82 | `crates/qwen4/src/gdn_contract.rs` | The GDN contract case over the ported contract's hooks: **`GdnBackend`** (the device half as a trait: the rig, the name, the served shapes, reset/bind/launch, and the rig's output/input/intact/overlap hooks upstream's comptime bridge forwards), the **`Case`** (gate, flags, part, control, the fixture, the repetition), and **`kernel`** (the label, the control's gate mapping, the spec's accumulator/out/depth/tiles/served and the sums' two rules by part). `Spec.name` became an owned `String` so the kernel can build its label at runtime (upstream's runtime-formatted buffer). Tests: one walk pinning the shape gate, the spec's fields and the control mapping (upstream carries none in the file). Gate: qwen4 gdn_contract 1 / 0, core 107 / 0, both clippy `-D warnings` clean.
+
+## Ported (Phase 3, two-hundred-seventy-first tranche of the synced census — the routed binding)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/cuda_experts.zig` (the binding head + its test) | 1-11 | `crates/qwen4/src/cuda_experts.rs` | The routed tensor's binding: **`Binding`** (the device address and element count) and **`bind`** over the **`ExpertBuffer`** trait (the buffer's length and addressed offset): the shape check first, then the allocated element count against the buffer's extent and the addressed offset. Upstream's own test ports (the suballocation, row layout and type refusals). The `dispatchRoute`/`dispatchMix` argument walks and the `Experts` device struct ride the CUDA device tranche. `MoeError` gained the arena's refusal variant (upstream's error set unifies both). Gate: qwen4 cuda_experts 1 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.

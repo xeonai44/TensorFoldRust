@@ -26,6 +26,8 @@ pub enum MoeError {
     /// Any other cause, kept by name (upstream passes the error value
     /// through unchanged).
     Other(String),
+    /// The arena's own refusal (its extent or row checks).
+    Arena(crate::arena::ArenaError),
 }
 
 impl std::fmt::Display for MoeError {
@@ -38,11 +40,18 @@ impl std::fmt::Display for MoeError {
             MoeError::Qwen4MoeExpectedFile => f.write_str("Qwen4MoeExpectedFile"),
             MoeError::FileNotFound => f.write_str("FileNotFound"),
             MoeError::Other(name) => f.write_str(name),
+            MoeError::Arena(e) => write!(f, "{e}"),
         }
     }
 }
 
 impl std::error::Error for MoeError {}
+
+impl From<crate::arena::ArenaError> for MoeError {
+    fn from(e: crate::arena::ArenaError) -> Self {
+        MoeError::Arena(e)
+    }
+}
 
 /// The layer shard's name (upstream moe_quant.zig:11 shardName).
 pub fn shard_name(layer: usize) -> String {
