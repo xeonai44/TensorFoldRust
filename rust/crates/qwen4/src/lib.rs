@@ -20,6 +20,7 @@ pub mod moe_geometry;
 pub mod load_cache;
 pub mod metal_control;
 pub mod moe_quant;
+pub mod ple_reference;
 pub mod mtp_fixture;
 pub mod node_trace;
 pub mod rounding_bound;
