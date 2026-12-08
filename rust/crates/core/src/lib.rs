@@ -61,6 +61,7 @@ pub mod image_rows;
 pub mod prompt_cache_fork;
 pub mod prompt_cache_repeat;
 pub mod prompt_rules;
+pub mod platform;
 pub mod prompt_tail;
 pub mod route_ref;
 pub mod rows_over;

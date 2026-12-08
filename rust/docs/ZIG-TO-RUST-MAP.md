@@ -3547,3 +3547,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `mxfp4.zig` | 69 | `crates/core/src/mxfp4.rs` | Host-only MXFP4: the UE8M0 scale (2^(code-127), 255 refused), the E2M1 code table, the explicit nibble order, one 16-byte block decoded as fp64 (signed zero preserved), and the stored host view over two u8 tensors (shapes, extents and the row/index bounds checked) with per-value and per-row decode. Two walks pin the scale/code/order arithmetic and the host gates (upstream carries none in the file).
+
+## Ported (Phase 3, three-hundred-forty-first tranche of the synced census — the platform shims' host pieces)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `platform/grammar_library.zig`, `platform/experimental.zig` | 3 + 10 | `crates/core/src/platform.rs` | The grammar runtime's pinned source and clone instruction; and the experimental release gate (the DeepSeek message, the opt-in refusal reading TF_EXPERIMENTAL's value). A walk pins the gate. `platform/isolate.zig` (the forked test child) is served by Rust's own per-test harness, and the FFI memory shims consolidate with the engine's platform tranche.
