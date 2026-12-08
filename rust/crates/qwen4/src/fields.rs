@@ -46,6 +46,11 @@ impl Problem {
         &self.fit_hint
     }
 
+    /// Set the memory hint (upstream's direct `p.fit_hint` write).
+    pub fn set_fit_hint(&mut self, text: &str) {
+        self.fit_hint = text.to_string();
+    }
+
     /// Replace the name with a composed detail (upstream's direct buffer
     /// write in `moe_quant.fileError`), truncated at the same bound.
     pub fn set_name(&mut self, field: &str) {
