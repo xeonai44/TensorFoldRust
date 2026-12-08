@@ -5,6 +5,7 @@
 //! admission, and the load check (upstream's load_admission).
 
 pub mod affine;
+pub mod ane_contract_math;
 pub mod batch_meta;
 pub mod call_log;
 pub mod generated_sources;
