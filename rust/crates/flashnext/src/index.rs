@@ -377,7 +377,7 @@ fn admit_with(bytes: &[u8], config: &Config, runtime: bool) -> Result<Inventory,
     let mut files: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for file in map.values() {
         let Some(name) = file.as_str() else { return Err(IndexError::UnsafeFlashShard); };
-        if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) || !name.ends_with(".safetensors") {
+        if !tensorfold_core::checkpoint::shard_name(name) {
             return Err(IndexError::UnsafeFlashShard);
         }
         files.insert(name);

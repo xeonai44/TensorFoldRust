@@ -84,3 +84,60 @@ fn bare_text_fsr_options_refuse_before_any_payload_read() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// Upstream checkpoint_names.zig/index.zig: nested portable shard paths are
+/// admitted, while traversal, hidden, reserved, and non-safetensors parts refuse.
+#[test]
+fn nested_shard_paths_admit_and_open_but_unsafe_paths_refuse() {
+    for name in [
+        "model.safetensors",
+        "tensors/model-00001-of-00001.safetensors",
+        "tensors/sub/model.safetensors",
+    ] {
+        assert!(tensorfold_core::checkpoint::shard_name(name), "{name}");
+    }
+    for name in [
+        "../escape.safetensors",
+        "tensors/../escape.safetensors",
+        "tensors//model.safetensors",
+        "tensors/.hidden/model.safetensors",
+        "tensors\\model.safetensors",
+        "CON.safetensors",
+        "tensors/model.txt",
+    ] {
+        assert!(!tensorfold_core::checkpoint::shard_name(name), "{name}");
+    }
+
+    let config = config::parse(CHECKED_CONFIG.as_bytes()).unwrap();
+    let nested = CHECKED_INDEX.replace("\"model-", "\"tensors/model-");
+    index::admit(nested.as_bytes(), &config).unwrap();
+
+    let dir = std::env::temp_dir().join(format!("flash-nested-shards-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("tensors")).unwrap();
+    let name = "model.embed_tokens.weight";
+    let header = format!("{{\"{name}\":{{\"dtype\":\"BF16\",\"shape\":[1],\"data_offsets\":[0,2]}}}}");
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend_from_slice(header.as_bytes());
+    bytes.extend_from_slice(&0x3F80u16.to_le_bytes());
+    std::fs::write(dir.join("tensors/model-00001-of-00001.safetensors"), bytes).unwrap();
+    std::fs::write(
+        dir.join("model.safetensors.index.json"),
+        format!("{{\"weight_map\":{{\"{name}\":\"tensors/model-00001-of-00001.safetensors\"}}}}"),
+    ).unwrap();
+    let files = tensorfold_core::checkpoint::shard_files(&dir).unwrap();
+    assert_eq!(1, files.len());
+    assert!(files[0].ends_with("tensors/model-00001-of-00001.safetensors"));
+    let checkpoint = tensorfold_core::checkpoint::Checkpoint::open(&dir).unwrap();
+    assert_eq!(2, checkpoint.get(name).unwrap().data.len());
+
+    std::fs::write(
+        dir.join("model.safetensors.index.json"),
+        "{\"weight_map\":{\"x\":\"../escape.safetensors\"}}",
+    ).unwrap();
+    assert!(matches!(
+        tensorfold_core::checkpoint::shard_files(&dir),
+        Err(tensorfold_core::checkpoint::OpenError::BadIndex)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}

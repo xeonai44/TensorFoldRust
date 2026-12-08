@@ -299,6 +299,35 @@ impl Checkpoint {
 ///
 /// Upstream: `checkpoint.zig` `shardFiles` — the file list every backend's load walks
 /// (qwen3_5's model.zig:31 calls it before its selected Metal reads).
+/// A portable shard path inside the model directory: plain `.safetensors`
+/// components joined by `/`, with no hidden/empty/traversal/reserved parts.
+/// Port of upstream `core/checkpoint_names.zig` and FlashNext `plainPart`.
+pub fn shard_name(name: &str) -> bool {
+    fn plain_part(part: &str) -> bool {
+        if part.is_empty() || part.starts_with('.') || part.ends_with(['.', ' ']) {
+            return false;
+        }
+        if part.bytes().any(|c| c < 0x20 || c == 0x7f) {
+            return false;
+        }
+        if part.contains(['\\', ':', '<', '>', '"', '|', '?', '*']) {
+            return false;
+        }
+        let stem = part.split('.').next().unwrap_or(part);
+        if ["CON", "PRN", "AUX", "NUL"].iter().any(|reserved| stem.eq_ignore_ascii_case(reserved)) {
+            return false;
+        }
+        if stem.len() == 4 && matches!(stem.as_bytes()[3], b'1'..=b'9') {
+            let prefix = &stem[..3];
+            if prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT") {
+                return false;
+            }
+        }
+        true
+    }
+    name.ends_with(".safetensors") && name.split('/').all(plain_part)
+}
+
 pub fn shard_files(dir: &Path) -> Result<Vec<PathBuf>, OpenError> {
     let index = dir.join("model.safetensors.index.json");
     if index.is_file() {
@@ -316,6 +345,9 @@ pub fn shard_files(dir: &Path) -> Result<Vec<PathBuf>, OpenError> {
             .collect();
         files.sort();
         files.dedup();
+        if files.iter().any(|name| !shard_name(name)) {
+            return Err(OpenError::BadIndex);
+        }
         for name in &files {
             let path = dir.join(name);
             if !path.is_file() {

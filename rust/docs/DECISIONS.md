@@ -493,3 +493,19 @@ text roots and Qwen4's 16 per-head tables explicitly.
 **Consequences:** All six upstream test groups pass, including Qwen4's 40-layer 4/64
 width set and mixed-table refusal. Full FlashNext tests, strict clippy, workspace check,
 and workspace tests pass. Metal `apply` and warmup remain unclaimed runtime work.
+
+## ADR-027: Validate nested shard paths at the file-opening boundary
+
+**Context:** Upstream accepts nested shard paths such as
+`tensors/model-00001-of-00001.safetensors`. Allowing `/` without component validation
+would also admit traversal and platform-specific unsafe names.
+
+**Decision:** Share one component validator between core checkpoint loading and
+FlashNext admission. Require `.safetensors`, reject empty/hidden/traversal components,
+control characters, Windows separators/reserved names, and reserved punctuation. Run
+the check before `dir.join(name)`, and return `BadIndex` for an unsafe indexed path.
+
+**Consequences:** Nested index admission and a real nested `Checkpoint::open` both pass,
+while `../escape.safetensors` refuses before any file operation. Core and FlashNext
+suites, production-core/all-target-FlashNext clippy, and the full workspace pass. Strict
+core all-target clippy still reaches pre-existing errors in unrelated test modules.

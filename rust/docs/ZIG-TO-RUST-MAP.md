@@ -17,7 +17,8 @@ Upstream baseline `615568289`; issue #1 tracks the remaining sync.
 |---|---|---|
 | `families/flashnext/config.zig` (`qwen4_moe`, `max_position_embeddings`) | `crates/flashnext/src/config.rs` | Ported; both model-type spellings and the context limit parse. |
 | `families/flashnext/shape.zig` | `crates/flashnext/src/shape.rs` | Explicit 125B/35B geometry, derived widths, JSON/config matching. |
-| `families/flashnext/index.zig` (bare text, per-head tables, optional MTP) | `crates/flashnext/src/index.rs` | Ported with the pinned upstream 35B config/index fixtures and negative FSR/layout gates. Nested `tensors/` shard paths remain a follow-up. |
+| `families/flashnext/index.zig` (bare text, per-head tables, optional MTP) | `crates/flashnext/src/index.rs` | Ported with the pinned upstream 35B config/index fixtures and negative FSR/layout gates. Portable nested shard paths are admitted; traversal, hidden, reserved, and non-safetensors components refuse. |
+| `core/checkpoint_names.zig` and `core/checkpoint.zig` shard paths | `crates/core/src/checkpoint.rs` | Nested paths open through production `Checkpoint::open`; unsafe components return `BadIndex` before path joining. |
 | `families/flashnext/load_admission.zig` (`Admitted`, `checkFsr`) | `crates/flashnext/src/load_admission.rs` | Metadata inspection and exact bare-text FSR refusals; the existing 6-bit runtime gate remains intact. |
 | `families/flashnext/load_weights.zig` (metadata inventory and per-open seen set) | `crates/flashnext/src/load_weights.rs` | Inventory bounds, declared-width pricing, 256-expert and bare-text tests; each checkpoint open owns a fresh seen-name set. TFQ3 sidecar accounting remains open. |
 | `families/flashnext/engine_widths.zig` (direct-read width set) | `crates/flashnext/src/engine_widths.rs` | Expert gate/up agreement, embedding/PLE widths, 16-table Qwen4 reads, uniform 6/32 detection, and mismatch refusals pass. Metal `apply`/warmup remains open. |
