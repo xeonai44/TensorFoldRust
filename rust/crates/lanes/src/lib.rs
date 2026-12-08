@@ -45,6 +45,7 @@ pub mod cost_rule;
 pub mod lane_host;
 pub mod config;
 pub mod depth;
+pub mod embedding;
 pub mod engine;
 pub mod events;
 pub mod fake;

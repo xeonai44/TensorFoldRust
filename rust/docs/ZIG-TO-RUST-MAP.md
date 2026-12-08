@@ -3415,3 +3415,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `prompt_tail.zig` | 64 | `crates/core/src/prompt_tail.rs` | Which rows of a prompt chunk's last layer feed the head: the 128-row tile, the facts (rows, segments, other readers, the layer's range ability), the tail's start or none, the reads record, and the unread rule. Upstream's three walks pass (the unread table, the tile holding the kept row for every size, the readers/cut refusals). Gate: core 180 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-nineteenth tranche of the synced census — the lane embedding surface)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `lanes/embedding.zig` | 65 | `crates/lanes/src/embedding.rs` | The embedding surface: the **`Info`** facts (dimensions, vocabulary, batch bounds, the MRL widths or the range's floor) with **`dimension`** (the request's declared width, else the full one, else the refusal), the **`Batch`** (token ends, width, borrowed output) with **`validate`** (growing boundaries over the context, vocabulary, the output's exact size and its non-aliasing against the request's storage), and the overlap rule. Upstream's MRL walk passes plus a batch walk. Gate: lanes 98 / 0, `cargo clippy -p tensorfold-lanes --all-targets -- -D warnings` clean.
