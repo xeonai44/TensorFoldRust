@@ -6,11 +6,11 @@ Now porting to the latest TensorFold code base 20261208
 
 ## Rust skills:
 <p align="left">
-<p align="left"><a href="https://ko-fi.com/ashxhart">rewrite-rs</a></p>
-https://github.com/huiali/rust-skills
-https://github.com/morganlinton/BeautifulRust.
+<p align="left"><a href="https://github.com/BeautifulRust/rewrite-rs">rewrite-rs</a></p>
+<p align="left"><a href="https://github.com/huiali/rust-skills">rust-skills</a></p>
+<p align="left"><a href="https://github.com/morganlinton/BeautifulRust">BeautifulRust</a></p>
 </p>
-
+<p align="left"></p>
 
 <p align="center">
   <a href="https://ko-fi.com/ashxhart">Help Support TensorFold</a> ·
