@@ -61,3 +61,332 @@ pub use crate::bf16_round::bits as to_bf16;
 pub fn from_bf16(h: u16) -> f32 {
     f32::from_bits((h as u32) << 16)
 }
+
+/// An accumulator's unit roundoff: half its ulp at 1 (upstream
+/// contract.zig:8 unit).
+pub fn unit(a: Accum) -> f64 {
+    match a {
+        Accum::F32 => 2f64.powi(-24),
+        Accum::F16 => 2f64.powi(-11),
+        Accum::Bf16 => 2f64.powi(-8),
+        Accum::None => 0.0,
+    }
+}
+
+/// An output element as the device writes it; raw outputs are compared by
+/// the kernel's own check (upstream contract.zig:18 Elem).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Elem {
+    F32,
+    Bf16,
+    F16,
+    Raw,
+}
+
+/// The element's stored bytes (upstream contract.zig:20 size).
+pub fn size(e: Elem) -> usize {
+    match e {
+        Elem::F32 => 4,
+        Elem::Bf16 | Elem::F16 => 2,
+        Elem::Raw => 1,
+    }
+}
+
+/// Element `i` of `bytes` read as `e` (little-endian, as both backends
+/// write) (upstream contract.zig:29 read).
+pub fn read(e: Elem, bytes: &[u8], i: usize) -> f64 {
+    match e {
+        Elem::F32 => f32::from_le_bytes(bytes[4 * i..][..4].try_into().expect("4 bytes")) as f64,
+        Elem::Bf16 => from_bf16(u16::from_le_bytes(bytes[2 * i..][..2].try_into().expect("2 bytes"))) as f64,
+        Elem::F16 => crate::exl3_format::f64_of_f16_bits(u16::from_le_bytes(
+            bytes[2 * i..][..2].try_into().expect("2 bytes"),
+        )),
+        Elem::Raw => bytes[i] as f64,
+    }
+}
+
+/// One dimension's edges: its tile, the step a valid size moves by, and
+/// the smallest valid size (size 0: no edges) (upstream contract.zig:58
+/// Tile).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tile {
+    pub size: usize,
+    pub step: usize,
+    pub min: usize,
+}
+
+impl Default for Tile {
+    fn default() -> Tile {
+        Tile {
+            size: 0,
+            step: 1,
+            min: 1,
+        }
+    }
+}
+
+/// The five gates, in the order a kernel meets them (upstream
+/// contract.zig:61 Gate).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gate {
+    Nonfinite,
+    Repeat,
+    Shapes,
+    Sums,
+    Limits,
+}
+
+/// A shipped kernel's reported failure: that gate must keep failing, and
+/// says KNOWN until a fix lands (upstream contract.zig:64 Known).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Known<'a> {
+    pub gate: Gate,
+    pub finding: &'a str,
+}
+
+/// How a kernel treats NaN and infinities: as float64 arithmetic on its
+/// formula does, or by a rule it states (upstream contract.zig:67 Nan).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Nan<'a> {
+    #[default]
+    Propagate,
+    Stated(&'a str),
+}
+
+/// Gate 4: the least factor by which its inputs must make fp16 and bf16
+/// sums miss (0: not provable; `why` says why) (upstream contract.zig:70
+/// Sums).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sums<'a> {
+    pub f16: f64,
+    pub bf16: f64,
+    pub why: &'a str,
+    pub exact: bool,
+}
+
+impl Default for Sums<'_> {
+    fn default() -> Sums<'static> {
+        Sums {
+            f16: 100.0,
+            bf16: 100.0,
+            why: "",
+            exact: true,
+        }
+    }
+}
+
+/// A kernel's registration: what it computes in, what it may touch, where
+/// it is served and what it replaces (upstream contract.zig:73 Spec).
+pub struct Spec<'a> {
+    pub name: &'a str,
+    pub accum: Accum,
+    /// The longest chain of roundings any output's sums pass through at a
+    /// shape.
+    pub depth: fn(Shape) -> usize,
+    /// fp32 roundings after the sums (scales, rsqrt, exp): each adds
+    /// 2^-24 of the value to the bound.
+    pub ops: f64,
+    /// Roundings to the output's own type before its last one (a bf16
+    /// product of bf16 values).
+    pub mids: f64,
+    pub out: Elem,
+    /// The precision a kernel stores at when that is narrower than `out`
+    /// (bf16 values in fp32 words); None means `out`.
+    pub store: Option<Elem>,
+    pub in_place: bool,
+    /// A replacement kernel's outputs must equal this kernel's bits on the
+    /// same inputs.
+    pub replaces: Option<&'a str>,
+    pub nan: Nan<'a>,
+    /// Edges in rows, outputs a row and the reduction length.
+    pub tiles: [Tile; 3],
+    /// Shapes the engine calls it at: the shapes gate runs each, and the
+    /// largest bounds the edges.
+    pub served: &'a [Shape],
+    pub sums: Sums<'a>,
+    pub known: Option<Known<'a>>,
+}
+
+impl<'a> Spec<'a> {
+    /// A spec with upstream's defaults (the fields the struct gives).
+    pub fn new(name: &'a str, accum: Accum, depth: fn(Shape) -> usize, out: Elem, served: &'a [Shape]) -> Spec<'a> {
+        Spec {
+            name,
+            accum,
+            depth,
+            ops: 0.0,
+            mids: 0.0,
+            out,
+            store: None,
+            in_place: false,
+            replaces: None,
+            nan: Nan::Propagate,
+            tiles: [Tile::default(); 3],
+            served,
+            sums: Sums::default(),
+            known: None,
+        }
+    }
+}
+
+/// Half an output ulp relative to the value: the output's own rounding
+/// (upstream contract.zig:98 outUnit).
+fn out_unit(e: Elem) -> f64 {
+    match e {
+        Elem::F32 => 2f64.powi(-24),
+        Elem::Bf16 => 2f64.powi(-8),
+        Elem::F16 => 2f64.powi(-11),
+        Elem::Raw => 0.0,
+    }
+}
+
+/// The smallest step an output can take near zero: a floor no rounding can
+/// go under (upstream contract.zig:108 outFloor).
+fn out_floor(e: Elem) -> f64 {
+    match e {
+        Elem::F32 => f64::from_bits(1), // 2^-149
+        Elem::Bf16 => 2f64.powi(-133),
+        Elem::F16 => 2f64.powi(-24),
+        Elem::Raw => 0.0,
+    }
+}
+
+/// gamma(d) = d u / (1 - d u): the worst relative error of a d-deep chain
+/// of roundings at unit roundoff u (upstream contract.zig:118 gamma).
+pub fn gamma(d: f64, u: f64) -> f64 {
+    if d * u < 0.5 {
+        d * u / (1.0 - d * u)
+    } else {
+        1.0
+    }
+}
+
+/// The allowed |got - want|: the sums' gamma(depth) of their terms'
+/// magnitude, the ops, then the store's rounding (upstream
+/// contract.zig:123 bound).
+pub fn bound(s: &Spec<'_>, shape: Shape, want: f64, mag: f64) -> f64 {
+    let st = s.store.unwrap_or(s.out);
+    let work = gamma((s.depth)(shape) as f64, unit(s.accum)) * mag
+        + (s.ops * 2f64.powi(-24) + s.mids * out_unit(st)) * want.abs();
+    work + out_unit(st) * (want.abs() + work) + out_floor(st)
+}
+
+/// The allowed |got - want| when every sum is exact in fp32 in any order
+/// (gate 4's inputs): the ops and the rounding (upstream contract.zig:130
+/// boundExact).
+pub fn bound_exact(s: &Spec<'_>, want: f64) -> f64 {
+    let st = s.store.unwrap_or(s.out);
+    let work = (s.ops * 2f64.powi(-24) + s.mids * out_unit(st)) * want.abs();
+    work + out_unit(st) * (want.abs() + work) + out_floor(st)
+}
+
+/// The served shapes, then per tiled dimension of the first: least,
+/// tile - step, tile, tile + step, largest served (upstream
+/// contract.zig:137 shapes).
+pub fn shapes(s: &Spec<'_>) -> Vec<Shape> {
+    let mut out: Vec<Shape> = Vec::new();
+    for x in s.served {
+        add(&mut out, *x);
+    }
+    let base = s.served[0];
+    for (d, t) in s.tiles.iter().enumerate() {
+        if t.size == 0 {
+            continue;
+        }
+        let mut top: usize = 0;
+        for x in s.served {
+            top = top.max(dim(*x, d));
+        }
+        for v in [t.min, t.size.saturating_sub(t.step), t.size, t.size + t.step, top] {
+            if v < t.min || v > top || v % t.step != 0 {
+                continue;
+            }
+            let mut x = base;
+            set(&mut x, d, v);
+            add(&mut out, x);
+        }
+    }
+    out
+}
+
+fn dim(x: Shape, d: usize) -> usize {
+    match d {
+        0 => x.rows,
+        1 => x.n,
+        _ => x.k,
+    }
+}
+
+fn set(x: &mut Shape, d: usize, v: usize) {
+    match d {
+        0 => x.rows = v,
+        1 => x.n = v,
+        _ => x.k = v,
+    }
+}
+
+fn add(out: &mut Vec<Shape>, x: Shape) {
+    if !out.contains(&x) {
+        out.push(x);
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flat(_: Shape) -> usize {
+        1
+    }
+
+    #[test]
+    fn classes_are_exact_and_the_bound_grows_with_depth_magnitude_and_the_outputs_rounding() {
+        // upstream contract.zig:182's test
+        assert_eq!(class_of(f64::NAN), Class::Nan);
+        assert_eq!(class_of(f64::NEG_INFINITY), Class::NegInf);
+        assert_eq!(class_of(-0.0), Class::Finite);
+        let mut s = Spec::new(
+            "t",
+            Accum::F32,
+            flat,
+            Elem::Bf16,
+            &[Shape { rows: 1, n: 1, k: 1 }],
+        );
+        let b = bound(&s, Shape { rows: 1, n: 1, k: 64 }, 1.0, 1.0);
+        assert!(b > 2f64.powi(-8) && b < 2f64.powi(-8) + 2f64.powi(-20), "{b}");
+        s.out = Elem::F32;
+        assert!(bound(&s, Shape { rows: 1, n: 1, k: 1 }, 1.0, 1.0) < 2f64.powi(-22));
+        assert_eq!(bound_exact(&s, 0.0), f64::from_bits(1));
+        assert_eq!(to_bf16(1.0), 0x3f80);
+        assert_eq!(to_bf16(1.0 + 2f32.powi(-8)), 0x3f80); // halfway rounds to even
+        assert!(from_bf16(to_bf16(f32::NAN)).is_nan());
+    }
+
+    #[test]
+    fn edges_the_tile_less_a_step_the_tile_the_tile_plus_a_step_the_least_and_the_largest_served() {
+        // upstream contract.zig:198's test
+        let s = Spec {
+            name: "t",
+            accum: Accum::F32,
+            depth: flat,
+            out: Elem::F32,
+            tiles: [
+                Tile { size: 16, ..Tile::default() },
+                Tile::default(),
+                Tile { size: 64, step: 32, min: 32 },
+            ],
+            served: &[
+                Shape { rows: 4, n: 8, k: 128 },
+                Shape { rows: 32, n: 8, k: 256 },
+            ],
+            ..Spec::new("t", Accum::F32, flat, Elem::F32, &[])
+        };
+        let got = shapes(&s);
+        let rows: Vec<usize> = got[2..].iter().filter(|x| x.k == 128).map(|x| x.rows).collect();
+        assert_eq!(rows, [1, 15, 16, 17, 32]);
+        let ks: Vec<usize> = got[2..].iter().filter(|x| x.rows == 4).map(|x| x.k).collect();
+        // 128 is served already
+        assert_eq!(ks, [32, 64, 96, 256]);
+    }
+}
