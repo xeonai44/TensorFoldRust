@@ -17,5 +17,7 @@ pub mod hc_layout;
 pub mod moe_geometry;
 pub mod metal_control;
 pub mod moe_quant;
+pub mod mtp_fixture;
+pub mod node_trace;
 pub mod rounding_bound;
 pub mod quant;
