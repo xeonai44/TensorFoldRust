@@ -19,8 +19,10 @@ use crate::weights::{Adapter, Weights};
 /// Ranks a lesson adds at each layer (upstream adapters.zig:14 block).
 pub const BLOCK: usize = 16;
 
-/// Thirty-two lessons' blocks (upstream adapters.zig:15 max_rank).
-pub const MAX_RANK: usize = 512;
+/// A hundred and twenty-eight lessons' blocks, each layer's buffers grown
+/// to it as lessons come (upstream adapters.zig:18 max_rank, which is
+/// `living/learn_shape.zig:4` now).
+pub const MAX_RANK: usize = 2048;
 
 pub const MAX_BLOCKS: usize = MAX_RANK / BLOCK;
 
@@ -39,6 +41,18 @@ pub const CANDIDATES: usize = 64;
 /// must stay): rate, moments' decays, epsilon (upstream adapters.zig:22
 /// hyper).
 pub const HYPER: [f32; 4] = [3e-4, 0.9, 0.999, 1e-8];
+
+/// Steps a learning rate holds before it halves (upstream learn_shape.zig:25
+/// settle).
+pub const SETTLE: u64 = 60;
+
+/// Adam's settings at a step: the rate halves every `SETTLE` steps, three
+/// times at most (upstream learn_shape.zig:17 hyperAt).
+pub fn hyper_at(step: u64) -> [f32; 4] {
+    let mut h = HYPER;
+    h[0] /= (1u32 << (step / SETTLE).min(3)) as f32;
+    h
+}
 
 /// Each new input direction's length, as MLX's LoRA draws its down
 /// factor's columns (uniform within 1 / sqrt(in)) (upstream
@@ -394,6 +408,19 @@ fn frame_site(site: &mut Site) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn the_learning_rate_halves_every_settle_steps_three_times_at_most() {
+        // upstream learn_shape.zig:17's rule
+        assert_eq!(hyper_at(0), HYPER);
+        assert_eq!(hyper_at(SETTLE - 1), HYPER);
+        assert_eq!(hyper_at(SETTLE)[0], HYPER[0] / 2.0);
+        assert_eq!(hyper_at(3 * SETTLE)[0], HYPER[0] / 8.0);
+        assert_eq!(hyper_at(100 * SETTLE)[0], HYPER[0] / 8.0);
+        // the other settings hold
+        assert_eq!(&hyper_at(200)[1..], &HYPER[1..]);
+    }
+
     use super::{Sites, BLOCK, MAX_RANK, SCALE, SHUT};
 
     /// The Lightning config (crate::config's pinned shape; this test's

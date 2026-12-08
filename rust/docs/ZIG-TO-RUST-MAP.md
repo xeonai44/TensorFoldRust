@@ -3553,3 +3553,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `platform/grammar_library.zig`, `platform/experimental.zig` | 3 + 10 | `crates/core/src/platform.rs` | The grammar runtime's pinned source and clone instruction; and the experimental release gate (the DeepSeek message, the opt-in refusal reading TF_EXPERIMENTAL's value). A walk pins the gate. `platform/isolate.zig` (the forked test child) is served by Rust's own per-test harness, and the FFI memory shims consolidate with the engine's platform tranche.
+
+## Reconciled (Phase 3, three-hundred-forty-second tranche of the synced census — the learned change's shape)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `living/learn_shape.zig` (through `families/nemotron/adapters.zig`) | 25 | `crates/nemotron/src/adapters.rs` (updated) | The learned change's shape: the port's `MAX_RANK` follows the upstream's growth from 512 to 2048 (a hundred and twenty-eight lessons' blocks), and the new `SETTLE` (60) and `HYPER_AT` (the rate halving three times at most) join the constants. The nemotron suite stays green (58 unit + 2 integration), with a walk for the step schedule. This is the issue's family-reconciliation track: the new upstream value ported into the already-ported family.
