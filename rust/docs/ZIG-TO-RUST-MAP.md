@@ -3343,3 +3343,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/lanes/cost_context.zig`, `prefill_widths.zig`, `grammar_readiness.zig`, `core/cuda_pool_sizing.zig`, `engine_cache_plan.zig`, `page_disk_manifest.zig` | 8-24 each | `crates/lanes/src/{cost_context,prefill_widths,grammar_readiness}.rs`, `crates/core/src/{cuda_pool_sizing,engine_cache_plan,page_disk_manifest}.rs` | The scratch context's prompt-room formula; the prefill-width observation that never fails inference; the grammar compiler's readiness ABI (upstream's own walk); the CUDA pool sizing record; the startup cache plan's metadata; and the page-disk manifest's extern records with the checked parse (prefix/parts, page sum, part extents, the legacy saved count). Pinned walks where upstream has none. Gate: core 144 / 0, lanes 92 / 0, both clippy `-D warnings` clean.
+
+## Ported (Phase 3, three-hundred-sixth tranche of the synced census — six more core leaves)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `exlr8_native_vectors.zig`, `engine_witness.zig`, `picture/normalize.zig`, `tfq_ranges.zig`, `tokenizer/json_depth.zig`, `chunked_write.zig` | 11-36 each | `crates/core/src/{exlr8_native_vectors,engine_witness,picture_normalize,tfq_ranges,json_depth,chunked_write}.rs` | The EXLR8 native digests; the engine witness' facts and source; the image processors' per-channel tables (four modes); the quantized shard's payload-range overlap walk (upstream's test); the JSON depth reader (upstream's escaped-string test); and the bounded chunked writes under XNU's INT_MAX (a sink trait and the file path). Gate: core 149 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
