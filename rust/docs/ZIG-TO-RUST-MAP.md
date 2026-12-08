@@ -3475,3 +3475,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `cuda_gradient_gate.zig`, `tp_poll.zig`, `shape_edit.zig`, `cuda_norms.zig`, `vision_memory.zig` | 20-35 each | `crates/flashnext/src/{cuda_gradient_gate,tp_poll,shape_edit,cuda_norms,vision_memory}.rs` | The 0.15 gradient gate over both paths/steps/samples (upstream's walk); the bounded spin before a sleep with both bounds (a walk); the checked shape edits (upstream's rules in an engine-importable file); the checkpoint-wide norm convention's offset by median and share (upstream's walk, mixed and non-finite refused); and the vision path's byte plan folded into the startup extra. Gate: flashnext 85 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-twenty-ninth tranche of the synced census — the scale pair table and host sync stats)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `scale_pairs.zig`, `tp_sync_stats.zig` | 45 + 56 | `crates/flashnext/src/{scale_pairs,tp_sync_stats}.rs` | The bf16 (scale, bias) pairs indexed by first-seen order through an open-addressed table (upstream's walk recovering each group's values); and the optional host-wall timing of handoffs (a stage span on a `Clock` trait, the per-kind buckets, the periodic mean/max report). Gate: flashnext 87 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.

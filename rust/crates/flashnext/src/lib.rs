@@ -25,10 +25,12 @@ pub mod fsr_buffer;
 pub mod gdn_source;
 pub mod load_prefix;
 pub mod proposal_table;
+pub mod scale_pairs;
 pub mod shape_edit;
 pub mod spec;
 pub mod tp_job;
 pub mod tp_poll;
+pub mod tp_sync_stats;
 pub mod vision_memory;
 #[cfg(target_os = "macos")]
 pub mod engine;
