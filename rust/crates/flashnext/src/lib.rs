@@ -6,6 +6,7 @@
 
 pub mod affine;
 pub mod ane_contract_math;
+pub mod ane_policy;
 pub mod batch_meta;
 pub mod call_log;
 pub mod generated_sources;
