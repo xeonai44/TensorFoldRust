@@ -27,6 +27,8 @@ pub mod load_prefix;
 pub mod proposal_table;
 pub mod pack_source_binding;
 pub mod rotary_config;
+pub mod cuda_mtp_plan;
+pub mod rotary_domain;
 pub mod scale_pairs;
 pub mod shape_edit;
 pub mod spec;

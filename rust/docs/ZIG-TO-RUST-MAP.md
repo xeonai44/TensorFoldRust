@@ -3487,3 +3487,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `rotary_config.zig`, `pack_source_binding.zig` | 40 + 53 | `crates/flashnext/src/{rotary_config,pack_source_binding}.rs` | The engine's 35-word static rotary table (the log2 base, the flag, the scale, the YaRN frequencies from the core's shared computation); and the source metadata binding (the stable lines in order and each payload after its saved one; the payload-only evidence by shard). The walk for the table pins its words; the binding's walk pins the ordering rules it found (a short current list with an intervening stable line does not match, as upstream's walk implies). Gate: flashnext 89 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-thirty-first tranche of the synced census — the rotary domain and the batched MTP plan)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `rotary_domain.zig`, `cuda_mtp_plan.zig` | 35 + 61 | `crates/flashnext/src/{rotary_domain,cuda_mtp_plan}.rs` | The six contract rotary roles' finite scalar domain (the stride, the count, the point with the M-RoPE axis rule, the mode tables and their byte-exact identification) and the batched MTP head's plan (the piece rows, the lean prefill piece, the reserve arithmetic, the capacity-bounded plan and the lanes' grouping with the first lane always in). One walk each pins them (upstream carries none in either file). Gate: flashnext 91 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.
