@@ -17,6 +17,7 @@ pub mod frags;
 pub mod fence;
 #[cfg(target_os = "macos")]
 pub mod hc;
+pub mod hc_activation_metal_impl;
 pub mod hc_pointwise;
 #[cfg(target_os = "macos")]
 pub mod lane_projection;

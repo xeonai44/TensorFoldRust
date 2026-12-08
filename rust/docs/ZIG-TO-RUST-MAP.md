@@ -3421,3 +3421,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `lanes/embedding.zig` | 65 | `crates/lanes/src/embedding.rs` | The embedding surface: the **`Info`** facts (dimensions, vocabulary, batch bounds, the MRL widths or the range's floor) with **`dimension`** (the request's declared width, else the full one, else the refusal), the **`Batch`** (token ends, width, borrowed output) with **`validate`** (growing boundaries over the context, vocabulary, the output's exact size and its non-aliasing against the request's storage), and the overlap rule. Upstream's MRL walk passes plus a batch walk. Gate: lanes 98 / 0, `cargo clippy -p tensorfold-lanes --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-twentieth tranche of the synced census — the Metal HC activation adapter)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `hc_activation_metal_impl.zig` | 67 | `crates/core/src/hc_activation_metal_impl.rs` | The hyper-connection activations bound as checked device views before any command: the control names, the **`View`** (the buffer's device identity, the in-bounds span, the address sum), the **`source`** splice (both wrapper headers exactly once, the contract define when controls), and the **`Kernels`** (the compiled pipelines with their thread bound checked, and the encode validating the layout before binding the buffers, the params and the dispatch). One walk pins the splice (upstream carries none in the file); the device encode rides the Metal session. Gate: core 181 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
