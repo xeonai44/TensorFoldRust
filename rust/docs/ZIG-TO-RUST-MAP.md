@@ -3379,3 +3379,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `lanes/mtp_policy.zig`, `exlr8_v4_vectors.zig` | 49 + 45 | `crates/lanes/src/mtp_policy.rs`, `crates/core/src/exlr8_v4_vectors.rs` | The explicit MTP controls (the cap over a round's maximum, the floor configured into a `Rule` trait, the prefix that always keeps the first draft and stops at the floor, and the cumulative chain chances with their probability gate; upstream's walk). And the published EXLR8 FORMAT.md digests as data (four codebook rows, 36 tile rows). Gate: core 167 / 0, lanes 96 / 0, both clippy `-D warnings` clean.
+
+## Ported (Phase 3, three-hundred-thirteenth tranche of the synced census — the wait reasons and the YaRN rope)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `wait_reason.zig`, `rope_yarn.zig` | 51 + 52 | `crates/core/src/{wait_reason,rope_yarn}.rs` | The fixed reason ledger (ten waits in their client-code order, eight refusals, six failures; upstream's walk) and transformers' static YaRN table (the frequency interpolation between the low and high dims and the attention scale). Both upstream YaRN word tables pass exactly, for factors 4 and 2. Gate: core 170 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.

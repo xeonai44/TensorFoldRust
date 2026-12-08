@@ -59,6 +59,7 @@ pub mod runtime_lora_target;
 pub mod paced_read;
 pub mod quant;
 pub mod rope_freq;
+pub mod rope_yarn;
 #[cfg(target_os = "macos")]
 pub mod checkpoint_metal;
 #[cfg(target_os = "macos")]
@@ -96,6 +97,7 @@ pub mod copy_index;
 pub mod direct_io;
 pub mod snapshot_file;
 pub mod weight_only;
+pub mod wait_reason;
 pub mod wyhash;
 pub mod draft_depth;
 pub mod heat;
