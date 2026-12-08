@@ -3397,3 +3397,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `load_budget.zig` | 59 | `crates/core/src/load_budget.rs` | What a Mac family's load may hold below the panic line: the default share (0.75) and the 2 GiB margin, **`limit`** (the share of RAM, or the textual GB capped at the working set and refused past RAM or for bad text), **`caches`** (the limit less the resident and the margin), and **`longest`** (the bisected context whose caches fit). Both upstream walks pass. Gate: core 175 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-sixteenth tranche of the synced census — the checkpoint fixture)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `checkpoint_fixture.zig` | 53 | `crates/core/src/checkpoint_fixture.rs` | Synthetic safetensors images for host loader walks: the entry record, the header written independently of the production parser (the offsets following the payloads), the 16-byte-aligned form, and the file write. One walk feeds both forms back through the port's own reader and checks the written bytes. Gate: core 176 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
