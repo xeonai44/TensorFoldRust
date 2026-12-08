@@ -3117,3 +3117,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/node_trace.zig` + `mtp_fixture.zig` | 22 + 26 | `crates/qwen4/src/node_trace.rs`, `crates/qwen4/src/mtp_fixture.rs` | The optional diagnostic tap (the `Emit` trait for upstream's fn pointer + ctx, the `Sink` tapping whole tensors or row windows with the arena's tensor, the kind mapping, the label's layer/scope/node forms) and the MTP test fixture (`config`/`native` routing the tiny and native dense fixtures through the qwen4_moe pack shape with the appended fields, `ple_layer_ids` cleared for the native engine). Tests: one walk each (upstream carries none in either file) over a recording tap and an admitting routed config. Gate: qwen4 green, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-sixty-ninth tranche of the synced census — the load cache's release)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/load_cache.zig` | 64 | `crates/qwen4/src/load_cache.rs` | After a load, the cache releases every checkpoint file nothing reads at runtime: the **`CacheFile`** and **`LiveModel`** traits (upstream's `anytype` file list and model), the dotted-prefix liveness rule (the embedding root and each layer's PLE table), and the inode-sharing rule (a live file with the same inode keeps the shard). Upstream's test ports: load-only files leave, the runtime lookup companions and the mixed shard's aliases stay, and a live file that cannot stat keeps the load-only one too. Gate: qwen4 load_cache 1 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
