@@ -3565,3 +3565,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `living/pocket_clock.zig` | 37 | `crates/nemotron/src/pocket_clock.rs` | Where a pocket lesson's round spends its time: the five phases, the trainer pass/row counts, and the round clock that accumulates each phase (seconds, passes, rows), prints its one line and clears for the next round, plus the awake clock as the port's `Clock` trait. One walk pins the accumulation, the print and the reset (upstream carries none in the file).
+
+## Ported (Phase 3, three-hundred-forty-fourth tranche of the synced census — the queued flight's fallback)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/flight_fallback.zig` | 44 | `crates/qwen27/src/flight_fallback.rs` | A queued one-row flight that cannot stage its uploads takes the synchronous step instead of failing the reply: the staging predicate, the `Flight` trait for the runner's two steps, and the fallback that runs sync only on a staging error. All three upstream walks pass (the overflow falls back, a queued handle skips sync, every other error still fails).

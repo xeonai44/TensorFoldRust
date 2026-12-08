@@ -21,6 +21,7 @@ pub mod prompt_state_gpu;
 pub mod quant_gpu;
 pub mod runtime_sources;
 pub mod decode_round;
+pub mod flight_fallback;
 pub mod dflash;
 #[cfg(target_os = "macos")]
 pub use dflash::lanes_backend;
