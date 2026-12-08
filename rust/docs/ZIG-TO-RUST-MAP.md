@@ -3481,3 +3481,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `scale_pairs.zig`, `tp_sync_stats.zig` | 45 + 56 | `crates/flashnext/src/{scale_pairs,tp_sync_stats}.rs` | The bf16 (scale, bias) pairs indexed by first-seen order through an open-addressed table (upstream's walk recovering each group's values); and the optional host-wall timing of handoffs (a stage span on a `Clock` trait, the per-kind buckets, the periodic mean/max report). Gate: flashnext 87 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-thirtieth tranche of the synced census — the rotary config and the pack source binding)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `rotary_config.zig`, `pack_source_binding.zig` | 40 + 53 | `crates/flashnext/src/{rotary_config,pack_source_binding}.rs` | The engine's 35-word static rotary table (the log2 base, the flag, the scale, the YaRN frequencies from the core's shared computation); and the source metadata binding (the stable lines in order and each payload after its saved one; the payload-only evidence by shard). The walk for the table pins its words; the binding's walk pins the ordering rules it found (a short current list with an intervening stable line does not match, as upstream's walk implies). Gate: flashnext 89 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.

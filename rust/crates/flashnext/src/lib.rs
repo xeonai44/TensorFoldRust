@@ -25,6 +25,8 @@ pub mod fsr_buffer;
 pub mod gdn_source;
 pub mod load_prefix;
 pub mod proposal_table;
+pub mod pack_source_binding;
+pub mod rotary_config;
 pub mod scale_pairs;
 pub mod shape_edit;
 pub mod spec;
