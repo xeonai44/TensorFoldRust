@@ -19,12 +19,17 @@ pub mod dense;
 #[cfg(target_os = "macos")]
 pub mod gdn;
 pub mod geometry_source;
+pub mod cuda_gradient_gate;
+pub mod cuda_norms;
 pub mod fsr_buffer;
 pub mod gdn_source;
 pub mod load_prefix;
 pub mod proposal_table;
+pub mod shape_edit;
 pub mod spec;
 pub mod tp_job;
+pub mod tp_poll;
+pub mod vision_memory;
 #[cfg(target_os = "macos")]
 pub mod engine;
 pub mod engine_widths;

@@ -3469,3 +3469,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `flashnext/proposal_table.zig`, `load_prefix.zig`, `fsr_buffer.zig`, `gdn_source.zig`, `tp_job.zig`, `spec.zig` | 2-20 each | `crates/flashnext/src/{proposal_table,load_prefix,fsr_buffer,gdn_source,tp_job,spec}.rs` | The built-in draft table (the shipped text embedded), the loader prefix that frees a failed construction's run, the buffer whose ownership transfers only after registration, the checked GDN source edits (last-row and peer variants, exactly-once anchors), the host queue records (write and job), and the affine spec declaration (bits/group admitted, the packed words counted). The family root (`flashnext.zig`, the module index) rides `lib.rs`. Seven walks cover the new modules. Gate: flashnext 76 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-twenty-eighth tranche of the synced census — five more Flash Next leaves)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `cuda_gradient_gate.zig`, `tp_poll.zig`, `shape_edit.zig`, `cuda_norms.zig`, `vision_memory.zig` | 20-35 each | `crates/flashnext/src/{cuda_gradient_gate,tp_poll,shape_edit,cuda_norms,vision_memory}.rs` | The 0.15 gradient gate over both paths/steps/samples (upstream's walk); the bounded spin before a sleep with both bounds (a walk); the checked shape edits (upstream's rules in an engine-importable file); the checkpoint-wide norm convention's offset by median and share (upstream's walk, mixed and non-finite refused); and the vision path's byte plan folded into the startup extra. Gate: flashnext 85 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.
