@@ -7,6 +7,7 @@ pub mod draw_inputs;
 pub mod fields;
 pub mod forward_graph;
 pub mod gdn_control_source;
+pub mod gdn_reference;
 pub mod graph;
 pub mod hc_act_reference;
 pub mod hc_layout;
