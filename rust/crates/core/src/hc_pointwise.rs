@@ -58,6 +58,9 @@ pub enum HcPointwiseError {
     HcPointwiseBuffer,
     HcPointwiseAlignment,
     HcPointwiseAlias,
+    HcPointwiseContext,
+    HcPointwiseThreads,
+    HcPointwiseControl,
 }
 
 impl std::fmt::Display for HcPointwiseError {
@@ -67,6 +70,9 @@ impl std::fmt::Display for HcPointwiseError {
             HcPointwiseError::HcPointwiseBuffer => "HcPointwiseBuffer",
             HcPointwiseError::HcPointwiseAlignment => "HcPointwiseAlignment",
             HcPointwiseError::HcPointwiseAlias => "HcPointwiseAlias",
+            HcPointwiseError::HcPointwiseContext => "HcPointwiseContext",
+            HcPointwiseError::HcPointwiseThreads => "HcPointwiseThreads",
+            HcPointwiseError::HcPointwiseControl => "HcPointwiseControl",
         })
     }
 }
