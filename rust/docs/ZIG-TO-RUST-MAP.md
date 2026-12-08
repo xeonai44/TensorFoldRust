@@ -3373,3 +3373,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `embed_ref.zig`, `mapped_tables.zig` | 47 each | `crates/core/src/{embed_ref,mapped_tables}.rs` | MLX's packed code extraction across word edges at every width (upstream's walk) with the affine rounding points (the bf16 value before the scale, the product rounded once); and the mapped lexical tables' payload bytes (the n-gram tensor rule, reversed ranges and overflow refused), both upstream walks porting. Gate: core 166 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-twelfth tranche of the synced census — the MTP policy and EXLR8 vectors)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `lanes/mtp_policy.zig`, `exlr8_v4_vectors.zig` | 49 + 45 | `crates/lanes/src/mtp_policy.rs`, `crates/core/src/exlr8_v4_vectors.rs` | The explicit MTP controls (the cap over a round's maximum, the floor configured into a `Rule` trait, the prefix that always keeps the first draft and stops at the floor, and the cumulative chain chances with their probability gate; upstream's walk). And the published EXLR8 FORMAT.md digests as data (four codebook rows, 36 tile rows). Gate: core 167 / 0, lanes 96 / 0, both clippy `-D warnings` clean.

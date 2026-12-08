@@ -44,6 +44,7 @@ pub mod learned_plan;
 pub mod embed_ref;
 pub mod engine_witness;
 pub mod exlr8_native_vectors;
+pub mod exlr8_v4_vectors;
 pub mod json_depth;
 pub mod picture_normalize;
 pub mod tfq_ranges;

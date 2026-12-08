@@ -35,6 +35,7 @@ pub mod allocate;
 pub mod backend;
 pub mod cost_context;
 pub mod grammar_readiness;
+pub mod mtp_policy;
 pub mod prefill_widths;
 pub mod step_cap;
 pub mod why;
