@@ -105,6 +105,7 @@ pub mod copy_index;
 pub mod direct_io;
 pub mod snapshot_file;
 pub mod weight_only;
+pub mod weight_only_metal_impl;
 pub mod wait_reason;
 pub mod wyhash;
 pub mod draft_depth;

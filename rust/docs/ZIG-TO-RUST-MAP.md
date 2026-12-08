@@ -3433,3 +3433,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `hc_pointwise_metal_impl.zig` | 54 | `crates/core/src/hc_pointwise_metal_impl.rs` | The branch/output gates validating every borrowed view before the first binding: the control names, the shared view and source splice (from the activation adapter), the device identity and in-bounds span per view, the layout's four ranges validated together, and the dispatch with the params and the barrier. One walk pins the control names (upstream carries none in the adapter). `weight_only::Range` gained its default for the range table. Gate: core 182 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-twenty-second tranche of the synced census — the Metal weight-only adapter)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `weight_only_metal_impl.zig` | 76 | `crates/core/src/weight_only_metal_impl.rs` | The shared projection launch adapter: the five controls, the checked views (device identity, span, address), the source splice with the contract define, the compiled pipelines (thread and SIMD-width bounds), and the encode binding the five buffers and two param records, with the production grid by rows (8 columns decoding, 16 x 4 prefill) and the controls' own. One walk pins the splice. Gate: core 183 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
