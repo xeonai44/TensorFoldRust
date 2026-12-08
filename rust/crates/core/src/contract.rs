@@ -6,6 +6,7 @@
 //! Partial port of `zig/src/core/contract/contract.zig` (its `Accum`), as
 //! the modules that reference it land.
 
+pub mod gates;
 pub mod rows;
 
 /// Where an accumulation rounds.
