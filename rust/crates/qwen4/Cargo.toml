@@ -9,3 +9,4 @@ rust-version.workspace = true
 [dependencies]
 serde_json.workspace = true
 tensorfold-core = { path = "../core" }
+tensorfold-engine = { path = "../engine" }

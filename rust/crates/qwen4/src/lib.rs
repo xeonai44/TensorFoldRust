@@ -2,6 +2,7 @@
 
 pub mod arena;
 pub mod config;
+pub mod draw_inputs;
 pub mod fields;
 pub mod forward_graph;
 pub mod graph;
