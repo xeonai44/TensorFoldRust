@@ -1,7 +1,12 @@
-//! The reduction accumulator a contract walk names.
+//! The shared contract types.
+//!
+//! Partial port of `zig/src/core/contract/contract.zig` and its children,
+//! as the modules that reference them land.
 //!
 //! Partial port of `zig/src/core/contract/contract.zig` (its `Accum`), as
 //! the modules that reference it land.
+
+pub mod rows;
 
 /// Where an accumulation rounds.
 ///

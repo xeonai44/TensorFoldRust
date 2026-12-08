@@ -69,6 +69,7 @@ pub mod bf16_round;
 pub mod config;
 pub mod contract;
 pub mod template;
+pub mod test_rng;
 pub mod tree_round;
 #[cfg(target_os = "macos")]
 pub mod tree_round_gpu;
