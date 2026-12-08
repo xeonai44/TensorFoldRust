@@ -3361,3 +3361,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/picture/identity.zig`, `attention_ref.zig`, `kv_reclaim.zig`, `core/lanes/step_cap.zig` | 37-38 each | `crates/core/src/{picture_identity,attention_ref,kv_reclaim}.rs`, `crates/lanes/src/step_cap.rs` | The image cache identity (SHA-256 over the family tag and bytes, then the grid, 62 bits; upstream's walk); one query head's float64 attention with its bf16 tolerance (upstream's walk); the pool's reclaim chain (the `Reclaim` trait for upstream's fn pointer + ctx, the join/leave order, the in-order ask); and the lane host's capped step cut on the row grid (both upstream walks, including every cold cut landing under arbitrary caps). Gate: core 153 / 0, lanes 94 / 0, both clippy `-D warnings` clean.
+
+## Ported (Phase 3, three-hundred-tenth tranche of the synced census — five more leaves)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `lanes/why.zig`, `lanes/table.zig`, `gdn_prep_ref.zig`, `learned_plan.zig`, `checkpoint_names.zig` | 44-46 each | `crates/lanes/src/{why,table}.rs`, `crates/core/src/{gdn_prep_ref,learned_plan,checkpoint_names}.rs` | The no-deeper reason set (19 fixed labels, the SLACK, the ended rule, the lost count); the sparse millisecond table (upstream's walk); the GDN prep float64 reference (conv+SiLU with its fp32 bound, q/k norms, the gate; upstream's walk); the LRU victim plan over both disk floors and the learned cap (upstream's walk); and the portable checkpoint-name rules with the index weight map (a walk). Gate: core 162 / 0, lanes 95 / 0, both clippy `-D warnings` clean.
