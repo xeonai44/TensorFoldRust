@@ -12,7 +12,6 @@ pub mod cuda_tfq6_pack;
 pub mod device_weights;
 pub mod draw_inputs;
 pub mod fields;
-pub mod forward_graph;
 pub mod gdn_contract;
 pub mod gdn_control_source;
 pub mod gdn_reference;

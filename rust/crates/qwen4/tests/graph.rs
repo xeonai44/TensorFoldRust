@@ -7,7 +7,7 @@
 
 use tensorfold_qwen4::config::Config;
 use tensorfold_qwen4::fields::Problem;
-use tensorfold_qwen4::forward_graph::{
+use tensorfold_flashnext::forward_graph::{
     self, Boundary, Geometry, Layer, Projection, State,
 };
 use tensorfold_qwen4::graph;

@@ -215,16 +215,16 @@ fn packed_experts_select_the_routed_graph_and_refuse_different_router_semantics(
     // the graph half (upstream's graph.layers/geometry): every packed
     // layer routes, and the geometry admits the layout
     let mut layout = [
-        tensorfold_qwen4::forward_graph::Layer {
-            kind: tensorfold_qwen4::forward_graph::Kind::LinearAttention,
+        tensorfold_flashnext::forward_graph::Layer {
+            kind: tensorfold_flashnext::forward_graph::Kind::LinearAttention,
             ple: false,
-            feed_forward: tensorfold_qwen4::forward_graph::FeedForward::Dense,
+            feed_forward: tensorfold_flashnext::forward_graph::FeedForward::Dense,
         };
         2
     ];
     let ls = tensorfold_qwen4::graph::layers(&c, &mut layout).expect("the layout fits");
     for l in ls {
-        assert_eq!(l.feed_forward, tensorfold_qwen4::forward_graph::FeedForward::Routed);
+        assert_eq!(l.feed_forward, tensorfold_flashnext::forward_graph::FeedForward::Routed);
     }
     tensorfold_qwen4::graph::geometry(&c, ls).expect("the geometry admits the packed layout");
     assert_eq!(c.intermediate, 512);

@@ -5,11 +5,11 @@
 //! [`crate::forward_graph`] (upstream's `hybrid_graph` module).
 
 use crate::config::{Config, Kind};
-use crate::forward_graph::{self, FeedForward, Geometry, Layer};
+use tensorfold_flashnext::forward_graph::{self, FeedForward, Geometry, Layer};
 
 /// The shared layer graph's forward (upstream graph.zig:27
 /// `pub const forward = shared.forward`).
-pub use crate::forward_graph::forward;
+pub use tensorfold_flashnext::forward_graph::forward;
 
 /// The graph's layout refusals (upstream's error set).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
