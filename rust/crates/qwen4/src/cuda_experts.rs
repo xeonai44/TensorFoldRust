@@ -21,6 +21,12 @@ pub struct Binding {
 /// address of an offset (upstream's `t.buffer.len` / `t.buffer.at`).
 pub trait ExpertBuffer {
     fn len(&self) -> usize;
+
+    /// Empty when `len` is zero (the lint's pairing with `len`).
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     fn at(&self, offset: usize) -> Result<u64, MoeError>;
 }
 
