@@ -4,6 +4,11 @@ It's experimental as the first code port (1.04 20261207) was done using GLM 5.3 
 The ported code is under rust/ folder. I used Hermes with several rust skills to provide guidance in the RUST port.
 Now porting to the latest TensorFold code base 20261208
 
+Rust skills:
+https://github.com/BeautifulRust/rewrite-rs
+https://github.com/huiali/rust-skills
+https://github.com/morganlinton/BeautifulRust.
+
 <p align="center">
   <a href="https://ko-fi.com/ashxhart">Help Support TensorFold</a> ·
   <a href="https://x.com/tensorfold_dev">@tensorfold_dev on X</a>
