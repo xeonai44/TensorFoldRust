@@ -3523,3 +3523,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fsr_xnew_source.zig` | 36 | `crates/flashnext/src/fsr_xnew_source.rs` | Slotted addresses in the resident six-bit row kernels, all sums and rounding unchanged: the checked edits binding the slot map/strides into both x kernels' parameters and address expressions, the removed expert prefixes, and the thread-group reservations of the x-gate/x-down/route kernels. A walk over an anchor-complete synthetic source, an already-patched or moved source refusing.
+
+## Ported (Phase 3, three-hundred-thirty-seventh tranche of the synced census — the FSR prompt source edits)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fsr_prompt_source.zig` | 53 | `crates/flashnext/src/fsr_prompt_source.rs` | Address-only variants of the expert prompt kernels, the tensor arithmetic unchanged: the checked signature and call-site rewrites, the row expression split into a slot-addressed gather plus the widened table adds (the wide variant's own set), and each named gather kernel's parameter binding with its reservation. A walk over an anchor-complete narrow source (an already-patched or moved one refusing).
