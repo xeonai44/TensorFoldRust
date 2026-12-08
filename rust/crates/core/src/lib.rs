@@ -9,6 +9,7 @@
 // exist on macOS alone, like the metal crate they bind (upstream compiles
 // them only into the native Metal registry).
 #[cfg(target_os = "macos")]
+pub mod act_ref;
 pub mod affine_mm;
 #[cfg(target_os = "macos")]
 pub mod frags;

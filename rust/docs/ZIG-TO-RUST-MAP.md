@@ -3069,3 +3069,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/norms_ref.zig` | 179 | `crates/core/src/norms_ref.rs` | The float64 RMS reference every backend's norm kernels are checked against: **`rms`**, **`add_rms`** (the residual step), **`tolerance`** by element kind, **`add_rms_bounds`**, **`group_sums`**/its tolerance, **`gated_rms`**, the **`Tail`** record (rounding points, residual ranges, the fp32 spread), the **`Squares`** trait with **`Exact`** (upstream's `sums: anytype`), and **`tail`** (the corner-bounded h and y ranges, NaN through both). Tests: upstream's two (the hand values and the rounding-point walk; the random third replays through the port's deterministic generator, the module note). Gate: core norms_ref 2 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-sixty-first tranche of the synced census — the activation reference)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/act_ref.zig` | 226 | `crates/core/src/act_ref.rs` | The float64 activation reference every backend's kernels are checked against: sigmoid, swiglu, SiTU and its slopes, dconv, affine4 (the u4 as the low nibble), the MLX bf16-step forms (geglu, swigluRound, softcap) and their ranges, the float64 **erf** (Maclaurin below 3, the continued fraction above), the exact GELU and head gate with their ranges, and the bf16 tolerance. Tests: all six upstream walks (the random ones replay through the port's deterministic generator, the module note). Gate: core act_ref 6 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
