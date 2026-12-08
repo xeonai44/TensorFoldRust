@@ -3,8 +3,6 @@
 //!
 //! Port of `zig/src/core/checkpoint_fixture.zig` (53 lines).
 
-use tensorfold_safetensors::dtype::DType;
-use tensorfold_safetensors::SafeTensors;
 
 /// One tensor the image holds (upstream checkpoint_fixture.zig:4 Entry).
 #[derive(Clone, Copy, Debug)]
@@ -24,17 +22,6 @@ impl<'a> Entry<'a> {
             shape,
             bytes,
         }
-    }
-}
-
-/// The dtype a header spelling names.
-fn dtype_of(spelling: &str) -> DType {
-    match spelling {
-        "BF16" => DType::BF16,
-        "F32" => DType::F32,
-        "F16" => DType::F16,
-        "I64" => DType::I64,
-        _ => DType::U8,
     }
 }
 
@@ -94,6 +81,8 @@ pub fn write(path: &std::path::Path, entries: &[Entry<'_>]) -> std::io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tensorfold_safetensors::dtype::DType;
+    use tensorfold_safetensors::SafeTensors;
 
     #[test]
     fn the_synthetic_images_parse_back_with_the_production_reader() {
