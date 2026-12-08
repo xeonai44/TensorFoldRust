@@ -293,4 +293,143 @@ mod tests {
         // &mut API cannot even build two segments over one state, which
         // is the stronger guarantee the port keeps.
     }
+
+    #[test]
+    fn every_stream_is_admitted_before_the_first_write_and_token_slices_stay_owned() {
+        // upstream batch_state_test.zig:40's test (its duplicate-stream arm
+        // is unreachable from the port's safe &mut API and is covered by
+        // the count's check for an erased caller)
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        enum Phase {
+            Ready,
+            Working,
+            Verified,
+            Poisoned,
+        }
+
+        #[derive(Debug, PartialEq, Eq)]
+        enum SError {
+            Refused,
+            Unmarked,
+            Batch(BatchError),
+        }
+
+        impl From<BatchError> for SError {
+            fn from(e: BatchError) -> Self {
+                SError::Batch(e)
+            }
+        }
+
+        // The knobs the test pokes while the batch holds the states are
+        // shared cells (upstream aliases the same memory with pointers).
+        struct S {
+            pos: Rc<Cell<usize>>,
+            rows: usize,
+            cap: Rc<Cell<usize>>,
+            phase: Phase,
+            marked: bool,
+            writes: Rc<Cell<usize>>,
+        }
+
+        impl S {
+            fn new(cap: usize) -> S {
+                S {
+                    pos: Rc::new(Cell::new(0)),
+                    rows: 0,
+                    cap: Rc::new(Cell::new(cap)),
+                    phase: Phase::Ready,
+                    marked: false,
+                    writes: Rc::new(Cell::new(0)),
+                }
+            }
+        }
+
+        impl StreamState for S {
+            type Error = SError;
+
+            fn can_begin(&mut self, n: usize) -> Result<(), SError> {
+                if self.phase != Phase::Ready || n > self.cap.get() - self.pos.get() {
+                    return Err(SError::Refused);
+                }
+                Ok(())
+            }
+            fn begin(&mut self, n: usize) -> Result<(), SError> {
+                self.can_begin(n)?;
+                self.writes.set(self.writes.get() + 1);
+                self.rows = n;
+                self.phase = Phase::Working;
+                Ok(())
+            }
+            fn layers(&self) -> usize {
+                2
+            }
+            fn admit(&mut self, n: usize) -> Result<(), SError> {
+                if self.phase != Phase::Working || n != self.rows {
+                    return Err(SError::Refused);
+                }
+                Ok(())
+            }
+            fn poison(&mut self) {
+                self.phase = Phase::Poisoned;
+            }
+            fn captured(&mut self, layer: usize) -> Result<(), SError> {
+                if layer != 0 || self.phase != Phase::Working {
+                    return Err(SError::Refused);
+                }
+                self.marked = true;
+                Ok(())
+            }
+            fn advanced(&mut self, tokens: &[u32]) -> Result<(), SError> {
+                self.admit(tokens.len())?;
+                if !self.marked {
+                    return Err(SError::Unmarked);
+                }
+                self.pos.set(self.pos.get() + tokens.len());
+                self.phase = Phase::Verified;
+                Ok(())
+            }
+        }
+
+        let mut a = S::new(32);
+        let mut b = S::new(1);
+        // upstream's single global counter shared by every state
+        b.writes = a.writes.clone();
+        let writes = a.writes.clone();
+        let bcap = b.cap.clone();
+        let apos = a.pos.clone();
+        let bpos = b.pos.clone();
+        let wa = [1u32, 2];
+        let wb = [3u32, 4, 5];
+        let mut segments = vec![
+            Segment { state: &mut a, tokens: &wa },
+            Segment { state: &mut b, tokens: &wb },
+        ];
+        {
+            let mut batch = Batch { items: &mut segments };
+        // every stream is admitted before the first write
+        assert_eq!(batch.begin(), Err(SError::Refused));
+        assert_eq!(writes.get(), 0);
+        bcap.set(32);
+        batch.begin().unwrap();
+        assert_eq!(writes.get(), 2);
+        batch.admit(5).unwrap();
+        assert_eq!(batch.admit(4), Err(SError::Batch(BatchError::Qwen4BatchRows)));
+        batch.captured(0).unwrap();
+        assert_eq!(
+            batch.advanced(&[1, 2, 3, 4, 6]),
+            Err(SError::Batch(BatchError::Qwen4BatchTokens))
+        );
+        assert_eq!(apos.get(), 0);
+        assert_eq!(bpos.get(), 0);
+        batch.advanced(&[1, 2, 3, 4, 5]).unwrap();
+        assert_eq!(apos.get(), 2);
+        assert_eq!(bpos.get(), 3);
+        batch.poison();
+        }
+        assert_eq!(a.phase, Phase::Poisoned);
+        assert_eq!(b.phase, Phase::Poisoned);
+    }
 }
