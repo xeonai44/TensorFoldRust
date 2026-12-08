@@ -25,6 +25,7 @@ pub mod moe_route;
 pub mod norms_ref;
 pub mod paced_read;
 pub mod quant;
+pub mod rope_freq;
 #[cfg(target_os = "macos")]
 pub mod checkpoint_metal;
 #[cfg(target_os = "macos")]

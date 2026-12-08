@@ -3214,3 +3214,11 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/weights_test.zig` | 152 | `crates/qwen4/tests/weights.rs` | Upstream's six walks over the ported census, all passing: the exact dense HC/GDN/QSA/PLE names and dimensions (the map's leftover refused by name), the stored MLX/ModelOpt layouts never reinterpreted (bf16 scales, fp8's scalar, nvfp4's double scale, a wrong scale dtype refused), the released checkpoint's vision tower and MTP layers unread with nothing else tolerated, the packed PLE shards' declared uniform rows, the packed BF16 PLE's every-shard-bf16 rule and no invented scale, and the split shared projections with the separate router gate retained. The header map is the test's own ordered Vec (upstream's StringHashMap). Gate: qwen4 weights 6 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-eighty-fifth tranche of the synced census — the rotary frequencies and tables, the MTP gate)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/rope_freq.zig` | 100 | `crates/core/src/rope_freq.rs` | transformers' default RoPE inverse frequencies in fp32 (the fp32 exponent, theta^e rounded once to fp32, the fp32 reciprocal) and the proportional form (the first pairs over the dim, zeros after). Tests: upstream's six exact word tables against torch's; the planted fp32-pow control records this platform's libm agreement where upstream's x86 AVX2 path misses 15 words (the span asserted, the count printed). |
+| `families/qwen4/rotary_table.zig` | 119 | `crates/qwen4/src/rotary_table.rs` | The one stored fp32 rotary table: three header words (0, 1, 1) then the half-dim's frequencies, the length/theta/parity gates. Tests: upstream's two (the exact words over 64 and 32 and the disabled table, the refusals; the old expression's exactly-ten and exactly-four 1-ulp moves). |
+| `families/qwen4/mtp_config.zig` | 51 | `crates/qwen4/src/mtp_config.rs` | Whether the MTP head is the one the native drafter runs: exactly one full-attention layer on the model's own embeddings/RoPE/final rows, every other shape named in its refusal. Upstream's nine-case walk ports. Gate: core 113 / 0, qwen4 72 / 0, both clippy `-D warnings` clean.
