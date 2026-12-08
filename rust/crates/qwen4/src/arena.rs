@@ -75,6 +75,9 @@ pub enum ArenaError {
     Qwen4TensorShape,
     Qwen4ScratchFull,
     Qwen4ScratchMark,
+    /// A size arithmetic overflow (upstream's `error.Overflow` from the
+    /// checked multiplies).
+    Overflow,
 }
 
 impl std::fmt::Display for ArenaError {
@@ -89,6 +92,7 @@ impl std::fmt::Display for ArenaError {
             ArenaError::Qwen4TensorShape => "Qwen4TensorShape",
             ArenaError::Qwen4ScratchFull => "Qwen4ScratchFull",
             ArenaError::Qwen4ScratchMark => "Qwen4ScratchMark",
+            ArenaError::Overflow => "Overflow",
         })
     }
 }
@@ -100,6 +104,9 @@ impl std::error::Error for ArenaError {}
 pub trait Backend {
     /// The backend's buffer handle (upstream `B.Buffer`).
     type Buffer: Copy;
+
+    /// The backend's failure (a drain's, say).
+    type Error;
 
     /// The device bytes an allocation of `n` really takes (upstream
     /// `B.allocationBytes`).
@@ -115,7 +122,7 @@ pub trait Backend {
     }
 
     /// Wait for every in-flight use to finish.
-    fn drain(&mut self);
+    fn drain(&mut self) -> Result<(), Self::Error>;
 
     /// Free the buffer.
     fn release(&mut self, buffer: Self::Buffer);
@@ -141,7 +148,7 @@ impl<Buf: Copy> Tensor<Buf> {
         self.rows
             .checked_mul(self.width)
             .and_then(|n| n.checked_mul(self.kind.bytes()))
-            .ok_or(ArenaError::Qwen4RouterExtent)
+            .ok_or(ArenaError::Overflow)
     }
 
     /// The element count the allocation holds, if it matches the tensor's
@@ -175,13 +182,9 @@ impl<Buf: Copy> Tensor<Buf> {
         let stride = self
             .width
             .checked_mul(self.kind.bytes())
-            .ok_or(ArenaError::Qwen4RouterExtent)?;
-        let skip = start
-            .checked_mul(stride)
-            .ok_or(ArenaError::Qwen4RouterExtent)?;
-        let len = count
-            .checked_mul(stride)
-            .ok_or(ArenaError::Qwen4RouterExtent)?;
+            .ok_or(ArenaError::Overflow)?;
+        let skip = start.checked_mul(stride).ok_or(ArenaError::Overflow)?;
+        let len = count.checked_mul(stride).ok_or(ArenaError::Overflow)?;
         if self.allocation_bytes != 0
             && (skip > self.allocation_bytes || len > self.allocation_bytes - skip)
         {
@@ -191,7 +194,7 @@ impl<Buf: Copy> Tensor<Buf> {
         out.offset = self
             .offset
             .checked_add(skip)
-            .ok_or(ArenaError::Qwen4RouterExtent)?;
+            .ok_or(ArenaError::Overflow)?;
         out.rows = count;
         if self.allocation_bytes != 0 {
             out.allocation_bytes = len;
@@ -236,10 +239,12 @@ impl<'a, B: Backend> Arena<'a, B> {
         })
     }
 
-    /// Drain the device, then release (upstream arena.zig:75 close).
-    pub fn close(&mut self) {
-        self.backend.drain();
+    /// Drain the device, then release (upstream arena.zig:75 close). A
+    /// failed drain keeps the buffer live for a retry.
+    pub fn close(&mut self) -> Result<(), B::Error> {
+        self.backend.drain()?;
         self.backend.release(self.buffer);
+        Ok(())
     }
 
     /// Carve `rows` x `width` elements, aligned (upstream arena.zig:80
@@ -251,12 +256,12 @@ impl<'a, B: Backend> Arena<'a, B> {
         let n = rows
             .checked_mul(width)
             .and_then(|n| n.checked_mul(kind.bytes()))
-            .ok_or(ArenaError::Qwen4ScratchFull)?;
+            .ok_or(ArenaError::Overflow)?;
         let mask = self.alignment - 1;
         let start = self
             .used
             .checked_add(mask)
-            .ok_or(ArenaError::Qwen4ScratchFull)?
+            .ok_or(ArenaError::Overflow)?
             & !mask;
         if start > self.capacity || n > self.capacity - start {
             return Err(ArenaError::Qwen4ScratchFull);
@@ -296,6 +301,7 @@ mod tests {
 
     impl Backend for Plain {
         type Buffer = usize;
+        type Error = std::convert::Infallible;
         fn allocation_bytes(n: usize) -> u64 {
             n as u64
         }
@@ -305,7 +311,9 @@ mod tests {
         fn scratch_alignment(&self) -> Option<usize> {
             self.alignment
         }
-        fn drain(&mut self) {}
+        fn drain(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
         fn release(&mut self, _buffer: usize) {}
     }
 
@@ -391,5 +399,109 @@ mod tests {
             Arena::open(&mut small, 8, 8).err(),
             Some(ArenaError::Qwen4ScratchAlignment)
         );
+    }
+
+    /// The upstream fixture's backend: allocation and liveness counters and a
+    /// plantable drain failure (shared cells, since the arena holds the
+    /// backend mutably for its life where upstream's pointer aliases it).
+    #[derive(Default, Clone)]
+    struct Counters {
+        allocs: std::rc::Rc<std::cell::Cell<usize>>,
+        live: std::rc::Rc<std::cell::Cell<usize>>,
+        fail_drain: std::rc::Rc<std::cell::Cell<bool>>,
+    }
+
+    #[derive(Default)]
+    struct Fixture {
+        c: Counters,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum DrainError {
+        PlantedDrain,
+    }
+
+    impl Backend for Fixture {
+        type Buffer = usize;
+        type Error = DrainError;
+        fn allocation_bytes(n: usize) -> u64 {
+            n as u64
+        }
+        fn allocate(&mut self, n: usize) -> usize {
+            self.c.allocs.set(self.c.allocs.get() + 1);
+            self.c.live.set(self.c.live.get() + 1);
+            n
+        }
+        fn drain(&mut self) -> Result<(), DrainError> {
+            if self.c.fail_drain.get() {
+                Err(DrainError::PlantedDrain)
+            } else {
+                Ok(())
+            }
+        }
+        fn release(&mut self, _buffer: usize) {
+            self.c.live.set(self.c.live.get() - 1);
+        }
+    }
+
+    #[test]
+    fn requested_head_rows_logits_allocate_only_the_selected_window_and_reject_overflow() {
+        // upstream arena_test.zig:6's test
+        let mut backend = Fixture::default();
+        let mut scratch = Arena::open(&mut backend, 16 * 32 * 2, 16 * 32 * 2).unwrap();
+        let window = HeadRows::Window(Range { start: 5, count: 2 }).range(16).unwrap();
+        let logits = scratch.take(window.count, 32, Kind::Bf16).unwrap();
+        assert_eq!(logits.bytes(), Ok(128));
+        assert_eq!(scratch.used, 128);
+        assert_eq!(HeadRows::Last.range(16).unwrap().count, 1);
+        assert_eq!(HeadRows::All.range(0), Err(ArenaError::Qwen4HeadRows));
+        assert_eq!(
+            HeadRows::Window(Range { start: 1, count: usize::MAX }).range(16),
+            Err(ArenaError::Qwen4HeadRows)
+        );
+        scratch.close().unwrap();
+    }
+
+    #[test]
+    fn scratch_checked_slices_row_offsets_refused_requests_and_queue_ordered_reuse() {
+        // upstream arena_test.zig:19's test
+        let mut backend = Fixture::default();
+        let counters = backend.c.clone();
+        assert_eq!(
+            Arena::open(&mut backend, 256, 0).err(),
+            Some(ArenaError::Qwen4ScratchBudget)
+        );
+        assert_eq!(counters.allocs.get(), 0);
+        let mut scratch = Arena::open(&mut backend, 256, 256).unwrap();
+        let first = scratch.take(3, 7, Kind::Bf16).unwrap();
+        let second = scratch.take(2, 5, Kind::F32).unwrap();
+        assert_eq!(first.offset, 0);
+        assert_eq!(second.offset, 48);
+        assert!(first.offset + first.bytes().unwrap() <= second.offset);
+        assert_eq!(first.row(2).unwrap().offset, 28);
+        assert_eq!(first.row(2).unwrap().rows, 1);
+        assert_eq!(first.row(3), Err(ArenaError::Qwen4TensorRow));
+        let before = scratch.used;
+        assert_eq!(
+            scratch.take(128, 5120, Kind::Bf16),
+            Err(ArenaError::Qwen4ScratchFull)
+        );
+        assert_eq!(scratch.used, before);
+        assert_eq!(
+            scratch.take(usize::MAX, 2, Kind::Bf16),
+            Err(ArenaError::Overflow)
+        );
+        assert_eq!(scratch.used, before);
+        assert_eq!(scratch.rewind(before + 1), Err(ArenaError::Qwen4ScratchMark));
+        scratch.rewind(0).unwrap();
+        let reused = scratch.take(4, 32, Kind::Bf16).unwrap();
+        assert_eq!(reused.offset, 0);
+        assert_eq!(scratch.peak, 256);
+        counters.fail_drain.set(true);
+        assert_eq!(scratch.close(), Err(DrainError::PlantedDrain));
+        assert_eq!(counters.live.get(), 1);
+        counters.fail_drain.set(false);
+        scratch.close().unwrap();
+        assert_eq!(counters.live.get(), 0);
     }
 }

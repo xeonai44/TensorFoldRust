@@ -7,6 +7,7 @@ pub mod config;
 pub mod cuda_gdn;
 pub mod cuda_attention;
 pub mod cuda_experts;
+pub mod cuda_tfq6_pack;
 pub mod draw_inputs;
 pub mod fields;
 pub mod forward_graph;
