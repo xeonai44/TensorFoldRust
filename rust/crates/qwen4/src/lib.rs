@@ -22,6 +22,8 @@ pub mod input_embedding;
 pub mod moe_contract;
 pub mod moe_geometry;
 pub mod load_cache;
+pub mod metal_attention;
+pub mod metal_attention_source;
 pub mod metal_control;
 pub mod moe_quant;
 pub mod ple_reference;

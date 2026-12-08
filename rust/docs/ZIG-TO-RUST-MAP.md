@@ -3247,3 +3247,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/device_weights.zig` (the pure head) | 33 | `crates/qwen4/src/device_weights.rs` | Backend-neutral placement's host math: **`centered_norm`** (the norm tails HF centers), **`packed_shard`** (row `id`'s shard of a packed table, its shared row count checked against the parts), and **`shard_row`** (the row's stored bytes with the dtype-wide stride and bounds). Tests: two walks (upstream carries none in the head). The `Placed` placement struct (device_weights.zig:35-330) and its 262-line walks ride the device chain as its backend surface lands. Gate: qwen4 device_weights 2 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-ninetieth tranche of the synced census — the Metal QSA attention's host half)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/metal_attention_source.zig` (head) + `metal_attention.zig` (host half) | 103 + 18 | `crates/qwen4/src/metal_attention_source.rs`, `crates/qwen4/src/metal_attention.rs` | The Metal QSA attention's host side: the generated source's part count and geometry gate (the QSA bounds plus the Metal selector's 512 index budget), and the eighteen buffers' sizes from the QSA table with the prompt parts multiplied out, every product checked. Tests: one walk each (upstream carries none in these halves) pinning the budget gate and the size mapping. The source-text generation and the `Kernels` command-session struct ride the Metal source/device tranches. Gate: qwen4 metal_attention 2 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
