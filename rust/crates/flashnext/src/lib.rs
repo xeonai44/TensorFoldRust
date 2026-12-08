@@ -20,6 +20,7 @@ pub mod dense;
 pub mod gdn;
 pub mod geometry_source;
 pub mod hybrid_hc_sources;
+pub mod hybrid_ple_source;
 pub mod cuda_gradient_gate;
 pub mod cuda_norms;
 pub mod forward_graph;

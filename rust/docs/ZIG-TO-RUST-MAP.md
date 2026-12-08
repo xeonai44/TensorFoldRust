@@ -3499,3 +3499,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `rotary_fixture.zig`, `hybrid_hc_sources.zig` | 33 + 45 | `crates/flashnext/src/{rotary_fixture,hybrid_hc_sources}.rs` | The exact finite normalization fixtures keyed by their original bytes (the bf16 conversion, the per-role kind count, the deterministic width/weight/input construction, and the reverse match over kinds and phases; a walk proves each fixture matches itself and a changed byte does not) and the HC norm/mix/act source specialization (the geometry gates, the reserved declarations read from the maintained bodies, the stream and hidden widths spliced, the renamed kernels, and the silu rewrite; a walk over anchor-complete synthetic sources, with moved boundaries failing closed). Gate: flashnext 93 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-thirty-third tranche of the synced census — the PLE CUDA source specialization)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `hybrid_ple_source.zig` | 22 | `crates/flashnext/src/hybrid_ple_source.rs` | The dense PLE CUDA kernels rewritten for packed inputs and F32 convolution weights: the gate's renamed kernel with packed key/value addressing and the rounded dot, the conv's float weights, the exact sigmoid and silu forms, and the serial block sum glued in. The maintained text is the caller's (upstream embeds it). One walk over an anchor-complete synthetic source (a missing or repeated anchor fails closed).
