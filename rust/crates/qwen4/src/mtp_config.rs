@@ -24,9 +24,7 @@ pub fn refusal(c: &Config) -> Option<&'static str> {
             return Some("mtp_use_dedicated_embeddings must be false");
         }
     }
-    let Some(m) = c.text.get("mtp") else {
-        return None;
-    };
+    let m = c.text.get("mtp")?;
     if m.is_null() {
         return None;
     }
