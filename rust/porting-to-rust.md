@@ -7,6 +7,7 @@
 - FlashNext direct-read `engine_widths.zig` is ported with expert, embedding, PLE, uniform-detection, and Qwen4 16-table tests; Metal apply/warmup remains open.
 - Nested shard paths are supported through production checkpoint loading with portable component validation; traversal and unsafe names refuse before path joining.
 - `pack_raw.zig` now validates every raw expert, embedding, and PLE affine triple before pack allocation; mismatched headers refuse without output files.
+- FlashNext metadata admission now returns the validated direct-read width set for the later Metal runtime; Qwen4 4/64 and uniform 125B fixtures both pass.
 - Real 35B weight-resident engine/serving parity remains open; do not treat the historical notes below as evidence those gates ran.
 
 ## Objective

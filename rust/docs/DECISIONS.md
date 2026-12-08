@@ -526,3 +526,19 @@ n-gram table under the admitted root/layout.
 actual 4/32 embedding headers refusing with no `pack.safetensors` created. Full
 FlashNext tests, strict clippy, workspace check, and workspace tests pass. Valid pack
 bytes and performance behavior are unchanged; this adds a correctness gate.
+
+## ADR-029: Return direct-read widths from metadata admission
+
+**Context:** The Metal runtime needs the `engine_widths::Set` selected by the same text
+root, n-gram layout, and MTP presence as the admitted checkpoint. Recomputing those
+choices later could disagree with admission.
+
+**Decision:** `load_admission::inspect` now derives table count/root/spelling from the
+admitted index and returns the validated width set beside shape, MTP presence, and
+bare-text layout. `Admitted` is owned rather than `Copy`, since the width set owns a
+per-layer array. Existing FSR behavior and the strict 6-bit runtime `check` are unchanged.
+
+**Consequences:** The pinned 35B fixture returns 4/64 embedding, PLE, and expert widths;
+the 125B fixture remains uniform. All admission tests, full FlashNext tests, strict
+clippy, and the full workspace pass. Metal width application remains the next runtime
+boundary, not a claimed result here.

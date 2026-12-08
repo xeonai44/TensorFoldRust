@@ -34,6 +34,7 @@ pub enum Error {
     Index(index::IndexError),
     Io,
     Shape(crate::shape::UnsupportedFlashShape),
+    Widths(crate::engine_widths::Error),
 }
 
 impl std::fmt::Display for Error {
@@ -43,6 +44,7 @@ impl std::fmt::Display for Error {
             Error::Index(e) => write!(f, "{e}"),
             Error::Io => write!(f, "the config or index would not read"),
             Error::Shape(e) => write!(f, "{e}"),
+            Error::Widths(e) => write!(f, "{e}"),
         }
     }
 }
@@ -59,11 +61,12 @@ pub fn check(directory: &str) -> Result<(), Error> {
 }
 
 /// What metadata-only admission learned (upstream load_admission.zig:49).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Admitted {
     pub shape: crate::shape::Shape,
     pub has_mtp: bool,
     pub bare_text: bool,
+    pub widths: crate::engine_widths::Set,
 }
 
 /// FSR-related serving options whose bare-text behavior is checked before
@@ -101,10 +104,26 @@ pub fn inspect(directory: &str) -> Result<Admitted, Error> {
     let shape = crate::shape::match_config(&config).map_err(Error::Shape)?;
     let bytes = std::fs::read(format!("{directory}/model.safetensors.index.json")).map_err(|_| Error::Io)?;
     let inventory = index::admit(&bytes, &config).map_err(Error::Index)?;
+    let parsed: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| Error::Io)?;
+    let map = parsed.get("weight_map").and_then(serde_json::Value::as_object).ok_or(Error::Io)?;
+    let text_root = index::text_root(map).map_err(Error::Config)?;
+    let spelling = index::ngram_spelling(map);
+    let ngram_count = index::ngram_table_count(&config, inventory.ngram_layout).map_err(Error::Config)?;
+    let widths = crate::engine_widths::read_for(
+        &config,
+        text_root,
+        spelling,
+        ngram_count,
+        &[],
+        false,
+        inventory.has_mtp,
+    )
+    .map_err(Error::Widths)?;
     Ok(Admitted {
         shape,
         has_mtp: inventory.has_mtp,
         bare_text: inventory.bare_text,
+        widths,
     })
 }
 

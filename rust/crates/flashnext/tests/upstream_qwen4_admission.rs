@@ -69,6 +69,13 @@ fn bare_text_fsr_options_refuse_before_any_payload_read() {
         std::fs::write(dir.join("model.safetensors.index.json"), idx).unwrap();
         let admitted = load_admission::inspect(dir.to_str().unwrap()).unwrap();
         assert_eq!(i == 0, admitted.bare_text);
+        if i == 0 {
+            assert_eq!([4, 64], admitted.widths.embed.unwrap());
+            assert_eq!([4, 64], admitted.widths.ple.unwrap());
+            assert_eq!([4, 64, 4, 64], admitted.widths.layers[0].unwrap().gu);
+        } else {
+            assert!(admitted.widths.uniform);
+        }
         load_admission::check_fsr(&admitted, &load_admission::FsrOptions::default()).unwrap();
         for (option, name) in &options {
             if i == 0 {
