@@ -23,6 +23,7 @@ pub mod lane_projection;
 #[cfg(target_os = "macos")]
 pub mod modelopt;
 pub mod mapped_tables;
+pub mod moe_ref;
 pub mod moe_route;
 #[cfg(target_os = "macos")]
 pub mod norms_ref;
@@ -52,6 +53,7 @@ pub mod attention_ref;
 pub mod kv_reclaim;
 pub mod picture_identity;
 pub mod image_rows;
+pub mod prompt_cache_fork;
 pub mod prompt_cache_repeat;
 pub mod prompt_rules;
 pub mod route_ref;

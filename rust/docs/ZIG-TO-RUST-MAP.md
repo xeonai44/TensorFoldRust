@@ -3385,3 +3385,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `wait_reason.zig`, `rope_yarn.zig` | 51 + 52 | `crates/core/src/{wait_reason,rope_yarn}.rs` | The fixed reason ledger (ten waits in their client-code order, eight refusals, six failures; upstream's walk) and transformers' static YaRN table (the frequency interpolation between the low and high dims and the attention scale). Both upstream YaRN word tables pass exactly, for factors 4 and 2. Gate: core 170 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-fourteenth tranche of the synced census — the prompt fork and the MoE reference)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `prompt_cache_fork.zig`, `moe_ref.zig` | 52 + 55 | `crates/core/src/{prompt_cache_fork,moe_ref}.rs` | The miss's fork: the salt's kept entry with the longest shared prefix, its last prompt the mark (a whole-prompt match is not), over the `ForkEntry` trait; upstream's two salt walks pass. And the MoE reference: the fp32 logit+bias ranking with ties to the lower id, the sigmoid weights normalized and scaled, the shared slot, and the f64 combine; upstream's walk passes. Gate: core 173 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.
