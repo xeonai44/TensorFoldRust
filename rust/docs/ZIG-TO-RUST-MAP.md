@@ -3178,3 +3178,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/arithmetic_test.zig` (the GDN walk) + `tests/qwen4/math.zig` (its helpers) | 13 + 6 | `crates/qwen4/src/cuda_gdn.rs` (tests) | The BF16-convolution rounding walk: a bf16 convolution rounds before SiLU while f32 does not (0x3e54 for the unrounded product against 0x3e53 for its bf16 round-trip), and the weight-flag table (11/15/3/7 by the conv/norm widening). The `math.zig` helpers (bf/f/round/sig/silu) are inlined at the walk with their line citations; the rest of that file and the CPU-ops oracle it supports ride a later tranche. Gate: qwen4 59 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, two-hundred-seventy-ninth tranche of the synced census — the MTP drafter's host arithmetic)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/mtp_host.zig` | 82 | `crates/qwen4/src/mtp_host.rs` | The MTP drafter's host arithmetic: the bf16 bits/value pair, the RMS norm with prepared multipliers, the softmax routing (the top experts in order, lowest index on ties, weights renormalized), the gated expert combine (one bf16 rounding an element), and the greedy pick (lowest index on ties). Upstream's own test ports verbatim. Gate: qwen4 mtp_host 1 / 0, `cargo clippy -p tensorfold-qwen4 --all-targets -- -D warnings` clean.

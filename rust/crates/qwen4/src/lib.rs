@@ -25,6 +25,7 @@ pub mod moe_quant;
 pub mod ple_reference;
 pub mod profile;
 pub mod mtp_fixture;
+pub mod mtp_host;
 pub mod node_trace;
 pub mod rounding_bound;
 pub mod quant;
