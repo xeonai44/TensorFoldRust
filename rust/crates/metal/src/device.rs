@@ -32,6 +32,11 @@ impl Queue {
     pub(crate) fn raw(&self) -> &metal::CommandQueue {
         &self.0
     }
+
+    /// The device this queue belongs to.
+    pub fn device(&self) -> Device {
+        Device(self.0.device().to_owned())
+    }
 }
 
 #[derive(Clone)]
@@ -145,6 +150,11 @@ pub struct Buffer {
 }
 
 impl Buffer {
+    /// The device this buffer belongs to.
+    pub fn device(&self) -> Device {
+        Device(self.inner.device().to_owned())
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }
@@ -210,6 +220,27 @@ impl Buffer {
 }
 
 impl Device {
+    /// A new shared buffer of zeroed `len` bytes (the checkpoint's and the
+    /// storage's path; `Gpu`'s helper is the engine's).
+    pub fn buffer_with_len(&self, len: usize) -> Buffer {
+        self.buffer_with_options(len, MTLResourceOptions::StorageModeShared)
+    }
+
+    /// A new shared buffer holding `bytes`, as `new_buffer_with_data` copies them.
+    pub fn buffer_with_data(&self, bytes: &[u8]) -> Buffer {
+        let inner = self.0.new_buffer_with_data(
+            bytes.as_ptr() as *const _,
+            bytes.len() as u64,
+            MTLResourceOptions::StorageModeShared,
+        );
+        Buffer { inner, len: bytes.len() }
+    }
+
+    /// Whether two handles name the same device object.
+    pub fn same(&self, other: &Device) -> bool {
+        self.id() == other.id()
+    }
+
     /// A no-copy buffer over mapped bytes (upstream device.zig:91
     /// bufferNoCopy — `newBufferWithBytesNoCopy:length:options:deallocator:`
     /// with no deallocator; the mapping owns the pages).

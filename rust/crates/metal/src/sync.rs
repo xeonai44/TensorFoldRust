@@ -366,6 +366,19 @@ impl OwnedBlit {
         }
     }
 
+    /// One buffer fill (upstream `e.fill(buffer, offset, bytes, value)`).
+    pub fn fill(&self, buffer: &crate::device::Buffer, offset: usize, bytes: usize, value: u8) {
+        // Safety: live encoders and buffers.
+        unsafe {
+            let _: () = msg_send![
+                self.encoder,
+                fillBuffer: buffer.id()
+                range: metal::NSRange { location: offset as u64, length: bytes as u64 }
+                value: value
+            ];
+        }
+    }
+
     /// The encoder's end (upstream `e.end()`); the buffer commits later.
     pub fn end(&self) {
         // Safety: a live encoder.

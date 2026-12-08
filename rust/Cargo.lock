@@ -2019,6 +2019,7 @@ dependencies = [
  "tensorfold-core",
  "tensorfold-engine",
  "tensorfold-flashnext",
+ "tensorfold-metal",
  "tensorfold-safetensors",
 ]
 

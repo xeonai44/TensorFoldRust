@@ -13,3 +13,5 @@ tensorfold-engine = { path = "../engine" }
 tensorfold-safetensors = { path = "../safetensors" }
 # metal_control.zig imports ../flashnext/geometry_source.zig
 tensorfold-flashnext = { path = "../flashnext" }
+# metal_storage.zig over the port's own Metal crate
+tensorfold-metal = { path = "../metal" }
