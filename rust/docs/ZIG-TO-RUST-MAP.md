@@ -3367,3 +3367,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `lanes/why.zig`, `lanes/table.zig`, `gdn_prep_ref.zig`, `learned_plan.zig`, `checkpoint_names.zig` | 44-46 each | `crates/lanes/src/{why,table}.rs`, `crates/core/src/{gdn_prep_ref,learned_plan,checkpoint_names}.rs` | The no-deeper reason set (19 fixed labels, the SLACK, the ended rule, the lost count); the sparse millisecond table (upstream's walk); the GDN prep float64 reference (conv+SiLU with its fp32 bound, q/k norms, the gate; upstream's walk); the LRU victim plan over both disk floors and the learned cap (upstream's walk); and the portable checkpoint-name rules with the index weight map (a walk). Gate: core 162 / 0, lanes 95 / 0, both clippy `-D warnings` clean.
+
+## Ported (Phase 3, three-hundred-eleventh tranche of the synced census — the embedding reference and mapped tables)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `embed_ref.zig`, `mapped_tables.zig` | 47 each | `crates/core/src/{embed_ref,mapped_tables}.rs` | MLX's packed code extraction across word edges at every width (upstream's walk) with the affine rounding points (the bf16 value before the scale, the product rounded once); and the mapped lexical tables' payload bytes (the n-gram tensor rule, reversed ranges and overflow refused), both upstream walks porting. Gate: core 166 / 0, `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean.

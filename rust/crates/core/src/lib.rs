@@ -22,6 +22,7 @@ pub mod hc_pointwise;
 pub mod lane_projection;
 #[cfg(target_os = "macos")]
 pub mod modelopt;
+pub mod mapped_tables;
 pub mod moe_route;
 #[cfg(target_os = "macos")]
 pub mod norms_ref;
@@ -40,6 +41,7 @@ pub mod checkpoint_names;
 pub mod chunked_write;
 pub mod gdn_prep_ref;
 pub mod learned_plan;
+pub mod embed_ref;
 pub mod engine_witness;
 pub mod exlr8_native_vectors;
 pub mod json_depth;
