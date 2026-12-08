@@ -3493,3 +3493,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `rotary_domain.zig`, `cuda_mtp_plan.zig` | 35 + 61 | `crates/flashnext/src/{rotary_domain,cuda_mtp_plan}.rs` | The six contract rotary roles' finite scalar domain (the stride, the count, the point with the M-RoPE axis rule, the mode tables and their byte-exact identification) and the batched MTP head's plan (the piece rows, the lean prefill piece, the reserve arithmetic, the capacity-bounded plan and the lanes' grouping with the first lane always in). One walk each pins them (upstream carries none in either file). Gate: flashnext 91 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.
+
+## Ported (Phase 3, three-hundred-thirty-second tranche of the synced census — the rotary fixture and the HC source specialization)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `rotary_fixture.zig`, `hybrid_hc_sources.zig` | 33 + 45 | `crates/flashnext/src/{rotary_fixture,hybrid_hc_sources}.rs` | The exact finite normalization fixtures keyed by their original bytes (the bf16 conversion, the per-role kind count, the deterministic width/weight/input construction, and the reverse match over kinds and phases; a walk proves each fixture matches itself and a changed byte does not) and the HC norm/mix/act source specialization (the geometry gates, the reserved declarations read from the maintained bodies, the stream and hidden widths spliced, the renamed kernels, and the silu rewrite; a walk over anchor-complete synthetic sources, with moved boundaries failing closed). Gate: flashnext 93 / 0, `cargo clippy -p tensorfold-flashnext --all-targets -- -D warnings` clean.

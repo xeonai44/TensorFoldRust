@@ -19,6 +19,7 @@ pub mod dense;
 #[cfg(target_os = "macos")]
 pub mod gdn;
 pub mod geometry_source;
+pub mod hybrid_hc_sources;
 pub mod cuda_gradient_gate;
 pub mod cuda_norms;
 pub mod fsr_buffer;
@@ -29,6 +30,7 @@ pub mod pack_source_binding;
 pub mod rotary_config;
 pub mod cuda_mtp_plan;
 pub mod rotary_domain;
+pub mod rotary_fixture;
 pub mod scale_pairs;
 pub mod shape_edit;
 pub mod spec;
