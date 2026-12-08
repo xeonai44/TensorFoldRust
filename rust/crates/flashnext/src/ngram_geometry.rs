@@ -133,10 +133,8 @@ impl Policy {
         seed: u64,
         ordinal: usize,
     ) -> Result<Policy, NgramError> {
-        if ngram < 2
-            || ngram > 16
-            || heads_per_ngram == 0
-            || heads_per_ngram > 16
+        if !(2..=16).contains(&ngram)
+            || !(1..=16).contains(&heads_per_ngram)
             || vocab == 0
             || eos as usize >= vocab
             || base == 0
