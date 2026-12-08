@@ -146,7 +146,7 @@ impl Kernels {
         e.set_buffer(&out.buffer, out.offset, 1);
         e.set_value(&params, 2);
         e.dispatch_groups(
-            (((n + 255) / 256) as u64, 1, 1),
+            (n.div_ceil(256) as u64, 1, 1),
             (256, 1, 1),
         );
         e.barrier();
