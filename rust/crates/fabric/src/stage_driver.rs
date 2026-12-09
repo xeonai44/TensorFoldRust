@@ -289,6 +289,9 @@ pub trait Binding {
     /// The execution shapes at these settings (the boot's).
     fn shapes(parallel: u32, context: u32) -> boot::Shapes;
 
+    /// The KV element type the engine keeps (the boot's).
+    fn kv_dtype(e: &Self::Engine) -> crate::stage_payload::Dtype;
+
     /// The engine's forward over the round's parts (upstream's
     /// `B.forward`); a binding without a device walk leaves it empty.
     #[allow(unused_variables)]
@@ -938,6 +941,30 @@ impl<'a, B: Binding> Lead<'a, B> {
     }
 }
 
+/// This stage's boot description (upstream driver.zig:224 describe).
+pub fn describe<B: Binding>(
+    e: &B::Engine,
+    rank: u32,
+    world: u32,
+    range: boot::Range,
+    parallel: u32,
+    context: u32,
+) -> Result<boot::Description, DriverError> {
+    Ok(boot::Description {
+        rank,
+        world,
+        version: boot::Text::init(B::VERSION)?,
+        backend: B::BACKEND,
+        kv_dtype: B::kv_dtype(e),
+        range,
+        boundary: B::boundary(e),
+        shapes: B::shapes(parallel, context),
+        taps: boot::Taps::default(),
+        kv_rows: context as u64,
+        states: parallel,
+    })
+}
+
 /// A follower's rounds until rank 0 stops the ring: each plan passed on,
 /// its streams applied, its rows run (upstream driver.zig:446 serve).
 pub fn serve<B: Binding>(
@@ -1009,6 +1036,7 @@ mod tests {
     use crate::stage_ring::{Options, Peer};
     use crate::stage_secret;
     use crate::stage_payload::Dtype;
+    use crate::stage_net as net;
 
     fn free_port() -> u16 {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1159,6 +1187,9 @@ mod tests {
                 context,
             }
         }
+        fn kv_dtype(_: &FakeEngine) -> crate::stage_payload::Dtype {
+            crate::stage_payload::Dtype::Bf16
+        }
         type Held = ();
         fn hold(_: &mut FakeEngine) -> Result<(), DriverError> {
             Ok(())
@@ -1262,6 +1293,9 @@ mod tests {
                 parallel,
                 context,
             }
+        }
+        fn kv_dtype(_: &FakeEngine) -> crate::stage_payload::Dtype {
+            crate::stage_payload::Dtype::Bf16
         }
         type Held = ();
         fn hold(_: &mut FakeEngine) -> Result<(), DriverError> {
@@ -1494,6 +1528,9 @@ mod tests {
                     context: c,
                 }
             }
+            fn kv_dtype(_: &Engine) -> crate::stage_payload::Dtype {
+                crate::stage_payload::Dtype::Bf16
+            }
 
             type Held = ();
             fn hold(_: &mut Engine) -> Result<(), DriverError> {
@@ -1509,11 +1546,11 @@ mod tests {
                 hop: &mut dyn Hop,
                 _: &mut (),
             ) -> Result<(), DriverError> {
-                let len = run_layers(slots, parts, ids, mode, Some(hop))?;
+                let len = run_layers(slots, parts, ids, mode)?;
                 let rows = len / (PLANES * HIDDEN * 4);
                 let bytes = {
                     let e = &mut *slots.e;
-                    pack(e);
+                    pack(e, len);
                     e.io[..len].to_vec()
                 };
                 hop.give(rows, &bytes).map_err(|_| DriverError::OtherEcho)
@@ -1542,17 +1579,18 @@ mod tests {
                 parts: &[PartRef],
                 ids: &[u32],
                 mode: plan::Mode,
-                mut hop: Option<&mut dyn Hop>,
+                hop: Option<&mut dyn Hop>,
             ) -> Result<(), DriverError> {
                 let first = slots.e.first;
+                let mut hop = hop;
                 if first == 0 {
                     // rank 0 embeds, runs, hops its rows on, takes them back and heads
-                    let len = run_layers(slots, parts, ids, mode, None)?;
+                    let len = run_layers(slots, parts, ids, mode)?;
                     if let Some(x) = hop.as_mut() {
                         let rows = len / (PLANES * HIDDEN * 4);
                         let bytes = {
                             let e = &mut *slots.e;
-                            pack(e);
+                            pack(e, len);
                             e.io[..len].to_vec()
                         };
                         x.give(rows, &bytes).map_err(|_| DriverError::OtherEcho)?;
@@ -1564,8 +1602,27 @@ mod tests {
                     let e = &mut *slots.e;
                     head(e, parts, mode)
                 } else {
-                    // a follower takes its rows first
-                    run_layers(slots, parts, ids, mode, hop)?;
+                    // a follower takes its rows first, runs its layers, then hands them on
+                    let mut n = 0usize;
+                    for p in parts {
+                        n += p.rows as usize;
+                    }
+                    let Some(x) = hop.as_mut() else {
+                        return Err(DriverError::PromptParts);
+                    };
+                    let mut bytes = vec![0u8; PLANES * n * HIDDEN * 4];
+                    x.take(n, &mut bytes).map_err(|_| DriverError::OtherEcho)?;
+                    {
+                        let e = &mut *slots.e;
+                        unpack(e, &bytes);
+                    }
+                    let len = run_layers(slots, parts, ids, mode)?;
+                    let bytes = {
+                        let e = &mut *slots.e;
+                        pack(e, len);
+                        e.io[..len].to_vec()
+                    };
+                    x.give(n, &bytes).map_err(|_| DriverError::OtherEcho)?;
                     Ok(())
                 }
             }
@@ -1578,7 +1635,6 @@ mod tests {
             parts: &[PartRef],
             ids: &[u32],
             mode: plan::Mode,
-            hop: Option<&mut dyn Hop>,
         ) -> Result<usize, DriverError>
         where
             B: Binding<Engine = Engine, Cache = Cache>,
@@ -1598,11 +1654,6 @@ mod tests {
             };
             if first == 0 {
                 embed(slots.e, parts, ids);
-            } else {
-                let hop = hop.expect("a follower has the hop");
-                let mut bytes = vec![0u8; PLANES * n * HIDDEN * 4];
-                hop.take(n, &mut bytes).map_err(|_| DriverError::OtherEcho)?;
-                unpack(slots.e, &bytes);
             }
             let mut at: usize = 0;
             for p in parts {
@@ -1681,8 +1732,8 @@ mod tests {
             Ok(())
         }
 
-        fn pack(e: &mut Engine) {
-            let vals = e.io.len() / 4 / PLANES;
+        fn pack(e: &mut Engine, len: usize) {
+            let vals = len / 4 / PLANES;
             for i in 0..vals {
                 e.io[4 * i..][..4].copy_from_slice(&e.h[i].to_le_bytes());
                 e.io[4 * (vals + i)..][..4].copy_from_slice(&e.r[i].to_le_bytes());
@@ -1771,5 +1822,145 @@ mod tests {
         run_scenario(&mut lead).unwrap();
         lead.deinit();
         assert_ne!(reference, e.out);
+    }
+
+    /// One rank's outcome: rank 0's head bytes or the rank's error
+    /// (upstream driver_test.zig:277 Result).
+    #[derive(Default)]
+    struct RankResult {
+        err: Option<String>,
+        out: Vec<u32>,
+    }
+
+    /// The ring layout the walks share (upstream driver_test.zig:358-359).
+    const TWO: [boot::Range; 2] = [
+        boot::Range { first: 0, end: 3 },
+        boot::Range { first: 3, end: 6 },
+    ];
+    const THREE: [boot::Range; 3] = [
+        boot::Range { first: 0, end: 2 },
+        boot::Range { first: 2, end: 5 },
+        boot::Range { first: 5, end: 6 },
+    ];
+
+    /// One rank's whole run: the ring, the fake engine, the boot, then the
+    /// lead's scenario or the follower's serve (upstream driver_test.zig:285
+    /// rankRun).
+    fn rank_run(
+        o: Options<'static>,
+        listener: net::Fd,
+        layout: &'static [boot::Range],
+        plants: [fake::Plant; 3],
+    ) -> RankResult {
+        let mut out = RankResult::default();
+        let mut r = match Ring::join(o, listener) {
+            Ok(r) => r,
+            Err(e) => {
+                out.err = Some(format!("{e:?}"));
+                return out;
+            }
+        };
+        let mine = layout[o.rank as usize];
+        let mut e = fake::Engine {
+            first: mine.first,
+            end: mine.end,
+            plant: plants[o.rank as usize],
+            ..fake::Engine::default()
+        };
+        let own = describe::<fake::Fake>(&e, o.rank, o.world, mine, fake::PARALLEL, fake::CONTEXT).unwrap();
+        let b = <fake::Fake as Binding>::boundary(&e);
+        let model = boot::Model {
+            version: <fake::Fake as Binding>::VERSION,
+            kv_dtype: crate::stage_payload::Dtype::Bf16,
+            layers: fake::LAYERS as u32,
+            boundary: b,
+            shapes: own.shapes,
+            taps: &[],
+        };
+        let next = match boot_ring(&mut r, &own, &model, layout, <fake::Fake as Binding>::BACKEND) {
+            Ok(n) => n,
+            Err(err) => {
+                out.err = Some(format!("{err:?}"));
+                r.stop();
+                r.close();
+                return out;
+            }
+        };
+        if o.rank != 0 {
+            if let Err(err) = serve::<fake::Fake>(&mut e, &mut r, fake::PARALLEL, fake::CONTEXT, next) {
+                out.err = Some(format!("{err:?}"));
+            }
+        } else {
+            let ring_ptr: *mut Ring = &mut r;
+            match Lead::<fake::Fake>::init(&mut e, Some(ring_ptr), fake::PARALLEL, fake::CONTEXT, next) {
+                Ok(mut lead) => {
+                    if let Err(err) = run_scenario(&mut lead) {
+                        out.err = Some(format!("{err:?}"));
+                    }
+                    lead.deinit();
+                }
+                Err(err) => out.err = Some(format!("{err:?}")),
+            }
+            out.out = e.out;
+        }
+        r.stop();
+        r.close();
+        out
+    }
+
+    /// Every rank of a layout on its own loopback thread (upstream
+    /// driver_test.zig:330 ringRun).
+    fn ring_run(
+        layout: &'static [boot::Range],
+        plants: [fake::Plant; 3],
+    ) -> Vec<RankResult> {
+        let world = layout.len();
+        let peers: &'static [Peer<'static>] = Box::leak(
+            (0..world)
+                .map(|_| Peer { host: "127.0.0.1", port: free_port() })
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        );
+        let mut listeners = Vec::new();
+        for peer in peers {
+            listeners.push(net::listen(peer.host, peer.port).unwrap());
+        }
+        let key = crate::stage_secret::from_bytes(b"a shared ring secret!").unwrap();
+        let fp = fingerprint(<fake::Fake as Binding>::VERSION, b"{}", layout);
+        let mut threads = Vec::new();
+        for (i, l) in listeners.into_iter().enumerate() {
+            let o = Options { timeout_ns: 5_000_000_000, ..Options::new(i as u32, world as u32, peers, fp, key) };
+            threads.push(std::thread::spawn(move || rank_run(o, l, layout, plants)));
+        }
+        threads.into_iter().map(|t| t.join().expect("the rank thread")).collect()
+    }
+
+    /// The ring's bytes equal one engine's (or not), every rank clean
+    /// (upstream driver_test.zig:347 expectRing).
+    fn expect_ring(layout: &'static [boot::Range], same: bool) {
+        let reference = whole();
+        let res = ring_run(layout, [fake::Plant::None; 3]);
+        for (i, x) in res[..layout.len()].iter().enumerate() {
+            assert_eq!(x.err, None, "rank {i} failed");
+        }
+        assert_eq!(same, reference == res[0].out);
+    }
+
+    #[test]
+    fn two_and_three_stages_on_a_loopback_ring_give_one_engines_bytes() {
+        // upstream driver_test.zig:374's test
+        expect_ring(&TWO, true);
+        expect_ring(&THREE, true);
+    }
+
+    #[test]
+    fn a_stage_that_runs_one_layer_short_of_its_range_changes_the_bytes() {
+        // upstream driver_test.zig:379's test
+        let reference = whole();
+        let res = ring_run(&THREE, [fake::Plant::None, fake::Plant::ShortRange, fake::Plant::None]);
+        for x in &res[..THREE.len()] {
+            assert_eq!(x.err, None);
+        }
+        assert_ne!(reference, res[0].out);
     }
 }
