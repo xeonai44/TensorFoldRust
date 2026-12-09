@@ -16,6 +16,8 @@ mod pull_parts;
 mod serve;
 #[cfg(target_os = "macos")]
 mod serve_flashnext;
+#[allow(dead_code)] // the CUDA serve (serve_cuda, Linux-gated) is its caller
+mod cuda_window;
 #[cfg(target_os = "linux")]
 mod serve_cuda;
 

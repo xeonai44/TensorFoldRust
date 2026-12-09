@@ -39,6 +39,13 @@ pub struct ServeFlags {
     /// Allow /metrics without a key when API authentication is enabled.
     #[arg(long)]
     pub metrics_open: bool,
+    /// The CUDA device ordinal (the CUDA serve).
+    #[arg(long)]
+    pub device: Option<u32>,
+    /// Whole 2048-row prompt chunks a call runs as staggered segments (the
+    /// CUDA serve).
+    #[arg(long)]
+    pub segments: Option<u32>,
     /// Bound prompt plus reply tokens; the model's window and memory checks still
     /// apply.
     #[arg(long)]
