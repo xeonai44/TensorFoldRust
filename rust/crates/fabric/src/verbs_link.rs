@@ -53,7 +53,8 @@ impl Region {
     ///
     /// `mem` must stay mapped for the MR's life.
     pub unsafe fn register(ep: &Endpoint, mem: &mut [u8]) -> Result<Region, QpError> {
-        let mr = ep.register(mem)?;
+        // SAFETY: the endpoint is live for the registration's lifetime.
+        let mr = unsafe { ep.register(mem) }?;
         Ok(Region {
             ptr: mem.as_mut_ptr(),
             len: mem.len(),
@@ -76,7 +77,8 @@ impl Region {
     ///
     /// The caller holds the buffer's single-worker contract.
     pub unsafe fn slice(&self) -> &[u8] {
-        std::slice::from_raw_parts(self.ptr, self.len)
+        // SAFETY: the caller holds the buffer's single-worker contract.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 
     /// The memory as a mutable slice.
@@ -86,7 +88,8 @@ impl Region {
     /// The caller holds the buffer's single-worker contract.
     #[allow(clippy::mut_from_ref)]
     pub unsafe fn slice_mut(&self) -> &mut [u8] {
-        std::slice::from_raw_parts_mut(self.ptr, self.len)
+        // SAFETY: the caller holds the buffer's single-worker contract.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
     }
 }
 
@@ -229,7 +232,10 @@ impl<'v> Ring<'v> {
         self.returned += 1;
         let s = (m.first % self.slots) as usize;
         if s + m.n as usize <= self.slots as usize {
-            let mem = std::slice::from_raw_parts(self.mem, self.slots as usize * PACKET);
+            // SAFETY: the registered memory is stable for the ring's worker,
+            // and the slice is its whole registered length.
+            let mem =
+                unsafe { std::slice::from_raw_parts(self.mem, self.slots as usize * PACKET) };
             return Ok(Some(&mem[s * PACKET..s * PACKET + m.len]));
         }
         if m.len > self.stage_len {
@@ -238,8 +244,10 @@ impl<'v> Ring<'v> {
         let head = (self.slots as usize - s) * PACKET;
         // the stage copy (upstream's two memcpy into the stage slice;
         // the registered memory is stable under the ring's worker)
-        let stage = std::slice::from_raw_parts_mut(self.stage, self.stage_len);
-        let mem = std::slice::from_raw_parts(self.mem, self.slots as usize * PACKET);
+        // SAFETY: the stage is this link's own buffer, and the registered
+        // memory is stable under the ring's worker.
+        let stage = unsafe { std::slice::from_raw_parts_mut(self.stage, self.stage_len) };
+        let mem = unsafe { std::slice::from_raw_parts(self.mem, self.slots as usize * PACKET) };
         stage[..head].copy_from_slice(&mem[s * PACKET..s * PACKET + head]);
         stage[head..m.len].copy_from_slice(&mem[..m.len - head]);
         Ok(Some(&stage[..m.len]))
@@ -297,7 +305,9 @@ impl<'v> Peer<'v> {
         let rx = self.rx.as_ref().expect("the receive buffer registered");
         let (mem, len) = (rx.ptr as *const u8, rx.len);
         let ep = &self.ep as *const Endpoint<'v>;
-        self.ring = Some(Ring::init(ep, mem, len, rx.lkey(), stage, stage_len)?);
+        // SAFETY: the caller's contract covers the registered buffers and the
+        // mapped stage.
+        self.ring = Some(unsafe { Ring::init(ep, mem, len, rx.lkey(), stage, stage_len) }?);
         Ok(())
     }
 

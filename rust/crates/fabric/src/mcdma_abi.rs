@@ -195,7 +195,8 @@ unsafe fn resolve(handle: *mut c_void) -> Result<Library, AbiError> {
         let Ok(c) = CString::new(name) else {
             return None;
         };
-        let p = dlsym(handle, c.as_ptr());
+        // SAFETY: `handle` is the live dlopen handle and `c` is NUL-terminated.
+        let p = unsafe { dlsym(handle, c.as_ptr()) };
         if p.is_null() {
             None
         } else {
@@ -211,31 +212,39 @@ unsafe fn resolve(handle: *mut c_void) -> Result<Library, AbiError> {
     // each dlsym'd address becomes its typed entry point (upstream's
     // lib.lookup infers the signature)
     let e = |name: &str| missing(named(name));
-    let api = Api {
-        abi: std::mem::transmute::<*mut c_void, AbiFn>(e("abi")?),
-        open: std::mem::transmute::<*mut c_void, OpenFn>(e("open")?),
-        connect: std::mem::transmute::<*mut c_void, ConnectFn>(e("connect")?),
-        link: std::mem::transmute::<*mut c_void, LinkFn>(e("link")?),
-        peer_length: std::mem::transmute::<*mut c_void, PeerLengthFn>(e("peer_length")?),
-        write: std::mem::transmute::<*mut c_void, WriteFn>(e("write")?),
-        signal: std::mem::transmute::<*mut c_void, SignalFn>(e("signal")?),
-        flush: std::mem::transmute::<*mut c_void, FlushFn>(e("flush")?),
-        disconnect: std::mem::transmute::<*mut c_void, DisconnectFn>(e("disconnect")?),
-        close: std::mem::transmute::<*mut c_void, CloseFn>(e("close")?),
+    // SAFETY: every address is a dlsym'd entry point of this library, whose
+    // signatures are the extern declarations above; the abi check below
+    // refuses a library of another ABI.
+    let api = unsafe {
+        Api {
+            abi: std::mem::transmute::<*mut c_void, AbiFn>(e("abi")?),
+            open: std::mem::transmute::<*mut c_void, OpenFn>(e("open")?),
+            connect: std::mem::transmute::<*mut c_void, ConnectFn>(e("connect")?),
+            link: std::mem::transmute::<*mut c_void, LinkFn>(e("link")?),
+            peer_length: std::mem::transmute::<*mut c_void, PeerLengthFn>(e("peer_length")?),
+            write: std::mem::transmute::<*mut c_void, WriteFn>(e("write")?),
+            signal: std::mem::transmute::<*mut c_void, SignalFn>(e("signal")?),
+            flush: std::mem::transmute::<*mut c_void, FlushFn>(e("flush")?),
+            disconnect: std::mem::transmute::<*mut c_void, DisconnectFn>(e("disconnect")?),
+            close: std::mem::transmute::<*mut c_void, CloseFn>(e("close")?),
+        }
     };
-    if (api.abi)() != 1 {
+    // SAFETY: the abi entry point is called once on a loaded library.
+    if unsafe { (api.abi)() } != 1 {
         return Err(AbiError::WrongAbi);
     }
     Ok(Library {
         path: CString::new("").expect("the open fills the path"),
         handle,
         api,
+        // SAFETY: the optional symbols' signatures are the extern
+        // declarations above, present only in a library that exports them.
         write_signal: named("write_signal")
-            .map(|p| std::mem::transmute::<*mut c_void, WriteSignal>(p)),
+            .map(|p| unsafe { std::mem::transmute::<*mut c_void, WriteSignal>(p) }),
         connect_links: named("connect_links")
-            .map(|p| std::mem::transmute::<*mut c_void, ConnectLinks>(p)),
+            .map(|p| unsafe { std::mem::transmute::<*mut c_void, ConnectLinks>(p) }),
         max_links: named("max_links")
-            .map(|p| std::mem::transmute::<*mut c_void, MaxLinks>(p)),
+            .map(|p| unsafe { std::mem::transmute::<*mut c_void, MaxLinks>(p) }),
     })
 }
 

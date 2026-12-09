@@ -324,26 +324,6 @@ pub fn judge(kind: Kind, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_golden_fixture_is_taken_or_refused_exactly_as_the_table_says() {
-        // the upstream file's own table is the walk: each fixture's bytes
-        // through the judge, its wanted refusal compared by name
-        for fixture in all() {
-            let mut buf = [0u8; 8192];
-            let n = (fixture.build)(&mut buf).expect("the builder");
-            let got = judge(fixture.kind, &buf[..n]);
-            match fixture.want {
-                Some(want) => assert_eq!(got.err().as_deref(), Some(want), "{}", fixture.name),
-                None => assert_eq!(got, Ok(()), "{}", fixture.name),
-            }
-        }
-    }
-}
-
 /// `world` loopback ring peers whose listeners are already bound: each peer
 /// names the port its listener holds, so a parallel test cannot take it
 /// between the choice and the bind. The listeners are passed to `Ring::join`.
@@ -364,4 +344,24 @@ pub fn loopback_ring(
             .into_boxed_slice(),
     );
     (peers, listeners)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_golden_fixture_is_taken_or_refused_exactly_as_the_table_says() {
+        // the upstream file's own table is the walk: each fixture's bytes
+        // through the judge, its wanted refusal compared by name
+        for fixture in all() {
+            let mut buf = [0u8; 8192];
+            let n = (fixture.build)(&mut buf).expect("the builder");
+            let got = judge(fixture.kind, &buf[..n]);
+            match fixture.want {
+                Some(want) => assert_eq!(got.err().as_deref(), Some(want), "{}", fixture.name),
+                None => assert_eq!(got, Ok(()), "{}", fixture.name),
+            }
+        }
+    }
 }

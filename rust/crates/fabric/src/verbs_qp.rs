@@ -166,7 +166,8 @@ impl<'v> Endpoint<'v> {
     ///
     /// The endpoint's context is an open device's.
     pub unsafe fn info(&self) -> Result<Info, QpError> {
-        let g = self.v.gid(self.ctx, 1, self.gid_index as u32)?;
+        // SAFETY: the endpoint's context is an open device's.
+        let g = unsafe { self.v.gid(self.ctx, 1, self.gid_index as u32) }?;
         Ok(Info {
             qpn: unsafe { (*self.qp).qp_num },
             psn: self.psn,
@@ -184,12 +185,16 @@ impl<'v> Endpoint<'v> {
     /// `mem` must stay mapped and unmodified in extent for the MR's
     /// life.
     pub unsafe fn register(&self, mem: &mut [u8]) -> Result<*mut abi::Mr, QpError> {
-        let mr = (self.v.api.ibv_reg_mr)(
-            self.pd,
-            mem.as_mut_ptr() as *mut std::ffi::c_void,
-            mem.len(),
-            abi::ACCESS_LOCAL_WRITE | abi::ACCESS_REMOTE_WRITE,
-        );
+        // SAFETY: the caller guarantees `mem`'s mapping and extent for the
+        // MR's life.
+        let mr = unsafe {
+            (self.v.api.ibv_reg_mr)(
+                self.pd,
+                mem.as_mut_ptr() as *mut std::ffi::c_void,
+                mem.len(),
+                abi::ACCESS_LOCAL_WRITE | abi::ACCESS_REMOTE_WRITE,
+            )
+        };
         if mr.is_null() {
             return Err(QpError::VerbsFailed);
         }
@@ -205,7 +210,8 @@ impl<'v> Endpoint<'v> {
     /// `mr` must be a live registration from this endpoint's
     /// `register`, not yet deregistered.
     pub unsafe fn deregister(&self, mr: *mut abi::Mr) {
-        (self.v.api.ibv_dereg_mr)(mr);
+        // SAFETY: the caller guarantees a live registration of this endpoint.
+        unsafe { (self.v.api.ibv_dereg_mr)(mr) };
     }
 
     fn modify(&self, attr: &mut abi::QpAttr, bits: c_int) -> Result<(), QpError> {

@@ -4261,3 +4261,7 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/flashnext/engine_widths.zig:128` (the `prompt_w.attach` call) | ~2 | `crates/flashnext/src/engine_widths.rs` | `apply` now takes the prompt and attaches its weights at their widths after filling the model's warm fields and before the warm walk (upstream's order). **`Error`** gains the attachment's refusal. The prompt fixture moves to a crate-test item shared by the prompt and width walks, and both `apply` walks build one: the uniform 6/32 checkpoint (nothing warm, a uniform return) and the mixed declaration reaching `embed_w`. |
+
+## Fixed (Phase 3, the fabric crate's unsafe-op lint gate)
+
+`cargo clippy -p tensorfold-fabric --all-targets -- -D warnings` is now clean: every unsafe operation inside an `unsafe fn` (or an unsafe extern call) in `mcdma_abi.rs`, `verbs_link.rs` and `verbs_qp.rs` is wrapped in its own `unsafe` block with a SAFETY comment (edition 2024's `unsafe_op_in_unsafe_fn`), and `stage_fixtures::loopback_ring` sits before the test module instead of after it. The fabric suite is 116/0 and `cargo clippy --workspace` is clean.
