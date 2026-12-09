@@ -28,6 +28,7 @@ pub mod sendrecv;
 pub mod sendrecv_fake;
 pub mod stage_frame;
 pub mod stage_payload;
+pub mod step_header;
 pub mod verbs;
 pub mod verbs_abi;
 pub mod verbs_link;

@@ -3811,3 +3811,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/payload.zig` | 92 | `crates/fabric/src/stage_payload.rs` | The stage protocol's 8-byte payload prefix ("TFSP", version 1, the message describe/ready/plan, the reserved zero) with put/message/expect refusing a wrong magic, version, message or reserved byte; the backend and element-type tags (with a packed type having no whole byte), and the little-endian 32/64-bit accessors. Upstream's walk passes.
+
+## Ported (Phase 3, three-hundred-eighty-fifth tranche of the synced census — the step header)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/step/header.zig` | 141 | `crates/fabric/src/step_header.rs` | The 64-byte little-endian leader step header ("TFSH", version 1, the kind round/state/idle/stop/family, the mode window/prompt, the round, group, section bits, row-map streams and rows, payload bytes, and the family kind and flags) with its encode and its decode refusing a wrong magic, version, kind, mode (a non-round must be a window) or a nonzero reserved tail; the expected-round/group context. All three upstream walks pass (the field round-trip at its design offsets, the named refusals with every reserved byte, the round-before-group refusal).
