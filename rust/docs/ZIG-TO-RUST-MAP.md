@@ -3661,3 +3661,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/slide_pick.zig` | 92 | `crates/server/src/slide_pick.rs` | Which of a fact's questions check its lesson: the Dice share of two questions' words (case-insensitive, possessives as their owners), the stray-word penalty (a notable word neither the fact nor another question says), and the two held-out picks by shared typicality, never the first. Both upstream walks pass (a vague wording never picked for the dog or the sister), plus a Dice/owner walk.
+
+## Ported (Phase 3, three-hundred-sixtieth tranche of the synced census — whom a question asks about)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/slide_whom.zig` | 204 | `crates/server/src/slide_whom.rs` | Whom a question asks about: the yes/no form of the user's own life (never "Do you remember"), the multilingual first-person words, whether a phrase opens with the user as subject, the first-person test (I/my, never your, you once, with the Japanese markers), the model-directed test, the question re-addressed to the model (my→your, I→you, with the verb fixes), the someone-else test against a fact's named people, and the question re-addressed about a known person (my X's, do→does my X). All seven upstream walks pass.
