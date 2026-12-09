@@ -3601,3 +3601,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/xxhash64.zig`, `families/qwen27/prompt_marks.zig` | 106 + 92 | `crates/core/src/xxhash64.rs`, `crates/qwen27/src/prompt_marks.rs` | XXH64 (the EXLR8 checksum) as a streaming hasher that agrees with the one-shot at every length, seed and split (the empty input pinned to the spec's value; a second independent implementation cross-checks the one-shot); and the prompt-cache marks (four sorted interior destinations, a fifth becoming the chunk end, the per-layer four-copy layout, and the published position checked against its slot and completed end) with all three upstream walks passing.
+
+## Ported (Phase 3, three-hundred-fiftieth tranche of the synced census — the RoPE config reader)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/rope_config.zig` | 134 | `crates/core/src/rope_config.rs` | A tower's RoPE keys read one way: the `rope_parameters` object (absent or null as None, a non-object refused), the typed key naming any non-default RoPE, the legacy `rope_scaling` presence, the scaled key in either form, the `From`-directed pick (params only, both, or truthy), Python's JSON truth, and the block the parameters come from (a legacy object wins; a non-null non-object is refused). All three upstream walks pass.

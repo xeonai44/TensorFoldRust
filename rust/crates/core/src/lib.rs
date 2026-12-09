@@ -69,6 +69,7 @@ pub mod runtime_lora_target;
 pub mod owned;
 pub mod paced_read;
 pub mod quant;
+pub mod rope_config;
 pub mod rope_freq;
 pub mod rope_yarn;
 #[cfg(target_os = "macos")]
