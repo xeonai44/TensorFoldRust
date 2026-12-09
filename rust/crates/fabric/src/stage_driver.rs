@@ -134,6 +134,7 @@ pub fn fingerprint(version: &[u8], config: &[u8], ranges: &[boot::Range]) -> [u8
 
 /// The last stage's copy of rank 0's plan, which must be byte for byte the
 /// one sent (upstream driver.zig:39 echoed).
+#[allow(dead_code)] // the round Link calls it
 fn echoed(ring: &mut Ring, round: u64, sent: &[u8], buf: &mut [u8]) -> Result<(), DriverError> {
     let h = ring.recv(crate::stage_frame::Kind::Plan, round, buf)?;
     if buf[..h.bytes as usize] != *sent {
@@ -238,7 +239,6 @@ pub fn boot_ring(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stage_net as net;
     use crate::stage_ring::{Options, Peer};
     use crate::stage_secret;
     use crate::stage_payload::Dtype;
