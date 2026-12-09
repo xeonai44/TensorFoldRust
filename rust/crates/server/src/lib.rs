@@ -28,6 +28,7 @@ pub mod seen;
 pub mod slide_pick;
 pub mod slide_span;
 pub mod slide_units;
+pub mod slide_untold;
 pub mod slide_whom;
 pub mod slide_words;
 pub mod slide;

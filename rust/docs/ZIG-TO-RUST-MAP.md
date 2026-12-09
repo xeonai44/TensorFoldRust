@@ -3667,3 +3667,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/slide_whom.zig` | 204 | `crates/server/src/slide_whom.rs` | Whom a question asks about: the yes/no form of the user's own life (never "Do you remember"), the multilingual first-person words, whether a phrase opens with the user as subject, the first-person test (I/my, never your, you once, with the Japanese markers), the model-directed test, the question re-addressed to the model (my→your, I→you, with the verb fixes), the someone-else test against a fact's named people, and the question re-addressed about a known person (my X's, do→does my X). All seven upstream walks pass.
+
+## Ported (Phase 3, three-hundred-sixty-first tranche of the synced census — the untold questions)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/slide_untold.zig` | 65 | `crates/server/src/slide_untold.rs` | Questions about the user no lesson tells: the checked set (asked every round, never trained, a lesson that makes one invent a fact taken out), the kept set (trained to keep their answers), the protected check (case and space insensitive), the taught check against a lesson's own questions, and the unjudged rule (an invented-fact check only when unchanged, any other when alike). All three upstream walks pass.
