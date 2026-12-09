@@ -3859,3 +3859,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/secret.zig` | 145 | `crates/fabric/src/stage_secret.rs` | The ring's shared secret over the ported core rank key: the 16-byte stage floor, the key from a file or bytes, the nonce and constant-time compare, the role-tagged proof over the label, rank/world, fingerprint and both nonces. All four upstream walks pass (the proof's binding, its exact bytes against the hand-written HMAC, the owner-only file with its length bounds, the 16-byte stage key through a symlink where a rank key needs 32).
+
+## Ported (Phase 3, three-hundred-ninety-third tranche of the synced census — the stage ring)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/ring.zig` | 165 | `crates/fabric/src/stage_ring.rs` | A ring of pipeline stages over TCP: the options (peers in rank order, fingerprint, key, timeouts, payload cap), the listener on this rank's own address, the join (connect next, accept prev, the hello checked for world, neighbour and fingerprint, then the mutual key proof), round-ordered sends and receives with the out-of-order and stop rules, the broken-link latch, and the clean stop. A two-rank ring over loopback trades a plan round and stops cleanly (the walk caught a real ordering bug: the listener must stay open through the accept, as upstream's defer closes it on return).

@@ -29,6 +29,7 @@ pub mod sendrecv_fake;
 pub mod stage_frame;
 pub mod stage_net;
 pub mod stage_payload;
+pub mod stage_ring;
 pub mod stage_secret;
 pub mod step_header;
 pub mod step_section;
