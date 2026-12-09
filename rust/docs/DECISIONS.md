@@ -619,3 +619,20 @@ was observed red without the release: the protected count stayed 1), strict clip
 clean, and the full workspace is green. Demand waits for a forecast read it does not
 need, slower than upstream in that case but sound; a future `&self` shared-reader design
 could restore the conditional join.
+
+## ADR-034: Port the command owner generically; defer its Metal instantiation
+
+**Context:** `commands.zig` owns the active and pending command buffers and reassigns
+the encoder to a new buffer inside `pause`/`overlap`. The metal crate's `ComputePass` and
+`Encoder` borrow their command buffer (`&'a CommandBufferRef`) and cannot be reassigned
+across buffers; expressing upstream's ownership would need a self-referential owning
+pass that the port does not have.
+
+**Decision:** Port the state machine whole as `fsr_commands::Commands<M: Metal>` with
+`Fence`, mirroring upstream's own generic shape (as `fsr_trace` is generic over its
+sink). Walk every operation with a fake GPU. Do not fake a Metal implementation: record
+the owning-pass redesign as the gate for instantiating it.
+
+**Consequences:** Five walks pass, strict clippy is clean, and the module has no
+production instantiation yet. `pause`/`overlap`/`abort`/`end`/`completed` behavior is
+pinned for whenever the owning pass lands; no GPU path is claimed by this tranche.
