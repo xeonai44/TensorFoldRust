@@ -4271,3 +4271,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/mlx.zig:239-273` (`dequant`) | ~35 | `crates/core/src/quant/mlx_dequant.rs` | The scalar oracle: MLX affine words and tables as fp32 `[R, K]` the way torch computes them (the product rounded, then the sum), widths 2 to 8. The tensor checks (two-dimensional words and tables, matching table shapes, `u32`/`i32` words, float tables that are not f64) refuse as `UnexpectedTensor`; k and the packed bit width come from the geometry's products; `scalarShape` bounds the elements; a code spanning two words is read as the little-endian pair, and the scale and bias at their dtype through `convert::load`. Upstream's two walks pass (the 4-bit low-nibble unpack, and 3- and 6-bit codes across words at their formula). `hostOf`, `reference` and the tensor/upload halves remain where they are not yet ported. |
+
+## Ported (Phase 3, four-hundred-sixty-third tranche of the synced census — the MLX reference oracle)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/mlx.zig:205-237, 274-283` (`table64`, `elements`, `reference`, `hostOf`) | ~45 | `crates/core/src/quant/mlx_dequant.rs` | The fp64 scalar oracle beside the fp32 dequant: **`Host`** (the stored words and tables with their width), **`table64`**, **`elements`** (the rows with a stack's leading dimensions folded, times the groups and the group size), **`reference`** (the geometry's scalar shape over a rank-2 or rank-3 host, the table dtypes checked, the code read across words and multiplied by the f64 scale then added to the bias) and the test-only **`host_of`** over raw words and tables. Upstream's reference walk passes (the 4-bit low-nibble unpack, and 32 three-bit codes across words), and the two dequant walks now also assert the fp32 result against the fp64 reference, as upstream does. Core 297/0, strict clippy clean. |
