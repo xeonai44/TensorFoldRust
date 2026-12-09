@@ -3944,3 +3944,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `driver_test.zig` (the ring and pipelined walks) | ~120 of 547 | `crates/fabric/src/stage_driver.rs` (test module) | The multi-rank harness (`describe`, the threaded `ring_run`, `expect_ring`) and the pipelined helpers (`group`, `issue_group`, `piped`, `whole_piped`, `bad_echo`), plus the flights branch in `Lead::step` upstream has. **All seventeen walks pass**, upstream's full driver suite: 2- and 3-stage rings give one engine's bytes, a planted fault changes them (a short range, a no-restore rollback, a dropped rollback refused by name with rank 0 ending, a misdescribed range refused at boot), one engine's streams are identical in 1, 2 and 3 groups, the pipelined rings at 1-3 rounds in flight, the pipelined refusals, and the echo sabotage. The walks caught three real port bugs (the follower's missing hand-back, the fake's plane strides, and the flight's echo buffer consumed by a move so its reuse refused the plan as too large).
+
+## Ported (Phase 3, four-hundred-seventh tranche of the synced census — the RoCE guard)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/tp/roce_guard.zig` | 73 | `crates/fabric/src/roce_guard.rs` | Every RoCE post's bounds before the verb: the two-HCA stripe of a slot's padded bytes (each stripe's local/remote windows and its flag word), the never-raised 1 MiB write ceiling, and the layout checks (each stripe fully inside its slot and the registered region, each flag word in the flags' own region). Both upstream walks pass (the tiling over two HCAs with distinct flag words; the refusals for a post past its slot, a third slot, unpadded or empty posts, no HCA, an oversized write, and a short region).

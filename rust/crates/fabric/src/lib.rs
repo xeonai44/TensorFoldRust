@@ -24,6 +24,7 @@ pub mod prefill_source;
 pub mod producer;
 pub mod rdma;
 pub mod registration;
+pub mod roce_guard;
 pub mod sendrecv;
 pub mod sendrecv_fake;
 pub mod stage_boot;
