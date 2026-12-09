@@ -4022,3 +4022,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `sessions/restore.zig` | 39 | `crates/core/src/restore.rs` | The leader's restored-entry identity before any rank mutates its slot: the position and 16-byte key, the three signed wire words that keep the key's high bits, the decode refusing a short or negative position, and the check against a slot index (`Holds`). Upstream's walk passes.
+
+## Ported (Phase 3, four-hundred-twentieth tranche of the synced census — the read-ahead worker module)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/fsr/arena.zig` (the forecast's worker) | ~80 | `crates/core/src/fsr_read_ahead.rs` | The read-ahead worker as its own module: the erased-pointer `Shared<R, C>` state (the source, slab pointers and lengths, the experts, the strides, the queued jobs, the sizes and io stats, and the `next`/`finished` atomics), the one-job worker batch, and the `ReadAhead` handle (start, finished, started, and a join that stops the queue and waits). One walk over two queued reads proves the slabs land and the join waits. The arena wiring (its `read_ahead` field and `join`/`forecast`) is the next unit.
