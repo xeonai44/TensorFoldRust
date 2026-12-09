@@ -143,15 +143,7 @@ impl Inbox {
     /// Until the job is taken off the ring; its error, if any
     /// (upstream inbox.zig:50 wait).
     pub fn wait(&self, job: &JobHandle) -> Result<(), InboxError> {
-        let (m, c) = &**job;
-        let mut g = m.lock().expect("the job lock");
-        while !g.done {
-            g = c.wait(g).expect("the job lock");
-        }
-        match g.err {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
+        wait_job(job)
     }
 
     /// The unfinished jobs.
@@ -171,6 +163,19 @@ impl Inbox {
         if let Some(t) = self.thread.take() {
             t.join().expect("the inbox thread");
         }
+    }
+}
+
+/// Wait for one shared job to complete; its error, if any.
+pub fn wait_job(job: &JobHandle) -> Result<(), InboxError> {
+    let (m, c) = &**job;
+    let mut g = m.lock().expect("the job lock");
+    while !g.done {
+        g = c.wait(g).expect("the job lock");
+    }
+    match g.err {
+        Some(e) => Err(e),
+        None => Ok(()),
     }
 }
 

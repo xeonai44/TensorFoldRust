@@ -3926,3 +3926,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/driver.zig` (serve) | 25 | `crates/fabric/src/stage_driver.rs` (extended) | The follower's rounds: a plan received, passed back on the same round (so the last stage echoes it), decoded, its streams applied, and its rows forwarded with the ring's hop, until rank 0 stops the ring; a prompt round must carry one part and cuts are refused in v1. The `shapes` declaration joined the binding (the driver's limits come from it). A two-rank loopback walk runs a follower beside a Lead's round and its stop. The walk also caught a real ordering bug in the Lead: the round counter advanced before the wire send instead of after, as upstream's `defer` does.
+
+## Ported (Phase 3, four-hundred-fourth tranche of the synced census — the flights)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/driver.zig` (pipe/issue/complete) | 120 | `crates/fabric/src/stage_driver.rs` (extended) | Rounds in flight on rank 0: the **`Flight`** record (the plan and ids sent, the echo and rows the inbox fills, the job handle and the held engine state), **`pipe`** (the depth bound, the flights allocated with their buffers, the inbox started over the ring), **`issue`** (the stream-not-flying rule, the plan encoded into the flight, the streams applied, the job posted before the plan leaves, the ring send and the engine's issue with the link), **`complete`** (the oldest flight: the engine's forward without a ring, or the inbox's echo check or the engine's completion), and the in-flight count. The `Held` state and its hold/unhold joined the binding, and the inbox gained a shared `wait_job`. A one-engine walk pipelines two rounds (no forward before the completion, a stream in flight refused, the completion forwarding once, then nothing in flight).

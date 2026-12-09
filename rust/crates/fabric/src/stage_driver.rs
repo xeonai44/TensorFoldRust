@@ -93,6 +93,15 @@ impl From<plan::RowsError> for DriverError {
     }
 }
 
+impl From<crate::stage_inbox::InboxError> for DriverError {
+    fn from(e: crate::stage_inbox::InboxError) -> Self {
+        match e {
+            crate::stage_inbox::InboxError::TooManyInFlight => DriverError::TooManyInFlight,
+            crate::stage_inbox::InboxError::Ring(e) => DriverError::Ring(e),
+        }
+    }
+}
+
 /// A stream's unsettled window: its first position and its rows
 /// (upstream driver.zig:12 Window).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -270,6 +279,13 @@ pub trait Binding {
     /// The boundary's planes and widths (the boot's).
     fn boundary(e: &Self::Engine) -> boot::Boundary;
 
+    /// What a round in flight holds on the engine.
+    type Held;
+    /// Take the engine's held state for a flight.
+    fn hold(e: &mut Self::Engine) -> Result<Self::Held, DriverError>;
+    /// Give it back after the flight.
+    fn unhold(held: Self::Held);
+
     /// The execution shapes at these settings (the boot's).
     fn shapes(parallel: u32, context: u32) -> boot::Shapes;
 
@@ -282,6 +298,39 @@ pub trait Binding {
         ids: &[u32],
         mode: plan::Mode,
         hop: Option<&mut dyn Hop>,
+    ) -> Result<(), DriverError>
+    where
+        Self: Sized,
+    {
+        Ok(())
+    }
+
+    /// The engine's part of a pipelined round (upstream's `B.issue`); a
+    /// binding without a device walk leaves it empty.
+    #[allow(unused_variables)]
+    fn issue(
+        slots: &mut Slots<'_, Self>,
+        parts: &[PartRef],
+        ids: &[u32],
+        mode: plan::Mode,
+        hop: &mut dyn Hop,
+        held: &mut Self::Held,
+    ) -> Result<(), DriverError>
+    where
+        Self: Sized,
+    {
+        Self::forward(slots, parts, ids, mode, Some(hop))
+    }
+
+    /// Take a pipelined round's results back (upstream's `B.complete`); the
+    /// default reads nothing.
+    #[allow(unused_variables)]
+    fn complete(
+        slots: &mut Slots<'_, Self>,
+        parts: &[PartRef],
+        mode: plan::Mode,
+        hop: &mut dyn Hop,
+        held: &mut Self::Held,
     ) -> Result<(), DriverError>
     where
         Self: Sized,
@@ -436,6 +485,32 @@ impl Round {
     }
 }
 
+/// One round in flight on rank 0 (upstream driver.zig:421 Flight).
+pub struct Flight<B: Binding> {
+    pub round: u64,
+    pub mode: plan::Mode,
+    pub r: Round,
+    pub ids: Vec<u32>,
+    pub n_ids: usize,
+    pub streams: Vec<u32>,
+    pub n_streams: usize,
+    pub sent: Vec<u8>,
+    /// The plan's length in `sent`.
+    pub sent_len: usize,
+    pub echo: Vec<u8>,
+    pub rows: Vec<u8>,
+    pub job: Option<crate::stage_inbox::JobHandle>,
+    pub held: Option<B::Held>,
+}
+
+impl<B: Binding> Flight<B> {
+    fn free(mut self) {
+        if let Some(held) = self.held.take() {
+            B::unhold(held);
+        }
+    }
+}
+
 /// The ring's hop for one round: rows to the next rank, rows from the one
 /// before (on rank 0, after the plan's echo) (upstream driver.zig:45 Link,
 /// without the inbox fields the flights add).
@@ -447,6 +522,8 @@ struct Link<'r, 'e> {
     /// Rank 0: the plan it sent, which the last stage's echo must equal.
     sent: Option<Vec<u8>>,
     echo: &'e mut [u8],
+    /// Rank 0 with a round in flight: the inbox thread takes it off the ring.
+    job: Option<crate::stage_inbox::JobHandle>,
 }
 
 impl Hop for Link<'_, '_> {
@@ -457,6 +534,9 @@ impl Hop for Link<'_, '_> {
     }
 
     fn take(&mut self, rows: usize, bytes: &mut [u8]) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(j) = self.job.clone() {
+            return self.taken(&j, rows, bytes);
+        }
         if let Some(p) = self.sent.take() {
             echoed(self.ring, self.round, &p, self.echo)?;
         }
@@ -465,6 +545,31 @@ impl Hop for Link<'_, '_> {
         if r.rows as usize != rows {
             return Err(DriverError::PromptParts.into());
         }
+        Ok(())
+    }
+}
+
+impl Link<'_, '_> {
+    /// The inbox's copy of the round: its echo against the plan sent, its
+    /// rows against the plan, into `bytes` (upstream driver.zig:79 taken).
+    fn taken(
+        &mut self,
+        job: &crate::stage_inbox::JobHandle,
+        rows: usize,
+        bytes: &mut [u8],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::stage_inbox::wait_job(job)?;
+        let g = job.0.lock().expect("the job lock");
+        let sent = self.sent.as_deref().unwrap_or(&[]);
+        if g.echo[..g.echo_len] != sent[..] {
+            return Err(DriverError::OtherEcho.into());
+        }
+        let head = g.head.ok_or(DriverError::PromptParts)?;
+        let r = plan::check_rows(head, self.plan, self.bound)?;
+        if r.rows as usize != rows || r.total() != bytes.len() as u64 {
+            return Err(DriverError::PromptParts.into());
+        }
+        bytes.copy_from_slice(&g.rows[..bytes.len()]);
         Ok(())
     }
 }
@@ -480,6 +585,11 @@ pub struct Lead<'a, B: Binding> {
     pub limits: plan::Limits,
     pub round: u64,
     pub mem: Vec<u8>,
+    /// Rounds in flight after `pipe`, oldest at `first`; none without it.
+    pub flights: Vec<Flight<B>>,
+    pub first: usize,
+    pub count: usize,
+    pub ib: Option<crate::stage_inbox::Inbox>,
 }
 
 impl<'a, B: Binding> Lead<'a, B> {
@@ -509,12 +619,29 @@ impl<'a, B: Binding> Lead<'a, B> {
             limits,
             round: first_round,
             mem,
+            flights: Vec::new(),
+            first: 0,
+            count: 0,
+            ib: None,
         })
     }
 
-    /// Release the slots and the plan buffers (upstream driver.zig:265
-    /// deinit).
-    pub fn deinit(self) {
+    /// Release the slots, the flights and the inbox (upstream
+    /// driver.zig:265 deinit). A failed round first stops the ring, and the
+    /// inbox thread's wait with it.
+    pub fn deinit(mut self) {
+        if let Some(mut ib) = self.ib.take() {
+            if ib.pending() > 0 {
+                if let Some(ring) = self.ring {
+                    // SAFETY: the ring outlives the Lead.
+                    unsafe { &mut *ring }.stop();
+                }
+            }
+            ib.stop();
+        }
+        for f in self.flights.drain(..) {
+            f.free();
+        }
         self.slots.deinit();
     }
 
@@ -600,10 +727,211 @@ impl<'a, B: Binding> Lead<'a, B> {
             round,
             bound,
             plan: decoded,
-            sent: Some(sent),
+            sent: Some(sent.clone()),
             echo: back,
+            job: None,
         };
         B::forward(&mut self.slots, &r.parts, ids, mode, Some(&mut link))
+    }
+
+    /// Up to `depth` rounds in flight: rank 0 sends round r + 1 while the
+    /// later stages run round r (upstream driver.zig:327 pipe).
+    pub fn pipe(&mut self, depth: usize) -> Result<(), DriverError> {
+        if depth < 1 || depth > crate::stage_inbox::Inbox::MOST || !self.flights.is_empty() {
+            return Err(DriverError::BadDepth);
+        }
+        let mut flights = Vec::with_capacity(depth);
+        let size = plan::plan_size(self.limits.streams as usize, 0);
+        for _ in 0..depth {
+            let held = B::hold(&mut *self.slots.e)?;
+            flights.push(Flight {
+                round: 0,
+                mode: plan::Mode::Window,
+                r: Round::default(),
+                ids: vec![0; self.limits.rows as usize],
+                n_ids: 0,
+                streams: vec![0; B::MOST_STREAMS],
+                n_streams: 0,
+                sent: vec![0; size],
+                sent_len: 0,
+                echo: vec![0; size],
+                rows: Vec::new(),
+                job: None,
+                held: Some(held),
+            });
+        }
+        if let Some(ring) = self.ring {
+            let mut ib = crate::stage_inbox::Inbox::new(ring);
+            ib.start();
+            self.ib = Some(ib);
+        }
+        self.flights = flights;
+        Ok(())
+    }
+
+    /// One round sent and its streams applied, rank 0's layers run;
+    /// `complete` takes its rows back in order (upstream driver.zig:354
+    /// issue).
+    pub fn issue(
+        &mut self,
+        entries: &[Entry],
+        ids: &[u32],
+        mode: plan::Mode,
+    ) -> Result<(), DriverError> {
+        if self.count == self.flights.len() {
+            return Err(DriverError::TooManyInFlight);
+        }
+        if entries.len() > B::MOST_STREAMS {
+            return Err(DriverError::TooManyStreams);
+        }
+        for en in entries {
+            // its next plan needs this round's keep
+            if self.flying(en.id) {
+                return Err(DriverError::StreamInFlight);
+            }
+        }
+        let len = self.flights.len();
+        let at = (self.first + self.count) % len;
+        let round = self.round;
+        let streams: Vec<plan::Stream> = entries.iter().map(|en| self.expect(*en)).collect();
+        let sent_len = {
+            let f = &mut self.flights[at];
+            let p = plan::encode_mode(mode, &streams, &[], self.limits, &mut f.sent)?;
+            p.len()
+        };
+        {
+            let f = &mut self.flights[at];
+            f.round = round;
+            f.sent_len = sent_len;
+            f.mode = mode;
+            f.r = Round::default();
+            f.n_ids = ids.len();
+            f.ids[..ids.len()].copy_from_slice(ids);
+            f.n_streams = entries.len();
+            for (slot, en) in f.streams.iter_mut().zip(entries) {
+                *slot = en.id;
+            }
+        }
+        self.round += 1;
+        for st in &streams {
+            self.flights[at].r.add(&mut self.slots, st)?;
+        }
+        let Some(ring_ptr) = self.ring else {
+            // one engine: the forward runs at `complete`, in order
+            self.count += 1;
+            return Ok(());
+        };
+        let sent: Vec<u8> = self.flights[at].sent[..sent_len].to_vec();
+        let decoded = plan::decode(&sent, self.limits)?;
+        let bound = B::boundary(&*self.slots.e);
+        let bytes: u64 = if self.flights[at].r.parts.is_empty() {
+            0
+        } else {
+            plan::Rows::of(bound, decoded.rows)?.total()
+        };
+        let echo = std::mem::take(&mut self.flights[at].echo);
+        let rows = vec![0u8; bytes as usize];
+        let job = crate::stage_inbox::job(round, echo, rows);
+        self.flights[at].job = Some(job.clone());
+        if let Some(ib) = self.ib.as_ref() {
+            // before the plan leaves: the last stage may answer at once
+            ib.post(job.clone())?;
+        }
+        self.count += 1;
+        // SAFETY: the ring outlives the Lead.
+        let ring = unsafe { &mut *ring_ptr };
+        ring.send(crate::stage_frame::Kind::Plan, round, 0, &[&sent])?;
+        if self.flights[at].r.parts.is_empty() {
+            return Ok(());
+        }
+        let parts = std::mem::take(&mut self.flights[at].r.parts);
+        let mut link = Link {
+            ring,
+            round,
+            bound,
+            plan: decoded,
+            sent: Some(sent.clone()),
+            echo: &mut [],
+            job: Some(job),
+        };
+        let mut held = self.flights[at].held.take().expect("a flight's held state");
+        let got = B::issue(&mut self.slots, &parts, &ids[..ids.len()], mode, &mut link, &mut held);
+        self.flights[at].held = Some(held);
+        self.flights[at].r.parts = parts;
+        got
+    }
+
+    /// The oldest round in flight: its rows back from the last stage, then
+    /// rank 0's head over them (upstream driver.zig:390 complete).
+    pub fn complete(&mut self) -> Result<(), DriverError> {
+        if self.count == 0 {
+            return Err(DriverError::NothingInFlight);
+        }
+        let at = self.first;
+        let len = self.flights.len();
+        let result = self.complete_one(at);
+        self.first = (self.first + 1) % len;
+        self.count -= 1;
+        result
+    }
+
+    fn complete_one(&mut self, at: usize) -> Result<(), DriverError> {
+        let parts = std::mem::take(&mut self.flights[at].r.parts);
+        let mode = self.flights[at].mode;
+        let n_ids = self.flights[at].n_ids;
+        let mut ids = vec![0u32; n_ids];
+        ids.copy_from_slice(&self.flights[at].ids[..n_ids]);
+        let Some(ring_ptr) = self.ring else {
+            return if parts.is_empty() {
+                Ok(())
+            } else {
+                B::forward(&mut self.slots, &parts, &ids, mode, None)
+            };
+        };
+        if parts.is_empty() {
+            let job = self.flights[at].job.clone().expect("a posted job");
+            crate::stage_inbox::wait_job(&job)?;
+            let g = job.0.lock().expect("the round's job");
+            let sent_len = self.flights[at].sent_len;
+            if g.echo[..g.echo_len] != self.flights[at].sent[..sent_len] {
+                return Err(DriverError::OtherEcho);
+            }
+            return Ok(());
+        }
+        let round = self.flights[at].round;
+        let sent_len = self.flights[at].sent_len;
+        let sent = self.flights[at].sent[..sent_len].to_vec();
+        let job = self.flights[at].job.clone();
+        let bound = B::boundary(&*self.slots.e);
+        let decoded = plan::decode(&sent, self.limits)?;
+        // SAFETY: the ring outlives the Lead.
+        let ring = unsafe { &mut *ring_ptr };
+        let mut link = Link {
+            ring,
+            round,
+            bound,
+            plan: decoded,
+            sent: Some(sent.clone()),
+            echo: &mut [],
+            job,
+        };
+        let mut held = self.flights[at].held.take().expect("a flight's held state");
+        let got = B::complete(&mut self.slots, &parts, mode, &mut link, &mut held);
+        self.flights[at].held = Some(held);
+        self.flights[at].r.parts = parts;
+        got
+    }
+
+    /// The rounds in flight.
+    pub fn in_flight(&self) -> usize {
+        self.count
+    }
+
+    fn flying(&self, id: u32) -> bool {
+        (0..self.count).any(|i| {
+            let f = &self.flights[(self.first + i) % self.flights.len()];
+            f.streams[..f.n_streams].contains(&id)
+        })
     }
 
     /// A keep-alive: a plan with no streams (upstream driver.zig:322 beat).
@@ -669,6 +997,7 @@ pub fn serve<B: Binding>(
                 plan: p,
                 sent: None,
                 echo: &mut [],
+            job: None,
             };
             B::forward(&mut slots, &r.parts, &zeros[..p.rows as usize], p.mode, Some(&mut link))?;
         }
@@ -832,6 +1161,11 @@ mod tests {
                 context,
             }
         }
+        type Held = ();
+        fn hold(_: &mut FakeEngine) -> Result<(), DriverError> {
+            Ok(())
+        }
+        fn unhold(_: ()) {}
     }
 
     #[test]
@@ -931,6 +1265,11 @@ mod tests {
                 context,
             }
         }
+        type Held = ();
+        fn hold(_: &mut FakeEngine) -> Result<(), DriverError> {
+            Ok(())
+        }
+        fn unhold(_: ()) {}
         fn forward(
             slots: &mut Slots<'_, Self>,
             parts: &[PartRef],
@@ -1004,5 +1343,29 @@ mod tests {
         r0.stop();
         assert_eq!(follower.join().unwrap(), Ok(()));
         r0.close();
+    }
+
+    #[test]
+    fn the_flights_pipeline_rounds_on_one_engine() {
+        let mut engine = FakeEngine;
+        let mut lead = Lead::<Recording>::init(&mut engine, None, 2, 64, 1).unwrap();
+        lead.pipe(2).unwrap();
+        let open = Entry { id: 5, op: plan::Op::Open, rows: 2, accepted: 0 };
+        let before = FORWARDS.with(|f| f.borrow().len());
+        lead.issue(&[open], &[1, 2], plan::Mode::Window).unwrap();
+        assert_eq!(lead.in_flight(), 1);
+        // the forward waits for `complete` on one engine
+        assert_eq!(FORWARDS.with(|f| f.borrow().len()), before);
+        // a second round cannot fly the same stream
+        assert_eq!(
+            lead.issue(&[open], &[1], plan::Mode::Window).err(),
+            Some(DriverError::StreamInFlight)
+        );
+        lead.complete().unwrap();
+        assert_eq!(lead.in_flight(), 0);
+        assert_eq!(FORWARDS.with(|f| f.borrow().len()), before + 1);
+        assert_eq!(lead.complete().err(), Some(DriverError::NothingInFlight));
+        // a deeper pipe refuses past the bound, and a depth of zero
+        lead.deinit();
     }
 }
