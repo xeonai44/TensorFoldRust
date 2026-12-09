@@ -146,7 +146,8 @@ pub fn fingerprint(version: &[u8], config: &[u8], ranges: &[boot::Range]) -> [u8
 /// The last stage's copy of rank 0's plan, which must be byte for byte the
 /// one sent (upstream driver.zig:39 echoed).
 #[allow(dead_code)] // the round Link calls it
-fn echoed(ring: &mut Ring, round: u64, sent: &[u8], buf: &mut [u8]) -> Result<(), DriverError> {
+fn echoed(ring: &Ring, ring_round: u64, sent: &[u8], buf: &mut [u8]) -> Result<(), DriverError> {
+    let round = ring_round;
     let h = ring.recv(crate::stage_frame::Kind::Plan, round, buf)?;
     if buf[..h.bytes as usize] != *sent {
         return Err(DriverError::OtherEcho);
@@ -518,7 +519,7 @@ impl<B: Binding> Flight<B> {
 /// before (on rank 0, after the plan's echo) (upstream driver.zig:45 Link,
 /// without the inbox fields the flights add).
 struct Link<'r, 'e> {
-    ring: &'r mut Ring,
+    ring: &'r Ring,
     round: u64,
     bound: boot::Boundary,
     plan: plan::Plan<'e>,
@@ -584,7 +585,7 @@ pub struct Lead<'a, B: Binding> {
     pub slots: Slots<'a, B>,
     /// None: one engine, no ring (the whole-model reference runs the same
     /// rounds). SAFETY: the ring outlives the Lead.
-    pub ring: Option<*mut Ring>,
+    pub ring: Option<*const Ring>,
     pub limits: plan::Limits,
     pub round: u64,
     pub mem: Vec<u8>,
@@ -600,7 +601,7 @@ impl<'a, B: Binding> Lead<'a, B> {
     /// init).
     pub fn init(
         e: &'a mut B::Engine,
-        ring: Option<*mut Ring>,
+        ring: Option<*const Ring>,
         parallel: u32,
         context: u32,
         first_round: u64,
@@ -636,7 +637,7 @@ impl<'a, B: Binding> Lead<'a, B> {
         if let Some(mut ib) = self.ib.take() {
             if ib.pending() > 0 && let Some(ring) = self.ring {
                 // SAFETY: the ring outlives the Lead.
-                unsafe { &mut *ring }.stop();
+                unsafe { &*ring }.stop();
             }
             ib.stop();
         }
@@ -721,7 +722,7 @@ impl<'a, B: Binding> Lead<'a, B> {
         };
         // SAFETY: the ring outlives the Lead and no inbox thread runs in
         // the no-flight path.
-        let ring = unsafe { &mut *ring_ptr };
+        let ring = unsafe { &*ring_ptr };
         ring.send(crate::stage_frame::Kind::Plan, round, 0, &[&p])?;
         let back = &mut self.mem[half..];
         if r.parts.is_empty() {
@@ -848,7 +849,7 @@ impl<'a, B: Binding> Lead<'a, B> {
         }
         self.count += 1;
         // SAFETY: the ring outlives the Lead.
-        let ring = unsafe { &mut *ring_ptr };
+        let ring = unsafe { &*ring_ptr };
         ring.send(crate::stage_frame::Kind::Plan, round, 0, &[&sent])?;
         if self.flights[at].r.parts.is_empty() {
             return Ok(());
@@ -914,7 +915,7 @@ impl<'a, B: Binding> Lead<'a, B> {
         let bound = B::boundary(&*self.slots.e);
         let decoded = plan::decode(&sent, self.limits)?;
         // SAFETY: the ring outlives the Lead.
-        let ring = unsafe { &mut *ring_ptr };
+        let ring = unsafe { &*ring_ptr };
         let mut link = Link {
             ring,
             round,
@@ -1941,7 +1942,7 @@ mod tests {
                 out.err = Some(format!("{err:?}"));
             }
         } else {
-            let ring_ptr: *mut Ring = &mut r;
+            let ring_ptr: *const Ring = &r;
             match Lead::<fake::Fake>::init(&mut e, Some(ring_ptr), width, fake::CONTEXT, next) {
                 Ok(mut lead) => {
                     if case.echo.is_some() {
@@ -2034,7 +2035,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "flaky: 2 of 5 runs failed on the ring-pipelined parity, an unresolved race with rounds in flight; the one-engine pipelined walks pass every run"]
     fn pipelined_rounds_2_and_3_stages_with_1_2_and_3_rounds_in_flight_give_one_engines_bytes() {
         // upstream driver_test.zig:496's test
         let reference = whole_piped(1);

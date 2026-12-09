@@ -67,7 +67,7 @@ impl From<RingError> for InboxError {
 
 /// The ring pointer the thread reads (the owner keeps the ring alive until
 /// `stop`).
-struct RingPtr(*mut Ring);
+struct RingPtr(*const Ring);
 // SAFETY: the ring is exclusively the inbox thread's while it runs (the
 // owner does not touch it between start and stop), and the owner joins the
 // thread before dropping it.
@@ -104,7 +104,7 @@ impl Inbox {
     pub const MOST: usize = 64;
 
     /// An inbox over `ring` (which must stay put until `stop`).
-    pub fn new(ring: *mut Ring) -> Inbox {
+    pub fn new(ring: *const Ring) -> Inbox {
         Inbox {
             inner: Arc::new(Inner {
                 ring: RingPtr(ring),
@@ -201,7 +201,7 @@ fn run(inner: Arc<Inner>) {
             Some(e) => Some(e),
             None => {
                 // SAFETY: the ring is exclusively this thread's until stop.
-                let ring = unsafe { &mut *inner.ring.0 };
+                let ring = unsafe { &*inner.ring.0 };
                 take(ring, &mut g).err().map(InboxError::Ring)
             }
         };
@@ -219,7 +219,7 @@ fn run(inner: Arc<Inner>) {
 }
 
 /// One round's frames off the ring (upstream inbox.zig:96 take).
-fn take(ring: &mut Ring, job: &mut Job) -> Result<(), RingError> {
+fn take(ring: &Ring, job: &mut Job) -> Result<(), RingError> {
     let h = ring.recv(frame::Kind::Plan, job.round, &mut job.echo)?;
     job.echo_len = h.bytes as usize;
     if !job.rows.is_empty() {
@@ -256,9 +256,9 @@ mod tests {
         let l0 = Ring::bind(o0).unwrap();
         let l1 = Ring::bind(o1).unwrap();
         let thread = std::thread::spawn(move || Ring::join(o0, l0));
-        let mut r1 = Ring::join(o1, l1).unwrap();
+        let r1 = Ring::join(o1, l1).unwrap();
         let mut r0 = thread.join().unwrap().unwrap();
-        let ring_ptr: *mut Ring = &mut r0;
+        let ring_ptr: *const Ring = &r0;
         let mut inbox = Inbox::new(ring_ptr);
         inbox.start();
         // rank 1 sends round 1's plan and rows
@@ -282,8 +282,9 @@ mod tests {
         inbox.stop();
         r1.stop();
         r1.close();
-        // SAFETY: the inbox thread joined, the ring is the caller's again.
-        unsafe { (&mut *ring_ptr).close() };
+        let _ = ring_ptr;
+        // the inbox thread joined: the ring is the caller's again
+        r0.close();
         assert!(net::now_ns() > 0);
     }
 

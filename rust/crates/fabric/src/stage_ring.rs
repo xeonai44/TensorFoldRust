@@ -121,12 +121,13 @@ pub struct Ring {
     pub timeout_ns: u64,
     pub next: net::Fd,
     pub prev: net::Fd,
-    /// The last round sent to the next rank and received from the one before.
-    pub sent: u64,
-    pub received: u64,
+    /// The last round sent to the next rank and received from the one before
+    /// (atomic: the inbox thread and the round's own thread share the ring).
+    pub sent: std::sync::atomic::AtomicU64,
+    pub received: std::sync::atomic::AtomicU64,
     /// Set by any failed send or receive: the stream may be mid-frame, so every
     /// later call is `Broken`.
-    pub broken: bool,
+    pub broken: std::sync::atomic::AtomicBool,
 }
 
 impl Ring {
@@ -167,9 +168,9 @@ impl Ring {
             timeout_ns: o.timeout_ns,
             next,
             prev,
-            sent: 0,
-            received: 0,
-            broken: false,
+            sent: std::sync::atomic::AtomicU64::new(0),
+            received: std::sync::atomic::AtomicU64::new(0),
+            broken: std::sync::atomic::AtomicBool::new(false),
         };
         let mut mine = [0u8; HELLO_BYTES];
         mine[0..4].copy_from_slice(&o.rank.to_le_bytes());
@@ -213,21 +214,23 @@ impl Ring {
 
     /// Round `round`'s frame of `kind` to the next rank: a header, then
     /// `parts` back to back (upstream ring.zig:77 send).
-    pub fn send(&mut self, kind: Kind, round: u64, rows: u32, parts: &[&[u8]]) -> Result<(), RingError> {
-        if self.broken {
+    pub fn send(&self, kind: Kind, round: u64, rows: u32, parts: &[&[u8]]) -> Result<(), RingError> {
+        use std::sync::atomic::Ordering;
+        if self.broken.load(Ordering::Acquire) {
             return Err(RingError::Broken);
         }
-        if kind == Kind::Hello || (kind != Kind::Stop && round != self.sent + 1 && round != self.sent) {
+        let sent = self.sent.load(Ordering::Acquire);
+        if kind == Kind::Hello || (kind != Kind::Stop && round != sent + 1 && round != sent) {
             return Err(RingError::OutOfOrder);
         }
         let deadline = net::now_ns() + self.timeout_ns;
         match self.put(kind, round, rows, parts, deadline) {
             Ok(()) => {
-                self.sent = round;
+                self.sent.store(round, Ordering::Release);
                 Ok(())
             }
             Err(e) => {
-                self.broken = true;
+                self.broken.store(true, Ordering::Release);
                 Err(e)
             }
         }
@@ -235,33 +238,36 @@ impl Ring {
 
     /// Round `round`'s frame of `kind` from the rank before into `out`; its
     /// header, the payload at `out[0..bytes]` (upstream ring.zig:86 recv).
-    pub fn recv(&mut self, kind: Kind, round: u64, out: &mut [u8]) -> Result<frame::Header, RingError> {
-        if self.broken {
+    pub fn recv(&self, kind: Kind, round: u64, out: &mut [u8]) -> Result<frame::Header, RingError> {
+        use std::sync::atomic::Ordering;
+        if self.broken.load(Ordering::Acquire) {
             return Err(RingError::Broken);
         }
         let deadline = net::now_ns() + self.timeout_ns;
         match self.take(kind, round, out, deadline) {
             Ok(h) => {
-                self.received = round;
+                self.received.store(round, Ordering::Release);
                 Ok(h)
             }
             Err(e) => {
                 // a stop is a whole frame: this rank may pass it on
-                self.broken = e != RingError::Stopped;
+                self.broken.store(e != RingError::Stopped, Ordering::Release);
                 Err(e)
             }
         }
     }
 
     /// A clean stop to the next rank (upstream ring.zig:97 stop).
-    pub fn stop(&mut self) {
-        if !self.broken {
+    pub fn stop(&self) {
+        use std::sync::atomic::Ordering;
+        if !self.broken.load(Ordering::Acquire) {
             let deadline = net::now_ns() + self.timeout_ns;
-            if self.put(Kind::Stop, self.sent, 0, &[], deadline).is_err() {
-                self.broken = true;
+            let sent = self.sent.load(Ordering::Acquire);
+            if self.put(Kind::Stop, sent, 0, &[], deadline).is_err() {
+                self.broken.store(true, Ordering::Release);
             }
         }
-        if self.broken {
+        if self.broken.load(Ordering::Acquire) {
             // a stop header could complete a half-sent frame
             self.hang_up();
         }
@@ -403,7 +409,7 @@ mod tests {
         let l1 = Ring::bind(o1).unwrap();
         let thread = std::thread::spawn(move || Ring::join(o0, l0));
         let mut r1 = Ring::join(o1, l1).unwrap();
-        let mut r0 = thread.join().unwrap().unwrap();
+        let r0 = thread.join().unwrap().unwrap();
         // rank 0 sends the plan, rank 1 receives it
         let sender = std::thread::spawn(move || {
             r0.send(Kind::Plan, 1, 0, &[b"row-0", b"row-1"]).unwrap();
