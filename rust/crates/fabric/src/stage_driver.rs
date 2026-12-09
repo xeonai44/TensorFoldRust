@@ -837,7 +837,8 @@ impl<'a, B: Binding> Lead<'a, B> {
         } else {
             plan::Rows::of(bound, decoded.rows)?.total()
         };
-        let echo = std::mem::take(&mut self.flights[at].echo);
+        // the flight keeps its echo buffer for its next round
+        let echo = self.flights[at].echo.clone();
         let rows = vec![0u8; bytes as usize];
         let job = crate::stage_inbox::job(round, echo, rows);
         self.flights[at].job = Some(job.clone());
@@ -2025,7 +2026,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "the ring-pipelined echo path is under investigation: rank 0 reads a rows slot as too large; the one-engine pipelined walks pass"]
     fn pipelined_rounds_2_and_3_stages_with_1_2_and_3_rounds_in_flight_give_one_engines_bytes() {
         // upstream driver_test.zig:496's test
         let reference = whole_piped(1);
