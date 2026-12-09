@@ -3619,3 +3619,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/qk_ref.zig` | 143 | `crates/core/src/qk_ref.rs` | One head's QK norm and rotate-half RoPE in float64, the reference for every backend: the point value (RMS by the weight, the paired halves' rotation), the range form over an inverse's spread and per-operation strays (interval products widened, NaN through), the unit-norm v head, and the squares. Both upstream walks pass (the pair rotation; the rounding points equal the point value with no options and MLX's row order reproduced, most outputs decided under the strays). The port's generator replays the draws, a uniform standing in for the normal since the properties are distribution-free.
+
+## Ported (Phase 3, three-hundred-fifty-third tranche of the synced census — the row/state name chain)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/rows_chain.zig` | 163 | `crates/core/src/rows_chain.rs` | Row blocks' and states' names: the store **`Keying`** (identity, grid, optional full context, block, lookahead, planned) seeded into a SHA-256, the little-endian word walk, the clipped spans and starts, the block chain (each block hashing the previous digest, its tokens, its edges, its lookahead, and a planned next start) and the state name (position, every token read, the spans and starts below). All three upstream walks pass (a block follows its tokens and lookahead but never a later token; spans, the chunk end, the group and the identity each move a name; an unplanned family ignores chunk starts), plus the stem/hex walk.

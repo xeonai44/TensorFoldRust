@@ -37,6 +37,7 @@ pub mod qmmw_source;
 pub mod engine_slide;
 pub mod benchmark_info;
 pub mod embedding_vector;
+pub mod rows_chain;
 pub mod rows_starts;
 pub mod engine_decision;
 pub mod hc_activation;
