@@ -2,6 +2,7 @@
 //!
 //! Port of `zig/src/core/quant/` as its modules land.
 
+pub mod aggregate;
 pub mod bf16;
 pub mod convert;
 pub mod dense;
