@@ -37,10 +37,22 @@ pub enum Backend {
     Metal = 2,
 }
 
+impl Backend {
+    /// The backend a wire code names (upstream decodes it inline).
+    pub fn of(code: u8) -> Option<Backend> {
+        match code {
+            1 => Some(Backend::Cuda),
+            2 => Some(Backend::Metal),
+            _ => None,
+        }
+    }
+}
+
 /// A KV or row element type (upstream payload.zig:15 Dtype).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Dtype {
+    #[default]
     Bf16 = 1,
     F16 = 2,
     F32 = 3,
@@ -49,6 +61,18 @@ pub enum Dtype {
 }
 
 impl Dtype {
+    /// The dtype a wire code names.
+    pub fn of(code: u8) -> Option<Dtype> {
+        match code {
+            1 => Some(Dtype::Bf16),
+            2 => Some(Dtype::F16),
+            3 => Some(Dtype::F32),
+            4 => Some(Dtype::F8e4m3),
+            5 => Some(Dtype::Nvfp4),
+            _ => None,
+        }
+    }
+
     /// Bytes an element, or None for a packed type without a whole byte an
     /// element (upstream payload.zig:23 bytes).
     pub fn bytes(self) -> Option<u32> {

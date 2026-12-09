@@ -3877,3 +3877,10 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/plan.zig` (the payload half) | 183 | `crates/fabric/src/stage_plan.rs` | Rank 0's round plan: the stream record (id, op, row window, accepted count, resume position, generation) with its generation check, the limits, the unchecked writer (streams, cuts, the row total, the mode) and the checked encoder, and the decoded **`Plan`** view (each stream and cut read in place, the keep-alive) with every rule: length and reserved bytes first, the mode, the stream ceiling, ordered ids, per-op constraints (open zero, close/cancel no rows, resume within first), the context and row totals, the total agreement and the strictly increasing cuts. Two walks cover the round trip and every refusal.
+
+## Ported (Phase 3, three-hundred-ninety-sixth tranche of the synced census — the boot messages and the rows layout)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/boot.zig` | 270 | `crates/fabric/src/stage_boot.rs` | A stage's boot messages and rank 0's checks: the layer range, the boundary, the shapes, the capped version text and ascending taps, the description (its size, encode, and decode refusing every malformation by name: length, reserved, enums, the packed row dtype, taps in range, the boundary and shapes), the model expectation checked field by field (rank, version, backend, dtype, range, widths, shapes, the owned taps, capacity), the contiguous layout check, the tightest capacity, and the ready report's round trip with only its two flags. Four walks (upstream has none in the file) cover the round trip, the refusals, the expectation order, the layout and the ready flags. |
+| `fabric/stage/plan.zig` (the rows half) | 50 | `crates/fabric/src/stage_plan.rs` (extended) | The rows payload's plane-major layout over the boot boundary: the checked products, the row/plane/tap offsets, and the received header checked against the round's plan (the kind, the row count, the exact bytes). A walk pins the layout, the packed-dtype refusal, the overflow and the header checks.
