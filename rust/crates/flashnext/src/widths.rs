@@ -2,13 +2,15 @@
 //! or a refusal, never a guess from shapes.
 //!
 //! Port of `zig/src/families/flashnext/widths.zig:1-78` (the table half:
-//! init, uniform, of, reads; `shaped` and the Config-table `quantization`
-//! helper wait on the affine shape reader's wiring).
+//! init, uniform, of, reads, shaped; the Config-table `quantization` helper
+//! waits on a widths handle in the config).
 
+use crate::affine;
 use crate::config::Config;
 use std::collections::HashSet;
 use tensorfold_core::quant::types::Sources;
 use tensorfold_core::quant::{keys, mlx_widths};
+use tensorfold_safetensors::HeaderEntry as Entry;
 
 /// The widths the device kernels read: MLX affine 2, 3, 4, 5, 6 or 8 bits in
 /// groups of 32, 64 or 128 (widths.zig:12 launched).
@@ -33,6 +35,56 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// Why a stored matrix was refused against its module's width
+/// (widths.zig:74 shaped).
+#[derive(Debug, PartialEq)]
+pub enum ShapedError {
+    UnsupportedQuantization,
+    UnquantizedAffineTensor,
+    Spec(affine::Error),
+    Metadata(affine::MetadataError),
+}
+
+impl std::fmt::Display for ShapedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ShapedError::UnsupportedQuantization => f.write_str("UnsupportedQuantization"),
+            ShapedError::UnquantizedAffineTensor => f.write_str("UnquantizedAffineTensor"),
+            ShapedError::Spec(e) => e.fmt(f),
+            ShapedError::Metadata(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ShapedError {}
+
+impl From<mlx_widths::WidthError> for ShapedError {
+    fn from(_: mlx_widths::WidthError) -> Self {
+        ShapedError::UnsupportedQuantization
+    }
+}
+
+impl From<affine::Error> for ShapedError {
+    fn from(e: affine::Error) -> Self {
+        ShapedError::Spec(e)
+    }
+}
+
+impl From<affine::MetadataError> for ShapedError {
+    fn from(e: affine::MetadataError) -> Self {
+        ShapedError::Metadata(e)
+    }
+}
+
+/// A safetensors entry as the affine reader sees it (the port's `Header`).
+fn header(entry: &Entry) -> affine::Header<'_> {
+    affine::Header {
+        dtype: entry.dtype,
+        shape: &entry.shape,
+        bytes: entry.end - entry.start,
+    }
+}
 
 /// The config's widths: the MLX table plus the modules it declares
 /// unquantized (widths.zig:19 Widths).
@@ -109,6 +161,30 @@ impl Widths {
     pub fn reads(&self, width: mlx_widths::Width) -> bool {
         launched(width)
     }
+
+    /// The module's stored matrix checked against its own width, never one
+    /// inferred from the shapes (widths.zig:74 shaped).
+    ///
+    /// # Errors
+    /// [`ShapedError::UnquantizedAffineTensor`] for a module declared plain,
+    /// [`ShapedError::UnsupportedQuantization`] for a refused width, and the
+    /// affine reader's own refusals.
+    pub fn shaped(
+        &self,
+        path: &str,
+        weight: Entry,
+        scales: Entry,
+        biases: Entry,
+    ) -> Result<affine::Shape, ShapedError> {
+        let width = self.of(path)?.ok_or(ShapedError::UnquantizedAffineTensor)?;
+        let spec = affine::Spec::init(width.bits as usize, width.group as usize)?;
+        Ok(affine::matrix(
+            header(&weight),
+            header(&scales),
+            header(&biases),
+            spec,
+        )?)
+    }
 }
 
 #[cfg(test)]
@@ -182,5 +258,77 @@ mod tests {
         );
         let c = crate::config::parse(&bytes).unwrap();
         assert_eq!(Widths::init(&c).err(), Some(Error::ConflictingAffineAlias));
+    }
+
+    fn entry(dtype: tensorfold_safetensors::DType, rows: usize, cols: usize) -> Entry {
+        Entry {
+            dtype,
+            shape: vec![rows, cols],
+            start: 0,
+            end: rows * cols * dtype.size(),
+        }
+    }
+
+    /// A stored [rows, k] matrix's three entries at `bits`/`group`
+    /// (widths_test.zig:71 stored).
+    fn stored(rows: usize, k: usize, bits: usize, group: usize) -> [Entry; 3] {
+        [
+            entry(tensorfold_safetensors::DType::U32, rows, k * bits / 32),
+            entry(tensorfold_safetensors::DType::BF16, rows, k / group),
+            entry(tensorfold_safetensors::DType::BF16, rows, k / group),
+        ]
+    }
+
+    /// Upstream's third walk (widths_test.zig:71): a tensor packed at its
+    /// override width is admitted and one at a guessed width is refused.
+    #[test]
+    fn a_tensor_packed_at_its_override_width_is_admitted_and_a_guessed_one_refused() {
+        let bytes = overridden(MIXED);
+        let c = crate::config::parse(&bytes).unwrap();
+        let w = Widths::init(&c).unwrap();
+        // its override is spelled under language_model
+        let v = "model.layers.0.self_attn.v_proj";
+        let ok = stored(8, 128, 8, 64);
+        let shape = w
+            .shaped(v, ok[0].clone(), ok[1].clone(), ok[2].clone())
+            .unwrap();
+        assert_eq!(shape.k, 128);
+        assert_eq!(shape.groups, 2);
+        // the global width, which a prefix-blind lookup would guess
+        let guessed = stored(8, 128, 6, 32);
+        assert_eq!(
+            w.shaped(
+                v,
+                guessed[0].clone(),
+                guessed[1].clone(),
+                guessed[2].clone()
+            ),
+            Err(ShapedError::Metadata(
+                affine::MetadataError::InvalidAffineShape
+            ))
+        );
+        // a module with no override is read at the global width only,
+        // whatever width its shapes would fit
+        assert_eq!(
+            w.shaped(
+                "model.layers.0.self_attn.k_proj",
+                ok[0].clone(),
+                ok[1].clone(),
+                ok[2].clone()
+            ),
+            Err(ShapedError::Metadata(
+                affine::MetadataError::InvalidAffineShape
+            ))
+        );
+        let global = stored(8, 128, 6, 32);
+        assert_eq!(
+            w.shaped(
+                "model.layers.0.mlp.gate",
+                global[0].clone(),
+                global[1].clone(),
+                global[2].clone()
+            ),
+            Err(ShapedError::UnquantizedAffineTensor)
+        );
     }
 }
