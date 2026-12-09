@@ -3974,3 +3974,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `platform/working_set.zig` | 14 | `crates/core/src/platform.rs` (`working_set`) | A released checkpoint step's pages leaving the working set on Windows (both bounds at SIZE_T max, the standby list keeping them), and nothing anywhere else, exactly the source's shape.
+
+## Ported (Phase 3, four-hundred-twelfth tranche of the synced census — the FSR PLE rows)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/fsr/rows.zig` | 266 | `crates/core/src/fsr_rows.rs` (+ the reader's batched read restored) | PLE rows over immutable spans: the shard spans, the table checking every shard's uniform widths and slabs, the id locate, and **gather** (deduplicated sorted ids with the inverse map, contiguous same-shard runs coalesced under 1 MiB, queued 1024 at a time, each file sized once and rechecked before publication). The queued destinations are materialized by one split a slab, the tail kept, and reordered to queue order. All three upstream walks pass (the bytes, duplicate order and shard edges; the readMany batch with one size check before and after; more than one batch split with every byte landing). The reader's optional `readMany` is back in the trait, as upstream has it.

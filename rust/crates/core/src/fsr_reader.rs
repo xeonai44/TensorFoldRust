@@ -76,6 +76,15 @@ pub trait FsrReader {
         offset: u64,
     ) -> Result<usize, Self::Error>;
 
+    /// A batched read, when the source has one (upstream's optional
+    /// `readMany`): None runs the per-request loop.
+    fn read_many(
+        &mut self,
+        _requests: &mut [Request<'_>],
+        _stats: &mut Stats,
+    ) -> Option<Result<(), Self::Error>> {
+        None
+    }
 }
 
 /// The span fits the file and the destination (upstream reader.zig:12
@@ -309,6 +318,12 @@ pub fn flush<R: FsrReader>(
     requests: &mut [Request<'_>],
     stats: &mut Stats,
 ) -> Result<(), R::Error> {
+    if requests.is_empty() {
+        return Ok(());
+    }
+    if let Some(result) = source.read_many(requests, stats) {
+        return result;
+    }
     for request in requests.iter_mut() {
         read_into(source, request.span, request.destination, stats)?;
     }
