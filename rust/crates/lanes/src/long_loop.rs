@@ -124,9 +124,9 @@ mod tests {
         let mut rng = Rng::new(period as u64);
         let mut tokens: Vec<u32> = Vec::new();
         for _ in 0..prefix {
-            tokens.push((rng.less_than(u32::MAX)));
+            tokens.push(rng.less_than(u32::MAX));
         }
-        let passage: Vec<u32> = (0..period).map(|_| (rng.less_than(u32::MAX))).collect();
+        let passage: Vec<u32> = (0..period).map(|_| rng.less_than(u32::MAX)).collect();
         while tokens.len() < total {
             tokens.push(passage[(tokens.len() - prefix) % period]);
         }
