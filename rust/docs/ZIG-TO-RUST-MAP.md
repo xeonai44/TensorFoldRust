@@ -3817,3 +3817,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/step/header.zig` | 141 | `crates/fabric/src/step_header.rs` | The 64-byte little-endian leader step header ("TFSH", version 1, the kind round/state/idle/stop/family, the mode window/prompt, the round, group, section bits, row-map streams and rows, payload bytes, and the family kind and flags) with its encode and its decode refusing a wrong magic, version, kind, mode (a non-round must be a window) or a nonzero reserved tail; the expected-round/group context. All three upstream walks pass (the field round-trip at its design offsets, the named refusals with every reserved byte, the round-before-group refusal).
+
+## Ported (Phase 3, three-hundred-eighty-sixth tranche of the synced census — the step sections)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/step/section.zig` | 308 | `crates/fabric/src/step_section.rs` | A step header's optional sections: the ids (their bits), the 8-byte prefix, the fixed and variable entry sizes, the stream/sampling/patch/copy/snapshot/row records with their writers and readers (the sampling's -0.0 sign and NaN payload kept bit for bit), the padding rule, and the checked **`Section`** in place with its entry accessors and its patch walk. Both upstream walks pass (every entry round-trips; the padding rounds up and refuses past u64).
