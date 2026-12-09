@@ -3769,3 +3769,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `lanes/readout.zig` | 71 | `crates/lanes/src/readout.rs` | Readout requests: the kind and the known question types, the engine's **`Info`** bounds, the **`Spec`** (question and option spans, types, option-to-question ids, the borrowed BF16 logits) with **`validate`** (served kind, prompt bounds, sized question/option lists, spans inside, known types, contiguous option groups, and the logits never aliasing an input), and the **`admit`** over the `Engine`/`Request` traits (nothing generated, drafted, sampled, constrained or shown). Every refusal is one `ReadoutError` variant a caller can branch on (rust-errors: the internal closed set stays an enum). Two walks cover the validation rules and the admission.
+
+## Ported (Phase 3, three-hundred-seventy-eighth tranche of the synced census — the hold price)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `lanes/hold_price.zig` | 84 | `crates/lanes/src/hold_price.rs` | A drafter's hold pass priced from its timed passes: linear in depth at each timed stream count (interpolating the neighboring depths or extrapolating the nearest end segment), then linear in streams (past the widest by its slope, or a pure ratio with nothing below). Both upstream walks pass exactly (the measured transitions and the adjacent segment; between and past the timed passes).

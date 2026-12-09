@@ -35,6 +35,7 @@ pub mod allocate;
 pub mod backend;
 pub mod cost_context;
 pub mod grammar_readiness;
+pub mod hold_price;
 pub mod lane_trace;
 pub mod mtp_policy;
 pub mod prefill_widths;
