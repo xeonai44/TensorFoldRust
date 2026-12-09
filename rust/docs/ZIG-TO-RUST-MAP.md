@@ -4009,7 +4009,7 @@ Verified against the Zig engine: three streaming probes with identical concatena
 
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
-| `core/fsr/arena.zig` (the demand path) | ~150 | `crates/core/src/fsr_arena.rs` | The bounded expert slabs over the ported cache and reader: the slab checks (a stride dividing each slab, every expert span within its stride, files bounded), the file sizes validated once, the cache over an owned or borrowed map, and **demand** (the union protected before any victim, reserved in sorted order, read as one batch, published or all aborted, then every key checked resident). Two walks cover the demand union's reads and residency and the init refusals. The forecast's read-ahead worker is the next unit.
+| `core/fsr/arena.zig` (the demand path) | ~150 | `crates/core/src/fsr_arena.rs` | The bounded expert slabs over the ported cache and reader: the slab checks (a stride dividing each slab, every expert span within its stride, files bounded), the file sizes validated once, the cache over an owned or borrowed map, and **demand** (the union protected before any victim, reserved in sorted order, read as one batch, published or all aborted, then every key checked resident). Two walks cover the demand union's reads and residency and the init refusals.
 
 ## Ported (Phase 3, four-hundred-eighteenth tranche of the synced census — the FSR catalog)
 
@@ -4027,4 +4027,10 @@ Verified against the Zig engine: three streaming probes with identical concatena
 
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
-| `core/fsr/arena.zig` (the forecast's worker) | ~80 | `crates/core/src/fsr_read_ahead.rs` | The read-ahead worker as its own module: the erased-pointer `Shared<R, C>` state (the source, slab pointers and lengths, the experts, the strides, the queued jobs, the sizes and io stats, and the `next`/`finished` atomics), the one-job worker batch, and the `ReadAhead` handle (start, finished, started, and a join that stops the queue and waits). One walk over two queued reads proves the slabs land and the join waits. The arena wiring (its `read_ahead` field and `join`/`forecast`) is the next unit.
+| `core/fsr/arena.zig` (the forecast's worker) | ~80 | `crates/core/src/fsr_read_ahead.rs` | The read-ahead worker as its own module: the erased-pointer `Shared<R, C>` state (the source, slab pointers and lengths, the experts, the strides, the queued jobs, the sizes and io stats, and the `next`/`finished` atomics), the one-job worker batch, and the `ReadAhead` handle (start, finished, started, and a join that stops the queue, waits, and reports the started and finished counts). One walk over two queued reads proves the slabs land and the join waits. The arena wiring lives in the entry below.
+
+## Ported (Phase 3, four-hundred-twenty-first tranche of the synced census — the FSR arena's forecast)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/fsr/arena.zig` (the forecast half) | ~70 | `crates/core/src/fsr_arena.rs` | The read-ahead worker wired into the arena: the forecast queue over the cache's single-sweep reservations (a full pool breaks, an already resident or pending expert is skipped), the worker's shared state built from the live source, slabs, experts, strides, queue, sizes, io and fresh atomics, and the settlement on **join** (unstarted reservations given back as cancelled forecasts, finished jobs published or aborted with the first failure, the worker's io merged). The adaptive `forecast_limit` is recorded as unported. A Drop joins a worker before the slabs it points into go away. A walk mirrors upstream `arena_test.zig`: an unknown expert before any reservation, then a forecast's published expert, both slabs' bytes, and a settled join; it was observed red without the settlement.

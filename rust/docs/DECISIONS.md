@@ -576,3 +576,26 @@ wrong-layer files, missing tables, mixed-width extents, shared ranges, and inven
 accounting for two shards plus the table. Full FlashNext/core clippy and the full
 workspace pass. GPU TFQ3 execution remains unclaimed; this proves host validation and
 budgeting only.
+
+## ADR-032: Wire the read-ahead worker into the FSR arena
+
+**Context:** `arena.zig`'s forecast half starts a worker thread over raw pointers into the
+arena's source, slabs, queue, sizes and io stats, while the owner stays stopped. Rust's
+`std::thread::spawn` requires the closure to be `'static`, and the worker's handle is
+stored in the arena, so the thread boundary and the join boundary have different bounds.
+
+**Decision:** Port `forecast`/`join`/`reading_ahead` per `arena.zig:107-163, 219-249`.
+`forecast` carries `R: Send + 'static` (the thread boundary); `join` and `reading_ahead`
+carry no extra bounds, because the worker handle is joined on the owner's thread.
+`ReadAhead::join` reports `(started, finished)` and its impl is split so only `start`
+needs `'static`. `join` gives unstarted reservations back as cancelled forecasts, then
+publishes or aborts the finished jobs (first failure returned) and merges the worker's
+io stats. `Arena` implements `Drop` to join a live worker before the slabs it points into
+are dropped. The adaptive `forecast_limit` (`arena.zig:29, 112-116`) is not ported: no
+adaptive reader exists in the port yet.
+
+**Consequences:** The arena's forecast walk (mirroring `arena_test.zig:26`) passes, was
+observed red without the settlement, and the full FSR set and strict core clippy pass.
+The safe API still relies on the caller not touching the arena's public fields while a
+worker runs (the same trusted-owner contract as the driver/inbox `Shared`); sealing that
+behind accessors is a follow-up, not part of this tranche.

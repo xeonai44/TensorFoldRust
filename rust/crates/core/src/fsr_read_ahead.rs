@@ -54,7 +54,9 @@ impl<R: reader::FsrReader + Send + 'static, const C: usize> ReadAhead<R, C> {
             thread: Some(thread),
         })
     }
+}
 
+impl<R: reader::FsrReader, const C: usize> ReadAhead<R, C> {
     /// The reads the worker finished.
     pub fn finished(&self) -> usize {
         self.shared.finished.load(Ordering::Acquire)
@@ -69,8 +71,9 @@ impl<R: reader::FsrReader + Send + 'static, const C: usize> ReadAhead<R, C> {
     }
 
     /// Stop taking reads and wait for the one under way; returns the
-    /// started count.
-    pub fn join(mut self) -> usize {
+    /// started and finished counts (upstream arena.zig:107 stopAhead and
+    /// arena.zig:150 join's worker half).
+    pub fn join(mut self) -> (usize, usize) {
         let started = self
             .shared
             .next
@@ -79,7 +82,7 @@ impl<R: reader::FsrReader + Send + 'static, const C: usize> ReadAhead<R, C> {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        started
+        (started, self.shared.finished.load(Ordering::Acquire))
     }
 }
 
@@ -172,7 +175,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert_eq!(worker.join(), 2);
+        assert_eq!(worker.join(), (2, 2));
         assert!(ahead.iter().all(|j| j.failure.is_none()));
         assert_eq!(&s0[..8], &data[8..16]);
         assert_eq!(&s1[..8], &data[24..32]);

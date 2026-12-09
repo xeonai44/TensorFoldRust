@@ -1,13 +1,16 @@
 //! Bounded expert slabs. The owner drains GPU consumers before demand and
 //! joins reads before release.
 //!
-//! Port of `zig/src/core/fsr/arena.zig` (251 lines) — the demand path: the
-//! slabs and their checks, the cache-backed demand union with its aborted or
-//! published reads, and the join. The forecast's read-ahead worker (a thread
-//! sharing the source and slabs) is the next unit.
+//! Port of `zig/src/core/fsr/arena.zig` (251 lines): the demand path (the slabs
+//! and their checks, the cache-backed demand union with its aborted or
+//! published reads) and the forecast half (a read-ahead worker over the same
+//! slabs, its settlement on join, and the adaptive cap's omission recorded).
+//! The adaptive `forecast_limit` (arena.zig:29, 112-116) has no port here.
 
 use crate::fsr_cache::{Cache, CacheError, Map, Ticket};
+use crate::fsr_read_ahead::{ReadAhead, Shared};
 use crate::fsr_reader::{self as reader, Span};
+use std::sync::atomic::AtomicUsize;
 
 /// The stored components of the full expert.
 pub const COMPONENTS: usize = 9;
@@ -85,6 +88,19 @@ pub struct Arena<'a, R: reader::FsrReader, const C: usize> {
     pub demand_misses: u64,
     pub demand_keys: u64,
     pub unique_demand_keys: u64,
+    /// A forecast's reads, which its worker takes in turn (upstream
+    /// arena.zig:28).
+    pub ahead: Vec<Job>,
+    pub ahead_count: usize,
+    /// Of them, what the owner has published or given back (arena.zig:32).
+    pub ahead_settled: usize,
+    /// The worker's own file sizes, as it can read beside demand
+    /// (arena.zig:38).
+    pub ahead_sizes: Vec<u64>,
+    pub ahead_io: reader::Stats,
+    pub forecast_misses: u64,
+    pub cancelled_forecasts: u64,
+    pub read_ahead: Option<ReadAhead<R, C>>,
 }
 
 impl<'a, R: reader::FsrReader, const C: usize> Arena<'a, R, C> {
@@ -151,6 +167,9 @@ impl<'a, R: reader::FsrReader, const C: usize> Arena<'a, R, C> {
         }
         let mut source = source;
         let mut sizes = vec![reader::UNCHECKED; files];
+        // The worker's own sizes (arena.zig:69, filled on first read as the
+        // owner's are); the reader treats UNCHECKED as "size it".
+        let ahead_sizes = vec![reader::UNCHECKED; files];
         for expert in experts {
             for span in expert {
                 if sizes[span.file] == reader::UNCHECKED {
@@ -174,6 +193,14 @@ impl<'a, R: reader::FsrReader, const C: usize> Arena<'a, R, C> {
             demand_misses: 0,
             demand_keys: 0,
             unique_demand_keys: 0,
+            ahead: vec![Job::default(); capacity],
+            ahead_count: 0,
+            ahead_settled: 0,
+            ahead_sizes,
+            ahead_io: reader::Stats::default(),
+            forecast_misses: 0,
+            cancelled_forecasts: 0,
+            read_ahead: None,
         })
     }
 
@@ -185,10 +212,44 @@ impl<'a, R: reader::FsrReader, const C: usize> Arena<'a, R, C> {
     }
 
     /// Join the read under way; every reservation is settled on return
-    /// (upstream arena.zig:150 join; the read-ahead worker is the next
-    /// unit).
+    /// (upstream arena.zig:149-163 join, the worker half of
+    /// arena.zig:107-122 stopAhead, and arena.zig:124-136 settleAhead).
     pub fn join(&mut self) -> Result<(), ArenaError> {
-        Ok(())
+        let (started, finished) = match self.read_ahead.take() {
+            Some(worker) => {
+                let (started, finished) = worker.join();
+                // The worker's reads are the owner's io (arena.zig:156-160).
+                self.io.calls += self.ahead_io.calls;
+                self.io.bytes += self.ahead_io.bytes;
+                self.io.logical_bytes += self.ahead_io.logical_bytes;
+                self.io.size_checks += self.ahead_io.size_checks;
+                self.ahead_io = reader::Stats::default();
+                (started, finished)
+            }
+            // No worker: nothing was taken beyond what the owner settled.
+            None => (self.ahead_count, self.ahead_settled),
+        };
+        // The reads the worker never started give their slots back
+        // (arena.zig:118-121).
+        for job in &self.ahead[started..self.ahead_count] {
+            self.clock.give_back(job.ticket)?;
+            self.cancelled_forecasts += 1;
+        }
+        // Publication stays on the owner's thread (arena.zig:125-136).
+        let mut failure: Option<ArenaError> = None;
+        for job in &self.ahead[self.ahead_settled..finished] {
+            if let Some(err) = job.failure {
+                self.clock.abort(job.ticket)?;
+                failure.get_or_insert(err);
+            } else {
+                self.clock.publish(job.ticket)?;
+            }
+        }
+        self.ahead_settled = finished;
+        match failure {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 
     /// Read the queued demand jobs (upstream arena.zig:165 execute).
@@ -293,6 +354,96 @@ impl<'a, R: reader::FsrReader, const C: usize> Arena<'a, R, C> {
         }
         Ok(())
     }
+
+    /// Whether a forecast's read is still under way (upstream arena.zig:145
+    /// readingAhead, simplified to the live worker).
+    pub fn reading_ahead(&self) -> bool {
+        self.read_ahead.is_some()
+    }
+
+    /// Predict reads for experts the caller will demand soon; capacity
+    /// pressure drops predictions, never demand (upstream arena.zig:219-249
+    /// forecast). The caller must not touch the arena until [`Arena::join`].
+    ///
+    /// # Errors
+    /// An unknown expert, a cache refusal other than a full pool, or a
+    /// worker that cannot start. A failed start gives its reservations back.
+    pub fn forecast(&mut self, keys: &[usize]) -> Result<(), ArenaError>
+    where
+        R: Send + 'static,
+    {
+        for key in keys {
+            if *key >= self.experts.len() {
+                return Err(ArenaError::InvalidExpert);
+            }
+        }
+        if self.reading_ahead() {
+            // The last forecast's read is still under way: the disk has
+            // enough to do (arena.zig:223).
+            return Ok(());
+        }
+        self.join()?;
+        let mut count = 0;
+        for key in keys {
+            match self.clock.reserve(*key, true) {
+                Ok(Some(ticket)) => {
+                    self.ahead[count] = Job {
+                        ticket,
+                        failure: None,
+                    };
+                    count += 1;
+                }
+                Ok(None) => {}
+                Err(CacheError::NoEvictableSlot) => break,
+                Err(err) => return Err(ArenaError::Cache(err)),
+            }
+        }
+        if count == 0 {
+            return Ok(());
+        }
+        self.forecast_misses += count as u64;
+        self.ahead_count = count;
+        self.ahead_settled = 0;
+        let shared = Shared {
+            source: std::ptr::from_mut(&mut self.source),
+            slabs: std::array::from_fn(|k| self.slabs[k].as_mut_ptr()),
+            slab_lens: std::array::from_fn(|k| self.slabs[k].len()),
+            experts: self.experts.as_ptr(),
+            experts_len: self.experts.len(),
+            strides: self.strides,
+            ahead: self.ahead.as_mut_ptr(),
+            ahead_count: count,
+            sizes: self.ahead_sizes.as_mut_ptr(),
+            sizes_len: self.ahead_sizes.len(),
+            io: std::ptr::from_mut(&mut self.ahead_io),
+            next: AtomicUsize::new(0),
+            finished: AtomicUsize::new(0),
+        };
+        match ReadAhead::start(shared) {
+            Ok(worker) => {
+                self.read_ahead = Some(worker);
+                Ok(())
+            }
+            Err(err) => {
+                // A worker that cannot start leaves nothing reserved
+                // (arena.zig:243-247).
+                for job in &self.ahead[..count] {
+                    self.clock.give_back(job.ticket)?;
+                }
+                self.ahead_count = 0;
+                Err(err)
+            }
+        }
+    }
+}
+
+impl<R: reader::FsrReader, const C: usize> Drop for Arena<'_, R, C> {
+    /// The worker must never outlive the slabs it points into: a dropped
+    /// arena joins it, as [`Arena::deinit`] does (upstream arena.zig:85-87,
+    /// where the caller is required to deinit).
+    fn drop(&mut self) {
+        let _ = self.join();
+    }
 }
 
 #[cfg(test)]
@@ -344,6 +495,42 @@ mod tests {
         assert_eq!(arena.demand(&[9]), Err(ArenaError::InvalidExpert));
         // an empty demand refuses after releasing
         assert_eq!(arena.demand(&[]), Err(ArenaError::NoExperts));
+        arena.deinit();
+    }
+
+    #[test]
+    fn a_forecast_reads_ahead_and_a_join_settles_it() {
+        let data: Vec<u8> = (0..64).collect();
+        // two experts of two components
+        let experts = [
+            [Span { file: 0, offset: 0, length: 8 }, Span { file: 0, offset: 16, length: 8 }],
+            [Span { file: 0, offset: 8, length: 8 }, Span { file: 0, offset: 24, length: 8 }],
+        ];
+        let (mut s0, mut s1) = ([0u8; 16], [0u8; 16]);
+        let mut arena =
+            Arena::init(Memory(data.clone()), &experts, [8, 8], [&mut s0, &mut s1]).unwrap();
+        // an unknown expert is refused before any reservation (upstream
+        // arena_test.zig:36)
+        assert_eq!(arena.forecast(&[1, 6]), Err(ArenaError::InvalidExpert));
+        arena.forecast(&[1]).unwrap();
+        assert!(arena.reading_ahead());
+        // The worker runs beside the owner: wait for its read, so the join
+        // settles a finished job rather than racing the stop.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while arena.read_ahead.as_ref().map(|worker| worker.finished()) != Some(1) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the read-ahead worker did not finish its read"
+            );
+            std::thread::yield_now();
+        }
+        arena.join().unwrap();
+        assert!(!arena.reading_ahead());
+        assert_eq!(arena.forecast_misses, 1);
+        assert_eq!(arena.cancelled_forecasts, 0);
+        assert_eq!(arena.clock.peek(1).unwrap(), Some(0));
+        assert_eq!(&arena.slabs[0][..8], &data[8..16]);
+        assert_eq!(&arena.slabs[1][..8], &data[24..32]);
         arena.deinit();
     }
 
