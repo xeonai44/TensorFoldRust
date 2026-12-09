@@ -7,6 +7,7 @@
 
 use super::convert;
 use super::mlx_geometry as geometry;
+use super::mlx_widths;
 use super::slice;
 use super::types::{self, Tensor};
 use tensorfold_safetensors::DType;
@@ -46,6 +47,8 @@ fn unexpected() -> Error {
 pub trait Source {
     fn get(&self, key: &str) -> Result<Tensor<'_>, types::Error>;
     fn has(&self, key: &str) -> bool;
+    /// The width the config declares for `key` (the table's own).
+    fn width(&self, key: &str) -> Result<mlx_widths::Width, types::Error>;
 }
 
 /// Whether `key` holds an MLX affine projection (a table of scales beside
@@ -74,8 +77,8 @@ impl<'a> Table<'a> {
     }
 }
 
-impl<'a> From<&'a Tensor<'_>> for Table<'a> {
-    fn from(t: &'a Tensor<'_>) -> Self {
+impl<'a> From<&Tensor<'a>> for Table<'a> {
+    fn from(t: &Tensor<'a>) -> Self {
         Table {
             dtype: t.dtype,
             shape: t.shape.to_vec(),
@@ -89,21 +92,130 @@ impl<'a> From<&'a Tensor<'_>> for Table<'a> {
 ///
 /// # Errors
 /// The widening's refusal.
-pub fn tables<'a>(
-    scale: &'a Tensor<'_>,
-    bias: &'a Tensor<'_>,
-) -> Result<[Table<'a>; 2], convert::Error> {
+pub fn tables<'a>(scale: &Tensor<'a>, bias: &Tensor<'a>) -> Result<[Table<'a>; 2], convert::Error> {
     if scale.dtype == bias.dtype && convert::table_dtype(scale.dtype) {
         return Ok([Table::from(scale), Table::from(bias)]);
     }
-    let convert_one = |t: &'a Tensor<'_>| -> Result<Table<'a>, convert::Error> {
+    // the widened bytes: borrowed at fp32, owned otherwise (the source's
+    // data lifetime, not the local reference's)
+    let convert_one = |t: &Tensor<'a>| -> Result<Table<'a>, convert::Error> {
+        let data = if t.dtype == DType::F32 {
+            std::borrow::Cow::Borrowed(t.data)
+        } else {
+            std::borrow::Cow::Owned(convert::float32(t)?.into_owned())
+        };
         Ok(Table {
             dtype: DType::F32,
             shape: t.shape.to_vec(),
-            data: convert::float32(t)?,
+            data,
         })
     };
     Ok([convert_one(scale)?, convert_one(bias)?])
+}
+
+/// Why a packed read refused (mlx.zig:97's inferred set).
+#[derive(Debug)]
+pub enum ReadError {
+    Registry(types::Error),
+    Geometry,
+    Convert(convert::Error),
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ReadError::Registry(e) => e.fmt(f),
+            ReadError::Geometry => f.write_str("UnexpectedTensor"),
+            ReadError::Convert(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ReadError {}
+
+impl From<types::Error> for ReadError {
+    fn from(e: types::Error) -> Self {
+        ReadError::Registry(e)
+    }
+}
+
+impl From<convert::Error> for ReadError {
+    fn from(e: convert::Error) -> Self {
+        ReadError::Convert(e)
+    }
+}
+
+/// An affine projection as stored: the int32 words and the table pair,
+/// widened only when not fp32, bf16 or fp16 pairs (mlx.zig:97 read).
+#[derive(Clone, Debug)]
+pub struct Packed<'a> {
+    pub words: Tensor<'a>,
+    pub scales: Table<'a>,
+    pub biases: Table<'a>,
+    pub bits: u8,
+    pub group: u16,
+}
+
+impl Packed<'_> {
+    /// The borrowed host view the dequant and reference take.
+    pub fn host(&self) -> Host<'_> {
+        Host {
+            words: Tensor {
+                dtype: self.words.dtype,
+                shape: self.words.shape,
+                data: self.words.data,
+            },
+            scales: self.scales.tensor(),
+            biases: self.biases.tensor(),
+            bits: self.bits,
+            group: self.group,
+        }
+    }
+}
+
+/// `_packed`: an affine projection as stored
+/// (mlx.zig:97 read).
+///
+/// # Errors
+/// A missing tensor or width, a weight that is not packed int32 words, an
+/// incompatible geometry, or a table widening's refusal.
+pub fn read<'a>(t: &'a impl Source, key: &str) -> Result<Packed<'a>, ReadError> {
+    let words = t.get(&format!("{key}.weight"))?;
+    let w = t.width(key)?;
+    if (words.dtype != DType::U32 && words.dtype != DType::I32) || words.shape.len() != 2 {
+        eprintln!("{key}: weight is not packed int32 words");
+        return Err(types::Error::UnexpectedTensor.into());
+    }
+    // the kernels see signed packed words
+    let words = Tensor {
+        dtype: DType::I32,
+        ..words
+    };
+    let scale = t.get(&format!("{key}.scales"))?;
+    let bias = t.get(&format!("{key}.biases"))?;
+    if geometry::shape(
+        &words,
+        &scale,
+        &bias,
+        usize::from(w.bits),
+        usize::from(w.group),
+        false,
+    )
+    .is_err()
+    {
+        eprintln!(
+            "{key}: packed words and group tables have incompatible or unrepresentable geometry"
+        );
+        return Err(ReadError::Geometry);
+    }
+    let [scales, biases] = tables(&scale, &bias)?;
+    Ok(Packed {
+        words,
+        scales,
+        biases,
+        bits: w.bits,
+        group: w.group,
+    })
 }
 
 /// A projection's stored words and tables with their width
@@ -801,6 +913,74 @@ mod tests {
         fn has(&self, key: &str) -> bool {
             key == self.0
         }
+        fn width(&self, _key: &str) -> Result<mlx_widths::Width, types::Error> {
+            Err(types::Error::UnexpectedTensor)
+        }
+    }
+
+    /// A registry holding one packed projection: 2 rows of 8 words at 4/32
+    /// with bf16 tables.
+    struct PackedRegistry;
+
+    static WORDS: [u8; 64] = [0; 64];
+    static TABLE: [u8; 8] = [0x80, 0x3F, 0x80, 0x3F, 0x80, 0x3F, 0x80, 0x3F];
+
+    impl Source for PackedRegistry {
+        fn get(&self, key: &str) -> Result<Tensor<'_>, types::Error> {
+            match key {
+                "w.weight" => Ok(Tensor {
+                    dtype: DType::U32,
+                    shape: &[2, 8],
+                    data: &WORDS,
+                }),
+                "w.scales" | "w.biases" => Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &[2, 2],
+                    data: &TABLE,
+                }),
+                "plain.weight" => Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &[2, 8],
+                    data: &WORDS,
+                }),
+                _ => Err(types::Error::UnexpectedTensor),
+            }
+        }
+        fn has(&self, key: &str) -> bool {
+            key.ends_with(".scales")
+        }
+        fn width(&self, key: &str) -> Result<mlx_widths::Width, types::Error> {
+            if key == "w" {
+                Ok(mlx_widths::Width { bits: 4, group: 32 })
+            } else {
+                Err(types::Error::UnexpectedTensor)
+            }
+        }
+    }
+
+    /// The packed read: the words as int32, the stored table pair, the width;
+    /// a non-word weight and an unknown width refuse.
+    #[test]
+    fn a_packed_projection_reads_its_words_pair_and_width() {
+        let t = PackedRegistry;
+        let p = read(&t, "w").unwrap();
+        assert_eq!(p.words.dtype, DType::I32);
+        assert_eq!(p.words.shape, &[2, 8]);
+        assert_eq!((p.bits, p.group), (4, 32));
+        assert_eq!(p.scales.data.as_ref(), TABLE);
+        let h = p.host();
+        assert_eq!(h.bits, 4);
+        assert_eq!(h.scales.dtype, DType::BF16);
+        // a non-word weight refuses
+        assert!(matches!(
+            read(&t, "plain"),
+            Err(ReadError::Registry(types::Error::UnexpectedTensor))
+        ));
+        // an undeclared width refuses
+        assert!(matches!(
+            read(&t, "other"),
+            Err(ReadError::Registry(types::Error::UnexpectedTensor))
+        ));
     }
 
     /// `matches` asks the registry for the scale table beside the words.

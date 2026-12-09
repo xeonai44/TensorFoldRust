@@ -4301,3 +4301,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/mlx.zig:84-94` (`matches`, `tables`) | ~10 | `crates/core/src/quant/mlx_dequant.rs` | **`Source`** (the tensor registry the reader queries, as `quant::bf16::Source` already is), **`matches`** (an affine projection is one with a scale table beside its words), **`Table`** (a table tensor borrowed at a stored dtype or converted, the port's shape of upstream's arena-owned conversions), and **`tables`** (a matching stored pair borrowed whole, otherwise both widened to fp32). Two walks: the scale-table match, and the borrowed pair versus a mixed pair widened to fp32. `read` waits on the registry's width lookup and the pack's owned-table shape. Core 301/0 + 2, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-sixty-eighth tranche of the synced census — the MLX packed read)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/mlx.zig:96-110` (`read`) | ~14 | `crates/core/src/quant/mlx_dequant.rs` | The affine projection as stored: the registry's weight, its declared width, the packed-word check (u32/i32 and rank two, then seen as i32), the scale and bias tables, the geometry, and the table pair (`Packed`, whose `host()` lends the dequant and reference their views). **`ReadError`** keeps the registry's, the geometry's and the widening's refusals apart, and the registry trait gains the width lookup. A walk over a packed registry pins the int32 words, the borrowed bf16 pair and the width, and a non-word weight plus an undeclared width refuse. `mlx.zig`'s host and device declarations are now all ported into the MLX modules. Core 304/0, strict clippy clean. |
