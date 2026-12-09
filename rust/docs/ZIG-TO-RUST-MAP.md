@@ -3733,3 +3733,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/qwen_vl/rope.zig` | 123 | `crates/core/src/qwen_vl_rope.rs` | Qwen-VL's M-RoPE positions: the image spans (grid merged, base and shift), the layout over a prompt with its placeholder runs checked, each row's (t, h, w) (an image row's grid place, any other row shifted), the held-row query, and the interleaved-section axis. All four upstream walks pass (the one-image layout's rows, two images' shifts and the identity, the bad placeholders, and the 27B's [11, 11, 10] sections).
+
+## Ported (Phase 3, three-hundred-seventy-second tranche of the synced census — the picture orientation)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/picture/tags.zig` | 124 | `crates/core/src/picture_tags.rs` | A picture's orientation as Pillow read it: EXIF IFD0's 0x0112 first (either byte order, the value read by its TIFF type through the Entry's numeric conversion, only 2-8 surviving), else XMP's first quoted or element-style digit; an unreadable EXIF block refused or ignored per the caller. Upstream's walk passes (both byte orders, the XMP fallbacks, the invalid block, and the byte-typed tag that suppresses XMP and turns nothing).
