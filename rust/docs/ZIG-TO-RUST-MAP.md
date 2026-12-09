@@ -3745,3 +3745,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/lanes/lane_trace.zig` | 120 | `crates/lanes/src/lane_trace.rs` | The optional per-action JSON-lines trace: the five action kinds, the event with its prompt-row span and failure mark, the clock and file behind the `TF_LANE_TRACE` environment variable, the open-into/drop helpers, and one streaming write a line that stops the trace (once, with a warning) on a short write rather than emitting a partial line. Upstream's line-format walk passes, plus an end/failed walk.
+
+## Ported (Phase 3, three-hundred-seventy-fourth tranche of the synced census — the FSR reader)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/fsr/reader.zig` | 124 | `crates/core/src/fsr_reader.rs` | Exact bounded positional reads over the `FsrReader` trait (size and positional reads; the optional batched read and rolling widths are a later performance shape, recorded): the span validation, the retrying whole read that refuses a changed file, the expert's all-or-none components, and the bounded batch (every file validated first, contiguous runs coalesced, the final length re-check before publication). Three walks cover the span reads, an expert, and the batch's run merge with its refusals.

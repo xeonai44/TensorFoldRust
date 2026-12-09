@@ -18,6 +18,7 @@ pub mod frags;
 #[cfg(target_os = "macos")]
 pub mod fence;
 #[cfg(target_os = "macos")]
+pub mod fsr_reader;
 pub mod hc;
 pub mod hc_activation_metal_impl;
 pub mod hc_pointwise;
