@@ -4,8 +4,8 @@
 //! Port of `zig/src/families/flashnext/lane_w.zig`'s host half: the spec, the
 //! product and lane handles, the K-slice arithmetic, the rows tile, the kernel
 //! function name, the kernel text patching, the column maps and the run
-//! tables read from a pack. The pipeline compilation and dispatch wait on the
-//! Metal runtime.
+//! tables read from a pack, and the pipeline compile. The driver-bound launch
+//! waits on the replay runtime's encoder and pipeline-cache fields.
 
 use crate::pack_lane;
 use crate::replay::{self, Buf, Run};
@@ -19,6 +19,7 @@ pub enum LaneError {
     BadPackTable,
     LanePatch,
     LaneNot6Bit32,
+    LaneShape,
     NoSource,
 }
 
@@ -30,6 +31,7 @@ impl std::fmt::Display for LaneError {
             LaneError::BadPackTable => "BadPackTable",
             LaneError::LanePatch => "LanePatch",
             LaneError::LaneNot6Bit32 => "LaneNot6Bit32",
+            LaneError::LaneShape => "LaneShape",
             LaneError::NoSource => "NoSource",
         })
     }
@@ -242,6 +244,134 @@ pub fn lane_of(r: &mut Run, stem: &str) -> Result<Lane, LaneIoError> {
         }),
         w: None,
     })
+}
+
+/// Compiled variants by their spec (lane_w.zig:36 Cache).
+pub type Cache = std::collections::HashMap<Spec, tensorfold_metal::Pipeline>;
+
+/// Why a lane launch was refused: the lane's checks or the Metal compile.
+#[derive(Debug)]
+pub enum PipelineError {
+    Lane(LaneError),
+    Compile(String),
+}
+
+impl std::fmt::Display for PipelineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PipelineError::Lane(e) => e.fmt(f),
+            PipelineError::Compile(e) => f.write_str(e),
+        }
+    }
+}
+
+impl std::error::Error for PipelineError {}
+
+impl From<LaneError> for PipelineError {
+    fn from(e: LaneError) -> Self {
+        PipelineError::Lane(e)
+    }
+}
+
+/// The pipeline for `s` on `device`, compiled once and kept in `cache`
+/// (lane_w.zig:83 pipeline). Upstream's tensor-unit query is the device's.
+///
+/// # Errors
+/// [`LaneError::LaneShape`] for a zero width, a width not in fours, or a
+/// tiling that disagrees with the width; the compile's own refusal.
+pub fn pipeline(
+    device: &tensorfold_metal::Device,
+    cache: &mut Cache,
+    s: Spec,
+) -> Result<tensorfold_metal::Pipeline, PipelineError> {
+    if s.n == 0 || s.n % 4 != 0 || s.tiled != (s.n % 32 == 0) {
+        return Err(LaneError::LaneShape.into());
+    }
+    if let Some(p) = cache.get(&s) {
+        return Ok(p.clone());
+    }
+    let text = source(template(device.tensor_units())?, s)?;
+    let lib = tensorfold_metal::Library::from_source(
+        device,
+        &text,
+        tensorfold_metal::library::CompileOptions::mlx(),
+    )
+    .map_err(PipelineError::Compile)?;
+    let pipe = lib
+        .pipeline(device, function_name(&text)?, false)
+        .map_err(PipelineError::Compile)?;
+    cache.insert(s, pipe.clone());
+    Ok(pipe)
+}
+
+/// Encode `y[rows, w.n] = x[rows, k] W^T`, every run at its own width
+/// (lane_w.zig:101 encode).
+///
+/// # Errors
+/// As [`pipeline`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors upstream lane_w.zig:101 encode"
+)]
+pub fn encode(
+    enc: &tensorfold_metal::Encoder<'_>,
+    device: &tensorfold_metal::Device,
+    cache: &mut Cache,
+    w: &Wide,
+    x: &Buf,
+    mdims: &Buf,
+    rows: usize,
+    y: &Buf,
+) -> Result<(), PipelineError> {
+    let block = row_block(rows);
+    let mp = rows.div_ceil(16) * 16;
+    for p in &w.runs {
+        let s = Spec {
+            n: p.n,
+            k: p.k,
+            bits: p.bits,
+            group: p.group,
+            tmr: block / 16,
+            ld: w.n,
+            mapped: p.map.is_some(),
+            tiled: p.tiled,
+        };
+        let pipe = pipeline(device, cache, s)?;
+        enc.set_pipeline(&pipe);
+        for (j, b) in [x, x, &p.wq, &p.sbt, mdims, y].into_iter().enumerate() {
+            enc.set_buffer(&b.b, b.off, j);
+        }
+        if let Some(m) = &p.map {
+            enc.set_buffer(&m.b, m.off, 6);
+        }
+        let sk = split_k(p.n, p.k);
+        enc.dispatch(
+            (
+                (p.n.div_ceil(32) * 32 * sk) as u64,
+                mp.div_ceil(block) as u64,
+                1,
+            ),
+            ((32 * sk) as u64, 1, 1),
+        );
+    }
+    Ok(())
+}
+
+/// Prefetches a lane's weights: the recorded pair, or every run's
+/// (lane_w.zig:122 touch; upstream reads the run's own encoder, the port takes it).
+pub fn touch(r: &Run, enc: &tensorfold_metal::Encoder<'_>, l: &Lane) {
+    if let Some(s) = &l.six {
+        for b in [&s.wq, &s.sbt] {
+            r.touch(enc, b);
+        }
+    }
+    if let Some(w) = &l.w {
+        for p in &w.runs {
+            for b in [&p.wq, &p.sbt] {
+                r.touch(enc, b);
+            }
+        }
+    }
 }
 
 /// K slices for an n by k product as lane_qmm.split_k: fixed by the shape,
@@ -575,5 +705,37 @@ mod tests {
         // 32 rows of 64 columns at 6 bits: twelve words a row
         assert_eq!(six.wq.b.bytes().len(), 32 * (64 * 6 / 32) * 4);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// The Metal-bound walk: a lane spec compiles from the patched text on this
+    /// device and is kept, and a shape the lane cannot read is refused before
+    /// any compile.
+    #[test]
+    fn a_lane_spec_compiles_once_and_is_kept() {
+        let Some(gpu) = tensorfold_metal::Gpu::open() else {
+            return;
+        };
+        let device = gpu.device();
+        let mut cache = Cache::new();
+        let s = Spec {
+            n: 32,
+            k: 64,
+            bits: 4,
+            group: 32,
+            tmr: 1,
+            ld: 32,
+            mapped: false,
+            tiled: true,
+        };
+        pipeline(device, &mut cache, s).unwrap();
+        assert_eq!(cache.len(), 1);
+        // the second call is the cache hit
+        pipeline(device, &mut cache, s).unwrap();
+        assert_eq!(cache.len(), 1);
+        // a width not in fours has no lane shape
+        assert!(matches!(
+            pipeline(device, &mut cache, Spec { n: 33, ..s }),
+            Err(PipelineError::Lane(LaneError::LaneShape))
+        ));
     }
 }
