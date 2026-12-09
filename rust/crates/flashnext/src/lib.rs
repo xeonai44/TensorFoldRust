@@ -24,6 +24,7 @@ pub mod dense;
 pub mod engine;
 pub mod engine_widths;
 pub mod forward_graph;
+pub mod experts4;
 pub mod fsr_buffer;
 pub mod fsr_prompt_source;
 pub mod fsr_source;
