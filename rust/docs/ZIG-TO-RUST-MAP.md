@@ -3625,3 +3625,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/rows_chain.zig` | 163 | `crates/core/src/rows_chain.rs` | Row blocks' and states' names: the store **`Keying`** (identity, grid, optional full context, block, lookahead, planned) seeded into a SHA-256, the little-endian word walk, the clipped spans and starts, the block chain (each block hashing the previous digest, its tokens, its edges, its lookahead, and a planned next start) and the state name (position, every token read, the spans and starts below). All three upstream walks pass (a block follows its tokens and lookahead but never a later token; spans, the chunk end, the group and the identity each move a name; an unplanned family ignores chunk starts), plus the stem/hex walk.
+
+## Reconciled (Phase 3, three-hundred-fifty-fourth tranche of the synced census — the resumable stop scan)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/reply_stops.zig` (against the ported `reply_text.Stops`) | 142 | `crates/server/src/reply_text.rs` (extended) | The synced upstream split the stop handling into its own file, changed `tail` from characters to **bytes** (a token may carry one byte), and added the **resumable scan**: a scan record (the memoized cut, what was searched, the held tail) that resumes each search where the last chunk left it, holding only the suffix that could still grow into a stop. Both reconciling changes are in the ported `Stops`, and the two upstream walks that do not need the unported split scan pass (every prefix's resuming scan equals a fresh one, the held-back suffix tracked and re-searched). Server 197 / 0.

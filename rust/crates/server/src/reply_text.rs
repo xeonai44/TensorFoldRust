@@ -333,9 +333,20 @@ fn space_at(s: &str, i: usize) -> usize {
 }
 
 /// Request stop strings: the visible text ends before the first, and a possible
-/// start is held while streaming. Upstream: `Stops` (reply_text.zig:254).
+/// start is held while streaming. Upstream: `Stops` (reply_text.zig:254 and
+/// the synced reply_stops.zig).
 pub struct Stops<'a> {
     pub strings: &'a [&'a str],
+}
+
+/// A resuming scan's progress: where the text stopped, what was searched,
+/// and the bytes the tail held back on the last chunk (a stop may start
+/// inside them). Upstream: `Stops.Scan` (reply_stops.zig:10).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Scan {
+    pub at: Option<usize>,
+    pub scanned: usize,
+    pub held: usize,
 }
 
 impl<'a> Stops<'a> {
@@ -386,14 +397,72 @@ impl<'a> Stops<'a> {
         }
     }
 
-    /// Tokens the engine's stop check decodes: the longest stop's length plus 8.
-    /// Upstream: `tail` (reply_text.zig:287).
+    /// Tokens the engine's stop check decodes: the longest stop's bytes plus 8
+    /// (a token may carry one byte).
+    /// Upstream: `tail` (reply_stops.zig:76, the synced form; it counted
+    /// characters when first ported).
     pub fn tail(&self) -> usize {
         let mut longest = 0;
         for &stop in self.strings {
-            longest = longest.max(char_count(stop));
+            longest = longest.max(stop.len());
         }
         longest + 8
+    }
+
+    /// The resumable form of [`Stops::visible`] over a buffer that only grows:
+    /// each search resumes where the last chunk left it.
+    /// Upstream: `visibleScan` (reply_stops.zig:26) and its `Scan`
+    /// (reply_stops.zig:10).
+    pub fn visible_scan<'t>(&self, text: &'t str, partial: bool, scan: &mut Scan) -> &'t str {
+        if let Some(at) = scan.at {
+            if at <= text.len() {
+                return &text[..at];
+            }
+        }
+        let mut longest: usize = 1;
+        for &stop in self.strings {
+            longest = longest.max(stop.len());
+        }
+        // a stop can start this far inside what was searched, plus inside
+        // whatever the tail held
+        let from = scan
+            .scanned
+            .min(text.len())
+            .saturating_sub(longest - 1)
+            .saturating_sub(scan.held);
+        let mut first: Option<usize> = None;
+        for &stop in self.strings {
+            if let Some(at) = find(&text[from..], stop) {
+                let at = at + from;
+                first = Some(first.map_or(at, |f: usize| f.min(at)));
+            }
+        }
+        if let Some(at) = first {
+            scan.at = Some(at);
+            return &text[..at];
+        }
+        scan.scanned = text.len();
+        scan.held = if partial { self.tail_held(text) } else { 0 };
+        if !partial {
+            return text;
+        }
+        &text[..text.len() - self.tail_held(text)]
+    }
+
+    /// Suffix bytes a stream must hold: the longest tail that could still grow
+    /// into a stop. Upstream: `tailHeld` (reply_stops.zig:46).
+    fn tail_held(&self, text: &str) -> usize {
+        let mut held: usize = 0;
+        for &stop in self.strings {
+            let mut size: usize = 1;
+            while size < stop.len() && size <= text.len() {
+                if text.as_bytes().ends_with(&stop.as_bytes()[..size]) {
+                    held = held.max(size);
+                }
+                size += 1;
+            }
+        }
+        held
     }
 }
 
@@ -507,5 +576,69 @@ mod tests {
             assert_eq!(s.0, "Plan.\n");
             assert_eq!(s.1, "Done.");
         }
+    }
+
+    #[test]
+    fn a_resuming_scan_finds_and_holds_the_same_visible_prefix() {
+        // upstream reply_stops.zig:83's test (its second half, the split
+        // scan, awaits `split_thinking_at`)
+        let strings: [&str; 2] = ["END OF ANSWER", "STOP"];
+        let stops = Stops { strings: &strings };
+        let reply = "some prose STO being written and more prose then END OF ANSWER and the rest";
+        let mut scan = Scan::default();
+        for n in 0..=reply.len() {
+            let text = &reply[..n];
+            let got = stops.visible_scan(text, true, &mut scan);
+            let want = stops.visible(text, true);
+            assert_eq!(want, got, "at {n}");
+        }
+        assert!(scan.at.is_some());
+        // no stops: both agree everywhere
+        let empty: [&str; 0] = [];
+        let no_stops = Stops { strings: &empty };
+        let mut scan = Scan::default();
+        for n in 0..=reply.len() {
+            let text = &reply[..n];
+            assert_eq!(
+                no_stops.visible(text, true),
+                no_stops.visible_scan(text, true, &mut scan)
+            );
+        }
+    }
+
+    #[test]
+    fn a_resuming_scan_tracks_and_re_searches_its_held_back_suffix() {
+        // upstream reply_stops.zig:116's test
+        let strings: [&str; 1] = ["END OF ANSWER"];
+        let stops = Stops { strings: &strings };
+        let mut scan = Scan::default();
+        // "END" at the tail is a proper prefix of the stop: three bytes held
+        stops.visible_scan("reply END", true, &mut scan);
+        assert_eq!(scan.held, 3);
+        // the held prefix grows with the text
+        stops.visible_scan("reply END OF", true, &mut scan);
+        assert_eq!(scan.held, 6);
+        // a stop completing across the held boundary is found at its true position
+        let full = "reply END OF ANSWER and the rest";
+        assert_eq!(stops.visible_scan(full, true, &mut scan), "reply ");
+        assert_eq!(scan.at, Some(6));
+        // every streamed split agrees with a fresh scan, overlapping held
+        // prefixes included
+        let strings2: [&str; 2] = ["HALT NOW", "HALT"];
+        let stops2 = Stops { strings: &strings2 };
+        let reply = "prose HALT and HALT NOW together";
+        let mut scan2 = Scan::default();
+        for n in 0..=reply.len() {
+            let text = &reply[..n];
+            assert_eq!(
+                stops2.visible(text, true),
+                stops2.visible_scan(text, true, &mut scan2),
+                "at {n}"
+            );
+        }
+        // with partial=false nothing is held
+        let mut scan3 = Scan::default();
+        stops.visible_scan("reply END", false, &mut scan3);
+        assert_eq!(scan3.held, 0);
     }
 }
