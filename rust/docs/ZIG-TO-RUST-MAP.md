@@ -3841,3 +3841,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `platform/rank_key.zig` | 177 | `crates/core/src/rank_key.rs` | A rank group's shared key: the owner-only regular file (mode checked) read up to 4 KiB, its trailing whitespace dropped and SHA-256'd at a caller's least length; 32 bytes of kernel randomness a nonce; the HMAC-SHA256 over parts (written over the ported SHA-256, the Zig std supplying one); and the constant-time comparison. Two walks cover the digest and length rules, the file mode and type refusals, the MAC binding every part, and the fresh nonces.
+
+## Ported (Phase 3, three-hundred-ninetieth tranche of the synced census — the rank authentication's key half)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `platform/rank_auth.zig` (the key half) | 210 | `crates/core/src/rank_auth.rs` | The constants (the key-file setting, the 32-byte least, the 10 s budget and 2 s hello, the make-key instruction, the 1024-rank ceiling), the five link purposes, the refusal set, the public unkeyed placeholder (the documented digest), the **`Secret`** family (none, from bytes/file/env at the rank length), and **`explain`** (each failure's message naming the setting). One walk pins the placeholder digest, the secret reads and the explanations. The hello/challenge handshake over a socket is the next unit.
