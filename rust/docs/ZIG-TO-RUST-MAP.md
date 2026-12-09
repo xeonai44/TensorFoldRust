@@ -3583,3 +3583,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `native/qwen27_startup.zig`, `families/glm/cuda_mtp_chance.zig` | 44 + 46 | `crates/qwen27/src/startup_line.rs`, `crates/glm/src/cuda_mtp_chance.rs` | The 27B server's startup line (the drafting clause by streams and draft slots for a named drafter, the stream/context line with its images suffix) with upstream's walk plus a clause walk; and the MTP draft's chance (the ranks' top-1 with the lowest id on a tie, its whole-vocabulary softmax when the sums ride) with upstream's exact walk.
+
+## Ported (Phase 3, three-hundred-forty-seventh tranche of the synced census — the phrase search)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/cortheon/phrase.zig` | 45 | `crates/server/src/phrase.rs` | Phrase search preserving UTF-8 byte offsets: the ASCII fast path (byte-wise case folding) and the accented path folding the seven Spanish capital pairs after their 0xc3 lead, leaving other accents and malformed UTF-8 distinct. Both upstream walks pass (all seven pairs in either direction at offset 0, the mixed phrase at 2 and not past it, ASCII, other accents and malformed bytes).
