@@ -66,7 +66,7 @@ pub fn stripes(
     if padded > MAX_WRITE {
         return Err(GuardError::WriteTooLarge);
     }
-    if padded == 0 || padded % 16 != 0 || padded as u64 > l.slot {
+    if padded == 0 || !padded.is_multiple_of(16) || padded as u64 > l.slot {
         return Err(GuardError::OutOfRegion);
     }
     let packs = padded / 16;
