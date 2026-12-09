@@ -1,12 +1,15 @@
 //! Prompt products at any MLX width: which weights take which width.
 //!
-//! Port of `zig/src/families/flashnext/prompt_w.zig:14-60, 99-114` (the host
-//! half: the width records, the weight/pipeline registry and its queries).
-//! `compile`, `need`, `put`, `parts`, `hc` and `attach` wait on the qmmw kernel
-//! sources and the pipeline compile.
+//! Port of `zig/src/families/flashnext/prompt_w.zig:14-114` (the width
+//! records, the weight/pipeline registry, its queries and the qmmw compile).
+//! `need`, `put`, `hc` and `attach` wait on the prompt pass.
+//!
+//! The qmmw kernel text is upstream's `kernels/metal/prefill/qmmw_nax.metal`,
+//! copied byte-identically.
 
+use crate::prompt_index_source;
 use crate::replay::Buf;
-use tensorfold_metal::Pipeline;
+use tensorfold_metal::{Device, Library, Pipeline};
 
 /// One width's kernels: dense, split-K, sorted-expert gathers (32, 64, 128
 /// rows) and fused gate/up (32, 64 rows) (prompt_w.zig:15 Pipes).
@@ -145,6 +148,97 @@ impl Wide {
     }
 }
 
+/// Why a prompt width refused: the source patch or the Metal compile.
+#[derive(Debug)]
+pub enum CompileError {
+    Patch(crate::fsr_source::FsrError),
+    Compile(String),
+}
+
+impl std::fmt::Display for CompileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CompileError::Patch(e) => e.fmt(f),
+            CompileError::Compile(e) => f.write_str(e),
+        }
+    }
+}
+
+impl std::error::Error for CompileError {}
+
+impl From<crate::fsr_source::FsrError> for CompileError {
+    fn from(e: crate::fsr_source::FsrError) -> Self {
+        CompileError::Patch(e)
+    }
+}
+
+fn pipeline(device: &Device, lib: &Library, name: &str) -> Result<Pipeline, CompileError> {
+    lib.pipeline(device, name, false)
+        .map_err(CompileError::Compile)
+}
+
+/// One library's gathers by tile size (prompt_w.zig:66 gathers).
+fn gathers(device: &Device, lib: &Library) -> Result<Gathers, CompileError> {
+    Ok(Gathers {
+        gather: [
+            pipeline(device, lib, "tf_gather_qmmw_nax_32")?,
+            pipeline(device, lib, "tf_gather_qmmw_nax_64")?,
+            pipeline(device, lib, "tf_gather_qmmw_nax_128")?,
+        ],
+        gu: [
+            pipeline(device, lib, "tf_gather_guw_nax_32")?,
+            pipeline(device, lib, "tf_gather_guw_nax_64")?,
+        ],
+    })
+}
+
+/// `body` at `bits`/`group` with nax.h inlined for this GPU
+/// (prompt_w.zig:73 library).
+fn library(device: &Device, body: &str, bits: u8, group: u16) -> Result<Library, CompileError> {
+    let patched = tensorfold_core::qmmw_source::source(body.as_bytes(), bits, group);
+    let text = String::from_utf8(patched).expect("the qmmw source is text");
+    let text = tensorfold_core::frags::source(device, &text);
+    Library::from_source(
+        device,
+        &text,
+        tensorfold_metal::library::CompileOptions::mlx(),
+    )
+    .map_err(CompileError::Compile)
+}
+
+/// qmmw_nax at `bits`/`group` with nax.h inlined for this GPU; with the scale
+/// index, 4/32 gathers read through it (prompt_w.zig:79 compile; upstream
+/// reads `sb_index` and the FSR window from the run, the port takes the flag).
+///
+/// # Errors
+/// The index patch's refusal or the Metal compile's.
+pub fn compile(
+    device: &Device,
+    body: &str,
+    bits: u8,
+    group: u16,
+    index: bool,
+) -> Result<Pipes, CompileError> {
+    let lib = library(device, body, bits, group)?;
+    let g = gathers(device, &lib)?;
+    let ix = if index && bits == 4 && group == 32 {
+        let index_body = prompt_index_source::patch(body)?;
+        Some(gathers(
+            device,
+            &library(device, &index_body, bits, group)?,
+        )?)
+    } else {
+        None
+    };
+    Ok(Pipes {
+        qmm: pipeline(device, &lib, "tf_qmmw_t_nax")?,
+        splitk: pipeline(device, &lib, "tf_qmmw_splitk_nax")?,
+        gather: g.gather,
+        gu: g.gu,
+        ix,
+    })
+}
+
 /// Members of one width are one product at that width; several widths stay
 /// members (prompt_w.zig:149 uniformOr).
 pub fn uniform_or(parts: &[Part]) -> Weight {
@@ -274,5 +368,20 @@ mod tests {
         ];
         let w = uniform_or(&mixed);
         assert_eq!(w.parts, mixed);
+    }
+
+    /// The compile walk: the recorded qmmw kernel compiles at a width, and at
+    /// 4/32 with the index its gathers read through the index too.
+    #[test]
+    fn the_qmmw_kernel_compiles_and_its_index_gathers_with_the_index() {
+        let Some(gpu) = Gpu::open() else {
+            return;
+        };
+        let device = gpu.device();
+        const BODY: &str = include_str!("../../../kernels/metal/prefill/qmmw_nax.metal");
+        let plain = compile(device, BODY, 6, 32, false).unwrap();
+        assert!(plain.ix.is_none());
+        let indexed = compile(device, BODY, 4, 32, true).unwrap();
+        assert!(indexed.ix.is_some());
     }
 }
