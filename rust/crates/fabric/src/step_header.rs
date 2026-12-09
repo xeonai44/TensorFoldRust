@@ -9,9 +9,10 @@ pub const VERSION: u16 = 1;
 pub const SIZE: usize = 64;
 
 /// What a step does (upstream header.zig:9 Kind).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Kind {
+    #[default]
     Round = 1,
     State = 2,
     Idle = 3,
@@ -77,12 +78,6 @@ pub struct Header {
 
 /// The header's kind, defaulted for `Header::default` (the round).
 pub type KindDefault = Kind;
-
-impl Default for Kind {
-    fn default() -> Kind {
-        Kind::Round
-    }
-}
 
 /// The header refusals (upstream header.zig:34 HeaderError).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
