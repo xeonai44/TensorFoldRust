@@ -3829,3 +3829,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/net.zig` | 201 | `crates/fabric/src/stage_net.rs` | TCP for the stage link over libc: the monotonic clock and sleep, the socket tuning (no Nagle, keepalive, no SIGPIPE by platform), the non-blocking and close-on-exec flags, IPv4 resolution, a listener bound to one address only (never the wildcard), the port read, accepts and connects under a deadline with a 50 ms retry, the poll wait, whole sends and exact receives, the hang-up and close. Both upstream walks run on real loopback sockets: bytes traded, a timeout, the hang-up seen as Closed; an unknown host and the wildcard refused, a listener-less connect timed out.
+
+## Ported (Phase 3, three-hundred-eighty-eighth tranche of the synced census — the lesson input)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/slide_input.zig` | 40 | `crates/server/src/slide_input.rs` | Lessons take text only: any media-bearing field (images, image parts, messages, content) refuses before a model or learner call, an array text refuses, a missing or non-string text is its own refusal, and each refusal carries its message. Upstream's walk passes.
