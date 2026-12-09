@@ -3847,3 +3847,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `platform/rank_auth.zig` (the key half) | 210 | `crates/core/src/rank_auth.rs` | The constants (the key-file setting, the 32-byte least, the 10 s budget and 2 s hello, the make-key instruction, the 1024-rank ceiling), the five link purposes, the refusal set, the public unkeyed placeholder (the documented digest), the **`Secret`** family (none, from bytes/file/env at the rank length), and **`explain`** (each failure's message naming the setting). One walk pins the placeholder digest, the secret reads and the explanations. The hello/challenge handshake over a socket is the next unit.
+
+## Ported (Phase 3, three-hundred-ninety-first tranche of the synced census — the rank authentication handshake)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `platform/rank_auth.zig` (the handshake half) | 198 | `crates/core/src/rank_auth.rs` (extended) | The hello/challenge proof over a socket: the role-, purpose-, rank- and world-bound proofs and the session key, the 60-byte hello and 76-byte challenge, the connector's half and the acceptor's half (each with the local-peer rule, the keyed mismatch refusals, and the budget/short-hello deadlines), the monotonic clock, the deadline waits with whole sends and receives, and the address helpers (family per platform, loopback and IPv4-mapped, the same-address rule, the log text, the same-host check). Both upstream walks run over real socketpairs and pass (the key required across hosts in both directions, then the same key meeting; the address table with its text forms and the same-host pair).

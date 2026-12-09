@@ -185,6 +185,443 @@ pub fn explain(e: &AuthError) -> Option<String> {
     })
 }
 
+
+const MAGIC: &[u8; 8] = b"TFRKAUTH";
+const ANSWER_MAGIC: &[u8; 8] = b"TFRKCHAL";
+const VERSION: u32 = 1;
+pub const HELLO_LEN: usize = 60;
+pub const CHALLENGE_LEN: usize = 76;
+const LINK_LABEL: &[u8] = b"TFRK link v1";
+const SESSION_LABEL: &[u8] = b"TFRK session v1";
+
+/// Which end a proof is from: one end's proof sent back is never the other's
+/// (upstream rank_auth.zig:99 Role).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Role {
+    Connector = b'C',
+    Acceptor = b'A',
+}
+
+fn word(v: u32) -> [u8; 4] {
+    v.to_le_bytes()
+}
+
+fn read32(b: &[u8]) -> u32 {
+    u32::from_le_bytes(b[..4].try_into().expect("4 bytes"))
+}
+
+/// The `role` end's proof for the connector at `rank` of `world`: its
+/// peer's nonce, then its own (upstream rank_auth.zig:112 proof).
+#[allow(clippy::too_many_arguments)] // upstream's own signature
+pub fn proof(
+    k: &Key,
+    role: Role,
+    purpose: Purpose,
+    rank: u32,
+    world: u32,
+    theirs: &rank_key::Nonce,
+    mine: &rank_key::Nonce,
+) -> rank_key::Proof {
+    rank_key::mac(
+        k,
+        &[
+            LINK_LABEL,
+            &[role as u8],
+            &word(purpose as u32),
+            &word(rank),
+            &word(world),
+            theirs,
+            mine,
+        ],
+    )
+}
+
+/// The key both ends keep after the proof: the connector's nonce, then
+/// the acceptor's (upstream rank_auth.zig:118 session).
+fn session(
+    k: &Key,
+    purpose: Purpose,
+    connector: &rank_key::Nonce,
+    acceptor: &rank_key::Nonce,
+) -> Key {
+    rank_key::mac(k, &[SESSION_LABEL, &word(purpose as u32), connector, acceptor])
+}
+
+/// The hello a connector at `rank` of `world` sends first
+/// (upstream rank_auth.zig:124 hello).
+pub fn hello(
+    purpose: u32,
+    rank: u32,
+    world: u32,
+    keyed: bool,
+    mine: &rank_key::Nonce,
+) -> [u8; HELLO_LEN] {
+    let mut h = [0u8; HELLO_LEN];
+    h[0..8].copy_from_slice(MAGIC);
+    h[8..12].copy_from_slice(&word(VERSION));
+    h[12..16].copy_from_slice(&word(purpose));
+    h[16..20].copy_from_slice(&word(rank));
+    h[20..24].copy_from_slice(&word(world));
+    h[24..28].copy_from_slice(&word(u32::from(keyed)));
+    h[28..60].copy_from_slice(mine);
+    h
+}
+
+/// What a connection proved (upstream rank_auth.zig:88 Proven).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Proven {
+    pub purpose: Purpose,
+    pub rank: u32,
+    pub world: u32,
+    pub session: Key,
+}
+
+/// The connector's half, within `ms` (upstream rank_auth.zig:137
+/// connect).
+pub fn connect(
+    fd: libc::c_int,
+    secret: &Secret,
+    purpose: Purpose,
+    rank: u32,
+    world: u32,
+    ms: u64,
+) -> Result<Key, AuthError> {
+    connect_as(fd, secret, purpose, rank, world, ms, same_host(fd))
+}
+
+#[allow(clippy::too_many_arguments)] // upstream's own signature
+fn connect_as(
+    fd: libc::c_int,
+    secret: &Secret,
+    purpose: Purpose,
+    rank: u32,
+    world: u32,
+    ms: u64,
+    local: bool,
+) -> Result<Key, AuthError> {
+    if !secret.keyed && !local {
+        return Err(AuthError::RankAuthKeyRequired);
+    }
+    let until = now_ms().saturating_add(ms);
+    let mine = rank_key::nonce()?;
+    send_all(
+        fd,
+        &hello(purpose as u32, rank, world, secret.keyed, &mine),
+        until,
+    )?;
+    let mut ch = [0u8; CHALLENGE_LEN];
+    recv_all(fd, &mut ch, until)?;
+    if &ch[0..8] != ANSWER_MAGIC {
+        return Err(AuthError::RankAuthNotARank);
+    }
+    let their_keyed = read32(&ch[8..12]) != 0;
+    if their_keyed != secret.keyed {
+        return Err(if their_keyed {
+            AuthError::RankAuthPeerHasKey
+        } else {
+            AuthError::RankAuthPeerHasNoKey
+        });
+    }
+    let theirs: rank_key::Nonce = ch[12..44].try_into().expect("32 bytes");
+    if !rank_key::same(
+        &ch[44..76].try_into().expect("32 bytes"),
+        &proof(&secret.key, Role::Acceptor, purpose, rank, world, &mine, &theirs),
+    ) {
+        return Err(AuthError::RankAuthWrongKey);
+    }
+    send_all(
+        fd,
+        &proof(&secret.key, Role::Connector, purpose, rank, world, &theirs, &mine),
+        until,
+    )?;
+    Ok(session(&secret.key, purpose, &mine, &theirs))
+}
+
+/// The acceptor's half for a link in `allowed`, within `ms` and the budget
+/// (upstream rank_auth.zig:158 accept).
+pub fn accept(
+    fd: libc::c_int,
+    secret: &Secret,
+    allowed: &[Purpose],
+    ms: u64,
+) -> Result<Proven, AuthError> {
+    accept_as(fd, secret, allowed, ms, same_host(fd))
+}
+
+fn accept_as(
+    fd: libc::c_int,
+    secret: &Secret,
+    allowed: &[Purpose],
+    ms: u64,
+    local: bool,
+) -> Result<Proven, AuthError> {
+    let until = now_ms().saturating_add(ms.min(BUDGET_MS));
+    // no key here, and the peer is on another host
+    let stranger = !secret.keyed && !local;
+    let mut h = [0u8; HELLO_LEN];
+    // the hello's own short budget: a silent connection holds the serial
+    // acceptor 2 s, not the whole budget
+    if let Err(e) = recv_all(fd, &mut h, until.min(now_ms().saturating_add(FIRST_MS))) {
+        return Err(if stranger { AuthError::RankAuthKeyRequired } else { e });
+    }
+    if &h[0..8] != MAGIC || read32(&h[8..12]) != VERSION {
+        return Err(AuthError::RankAuthNotARank);
+    }
+    let purpose = Purpose::of(read32(&h[12..16])).ok_or(AuthError::RankAuthBadClaim)?;
+    if !allowed.contains(&purpose) {
+        return Err(AuthError::RankAuthBadClaim);
+    }
+    let rank = read32(&h[16..20]);
+    let world = read32(&h[20..24]);
+    if world < 2 || world > MAX_WORLD || rank == 0 || rank >= world {
+        return Err(AuthError::RankAuthBadClaim);
+    }
+    let their_keyed = read32(&h[24..28]) != 0;
+    let theirs: rank_key::Nonce = h[28..60].try_into().expect("32 bytes");
+    let mine = rank_key::nonce()?;
+    let mut ch = [0u8; CHALLENGE_LEN];
+    ch[0..8].copy_from_slice(ANSWER_MAGIC);
+    ch[8..12].copy_from_slice(&word(u32::from(secret.keyed)));
+    ch[12..44].copy_from_slice(&mine);
+    ch[44..76].copy_from_slice(&proof(
+        &secret.key,
+        Role::Acceptor,
+        purpose,
+        rank,
+        world,
+        &theirs,
+        &mine,
+    ));
+    // the challenge tells a connector with a key that this end has none
+    send_all(fd, &ch, until)?;
+    if stranger {
+        return Err(AuthError::RankAuthKeyRequired);
+    }
+    if their_keyed != secret.keyed {
+        return Err(if their_keyed {
+            AuthError::RankAuthPeerHasKey
+        } else {
+            AuthError::RankAuthPeerHasNoKey
+        });
+    }
+    let mut got: rank_key::Proof = [0u8; 32];
+    recv_all(fd, &mut got, until)?;
+    if !rank_key::same(
+        &got,
+        &proof(&secret.key, Role::Connector, purpose, rank, world, &mine, &theirs),
+    ) {
+        return Err(AuthError::RankAuthWrongKey);
+    }
+    Ok(Proven {
+        purpose,
+        rank,
+        world,
+        session: session(&secret.key, purpose, &theirs, &mine),
+    })
+}
+
+/// Milliseconds on the monotonic clock (upstream rank_auth.zig:213
+/// nowMs).
+pub fn now_ms() -> u64 {
+    let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) } != 0 || ts.tv_sec < 0 {
+        return 0;
+    }
+    ts.tv_sec as u64 * 1_000 + ts.tv_nsec as u64 / 1_000_000
+}
+
+/// Wait for `events` on `fd` until `until` (a closed or failed socket also
+/// returns, and the next call reports it) (upstream rank_auth.zig:220
+/// wait).
+fn wait(fd: libc::c_int, events: libc::c_short, until: u64) -> Result<(), AuthError> {
+    loop {
+        let t = now_ms();
+        if t >= until {
+            return Err(AuthError::RankAuthTimeout);
+        }
+        let mut fds = [libc::pollfd {
+            fd,
+            events,
+            revents: 0,
+        }];
+        let n = unsafe { libc::poll(fds.as_mut_ptr(), 1, (until - t).min(1000) as _) };
+        if n < 0 {
+            return Err(AuthError::RankAuthClosed);
+        }
+        if n != 0 {
+            return Ok(());
+        }
+    }
+}
+
+/// Receive exactly `out.len` bytes (upstream rank_auth.zig:230 recvAll).
+fn recv_all(fd: libc::c_int, out: &mut [u8], until: u64) -> Result<(), AuthError> {
+    let mut at: usize = 0;
+    while at < out.len() {
+        wait(fd, libc::POLLIN, until)?;
+        let rc = unsafe {
+            libc::recv(
+                fd,
+                out[at..].as_mut_ptr() as *mut libc::c_void,
+                out.len() - at,
+                libc::MSG_DONTWAIT,
+            )
+        };
+        if rc > 0 {
+            at += rc as usize;
+            continue;
+        }
+        let e = std::io::Error::last_os_error().raw_os_error();
+        if rc == 0 {
+            return Err(AuthError::RankAuthClosed);
+        }
+        if e == Some(libc::EINTR) || e == Some(libc::EAGAIN) {
+            continue;
+        }
+        return Err(AuthError::RankAuthClosed);
+    }
+    Ok(())
+}
+
+/// Send all bytes without SIGPIPE (upstream rank_auth.zig:247 sendAll).
+fn send_all(fd: libc::c_int, bytes: &[u8], until: u64) -> Result<(), AuthError> {
+    let mut at: usize = 0;
+    while at < bytes.len() {
+        wait(fd, libc::POLLOUT, until)?;
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        const NOSIGNAL: libc::c_int = libc::MSG_NOSIGNAL;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        const NOSIGNAL: libc::c_int = 0;
+        let rc = unsafe {
+            libc::send(
+                fd,
+                bytes[at..].as_ptr() as *const libc::c_void,
+                bytes.len() - at,
+                NOSIGNAL | libc::MSG_DONTWAIT,
+            )
+        };
+        if rc > 0 {
+            at += rc as usize;
+            continue;
+        }
+        let e = std::io::Error::last_os_error().raw_os_error();
+        if rc == 0 {
+            return Err(AuthError::RankAuthClosed);
+        }
+        if e == Some(libc::EINTR) || e == Some(libc::EAGAIN) {
+            continue;
+        }
+        return Err(AuthError::RankAuthClosed);
+    }
+    Ok(())
+}
+
+/// A raw socket address (128 bytes).
+type Address = [u8; 128];
+
+/// The address family from its bytes: the BSDs put a length byte first
+/// (upstream rank_auth.zig:266 family).
+fn family(a: &Address) -> u32 {
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+    {
+        a[1] as u32
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd")))]
+    {
+        u16::from_ne_bytes([a[0], a[1]]) as u32
+    }
+}
+
+fn loopback(ip: &[u8]) -> bool {
+    if ip.len() == 4 {
+        return ip[0] == 127;
+    }
+    if ip[..15].iter().all(|b| *b == 0) && ip[15] == 1 {
+        return true;
+    }
+    // IPv4 in IPv6
+    ip[..10].iter().all(|b| *b == 0) && ip[10] == 0xff && ip[11] == 0xff && ip[12] == 127
+}
+
+/// Whether a peer at `peer` is this host: a local socket, loopback, or the
+/// address `mine` this end is reached at (upstream rank_auth.zig:277
+/// sameAddress).
+fn same_address(peer: &Address, mine: &Address) -> bool {
+    let f = family(peer);
+    if f == libc::AF_UNIX as u32 {
+        return true;
+    }
+    let (ip, at): (&[u8], usize) = if f == libc::AF_INET as u32 {
+        (&peer[4..8], 4)
+    } else if f == libc::AF_INET6 as u32 {
+        (&peer[8..24], 8)
+    } else {
+        return false;
+    };
+    if loopback(ip) {
+        return true;
+    }
+    family(mine) == f && ip == &mine[at..][..ip.len()]
+}
+
+/// `fd`'s peer as text for a log line, or "an unknown address" (upstream
+/// rank_auth.zig:287 peerText).
+pub fn peer_text(fd: libc::c_int) -> String {
+    let mut peer = [0u8; 128];
+    let mut len: libc::socklen_t = 128;
+    let rc = unsafe {
+        libc::getpeername(fd, &mut peer as *mut _ as *mut libc::sockaddr, &mut len)
+    };
+    if rc != 0 {
+        return "an unknown address".to_string();
+    }
+    address_text(&peer)
+}
+
+/// One address's text (upstream rank_auth.zig:294 addressText).
+fn address_text(a: &Address) -> String {
+    let f = family(a);
+    if f == libc::AF_UNIX as u32 {
+        return "a local socket".to_string();
+    }
+    if f == libc::AF_INET as u32 {
+        return format!("{}.{}.{}.{}", a[4], a[5], a[6], a[7]);
+    }
+    if f != libc::AF_INET6 as u32 {
+        return "an unknown address".to_string();
+    }
+    let mut out = String::from("[");
+    for i in 0..8 {
+        if i > 0 {
+            out.push(':');
+        }
+        out.push_str(&format!("{:x}", u16::from_be_bytes([a[8 + 2 * i], a[9 + 2 * i]])));
+    }
+    out.push(']');
+    out
+}
+
+/// Whether `fd`'s peer is on this host; a peer whose address cannot be
+/// read counts as another host (upstream rank_auth.zig:307 sameHost).
+fn same_host(fd: libc::c_int) -> bool {
+    let mut peer = [0u8; 128];
+    let mut mine = [0u8; 128];
+    let mut peer_len: libc::socklen_t = 128;
+    let mut mine_len: libc::socklen_t = 128;
+    if unsafe { libc::getpeername(fd, &mut peer as *mut _ as *mut libc::sockaddr, &mut peer_len) }
+        != 0
+    {
+        return false;
+    }
+    if unsafe { libc::getsockname(fd, &mut mine as *mut _ as *mut libc::sockaddr, &mut mine_len) }
+        != 0
+    {
+        return false;
+    }
+    same_address(&peer, &mine)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +645,130 @@ mod tests {
         let why = explain(&AuthError::RankAuthKeyRequired).unwrap();
         assert!(why.contains(ENV_NAME));
         assert!(explain(&AuthError::SecretNotPrivate).unwrap().contains("chmod 600"));
+    }
+
+    #[test]
+    fn a_group_across_hosts_needs_a_key_and_each_end_is_told_so() {
+        // upstream rank_auth.zig:319's test
+        use std::os::unix::net::UnixStream;
+        let k = Secret::from_bytes(b"a shared rank secret for the tests").unwrap();
+        // no key at either end, the peer on another host: the connector
+        // sends nothing, rank 0 names the setting
+        for theirs in [Secret::NONE, k] {
+            let (a, b) = UnixStream::pair().unwrap();
+            let fd_a = std::os::unix::io::AsRawFd::as_raw_fd(&a);
+            let fd_b = std::os::unix::io::AsRawFd::as_raw_fd(&b);
+            let err = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let got = std::sync::Arc::clone(&err);
+            let thread = std::thread::spawn(move || {
+                let r = connect_as(fd_a, &theirs, Purpose::Rocm, 1, 2, 3000, false);
+                *got.lock().unwrap() = r.err();
+                unsafe { libc::shutdown(fd_a, libc::SHUT_WR) };
+            });
+            assert_eq!(
+                accept_as(fd_b, &Secret::NONE, &[Purpose::Rocm], 3000, false),
+                Err(AuthError::RankAuthKeyRequired)
+            );
+            thread.join().unwrap();
+            assert_eq!(
+                *err.lock().unwrap(),
+                Some(if theirs.keyed {
+                    AuthError::RankAuthPeerHasNoKey
+                } else {
+                    AuthError::RankAuthKeyRequired
+                })
+            );
+        }
+        // the same key at both ends meets across hosts
+        let (a, b) = UnixStream::pair().unwrap();
+        let fd_a = std::os::unix::io::AsRawFd::as_raw_fd(&a);
+        let fd_b = std::os::unix::io::AsRawFd::as_raw_fd(&b);
+        let err = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let got = std::sync::Arc::clone(&err);
+        let thread = std::thread::spawn(move || {
+            let r = connect_as(fd_a, &k, Purpose::Rocm, 1, 2, 3000, false);
+            *got.lock().unwrap() = r.err();
+        });
+        let proven = accept_as(fd_b, &k, &[Purpose::Rocm], 3000, false).unwrap();
+        thread.join().unwrap();
+        assert_eq!(*err.lock().unwrap(), None);
+        assert_eq!(proven.rank, 1);
+        assert!(explain(&AuthError::RankAuthKeyRequired)
+            .unwrap()
+            .contains(ENV_NAME));
+    }
+
+    #[test]
+    fn this_host_is_loopback_a_local_socket_or_the_address_the_connection_reached() {
+        // upstream rank_auth.zig:352's test (the BSD structs written out)
+        fn v4(a: u8, b: u8, c: u8, d: u8) -> Address {
+            let mut out = [0u8; 128];
+            let mut inaddr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+            inaddr.sin_family = libc::AF_INET as libc::sa_family_t;
+            inaddr.sin_addr.s_addr = u32::from_ne_bytes([a, b, c, d]);
+            let bytes = unsafe {
+                std::slice::from_raw_parts(
+                    &inaddr as *const _ as *const u8,
+                    std::mem::size_of::<libc::sockaddr_in>(),
+                )
+            };
+            out[..bytes.len()].copy_from_slice(bytes);
+            out
+        }
+        fn v6(ip: [u8; 16]) -> Address {
+            let mut out = [0u8; 128];
+            let mut inaddr: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+            inaddr.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+            inaddr.sin6_addr.s6_addr = ip;
+            let bytes = unsafe {
+                std::slice::from_raw_parts(
+                    &inaddr as *const _ as *const u8,
+                    std::mem::size_of::<libc::sockaddr_in6>(),
+                )
+            };
+            out[..bytes.len()].copy_from_slice(bytes);
+            out
+        }
+        let lan = v4(10, 0, 0, 5);
+        assert!(same_address(&v4(127, 0, 0, 1), &lan));
+        assert!(same_address(&v4(127, 9, 9, 9), &lan));
+        assert!(same_address(&v4(10, 0, 0, 5), &lan));
+        assert!(!same_address(&v4(10, 0, 0, 6), &lan));
+        assert!(!same_address(&v4(10, 0, 0, 5), &v4(127, 0, 0, 1)));
+        let mut one = [0u8; 16];
+        one[15] = 1;
+        let mut mapped = [0u8; 16];
+        mapped[10] = 0xff;
+        mapped[11] = 0xff;
+        mapped[12] = 127;
+        let mut far = [0u8; 16];
+        far[0] = 0x20;
+        far[15] = 7;
+        assert!(same_address(&v6(one), &v6(far)));
+        assert!(same_address(&v6(mapped), &v6(far)));
+        assert!(same_address(&v6(far), &v6(far)));
+        assert!(!same_address(&v6(far), &v6(one)));
+        assert!(!same_address(&v6(far), &lan));
+        let unknown: Address = [0; 128];
+        assert!(!same_address(&unknown, &lan));
+        let mut local: Address = [0; 128];
+        let mut un: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+        un.sun_family = libc::AF_UNIX as libc::sa_family_t;
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                &un as *const _ as *const u8,
+                std::mem::size_of::<libc::sockaddr_un>(),
+            )
+        };
+        local[..bytes.len()].copy_from_slice(bytes);
+        assert!(same_address(&local, &lan));
+        // the same addresses as a refusal's log line names them
+        assert_eq!(address_text(&lan), "10.0.0.5");
+        assert_eq!(address_text(&v6(far)), "[2000:0:0:0:0:0:0:7]");
+        assert_eq!(address_text(&local), "a local socket");
+        assert_eq!(address_text(&unknown), "an unknown address");
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        use std::os::unix::io::AsRawFd;
+        assert!(same_host(a.as_raw_fd()) && same_host(b.as_raw_fd()));
     }
 }
