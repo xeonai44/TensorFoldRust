@@ -3890,3 +3890,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/config.zig` | 128 | `crates/fabric/src/stage_config.rs` | A stage rank's ring settings from the five TF_STAGE_ variables: the 64-rank ceiling, the world and rank bounds, the timeout (a positive second count, a minute by default), the comma-separated host:port peers (every port nonzero, every host named, exactly one a rank), and the owner-only secret file read at the stage floor. The `Lookup` trait stands for the environment. Both upstream walks pass (a three-rank ring with its timeout and key, then the default; every missing or malformed setting refused by name).
+
+## Ported (Phase 3, three-hundred-ninety-eighth tranche of the synced census — the stage keep-alive)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/keepalive.zig` | 101 | `crates/fabric/src/stage_keepalive.rs` | The ring's keep-alive as pure state: rank 0's beat (due after a whole 2 s interval, reset by any plan, an earlier clock never moving it back) and a stage's watch (a frame of any kind revives it, the missed count of strictly-before beats, dead at the third). All three upstream walks pass (the beat's edges, the watch's death boundary and revival, and a beat+watch pair keeping a ring alive for a minute before a silent rank 0 ends it within the expected window).
