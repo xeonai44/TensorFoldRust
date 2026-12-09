@@ -3799,3 +3799,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `native/cuda_window.zig` | 67 | `crates/cli/src/cuda_window.rs` | A family's context window: the model's own read from config.json (the text tower's first, a positive integer only), the family's raised ceiling through a `FamilyWindow` trait (none by default), the refusals naming the switch, the startup line for a window past the trained one, and the request window (the flag, zero as the model's, the family default within it, never past it). Upstream's two walks pass, plus the config read and the ceiling read. The cli's `ServeFlags` regained `--device`/`--segments`, which the synced serve_cuda reads, and the module list's cfg attributes are whole again.
+
+## Ported (Phase 3, three-hundred-eighty-third tranche of the synced census — the stage frame header)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/frame.zig` | 59 | `crates/fabric/src/stage_frame.rs` | A stage link's 32-byte little-endian frame header ("TFST", version 1, the kind hello/plan/rows/stop, the round, the rows, the payload bytes) with its encode and its decode refusing a wrong magic, version, kind or a payload past the cap. Upstream's walk passes.

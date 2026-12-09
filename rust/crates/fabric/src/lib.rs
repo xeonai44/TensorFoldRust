@@ -26,6 +26,7 @@ pub mod rdma;
 pub mod registration;
 pub mod sendrecv;
 pub mod sendrecv_fake;
+pub mod stage_frame;
 pub mod verbs;
 pub mod verbs_abi;
 pub mod verbs_link;
