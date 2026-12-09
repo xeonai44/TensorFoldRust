@@ -3853,3 +3853,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `platform/rank_auth.zig` (the handshake half) | 198 | `crates/core/src/rank_auth.rs` (extended) | The hello/challenge proof over a socket: the role-, purpose-, rank- and world-bound proofs and the session key, the 60-byte hello and 76-byte challenge, the connector's half and the acceptor's half (each with the local-peer rule, the keyed mismatch refusals, and the budget/short-hello deadlines), the monotonic clock, the deadline waits with whole sends and receives, and the address helpers (family per platform, loopback and IPv4-mapped, the same-address rule, the log text, the same-host check). Both upstream walks run over real socketpairs and pass (the key required across hosts in both directions, then the same key meeting; the address table with its text forms and the same-host pair).
+
+## Ported (Phase 3, three-hundred-ninety-second tranche of the synced census — the stage ring's secret)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/secret.zig` | 145 | `crates/fabric/src/stage_secret.rs` | The ring's shared secret over the ported core rank key: the 16-byte stage floor, the key from a file or bytes, the nonce and constant-time compare, the role-tagged proof over the label, rank/world, fingerprint and both nonces. All four upstream walks pass (the proof's binding, its exact bytes against the hand-written HMAC, the owner-only file with its length bounds, the 16-byte stage key through a symlink where a rank key needs 32).

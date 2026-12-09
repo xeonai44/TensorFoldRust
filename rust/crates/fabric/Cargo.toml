@@ -4,6 +4,7 @@ version = "0.1.0-phase3"
 edition.workspace = true
 
 [dependencies]
+tensorfold-core = { path = "../core" }
 libc = "0.2"
 sha2.workspace = true
 # Runtime CPU detection selects the accelerated CRC32 path on supported Arm/x86 hosts.
