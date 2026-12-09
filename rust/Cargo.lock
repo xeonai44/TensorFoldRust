@@ -1882,6 +1882,7 @@ version = "0.1.0-phase3"
 dependencies = [
  "crc32fast",
  "criterion",
+ "libc",
  "serde_json",
  "sha2",
 ]

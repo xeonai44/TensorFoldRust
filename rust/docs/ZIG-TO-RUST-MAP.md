@@ -3823,3 +3823,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/step/section.zig` | 308 | `crates/fabric/src/step_section.rs` | A step header's optional sections: the ids (their bits), the 8-byte prefix, the fixed and variable entry sizes, the stream/sampling/patch/copy/snapshot/row records with their writers and readers (the sampling's -0.0 sign and NaN payload kept bit for bit), the padding rule, and the checked **`Section`** in place with its entry accessors and its patch walk. Both upstream walks pass (every entry round-trips; the padding rounds up and refuses past u64).
+
+## Ported (Phase 3, three-hundred-eighty-seventh tranche of the synced census — the stage link's TCP)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/net.zig` | 201 | `crates/fabric/src/stage_net.rs` | TCP for the stage link over libc: the monotonic clock and sleep, the socket tuning (no Nagle, keepalive, no SIGPIPE by platform), the non-blocking and close-on-exec flags, IPv4 resolution, a listener bound to one address only (never the wildcard), the port read, accepts and connects under a deadline with a 50 ms retry, the poll wait, whole sends and exact receives, the hang-up and close. Both upstream walks run on real loopback sockets: bytes traded, a timeout, the hang-up seen as Closed; an unknown host and the wildcard refused, a listener-less connect timed out.
