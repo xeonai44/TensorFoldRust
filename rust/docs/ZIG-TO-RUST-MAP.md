@@ -3787,3 +3787,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `lanes/pocket_usage.zig` | 141 | `crates/lanes/src/pocket_usage.rs` | Prompt firing receipts: the audit floor and layer ceiling, the enable rule (learning and forgetting, and only the legacy branch with a consuming observer), the 64-neuron mask with its completeness mark (merge, has), the firing rule, the Metal products (widths past 64 or a non-finite activation marking incomplete without shifting), the observer trait, and the row-mask **`Capture`** (init, chunk start over the prefix's union, per-layer row writes, the union through a position, and a saved restore). Both upstream walks pass (the strict floor, negative firing, the interior marks and restored prefixes; 64/65/128 neurons never shifting outside the mask).
+
+## Ported (Phase 3, three-hundred-eighty-first tranche of the synced census — the depth constants)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `lanes/depth_constants.zig` | 20 | `crates/lanes/src/depth_constants.rs` | The depth policy's tunables as a model supplies them: the fixed draft block, the shared step, the acceptance and cost rates, the two margins, the probe cadence and wait bound, the three slacks, the copy/floor flags, the drafter's own hold costs and absorb pass, with the source's defaults (one walk pinning them).
