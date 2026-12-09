@@ -57,6 +57,7 @@ pub mod exlr8_native_vectors;
 pub mod exlr8_v4_vectors;
 pub mod json_depth;
 pub mod picture_normalize;
+pub mod startup_receipt;
 pub mod tfq_ranges;
 pub mod attention_ref;
 pub mod kv_reclaim;

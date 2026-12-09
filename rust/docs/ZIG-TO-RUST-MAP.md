@@ -3685,3 +3685,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/tree_slots.zig` | 206 | `crates/core/src/tree_slots.rs` | Depth-first trees that recycle a parent's register slot at its last child while preserving original output rows: the **`Step`** record, **`build`** (subtree sizes, then the heavy-last depth-first walk, the peak slots), **`flows`** (a schedule as packed row/restore/save words, false for a forest) and **`validate`** (each row once, its parent the read slot's owner, the root reading none). All six upstream walks pass (the retained parent state with the largest child last, the flow words replaying the same values, chains one slot and stars two, the balanced tree's seven, forests, and the irregular replay).
+
+## Ported (Phase 3, three-hundred-sixty-fourth tranche of the synced census — the startup receipt)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/startup_receipt.zig` | 177 | `crates/core/src/startup_receipt.rs` | Optional startup spans on the serving clock, nested phases inclusive: the nineteen phases, the per-phase range (first start, last end, accumulating totals and calls), the receipt record, the state (start/end/finish, ready once the target is named and the model ready, the first completion once after ready), and the process-wide hooks behind a mutex with the clock a trait (enable/disable, offset, spans, target, ready, complete). All three upstream walks pass (never ready early and completion once; repeated builds counting work; disabled hooks needing no clock).
