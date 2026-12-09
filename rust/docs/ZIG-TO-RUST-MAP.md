@@ -3920,3 +3920,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/driver.zig` (the round and lead, no flights) | 130 | `crates/fabric/src/stage_driver.rs` (extended) | Rank 0's rounds over the binding trait: the **`PartRef`** and the round's parts, the **`Lead`** (the slots, the optional ring as a documented pointer, the limits, the round counter and the two half-plan buffers) with its init/deinit, the stream cache lookup, the **`expect`** (a continue's post-keep first position and bumped generation), **`step`** (the plan encoded and sent, the streams applied alike on rank 0, then the forward with the ring's hop or none) and **`beat`** (the keep-alive). The **`Link`** hop sends rows and, on rank 0, echoes the plan before checking the received rows against it. A recording binding walk covers an open forwarding one part with its ids and mode, a keep-alive and a close forwarding nothing, and the round count.
+
+## Ported (Phase 3, four-hundred-third tranche of the synced census — the follower)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/driver.zig` (serve) | 25 | `crates/fabric/src/stage_driver.rs` (extended) | The follower's rounds: a plan received, passed back on the same round (so the last stage echoes it), decoded, its streams applied, and its rows forwarded with the ring's hop, until rank 0 stops the ring; a prompt round must carry one part and cuts are refused in v1. The `shapes` declaration joined the binding (the driver's limits come from it). A two-rank loopback walk runs a follower beside a Lead's round and its stop. The walk also caught a real ordering bug in the Lead: the round counter advanced before the wire send instead of after, as upstream's `defer` does.

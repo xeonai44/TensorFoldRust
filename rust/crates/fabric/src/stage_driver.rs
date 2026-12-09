@@ -270,6 +270,9 @@ pub trait Binding {
     /// The boundary's planes and widths (the boot's).
     fn boundary(e: &Self::Engine) -> boot::Boundary;
 
+    /// The execution shapes at these settings (the boot's).
+    fn shapes(parallel: u32, context: u32) -> boot::Shapes;
+
     /// The engine's forward over the round's parts (upstream's
     /// `B.forward`); a binding without a device walk leaves it empty.
     #[allow(unused_variables)]
@@ -493,13 +496,12 @@ impl<'a, B: Binding> Lead<'a, B> {
             return Err(DriverError::TooManyStreams);
         }
         let slots = Slots::<B>::init(e, parallel as usize, context)?;
+        let shapes = B::shapes(parallel, context);
         let limits = plan::Limits {
-            streams: parallel,
-            rows: 8,
-            context,
+            streams: shapes.parallel,
+            rows: shapes.max_rows,
+            context: shapes.context,
         };
-        // the shapes are the binding's; the driver's limits come from them
-        let _ = &limits;
         let mem = vec![0u8; 2 * plan::plan_size(parallel as usize, 0)];
         Ok(Lead {
             slots,
@@ -568,8 +570,9 @@ impl<'a, B: Binding> Lead<'a, B> {
             let (front, _) = self.mem.split_at_mut(half);
             plan::encode_mode(mode, &streams, &[], self.limits, front)?.to_vec()
         };
-        self.round += 1;
+        // upstream's `defer l.round += 1`: the wire round is the current one
         let round = self.round;
+        self.round += 1;
         let mut r = Round::default();
         for st in &streams {
             // rank 0 checks what it planned
@@ -606,6 +609,70 @@ impl<'a, B: Binding> Lead<'a, B> {
     /// A keep-alive: a plan with no streams (upstream driver.zig:322 beat).
     pub fn beat(&mut self) -> Result<(), DriverError> {
         self.step(&[], &[], plan::Mode::Window)
+    }
+}
+
+/// A follower's rounds until rank 0 stops the ring: each plan passed on,
+/// its streams applied, its rows run (upstream driver.zig:446 serve).
+pub fn serve<B: Binding>(
+    e: &mut B::Engine,
+    ring: &mut Ring,
+    parallel: u32,
+    context: u32,
+    first_round: u64,
+) -> Result<(), DriverError> {
+    let mut slots = Slots::<B>::init(e, parallel as usize, context)?;
+    let shapes = B::shapes(parallel, context);
+    let limits = plan::Limits {
+        streams: shapes.parallel,
+        rows: shapes.max_rows,
+        context: shapes.context,
+    };
+    let mut buf = vec![0u8; plan::plan_size(parallel as usize, 0)];
+    // later stages read no token ids
+    let zeros = vec![0u32; limits.rows as usize];
+    let mut round = first_round;
+    loop {
+        let h = match ring.recv(crate::stage_frame::Kind::Plan, round, &mut buf) {
+            Ok(h) => h,
+            Err(crate::stage_ring::RingError::Stopped) => {
+                slots.deinit();
+                return Ok(());
+            }
+            Err(err) => {
+                slots.deinit();
+                return Err(err.into());
+            }
+        };
+        let bytes = buf[..h.bytes as usize].to_vec();
+        // on round, so the last stage echoes it to rank 0
+        ring.send(crate::stage_frame::Kind::Plan, round, 0, &[&bytes])?;
+        let p = plan::decode(&bytes, limits)?;
+        if p.cuts != 0 {
+            slots.deinit();
+            return Err(DriverError::CutsNotInV1);
+        }
+        let mut r = Round::default();
+        for i in 0..p.streams as usize {
+            r.add(&mut slots, &p.stream(i))?;
+        }
+        if !r.parts.is_empty() {
+            if p.mode == plan::Mode::Prompt && r.parts.len() != 1 {
+                slots.deinit();
+                return Err(DriverError::PromptParts);
+            }
+            let bound = B::boundary(&*slots.e);
+            let mut link = Link {
+                ring,
+                round,
+                bound,
+                plan: p,
+                sent: None,
+                echo: &mut [],
+            };
+            B::forward(&mut slots, &r.parts, &zeros[..p.rows as usize], p.mode, Some(&mut link))?;
+        }
+        round += 1;
     }
 }
 
@@ -757,6 +824,14 @@ mod tests {
                 draft_width: 2,
             }
         }
+        fn shapes(parallel: u32, context: u32) -> boot::Shapes {
+            boot::Shapes {
+                prompt_chunk: 4,
+                max_rows: 8,
+                parallel,
+                context,
+            }
+        }
     }
 
     #[test]
@@ -848,6 +923,14 @@ mod tests {
                 draft_width: 2,
             }
         }
+        fn shapes(parallel: u32, context: u32) -> boot::Shapes {
+            boot::Shapes {
+                prompt_chunk: 4,
+                max_rows: 8,
+                parallel,
+                context,
+            }
+        }
         fn forward(
             slots: &mut Slots<'_, Self>,
             parts: &[PartRef],
@@ -888,5 +971,38 @@ mod tests {
         assert_eq!(lead.round, 4);
         // a continue whose kept window moves the generation is expected at its accepted rows
         lead.deinit();
+    }
+
+    #[test]
+    fn a_follower_serves_rank_0s_round_until_the_stop() {
+        let peers: &'static [crate::stage_ring::Peer<'static>] = Box::leak(
+            vec![
+                crate::stage_ring::Peer { host: "127.0.0.1", port: free_port() },
+                crate::stage_ring::Peer { host: "127.0.0.1", port: free_port() },
+            ]
+            .into_boxed_slice(),
+        );
+        let key = crate::stage_secret::from_bytes(b"a shared ring secret!").unwrap();
+        let o0 = Options { timeout_ns: 3_000_000_000, ..Options::new(0, 2, peers, [7; 32], key) };
+        let o1 = Options { timeout_ns: 3_000_000_000, ..Options::new(1, 2, peers, [7; 32], key) };
+        let l0 = Ring::bind(o0).unwrap();
+        let l1 = Ring::bind(o1).unwrap();
+        let thread = std::thread::spawn(move || Ring::join(o0, l0));
+        let mut r1 = Ring::join(o1, l1).unwrap();
+        let mut r0 = thread.join().unwrap().unwrap();
+        // the follower serves round 1 (an open forwarded) until the stop
+        let follower =
+            std::thread::spawn(move || serve::<Recording>(&mut FakeEngine, &mut r1, 2, 64, 1));
+        let mut engine = FakeEngine;
+        {
+            let ring_ptr: *mut Ring = &mut r0;
+            let mut lead = Lead::<Recording>::init(&mut engine, Some(ring_ptr), 2, 64, 1).unwrap();
+            let open = Entry { id: 5, op: plan::Op::Open, rows: 2, accepted: 0 };
+            lead.step(&[open], &[1, 2], plan::Mode::Window).unwrap();
+            lead.deinit();
+        }
+        r0.stop();
+        assert_eq!(follower.join().unwrap(), Ok(()));
+        r0.close();
     }
 }
