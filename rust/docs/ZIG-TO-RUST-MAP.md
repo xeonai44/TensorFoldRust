@@ -3865,3 +3865,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/ring.zig` | 165 | `crates/fabric/src/stage_ring.rs` | A ring of pipeline stages over TCP: the options (peers in rank order, fingerprint, key, timeouts, payload cap), the listener on this rank's own address, the join (connect next, accept prev, the hello checked for world, neighbour and fingerprint, then the mutual key proof), round-ordered sends and receives with the out-of-order and stop rules, the broken-link latch, and the clean stop. A two-rank ring over loopback trades a plan round and stops cleanly (the walk caught a real ordering bug: the listener must stay open through the accept, as upstream's defer closes it on return).
+
+## Ported (Phase 3, three-hundred-ninety-fourth tranche of the synced census — the stage inbox)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/inbox.zig` | 101 | `crates/fabric/src/stage_inbox.rs` | Rank 0's receive side with rounds in flight: the job record (echo, rows, header, error, done) as an `Arc<(Mutex, Condvar)>` handle, the bounded queue (64) taken in round order by one thread, the first-failure latch that fails every later job, and start/wait/pending/stop. The ring stays a raw pointer the thread reads while its owner holds it (the erased-pointer pattern, documented). Two walks over real two-rank rings: a posted round taken off the ring with its echo and rows, and a stopped peer latching Stopped into later jobs. (The first walk hung in a draft because it popped the queue by hand; the worker's invariant panic caught the test's error, and the fixed walk keeps the caller's own handle.)
