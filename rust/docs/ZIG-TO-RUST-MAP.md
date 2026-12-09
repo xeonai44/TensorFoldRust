@@ -3871,3 +3871,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/inbox.zig` | 101 | `crates/fabric/src/stage_inbox.rs` | Rank 0's receive side with rounds in flight: the job record (echo, rows, header, error, done) as an `Arc<(Mutex, Condvar)>` handle, the bounded queue (64) taken in round order by one thread, the first-failure latch that fails every later job, and start/wait/pending/stop. The ring stays a raw pointer the thread reads while its owner holds it (the erased-pointer pattern, documented). Two walks over real two-rank rings: a posted round taken off the ring with its echo and rows, and a stopped peer latching Stopped into later jobs. (The first walk hung in a draft because it popped the queue by hand; the worker's invariant panic caught the test's error, and the fixed walk keeps the caller's own handle.)
+
+## Ported (Phase 3, three-hundred-ninety-fifth tranche of the synced census — the round plan payload)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/plan.zig` (the payload half) | 183 | `crates/fabric/src/stage_plan.rs` | Rank 0's round plan: the stream record (id, op, row window, accepted count, resume position, generation) with its generation check, the limits, the unchecked writer (streams, cuts, the row total, the mode) and the checked encoder, and the decoded **`Plan`** view (each stream and cut read in place, the keep-alive) with every rule: length and reserved bytes first, the mode, the stream ceiling, ordered ids, per-op constraints (open zero, close/cancel no rows, resume within first), the context and row totals, the total agreement and the strictly increasing cuts. Two walks cover the round trip and every refusal.
