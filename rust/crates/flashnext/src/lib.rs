@@ -69,6 +69,7 @@ pub mod tp_poll;
 pub mod tp_sync_stats;
 pub mod vision_memory;
 pub mod weights;
+pub mod variants;
 pub mod widths;
 pub mod window_config;
 

@@ -4116,3 +4116,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/flashnext/widths.zig:80-88` (`quantization`) | ~8 | `crates/flashnext/src/widths.rs` | A module's width for a path: the reader's table when one is given (its width under any spelling, a plain module as none, the affine spec from that width), else the config's own declaration under core's keys. The table is an explicit `Option<&Widths>` parameter rather than upstream's opaque pointer field on the config: the port's config owns no aliasable pointer. **`QuantizationError`** joins the table's, the spec's and the config's refusals. A walk (upstream has none for the helper): the table resolves an override and a plain module, refuses a half-declared one, and the config answers when no table is given. |
+
+## Ported (Phase 3, four-hundred-thirty-sixth tranche of the synced census — the kernel variant text)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/flashnext/variants.zig:12-22, 56-62, 86-99` (the host text half) | ~45 | `crates/flashnext/src/variants.rs` | The recorded any-width kernels at another width: **`Const`**, **`constant`** (the `constexpr int name = ...;` declaration exactly once, its value replaced and the rest of the text kept, else `KernelPatch`), **`variant_key`** (`|fsr`, `|ix`, then each constant; upstream's 512-byte stack buffer is an owned string with the same bytes), **`width`** (the two named constants, empty for the recorded 6/32) and **`four`** (WB/WG/SWB/SWG). The run-bound `table`/`patched`/`callAs`/`oneRow`/`experts`/`source` wait on the replay and Metal runtime. Three walks (upstream carries none in the file): the exact-once patch with the semicolon kept and missing/repeated/unterminated declarations refused, the key's flags and constants, and the width/four buffers. |
