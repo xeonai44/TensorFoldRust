@@ -1,11 +1,13 @@
 //! MLX affine words and tables as fp32, the way torch computes them: the
 //! product rounded, then the sum, for widths 2 to 8.
 //!
-//! Port of `zig/src/core/quant/mlx.zig:210-284` (elements, reference, dequant,
+//! Port of `zig/src/core/quant/mlx.zig:113-166, 210-284` (rows, bytes,
+//! halves, the row/column/stack slices, elements, reference, dequant,
 //! hostOf).
 
 use super::convert;
 use super::mlx_geometry as geometry;
+use super::slice;
 use super::types::{self, Tensor};
 use tensorfold_safetensors::DType;
 
@@ -28,6 +30,12 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl From<types::Error> for Error {
+    fn from(e: types::Error) -> Self {
+        Error::Tensor(e)
+    }
+}
 
 fn unexpected() -> Error {
     Error::Tensor(types::Error::UnexpectedTensor)
@@ -111,6 +119,162 @@ pub fn reference(h: &Host<'_>, out: &mut [f64]) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// Output rows N of a projection (mlx.zig:113 rows).
+pub fn rows(h: &Host<'_>) -> usize {
+    h.words.shape[0]
+}
+
+/// The bytes of the three tensors (mlx.zig:118 bytes).
+pub fn bytes(h: &Host<'_>) -> usize {
+    h.words.data.len() + h.scales.data.len() + h.biases.data.len()
+}
+
+/// A fused `[embedding | hidden]` projection split in two along K, words and
+/// group tables alike (mlx.zig:123 halves; the port's host owns its cut bytes
+/// through [`slice::leak`]).
+///
+/// # Errors
+/// The geometry's refusal, or a width that does not split on a word boundary.
+pub fn halves(p: &Host<'_>) -> Result<[Host<'static>; 2], Error> {
+    geometry::shape(
+        &p.words,
+        &p.scales,
+        &p.biases,
+        usize::from(p.bits),
+        usize::from(p.group),
+        false,
+    )
+    .map_err(Error::Geometry)?;
+    let groups = p.scales.shape[1];
+    let half = groups * usize::from(p.group) / 2;
+    if groups % 2 != 0 || half * usize::from(p.bits) % 32 != 0 {
+        types::refuse("fc", "does not split on a word boundary")?;
+    }
+    let word = p.words.shape[1] / 2;
+    let tab = groups / 2;
+    let cut = |i: usize| -> Host<'static> {
+        let (w0, w1) = if i == 0 {
+            (0, word)
+        } else {
+            (word, p.words.shape[1])
+        };
+        let (g0, g1) = if i == 0 { (0, tab) } else { (tab, groups) };
+        Host {
+            words: slice::leak(slice::take_cols(&p.words, w0, w1)),
+            scales: slice::leak(slice::take_cols(&p.scales, g0, g1)),
+            biases: slice::leak(slice::take_cols(&p.biases, g0, g1)),
+            bits: p.bits,
+            group: p.group,
+        }
+    };
+    Ok([cut(0), cut(1)])
+}
+
+/// The output rows `spans` of a projection (mlx.zig:146 sliceRows).
+///
+/// # Errors
+/// [`slice::UnevenSplit`] for a geometry the cut cannot take.
+pub fn slice_rows(
+    p: &Host<'_>,
+    spans: &[slice::Span],
+) -> Result<Host<'static>, slice::UnevenSplit> {
+    if geometry::shape(
+        &p.words,
+        &p.scales,
+        &p.biases,
+        usize::from(p.bits),
+        usize::from(p.group),
+        false,
+    )
+    .is_err()
+    {
+        return Err(slice::UnevenSplit);
+    }
+    Ok(Host {
+        words: slice::leak(slice::take_rows(&p.words, spans)),
+        scales: slice::leak(slice::take_rows(&p.scales, spans)),
+        biases: slice::leak(slice::take_rows(&p.biases, spans)),
+        bits: p.bits,
+        group: p.group,
+    })
+}
+
+/// One rank's whole input groups of a row-split projection, whose fp32
+/// outputs the ranks sum (mlx.zig:152 sliceCols).
+///
+/// # Errors
+/// [`slice::UnevenSplit`] for a geometry or group count the cut cannot take.
+pub fn slice_cols(
+    p: &Host<'_>,
+    r: slice::Rank,
+    what: &str,
+) -> Result<Host<'static>, slice::UnevenSplit> {
+    if geometry::shape(
+        &p.words,
+        &p.scales,
+        &p.biases,
+        usize::from(p.bits),
+        usize::from(p.group),
+        false,
+    )
+    .is_err()
+    {
+        return Err(slice::UnevenSplit);
+    }
+    let groups = slice::even(p.scales.shape[1], r.world, what)?;
+    let words = groups * usize::from(p.group) * usize::from(p.bits) / 32;
+    Ok(Host {
+        words: slice::leak(slice::take_cols(
+            &p.words,
+            r.rank * words,
+            (r.rank + 1) * words,
+        )),
+        scales: slice::leak(slice::take_cols(
+            &p.scales,
+            r.rank * groups,
+            (r.rank + 1) * groups,
+        )),
+        biases: slice::leak(slice::take_cols(
+            &p.biases,
+            r.rank * groups,
+            (r.rank + 1) * groups,
+        )),
+        bits: p.bits,
+        group: p.group,
+    })
+}
+
+/// A stack of E + 1 experts cut to a rank's `part` of them (the shared one
+/// last, kept on rank 0) (mlx.zig:160 sliceStack).
+///
+/// # Errors
+/// [`slice::UnevenSplit`] for a geometry the cut cannot take.
+pub fn slice_stack(
+    p: &Host<'_>,
+    r: slice::Rank,
+    part: usize,
+) -> Result<Host<'static>, slice::UnevenSplit> {
+    if geometry::shape(
+        &p.words,
+        &p.scales,
+        &p.biases,
+        usize::from(p.bits),
+        usize::from(p.group),
+        true,
+    )
+    .is_err()
+    {
+        return Err(slice::UnevenSplit);
+    }
+    Ok(Host {
+        words: slice::leak(slice::take_experts(&p.words, r, part)),
+        scales: slice::leak(slice::take_experts(&p.scales, r, part)),
+        biases: slice::leak(slice::take_experts(&p.biases, r, part)),
+        bits: p.bits,
+        group: p.group,
+    })
 }
 
 /// MLX affine words and tables as fp32 `[R, K]`, widths 2 to 8
@@ -328,5 +492,64 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn u32s(bytes: &[u8]) -> Vec<u32> {
+        bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_ne_bytes(c.try_into().unwrap()))
+            .collect()
+    }
+
+    fn u16s(bytes: &[u8]) -> Vec<u16> {
+        bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_ne_bytes(c.try_into().unwrap()))
+            .collect()
+    }
+
+    /// Upstream's walk (mlx.zig:343): a projection splits its words and group
+    /// tables on the same boundary.
+    #[test]
+    fn a_projection_splits_its_words_and_group_tables_on_the_same_boundary() {
+        let words: Vec<u32> = (0..8).collect();
+        let scales = [10u16, 11, 12, 13];
+        // upstream names only the error: the refusal may come from the
+        // geometry or the tensor checks
+        let err = halves(&host_of(&words, &scales, &scales, 2, 4, 32))
+            .err()
+            .unwrap();
+        assert_eq!(err.to_string(), "UnexpectedTensor");
+        let p = host_of(&words, &scales, &scales, 2, 2, 32);
+        let pair = halves(&p).unwrap();
+        assert_eq!(pair[0].words.shape[1], 2);
+        assert_eq!(pair[1].scales.shape[1], 1);
+        assert_eq!(u32s(pair[1].words.data), [2, 3, 6, 7]);
+        assert_eq!(u16s(pair[1].scales.data), [11, 13]);
+    }
+
+    /// Upstream's walk (mlx.zig:358): a column split keeps whole groups and a
+    /// row split its own rows. (The unsupported-tables `view` arm is not
+    /// ported here.)
+    #[test]
+    fn a_column_split_keeps_whole_groups_and_a_row_split_its_own_rows() {
+        let words: Vec<u32> = (0..16).collect();
+        let scales = [0u16, 1, 2, 3, 4, 5, 6, 7];
+        // two bits: four words a row hold sixty-four codes, two admitted
+        // groups of thirty-two
+        let p = host_of(&words, &scales, &scales, 4, 2, 32);
+        let c = slice_cols(&p, slice::Rank { rank: 1, world: 2 }, "test").unwrap();
+        assert_eq!(c.words.shape[1], 2);
+        assert_eq!(u32s(c.words.data), [2, 3, 6, 7, 10, 11, 14, 15]);
+        assert_eq!(u16s(c.scales.data), [1, 3, 5, 7]);
+        let q = slice_rows(
+            &p,
+            &[
+                slice::Span { from: 1, to: 2 },
+                slice::Span { from: 3, to: 4 },
+            ],
+        )
+        .unwrap();
+        assert_eq!(u32s(q.words.data), [4, 5, 6, 7, 12, 13, 14, 15]);
     }
 }
