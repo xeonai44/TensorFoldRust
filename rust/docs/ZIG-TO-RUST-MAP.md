@@ -3709,3 +3709,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `metal/phase_trace.zig` | 255 | `crates/metal/src/phase_trace.rs` | Bounded timestamp receipts from existing command-buffer waits: the command kinds and records, the round's request metadata and receipt, the trace over a thread-local current round (the port's bracketed erased pointer), the submission and wait bookkeeping matched by key and use, the next-request comparison, the log line, and **finish** (the target and argmax spans, the validity rules, the argmax boundary, and the union of covered work between the target's end and the argmax's start). The command buffer's reads are the `TracedCommand` trait. All four upstream walks pass (off reading nothing; both verify queues; the covered union excluding argmax; missing feedback, overflow and transitions). Gate: metal 20 / 0, clippy clean on the new file.
+
+## Ported (Phase 3, three-hundred-sixty-eighth tranche of the synced census — the speech silence guard)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/speech_guard.zig` | 276 | `crates/core/src/speech_guard.rs` | Frame-level silence accounting for speech backends: the threshold **`Config`** with its validation (finite ordered seconds, an explicit floor, the mid pair, the onset pair), the enabled/refusal/startup-sentence rules, and the running **`Guard`** (the floor power, the limits in samples, per-frame accounting that resets on voiced frames, the tail and onset trips, and the end-of-speech mid trip needing both its silent run and prior voiced audio). All eleven upstream walks pass (the frame boundary latching, quiet voiced frames, the threshold validation table, the mid trips, the tail-not-mid, the flag refusals, the startup sentences, the voiced calibration, and the onset+mid together).
