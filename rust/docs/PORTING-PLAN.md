@@ -535,3 +535,12 @@ Upstream moves (1,080 commits at port time). Before each phase's exit gate, diff
 `/Volumes/llm/tensorfold` against the revision the port cites and port any changes in
 the files the phase touched. Kernels sync by `diff -rq` (they must stay
 byte-identical); Rust code syncs by re-reading the cited declarations.
+
+## Versioning the tranches
+
+Every porting tranche is one commit on `main`, tagged `port-t<NNN>-<slug>` where `<NNN>`
+is its tranche number in `docs/ZIG-TO-RUST-MAP.md` (annotated tag; the slug names the
+unit). Tags `v0.x`/`v1.x` in this clone belong to upstream TensorFold's releases and are
+never reused for port work; `first-rust-port` marks the port's start. A tranche is
+tagged only after its gate (tests, strict clippy, the map entry) passes, and the tag is
+pushed with the commit.
