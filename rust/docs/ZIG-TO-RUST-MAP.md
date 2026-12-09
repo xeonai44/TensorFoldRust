@@ -3805,3 +3805,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/frame.zig` | 59 | `crates/fabric/src/stage_frame.rs` | A stage link's 32-byte little-endian frame header ("TFST", version 1, the kind hello/plan/rows/stop, the round, the rows, the payload bytes) with its encode and its decode refusing a wrong magic, version, kind or a payload past the cap. Upstream's walk passes.
+
+## Ported (Phase 3, three-hundred-eighty-fourth tranche of the synced census — the stage payload prefix)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/payload.zig` | 92 | `crates/fabric/src/stage_payload.rs` | The stage protocol's 8-byte payload prefix ("TFSP", version 1, the message describe/ready/plan, the reserved zero) with put/message/expect refusing a wrong magic, version, message or reserved byte; the backend and element-type tags (with a packed type having no whole byte), and the little-endian 32/64-bit accessors. Upstream's walk passes.
