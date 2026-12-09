@@ -6,6 +6,7 @@ pub mod bf16;
 pub mod convert;
 pub mod dense;
 pub mod fp8;
+pub mod gptq;
 pub mod keys;
 pub mod mlx_affine;
 pub mod mlx_dequant;

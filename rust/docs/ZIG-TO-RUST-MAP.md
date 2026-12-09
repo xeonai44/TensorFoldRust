@@ -4313,3 +4313,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/dense.zig` | 196 | `crates/core/src/quant/dense.rs` | The dense format: its id and decoder, the empty config (`detect` names nothing), the registry **`Source`**, **`Weight`** (a shared or fp32-widened weight as a `Cow`) and **`Host`**: **`matches`** (a float matrix with no scale table), **`read`** (widened), **`readStored`** (shared at bf16/fp16), **`rows`/`bytes`**, **`halves`**, **`sliceRows`/`sliceCols`/`sliceStack`** (tied to the source they share, unlike upstream's copies), the device tensor and **`upload`**. Upstream has no test file: five walks cover the match table, the widened and shared reads, the cuts' boundaries and the upload. Core 308/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-seventieth tranche of the synced census — the GPTQ rule matcher)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/gptq.zig:14-24, 182-216` (the constants, `Kind`/`Rule`, `regexMatch`) | ~60 | `crates/core/src/quant/gptq.rs` | The AutoGPTQ dialect's constants (4 bits, groups of 128, the symmetric zero nibble 7), its **`Kind`** and **`Rule`**, and the matcher shaped like Python's `re.match`: literals, `.`, escapes, `*` and `+` with backtracking, and a trailing `$`, anchored at the start. Upstream's matcher walk passes (the eleven rule cases plus the anchoring, escape and backtracking pins). The config admission, the stored tensors and the fp64 reference wait on the checkpoint and modelopt halves. Core 309/0, strict clippy clean. |
