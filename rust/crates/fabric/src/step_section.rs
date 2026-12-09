@@ -383,8 +383,10 @@ pub struct Patches<'a> {
     pub left: u32,
 }
 
-impl<'a> Patches<'a> {
-    pub fn next(&mut self) -> Option<PatchView<'a>> {
+impl<'a> Iterator for Patches<'a> {
+    type Item = PatchView<'a>;
+
+    fn next(&mut self) -> Option<PatchView<'a>> {
         if self.left == 0 {
             return None;
         }
