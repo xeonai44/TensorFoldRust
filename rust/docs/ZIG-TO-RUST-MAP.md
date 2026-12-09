@@ -4176,3 +4176,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/flashnext/experts4.zig` | 252 | `crates/flashnext/src/experts4.rs` | The recorded expert kernels' exact 4/32 patches, the kernel text constants extracted byte-exactly from the upstream source: **`q4`** (every expert width 4 bits in groups of 32), **`halfApplies`/`half`** (the half-nibble code branch at the top of the lane loop, once), **`gateApplies`/`gated`** (the gate/up's row count from buffer 17 and its early return), **`indexed`** (each scale/bias read through a 16-bit index and the table), **`indexedGrouped`** (the grouped tile kernel's reads, four index hits), **`applies`/`balanced`** (the 640-input down with `down_rows_bal` before its kernel). Four upstream walks pass over the recorded sources (the balanced down only at 4/32, half nibbles once, every scale and bias indexed, the gate/up row count once); the grouped-kernel walk is replaced by a synthetic one because that kernel source is absent from the port. |
+
+## Ported (Phase 3, four-hundred-forty-sixth tranche of the synced census — the row kernels' geometry)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/flashnext/rows_w.zig` (the pure geometry) | ~20 | `crates/flashnext/src/rows_w.rs` | The row kernels' host-side width decisions: **`vpt`** (8 values a lane step at 6 and 8 bits, 16 else), **`rps`/`rps2`** (the simdgroup's output count -- 4/2/1 dividing n, or 2/1 at 8 values a step), **`nib`** (no nibble conversion below two rows, half on generation 15 and later, the exponent trick before), and **`sums_bytes`** (the MMA twin's block-sum scratch, one word a group a row). Four walks (upstream has no test file). The product over device buffers, the pipeline cache, the source and the encode wait on the Metal runtime. |

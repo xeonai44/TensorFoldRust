@@ -59,6 +59,7 @@ pub mod replay_hc_source;
 pub mod roles_gen;
 pub mod rotary_config;
 pub mod rotary_domain;
+pub mod rows_w;
 pub mod rotary_fixture;
 pub mod scale_pairs;
 pub mod shape;
