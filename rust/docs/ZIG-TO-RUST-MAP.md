@@ -4004,3 +4004,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `cuda/topk_rows.zig` (host half) | 28 | `crates/cuda/src/topk_rows.rs` | The top-k rows launch's host rule: the shape (rows, row stride, picks), the wide 1,024-thread form chosen for one wave of rows over 4,096+ scores, and the i32 index checks (a nonzero k with a block's stride of room, the strides and rows inside i32). Upstream's walk passes; the `TopkRows` device struct rides the CUDA device tranche.
+
+## Ported (Phase 3, four-hundred-seventeenth tranche of the synced census — the FSR expert arena's demand path)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/fsr/arena.zig` (the demand path) | ~150 | `crates/core/src/fsr_arena.rs` | The bounded expert slabs over the ported cache and reader: the slab checks (a stride dividing each slab, every expert span within its stride, files bounded), the file sizes validated once, the cache over an owned or borrowed map, and **demand** (the union protected before any victim, reserved in sorted order, read as one batch, published or all aborted, then every key checked resident). Two walks cover the demand union's reads and residency and the init refusals. The forecast's read-ahead worker is the next unit.
