@@ -1366,4 +1366,410 @@ mod tests {
         // a deeper pipe refuses past the bound, and a depth of zero
         lead.deinit();
     }
+
+    /// The driver test's fake engine: layer `l` mixes `l` and a per-stream
+    /// running state into every row, so order and state both show
+    /// (upstream driver_test.zig:26).
+    mod fake {
+        use super::*;
+        use crate::stage_boot as boot;
+        use crate::stage_plan as plan;
+
+        pub const LAYERS: usize = 6;
+        pub const HIDDEN: usize = 4;
+        pub const PLANES: usize = 2;
+        pub const MOST_ROWS: usize = 16;
+        pub const MOST_WINDOW: usize = 8;
+        pub const PARALLEL: u32 = 2;
+        pub const CONTEXT: u32 = 256;
+
+        /// A planted fault on one stage (upstream driver_test.zig:23 Plant).
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub enum Plant {
+            #[default]
+            None,
+            ShortRange,
+            NoRestore,
+            NoRollback,
+        }
+
+        pub struct Engine {
+            pub first: u32,
+            pub end: u32,
+            pub plant: Plant,
+            /// Rank 0's head: every window row, and a prompt part's last row.
+            pub out: Vec<u32>,
+            pub h: [u32; MOST_ROWS * HIDDEN],
+            pub r: [u32; MOST_ROWS * HIDDEN],
+            pub io: [u8; PLANES * MOST_ROWS * HIDDEN * 4],
+        }
+
+        impl Default for Engine {
+            fn default() -> Engine {
+                Engine {
+                    first: 0,
+                    end: 0,
+                    plant: Plant::None,
+                    out: Vec::new(),
+                    h: [0; MOST_ROWS * HIDDEN],
+                    r: [0; MOST_ROWS * HIDDEN],
+                    io: [0; PLANES * MOST_ROWS * HIDDEN * 4],
+                }
+            }
+        }
+
+        #[derive(Clone, Copy)]
+        pub struct Cache {
+            pub state: [u32; LAYERS],
+            pub len: u32,
+            pub last: Option<Window>,
+            pub before: [u32; LAYERS],
+            pub rows: [[u32; LAYERS]; MOST_WINDOW],
+        }
+
+        impl Default for Cache {
+            fn default() -> Cache {
+                Cache {
+                    state: [0; LAYERS],
+                    len: 0,
+                    last: None,
+                    before: [0; LAYERS],
+                    rows: [[0; LAYERS]; MOST_WINDOW],
+                }
+            }
+        }
+
+        pub struct Fake;
+
+        impl Binding for Fake {
+            type Engine = Engine;
+            type Cache = Cache;
+            const MOST_STREAMS: usize = 4;
+            const VERSION: &'static [u8] = b"tensorfold fake stage";
+            const BACKEND: BootBackend = BootBackend::Metal;
+
+            fn open(_: &mut Engine, _: u32) -> Result<Cache, DriverError> {
+                Ok(Cache::default())
+            }
+            fn close(_: Cache) {}
+            fn reset(_: &mut Engine, cache: &mut Cache) -> Result<(), DriverError> {
+                *cache = Cache::default();
+                Ok(())
+            }
+            fn position(cache: &Cache) -> u32 {
+                cache.len
+            }
+            fn window(cache: &Cache) -> Option<Window> {
+                cache.last
+            }
+            fn rollback(e: &mut Engine, cache: &mut Cache, accepted: u32) -> Result<(), DriverError> {
+                if e.plant == Plant::NoRollback {
+                    return Ok(());
+                }
+                let w = cache.last.expect("a kept window");
+                if e.plant != Plant::NoRestore {
+                    cache.state = if accepted == 0 {
+                        cache.before
+                    } else {
+                        cache.rows[accepted as usize - 1]
+                    };
+                }
+                cache.len = w.start + accepted;
+                cache.last = None;
+                Ok(())
+            }
+            fn boundary(_: &Engine) -> boot::Boundary {
+                boot::Boundary {
+                    hidden: HIDDEN as u32,
+                    row_dtype: crate::stage_payload::Dtype::F32,
+                    planes: PLANES as u8,
+                    draft_width: 0,
+                }
+            }
+            fn shapes(p: u32, c: u32) -> boot::Shapes {
+                boot::Shapes {
+                    prompt_chunk: MOST_ROWS as u32,
+                    max_rows: MOST_ROWS as u32,
+                    parallel: p,
+                    context: c,
+                }
+            }
+
+            type Held = ();
+            fn hold(_: &mut Engine) -> Result<(), DriverError> {
+                Ok(())
+            }
+            fn unhold(_: ()) {}
+
+            fn issue(
+                slots: &mut Slots<'_, Self>,
+                parts: &[PartRef],
+                ids: &[u32],
+                mode: plan::Mode,
+                hop: &mut dyn Hop,
+                _: &mut (),
+            ) -> Result<(), DriverError> {
+                let len = run_layers(slots, parts, ids, mode, Some(hop))?;
+                let rows = len / (PLANES * HIDDEN * 4);
+                let bytes = {
+                    let e = &mut *slots.e;
+                    pack(e);
+                    e.io[..len].to_vec()
+                };
+                hop.give(rows, &bytes).map_err(|_| DriverError::OtherEcho)
+            }
+
+            fn complete(
+                slots: &mut Slots<'_, Self>,
+                parts: &[PartRef],
+                mode: plan::Mode,
+                hop: &mut dyn Hop,
+                _: &mut (),
+            ) -> Result<(), DriverError> {
+                let mut n: usize = 0;
+                for p in parts {
+                    n += p.rows as usize;
+                }
+                let mut bytes = vec![0u8; PLANES * n * HIDDEN * 4];
+                hop.take(n, &mut bytes).map_err(|_| DriverError::OtherEcho)?;
+                let e = &mut *slots.e;
+                unpack(e, &bytes);
+                head(e, parts, mode)
+            }
+
+            fn forward(
+                slots: &mut Slots<'_, Self>,
+                parts: &[PartRef],
+                ids: &[u32],
+                mode: plan::Mode,
+                mut hop: Option<&mut dyn Hop>,
+            ) -> Result<(), DriverError> {
+                let first = slots.e.first;
+                if first == 0 {
+                    // rank 0 embeds, runs, hops its rows on, takes them back and heads
+                    let len = run_layers(slots, parts, ids, mode, None)?;
+                    if let Some(x) = hop.as_mut() {
+                        let rows = len / (PLANES * HIDDEN * 4);
+                        let bytes = {
+                            let e = &mut *slots.e;
+                            pack(e);
+                            e.io[..len].to_vec()
+                        };
+                        x.give(rows, &bytes).map_err(|_| DriverError::OtherEcho)?;
+                        let mut back = bytes;
+                        x.take(rows, &mut back).map_err(|_| DriverError::OtherEcho)?;
+                        let e = &mut *slots.e;
+                        unpack(e, &back);
+                    }
+                    let e = &mut *slots.e;
+                    head(e, parts, mode)
+                } else {
+                    // a follower takes its rows first
+                    run_layers(slots, parts, ids, mode, hop)?;
+                    Ok(())
+                }
+            }
+        }
+
+        /// The rows in (embedded on rank 0, else by the hop) and this stage's layers over them;
+        /// the boundary's byte length (upstream driver_test.zig:142 runLayers).
+        fn run_layers<B>(
+            slots: &mut Slots<'_, B>,
+            parts: &[PartRef],
+            ids: &[u32],
+            mode: plan::Mode,
+            hop: Option<&mut dyn Hop>,
+        ) -> Result<usize, DriverError>
+        where
+            B: Binding<Engine = Engine, Cache = Cache>,
+        {
+            let mut n: usize = 0;
+            for p in parts {
+                n += p.rows as usize;
+            }
+            if n > MOST_ROWS || n != ids.len() {
+                return Err(DriverError::PromptParts);
+            }
+            let first = slots.e.first;
+            let end = if slots.e.plant == Plant::ShortRange {
+                slots.e.end - 1
+            } else {
+                slots.e.end
+            };
+            if first == 0 {
+                embed(slots.e, parts, ids);
+            } else {
+                let hop = hop.expect("a follower has the hop");
+                let mut bytes = vec![0u8; PLANES * n * HIDDEN * 4];
+                hop.take(n, &mut bytes).map_err(|_| DriverError::OtherEcho)?;
+                unpack(slots.e, &bytes);
+            }
+            let mut at: usize = 0;
+            for p in parts {
+                if mode == plan::Mode::Window && p.rows as usize > MOST_WINDOW {
+                    return Err(DriverError::PromptParts);
+                }
+                let cache = &mut slots.all[p.slot].cache;
+                if mode == plan::Mode::Window {
+                    cache.before = cache.state;
+                }
+                for l in first..end {
+                    for k in 0..p.rows as usize {
+                        layer(slots.e, cache, l, at + k);
+                        if mode == plan::Mode::Window {
+                            cache.rows[k][l as usize] = cache.state[l as usize];
+                        }
+                    }
+                }
+                at += p.rows as usize;
+                cache.last = if mode == plan::Mode::Window {
+                    Some(Window {
+                        start: cache.len,
+                        rows: p.rows,
+                    })
+                } else {
+                    None
+                };
+                cache.len += p.rows;
+            }
+            Ok(PLANES * n * HIDDEN * 4)
+        }
+
+        fn embed(e: &mut Engine, parts: &[PartRef], ids: &[u32]) {
+            let mut row: usize = 0;
+            for p in parts {
+                for k in 0..p.rows as usize {
+                    let pos = 0u32; // the slot's length is read below
+                    let _ = pos;
+                    for j in 0..HIDDEN {
+                        e.h[row * HIDDEN + j] =
+                            ids[row].wrapping_mul(2654435761).wrapping_add(j as u32);
+                        e.r[row * HIDDEN + j] = 0;
+                    }
+                    row += 1;
+                    let _ = k;
+                }
+            }
+        }
+
+        fn layer(e: &mut Engine, c: &mut Cache, l: u32, row: usize) {
+            let h = &mut e.h[row * HIDDEN..][..HIDDEN];
+            c.state[l as usize] = c.state[l as usize].wrapping_mul(31).wrapping_add(h[0]).wrapping_add(1);
+            for (j, v) in h.iter_mut().enumerate() {
+                let r = &mut e.r[row * HIDDEN + j];
+                *v = v
+                    .wrapping_mul(0x9E3779B1)
+                    .wrapping_add((l + 1).wrapping_mul(0x85EBCA6B))
+                    .wrapping_add(c.state[l as usize]);
+                *r = r.wrapping_add(*v ^ j as u32);
+            }
+        }
+
+        fn head(e: &mut Engine, parts: &[PartRef], mode: plan::Mode) -> Result<(), DriverError> {
+            let mut row: usize = 0;
+            for p in parts {
+                for k in 0..p.rows as usize {
+                    if mode != plan::Mode::Window && k + 1 != p.rows as usize {
+                        continue;
+                    }
+                    for j in 0..HIDDEN {
+                        e.out.push(e.h[(row + k) * HIDDEN + j] ^ e.r[(row + k) * HIDDEN + j]);
+                    }
+                }
+                row += p.rows as usize;
+            }
+            Ok(())
+        }
+
+        fn pack(e: &mut Engine) {
+            let vals = e.io.len() / 4 / PLANES;
+            for i in 0..vals {
+                e.io[4 * i..][..4].copy_from_slice(&e.h[i].to_le_bytes());
+                e.io[4 * (vals + i)..][..4].copy_from_slice(&e.r[i].to_le_bytes());
+            }
+        }
+
+        fn unpack(e: &mut Engine, bytes: &[u8]) {
+            let vals = bytes.len() / 4 / PLANES;
+            for i in 0..vals {
+                e.h[i] = u32::from_le_bytes(bytes[4 * i..][..4].try_into().expect("4 bytes"));
+                e.r[i] = u32::from_le_bytes(bytes[4 * (vals + i)..][..4].try_into().expect("4 bytes"));
+            }
+        }
+    }
+
+    /// The scenario's one round: entries, then the round's mode (upstream
+    /// driver_test.zig:225).
+    struct ScenarioRound {
+        entries: Vec<Entry>,
+        mode: plan::Mode,
+    }
+
+    /// Two prompt chunks, steps, a second stream beside, a keep-alive,
+    /// windows kept 3, 0, 5 and 2 of 5, then closes (upstream
+    /// driver_test.zig:228).
+    fn scenario() -> Vec<ScenarioRound> {
+        let op = |id, op, rows, accepted| Entry { id, op, rows, accepted };
+        use plan::Op::*;
+        vec![
+            ScenarioRound { entries: vec![op(1, Open, 10, 0)], mode: plan::Mode::Prompt },
+            ScenarioRound { entries: vec![op(1, Continue, 6, 0)], mode: plan::Mode::Prompt },
+            ScenarioRound { entries: vec![op(1, Continue, 1, 0)], mode: plan::Mode::Window },
+            ScenarioRound { entries: vec![op(1, Continue, 1, 1)], mode: plan::Mode::Window },
+            ScenarioRound { entries: vec![op(2, Open, 5, 0)], mode: plan::Mode::Prompt },
+            ScenarioRound { entries: vec![op(1, Continue, 4, 1), op(2, Continue, 4, 0)], mode: plan::Mode::Window },
+            ScenarioRound { entries: vec![], mode: plan::Mode::Window },
+            ScenarioRound { entries: vec![op(1, Continue, 5, 2), op(2, Continue, 1, 4)], mode: plan::Mode::Window },
+            ScenarioRound { entries: vec![op(1, Continue, 5, 3)], mode: plan::Mode::Window },
+            ScenarioRound { entries: vec![op(1, Continue, 5, 0)], mode: plan::Mode::Window },
+            ScenarioRound { entries: vec![op(1, Continue, 5, 5)], mode: plan::Mode::Window },
+            ScenarioRound { entries: vec![op(1, Continue, 1, 2)], mode: plan::Mode::Window },
+            ScenarioRound { entries: vec![op(1, Close, 0, 0), op(2, Close, 0, 0)], mode: plan::Mode::Window },
+        ]
+    }
+
+    fn run_scenario<B: Binding>(lead: &mut Lead<'_, B>) -> Result<(), DriverError> {
+        let ids: Vec<u32> = (0..16).map(|i| 1000 + 37 * i as u32).collect();
+        for r in scenario() {
+            let n: usize = r.entries.iter().map(|e| e.rows as usize).sum();
+            if r.entries.is_empty() {
+                lead.beat()?;
+            } else {
+                lead.step(&r.entries, &ids[..n], r.mode)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One engine, no ring: the reference bytes (upstream driver_test.zig:255
+    /// whole).
+    fn whole() -> Vec<u32> {
+        let mut e = fake::Engine {
+            first: 0,
+            end: fake::LAYERS as u32,
+            ..fake::Engine::default()
+        };
+        let mut lead = Lead::<fake::Fake>::init(&mut e, None, fake::PARALLEL, fake::CONTEXT, 1).unwrap();
+        run_scenario(&mut lead).unwrap();
+        lead.deinit();
+        e.out
+    }
+
+    #[test]
+    fn one_engines_head_bytes_are_a_function_of_every_layer_and_every_rollback() {
+        // upstream driver_test.zig:361's test
+        let reference = whole();
+        assert_eq!(reference.len(), 35 * fake::HIDDEN);
+        // a stage that rolls back its position but not its state changes the bytes
+        let mut e = fake::Engine {
+            first: 0,
+            end: fake::LAYERS as u32,
+            plant: fake::Plant::NoRestore,
+            ..fake::Engine::default()
+        };
+        let mut lead = Lead::<fake::Fake>::init(&mut e, None, fake::PARALLEL, fake::CONTEXT, 1).unwrap();
+        run_scenario(&mut lead).unwrap();
+        lead.deinit();
+        assert_ne!(reference, e.out);
+    }
 }
