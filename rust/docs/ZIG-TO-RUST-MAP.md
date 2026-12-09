@@ -3998,3 +3998,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/fsr/cache.zig` | 203 | `crates/core/src/fsr_cache.rs` | Persistent expert addressing with CLOCK eviction over saturating use counts and explicit read/consumer ownership: the owned or borrowed GPU map, the slots with generations, the demand union leased before any victim is chosen, the reservations (a forecast's single sweep and its displaced expert), the ticket-validated publish/give-back/abort, and the occupancy. Two walks pin the reserve-publish-lease contract and a forecast's give-back (upstream carries none in the file).
+
+## Ported (Phase 3, four-hundred-sixteenth tranche of the synced census — the top-k rows host rule)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `cuda/topk_rows.zig` (host half) | 28 | `crates/cuda/src/topk_rows.rs` | The top-k rows launch's host rule: the shape (rows, row stride, picks), the wide 1,024-thread form chosen for one wave of rows over 4,096+ scores, and the i32 index checks (a nonzero k with a block's stride of room, the strides and rows inside i32). Upstream's walk passes; the `TopkRows` device struct rides the CUDA device tranche.

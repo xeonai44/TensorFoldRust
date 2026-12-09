@@ -21,6 +21,7 @@ pub mod nccl;
 pub mod qlinear;
 pub mod segments;
 pub mod stream;
+pub mod topk_rows;
 pub mod triton;
 
 pub use context::Context;
