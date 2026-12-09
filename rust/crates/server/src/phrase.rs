@@ -39,7 +39,7 @@ pub fn find_ignore_case_pos(text: &[u8], from: usize, needle: &[u8]) -> Option<u
             text[at..][..needle.len()]
                 .iter()
                 .zip(needle)
-                .all(|(a, b)| a.to_ascii_lowercase() == b.to_ascii_lowercase())
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
         })
     } else {
         if needle.len() > text.len() {
