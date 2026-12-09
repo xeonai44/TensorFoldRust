@@ -61,7 +61,6 @@ impl std::fmt::Display for DriverError {
                 DriverError::StreamInFlight => "StreamInFlight",
                 DriverError::RoundsInFlight => "RoundsInFlight",
                 DriverError::OtherGeneration => "OtherGeneration",
-                DriverError::OtherGeneration => "OtherGeneration",
                 _ => unreachable!(),
             }),
         }
