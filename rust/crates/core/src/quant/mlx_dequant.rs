@@ -1,9 +1,9 @@
 //! MLX affine words and tables as fp32, the way torch computes them: the
 //! product rounded, then the sum, for widths 2 to 8.
 //!
-//! Port of `zig/src/core/quant/mlx.zig:113-166, 210-284` (rows, bytes,
-//! halves, the row/column/stack slices, elements, reference, dequant,
-//! hostOf).
+//! Port of `zig/src/core/quant/mlx.zig:113-166, 180-203, 210-284` (rows,
+//! bytes, halves, the row/column/stack slices, the device view, elements,
+//! reference, dequant, hostOf).
 
 use super::convert;
 use super::mlx_geometry as geometry;
@@ -277,6 +277,97 @@ pub fn slice_stack(
     })
 }
 
+/// An uploaded projection (or stack of them): the same tensors on the device
+/// (mlx.zig:172 Device).
+#[derive(Clone, Copy, Debug)]
+pub struct Device {
+    pub words: types::Buf,
+    pub scales: types::Buf,
+    pub biases: types::Buf,
+    pub bits: u8,
+    pub group: u16,
+}
+
+/// What the kernels read of an MLX projection: the three addresses, the
+/// tables' type and the width (mlx.zig:181 Matrix).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Matrix {
+    pub words: u64,
+    pub scale: u64,
+    pub bias: u64,
+    pub tables: types::Tables,
+    pub bits: u8,
+    pub group: u16,
+}
+
+/// A projection's shape and its kernel view (mlx.zig:183 View).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View {
+    pub n: u32,
+    pub k: u32,
+    pub matrix: Matrix,
+}
+
+/// Why a device tensor cannot be read (mlx.zig's `UnsupportedTables`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnsupportedTables;
+
+impl std::fmt::Display for UnsupportedTables {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UnsupportedTables")
+    }
+}
+
+impl std::error::Error for UnsupportedTables {}
+
+/// The table dtypes the kernels read (mlx.zig:185 tableKind).
+fn table_kind(dtype: DType) -> Result<types::Tables, UnsupportedTables> {
+    match dtype {
+        DType::F32 => Ok(types::Tables::F32),
+        DType::F16 => Ok(types::Tables::F16),
+        DType::BF16 => Ok(types::Tables::Bf16),
+        _ => Err(UnsupportedTables),
+    }
+}
+
+/// The projection's (N, K) and addresses; a stack (E + 1, N, ...) reads as
+/// one expert's shape at the stack's addresses (mlx.zig:195 view).
+///
+/// # Errors
+/// [`UnsupportedTables`] for a geometry the kernels do not read, tables of
+/// different dtypes, a null or overflowing address, or a table dtype the
+/// kernels do not take.
+pub fn view(d: &Device, stacked: bool) -> Result<View, UnsupportedTables> {
+    let dims = geometry::shape(
+        &d.words,
+        &d.scales,
+        &d.biases,
+        usize::from(d.bits),
+        usize::from(d.group),
+        stacked,
+    )
+    .map_err(|_| UnsupportedTables)?;
+    if d.scales.dtype != d.biases.dtype {
+        return Err(UnsupportedTables);
+    }
+    for buffer in [d.words, d.scales, d.biases] {
+        geometry::address(buffer).map_err(|_| UnsupportedTables)?;
+    }
+    let matrix = Matrix {
+        words: d.words.ptr,
+        scale: d.scales.ptr,
+        bias: d.biases.ptr,
+        tables: table_kind(d.scales.dtype)?,
+        bits: d.bits,
+        group: d.group,
+    };
+    Ok(View {
+        n: dims.n,
+        k: dims.k,
+        matrix,
+    })
+}
+
 /// MLX affine words and tables as fp32 `[R, K]`, widths 2 to 8
 /// (mlx.zig:240 dequant). The scale and bias are read at their own dtype, and
 /// the code is multiplied then added (two roundings, as torch does).
@@ -494,6 +585,18 @@ mod tests {
         }
     }
 
+    fn buf(ptr: u64, len: usize, dtype: DType, shape: &[usize]) -> types::Buf {
+        let mut dims = [1usize; tensorfold_safetensors::MAX_RANK];
+        dims[..shape.len()].copy_from_slice(shape);
+        types::Buf {
+            ptr,
+            len,
+            dtype,
+            rank: shape.len() as u8,
+            shape: dims,
+        }
+    }
+
     fn u32s(bytes: &[u8]) -> Vec<u32> {
         bytes
             .chunks_exact(4)
@@ -506,6 +609,45 @@ mod tests {
             .chunks_exact(2)
             .map(|c| u16::from_ne_bytes(c.try_into().unwrap()))
             .collect()
+    }
+
+    /// The view: the projection's shape, the three addresses and the table
+    /// kind, with every unsupported form refused (upstream mlx.zig:358's
+    /// device arm plus this walk).
+    #[test]
+    fn a_view_reads_the_shape_addresses_and_table_kind() {
+        let d = Device {
+            words: buf(0x1000, 32, DType::U32, &[2, 4]),
+            scales: buf(0x2000, 8, DType::BF16, &[2, 2]),
+            biases: buf(0x3000, 8, DType::BF16, &[2, 2]),
+            bits: 2,
+            group: 32,
+        };
+        let v = view(&d, false).unwrap();
+        assert_eq!((v.n, v.k), (2, 64));
+        assert_eq!(v.matrix.words, 0x1000);
+        assert_eq!(v.matrix.scale, 0x2000);
+        assert_eq!(v.matrix.bias, 0x3000);
+        assert_eq!(v.matrix.tables, types::Tables::Bf16);
+        // a null address refuses
+        let null = Device {
+            words: buf(0, 32, DType::U32, &[2, 4]),
+            ..d
+        };
+        assert_eq!(view(&null, false).err(), Some(UnsupportedTables));
+        // mismatched table dtypes refuse
+        let mixed = Device {
+            biases: buf(0x3000, 8, DType::F16, &[2, 2]),
+            ..d
+        };
+        assert_eq!(view(&mixed, false).err(), Some(UnsupportedTables));
+        // a table dtype the kernels do not read refuses
+        let wide = Device {
+            scales: buf(0x2000, 32, DType::F64, &[2, 2]),
+            biases: buf(0x3000, 32, DType::F64, &[2, 2]),
+            ..d
+        };
+        assert_eq!(view(&wide, false).err(), Some(UnsupportedTables));
     }
 
     /// Upstream's walk (mlx.zig:343): a projection splits its words and group
@@ -529,8 +671,7 @@ mod tests {
     }
 
     /// Upstream's walk (mlx.zig:358): a column split keeps whole groups and a
-    /// row split its own rows. (The unsupported-tables `view` arm is not
-    /// ported here.)
+    /// row split its own rows, and an unsupported device view refuses.
     #[test]
     fn a_column_split_keeps_whole_groups_and_a_row_split_its_own_rows() {
         let words: Vec<u32> = (0..16).collect();
@@ -538,6 +679,15 @@ mod tests {
         // two bits: four words a row hold sixty-four codes, two admitted
         // groups of thirty-two
         let p = host_of(&words, &scales, &scales, 4, 2, 32);
+        // an unadmitted group refuses the view
+        let unsupported = Device {
+            words: buf(0x1000, 16, DType::U32, &[4, 4]),
+            scales: buf(0x2000, 8, DType::BF16, &[4, 2]),
+            biases: buf(0x3000, 8, DType::BF16, &[4, 2]),
+            bits: 8,
+            group: 8,
+        };
+        assert_eq!(view(&unsupported, false).err(), Some(UnsupportedTables));
         let c = slice_cols(&p, slice::Rank { rank: 1, world: 2 }, "test").unwrap();
         assert_eq!(c.words.shape[1], 2);
         assert_eq!(u32s(c.words.data), [2, 3, 6, 7, 10, 11, 14, 15]);
