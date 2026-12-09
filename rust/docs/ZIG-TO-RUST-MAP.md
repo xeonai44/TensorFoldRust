@@ -4182,3 +4182,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/flashnext/rows_w.zig` (the pure geometry) | ~20 | `crates/flashnext/src/rows_w.rs` | The row kernels' host-side width decisions: **`vpt`** (8 values a lane step at 6 and 8 bits, 16 else), **`rps`/`rps2`** (the simdgroup's output count -- 4/2/1 dividing n, or 2/1 at 8 values a step), **`nib`** (no nibble conversion below two rows, half on generation 15 and later, the exponent trick before), and **`sums_bytes`** (the MMA twin's block-sum scratch, one word a group a row). Four walks (upstream has no test file). The product over device buffers, the pipeline cache, the source and the encode wait on the Metal runtime. |
+
+## Ported (Phase 3, four-hundred-forty-seventh tranche of the synced census — the loader's source assembly)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/flashnext/variants.zig:133-143` (`source`) | ~10 | `crates/flashnext/src/variants.rs` | The loader's width and expert-layout transformations before compilation, chained over the already-ported pieces: every constant, then half nibbles (when applicable and the lanes allow), the balanced down, the gated gate/up, the index reads, and the slot patch for the gate or down when slotted. **`SourceError`** joins the text patch's and the slot patch's refusals. A walk takes both recorded expert texts through every transformation at 4/32 (one half mark, no direct scale read, the row count on the gate/up, the balanced calls on the down) and refuses a text without the constants. The run-bound `patched` (its key, variant cache, pipeline and resource ownership) still waits on replay's runtime model. |

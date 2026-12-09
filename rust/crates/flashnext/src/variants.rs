@@ -1,9 +1,9 @@
 //! Recorded any-width kernels at another width: the same text with its
 //! constants swapped.
 //!
-//! Port of `zig/src/families/flashnext/variants.zig:12-22, 56-62, 86-99` (the
-//! host text half). The run-bound patching, dispatch and expert binding wait
-//! on the replay/Metal runtime.
+//! Port of `zig/src/families/flashnext/variants.zig:12-22, 56-62, 86-99,
+//! 133-143` (the host text half). The run-bound patching, dispatch and expert
+//! binding wait on the replay/Metal runtime.
 
 /// A recorded `constexpr int` and the value it takes (variants.zig:13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,6 +11,9 @@ pub struct Const<'a> {
     pub name: &'a str,
     pub value: usize,
 }
+
+use crate::experts4;
+use crate::fsr_source;
 
 /// Why a kernel text was refused (variants.zig:18).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +112,81 @@ pub fn four<'a>(buf: &'a mut [Const<'static>; 4], w: [usize; 4]) -> &'a [Const<'
     buf
 }
 
+/// Why a source assembly was refused: a text patch or the slot patch.
+#[derive(Debug)]
+pub enum SourceError {
+    Patch(PatchError),
+    Slot(fsr_source::FsrError),
+}
+
+impl std::fmt::Display for SourceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SourceError::Patch(e) => e.fmt(f),
+            SourceError::Slot(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for SourceError {}
+
+impl From<PatchError> for SourceError {
+    fn from(e: PatchError) -> Self {
+        SourceError::Patch(e)
+    }
+}
+
+impl From<fsr_source::FsrError> for SourceError {
+    fn from(e: fsr_source::FsrError) -> Self {
+        SourceError::Slot(e)
+    }
+}
+
+/// The loader's width and expert-layout transformations before compilation
+/// (variants.zig:134 source): every constant, then half nibbles, the
+/// balanced down, the gated gate/up, the index reads, and finally the slot
+/// patch when slotted.
+///
+/// # Errors
+/// A constant or fragment that is not exactly once, an index patch on a
+/// non-4/32 text, or the slot patch's refusal.
+pub fn source(
+    original: &str,
+    consts: &[Const<'_>],
+    half_lanes: bool,
+    slotted: bool,
+    gate_up: bool,
+    ix: bool,
+) -> Result<String, SourceError> {
+    let mut text = original.to_owned();
+    for c in consts {
+        text = constant(&text, c.name, c.value)?;
+    }
+    if experts4::half_applies(&text, consts) && half_lanes {
+        text = experts4::half(&text);
+    }
+    if experts4::applies(&text, consts) {
+        text = experts4::balanced(&text);
+    }
+    if experts4::gate_applies(&text, consts) {
+        text = experts4::gated(&text);
+    }
+    if ix {
+        text = experts4::indexed(&text, consts)?;
+    }
+    if slotted {
+        text = fsr_source::patch(
+            &text,
+            if gate_up {
+                fsr_source::Kind::Gate
+            } else {
+                fsr_source::Kind::Down
+            },
+        )?;
+    }
+    Ok(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,5 +260,52 @@ mod tests {
             .collect();
         assert_eq!(names, ["WB", "WG", "SWB", "SWG"]);
         assert_eq!(fours[3].value, 4);
+    }
+
+    /// The port's walk for the assembled source (upstream's own text walk is
+    /// in experts4): both recorded expert texts take every transformation at
+    /// 4/32, in order, and a text without the constants refuses.
+    #[test]
+    fn both_recorded_expert_texts_take_every_transformation_at_4_32() {
+        use crate::generated_sources;
+        let at4 = [
+            Const {
+                name: "WB",
+                value: 4,
+            },
+            Const {
+                name: "WG",
+                value: 32,
+            },
+            Const {
+                name: "SWB",
+                value: 4,
+            },
+            Const {
+                name: "SWG",
+                value: 32,
+            },
+        ];
+        let mut seen = 0;
+        for recorded in generated_sources::SOURCES {
+            if !recorded.name.contains("qa_expert_") {
+                continue;
+            }
+            seen += 1;
+            let gate_up = recorded.name.contains("qa_expert_gateup");
+            let out = source(recorded.text, &at4, true, true, gate_up, true).unwrap();
+            assert_eq!(out.matches("half nibbles: the same 16 values").count(), 1);
+            assert_eq!(out.matches("float(S[at])").count(), 0);
+            if gate_up {
+                assert!(out.contains("GROWS"));
+            } else {
+                assert!(out.contains("down_rows_bal("));
+            }
+        }
+        assert_eq!(seen, 2);
+        assert!(matches!(
+            source("no kernel here", &at4, true, false, true, true),
+            Err(SourceError::Patch(PatchError::KernelPatch))
+        ));
     }
 }
