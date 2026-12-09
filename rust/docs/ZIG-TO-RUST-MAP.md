@@ -3775,3 +3775,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `lanes/hold_price.zig` | 84 | `crates/lanes/src/hold_price.rs` | A drafter's hold pass priced from its timed passes: linear in depth at each timed stream count (interpolating the neighboring depths or extrapolating the nearest end segment), then linear in streams (past the widest by its slope, or a pure ratio with nothing below). Both upstream walks pass exactly (the measured transitions and the adjacent segment; between and past the timed passes).
+
+## Ported (Phase 3, three-hundred-seventy-ninth tranche of the synced census — the long loop index)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `lanes/long_loop.zig` | 115 | `crates/lanes/src/long_loop.rs` | Long reasoning loops: a repeated passage found from where each 32-token run ended. The index chains each run's end to the previous end with the same hash (reserved before publication, committed without a failing allocation), and `cycle_at` walks back to a run at least the shortest period old, then checks max(period, 1024) tokens all equal to a period before. Both upstream walks pass (a repeated passage firing at the same token in windows of 1 and 6; no fire for non-repeating or nearly-repeated text). The crate now names its core dependency for the shared Wyhash and test generator.

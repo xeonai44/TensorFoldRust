@@ -1932,6 +1932,7 @@ dependencies = [
  "bumpalo",
  "criterion",
  "sha2",
+ "tensorfold-core",
  "tensorfold-engine",
  "wyhash-final4",
 ]

@@ -37,6 +37,7 @@ pub mod cost_context;
 pub mod grammar_readiness;
 pub mod hold_price;
 pub mod lane_trace;
+pub mod long_loop;
 pub mod mtp_policy;
 pub mod prefill_widths;
 pub mod readout;
