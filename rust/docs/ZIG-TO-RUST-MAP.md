@@ -3938,3 +3938,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/driver_test.zig` (the fake and the first walk) | ~430 of 547 | `crates/fabric/src/stage_driver.rs` (test module) | The driver test's fake engine over the binding trait: a per-stream cache (layer states, length, last window, the rollback table), the layers mixing their index and the running state into every row, the embed/head/pack/unpack byte walks, the planted faults (a short range, a position-only rollback, no rollback), and the 13-round scenario (prompt chunks, windows kept 3/0/5/2, two streams, a keep-alive, closes). The first upstream walk runs it: the one-engine head bytes are 35 x hidden and a no-restore plant changes them. The remaining walks (loopback multi-rank rings, pipelined rounds, the echo sabotage) are the next units.
+
+## Ported (Phase 3, four-hundred-sixth tranche of the synced census — the driver's ring and pipeline walks)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `driver_test.zig` (the ring and pipelined walks) | ~120 of 547 | `crates/fabric/src/stage_driver.rs` (test module) | The multi-rank harness (`describe`, the threaded `ring_run`, `expect_ring`) and the pipelined helpers (`group`, `issue_group`, `piped`, `whole_piped`, `bad_echo`), plus the flights branch in `Lead::step` upstream has. **Thirteen walks pass**: 2- and 3-stage rings give one engine's bytes, a planted fault changes them, one engine's streams are identical in 1, 2 and 3 groups, the refusals, and the echo sabotage. **One is ignored, not passed**: the ring-pipelined parity walk reads a rows slot as too large on rank 0 (an unresolved echo-path bug). The walks caught two real port bugs already fixed (the follower's missing hand-back, the fake's plane strides).
