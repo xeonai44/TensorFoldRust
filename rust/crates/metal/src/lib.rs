@@ -18,6 +18,7 @@ pub mod device;
 pub mod encoder;
 pub mod library;
 pub mod objc;
+pub mod pass_metrics;
 pub mod pipeline;
 pub mod ane;
 pub mod gpu_profile;

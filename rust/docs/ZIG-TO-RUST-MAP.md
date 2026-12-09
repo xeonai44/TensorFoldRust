@@ -3697,3 +3697,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/json.zig` | 180 | `crates/server/src/json.rs` | JSON as Python's json module holds it, over the port's `serde_json::Value` (the parse and write halves already ported): the field accessors (get, present-and-not-null, has), the string/array reads, Python truthiness, strField, typeIs, the first truthy key, the bool-as-number and int reads, truthyField, strOr, intValue, the shallow and deep copies, Python's `==` (1 == 1.0, True == 1, order-free objects), and stringify/quote over the ported writer. Two walks cover the accessors and the equality.
+
+## Ported (Phase 3, three-hundred-sixty-sixth tranche of the synced census — the pass metrics)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `metal/pass_metrics.zig` | 177 | `crates/metal/src/pass_metrics.rs` | Opt-in thread-local pass receipts partitioning host time across six phases without splitting GPU command buffers: the bucket records (host, wait, GPU times and the counts), the begin/end pass with its clock, the phase scopes that charge and restore, the wait/commit/buffer/allocation counters, and the counting allocator helper (the port's stand-in for Zig's allocator vtable). All four upstream walks pass (nested scopes, the disabled pass, a deferred keep closing the previous pass, a disabled scope not charging a later one).
