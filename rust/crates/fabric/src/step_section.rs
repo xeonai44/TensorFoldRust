@@ -33,9 +33,10 @@ pub const SNAPSHOT_SIZE: usize = 24;
 pub const ROW_SIZE: usize = 8;
 
 /// What a step does with a stream (upstream section.zig:20 Op).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Op {
+    #[default]
     Open = 1,
     Continue = 2,
     Close = 3,
@@ -73,12 +74,6 @@ pub struct Stream {
 
 /// The stream op as stored (the port's defaulted byte).
 pub type OpByte = Op;
-
-impl Default for Op {
-    fn default() -> Op {
-        Op::Open
-    }
-}
 
 /// The sampling flags (upstream section.zig:52 Has, a packed u32).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -129,9 +124,10 @@ pub struct Copy {
 }
 
 /// What a snapshot entry does (upstream section.zig:61 SnapOp).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum SnapOp {
+    #[default]
     Drop = 1,
     Restore = 2,
     Save = 3,
@@ -148,12 +144,6 @@ pub struct Snapshot {
 
 /// The snapshot op as stored.
 pub type SnapByte = SnapOp;
-
-impl Default for SnapOp {
-    fn default() -> SnapOp {
-        SnapOp::Drop
-    }
-}
 
 /// A compact row-map entry (upstream section.zig:67 RowEntry).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
