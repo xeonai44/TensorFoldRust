@@ -1,12 +1,136 @@
 //! Lane packs: words tiled, scale pairs group-major, and one run per bit
 //! width when a fused stack mixes widths.
 //!
-//! Port of `zig/src/families/flashnext/pack_lane.zig`'s pure half: the word
-//! permutation, the run grouping and the tiling rule. The `Q` tensor handles,
-//! the scale pairing and the pack writer wait on the replay surface's
-//! formatted loads and the pack output shape.
+//! Port of `zig/src/families/flashnext/pack_lane.zig`'s host half: the tensor
+//! handles, the word permutation, the scale pairing, the run grouping, the
+//! tiling rule and one run's pack. The stack writer (`putLane`) waits on the
+//! regroup bridge into the widen module's view.
 
 use crate::affine;
+use crate::pack_io::Out;
+use tensorfold_safetensors::Tensor;
+
+/// Which of a quantized linear's three tensors (pack_lane.zig:9 Part).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Weight,
+    Scales,
+    Biases,
+}
+
+/// A checkpoint quantized linear's three tensors with its verified affine spec
+/// (pack_lane.zig:12 Q).
+#[derive(Clone, Debug)]
+pub struct Q<'a> {
+    pub w: Tensor<'a>,
+    pub s: Tensor<'a>,
+    pub b: Tensor<'a>,
+    pub rows: usize,
+    pub k: usize,
+    pub kw: usize,
+    pub spec: affine::Spec,
+}
+
+impl Q<'_> {
+    /// One of the three tensors' bytes (pack_lane.zig:21 part).
+    pub fn part(&self, which: Part) -> &[u8] {
+        match which {
+            Part::Weight => self.w.data,
+            Part::Scales => self.s.data,
+            Part::Biases => self.b.data,
+        }
+    }
+}
+
+/// The pack's refusals (the source's own set, this half of it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackError {
+    LaneRowsNotFours,
+}
+
+impl std::fmt::Display for PackError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            PackError::LaneRowsNotFours => "LaneRowsNotFours",
+        })
+    }
+}
+
+impl std::error::Error for PackError {}
+
+/// (K/GS, N, 2) bf16 (scale, bias) pairs, group-major, over a
+/// row-concatenated stack (pack_lane.zig:50 packScales).
+///
+/// # Panics
+/// With no members.
+pub fn pack_scales(members: &[Q<'_>]) -> Vec<u8> {
+    assert!(!members.is_empty(), "a lane stack has members");
+    let rows: usize = members.iter().map(|m| m.rows).sum();
+    let kg = members[0].s.dim(1);
+    let mut out = vec![0u8; kg * rows * 4];
+    let mut at: usize = 0;
+    for m in members {
+        let s16: Vec<u16> = m
+            .part(Part::Scales)
+            .chunks_exact(2)
+            .map(|c| u16::from_ne_bytes(c.try_into().expect("2 bytes")))
+            .collect();
+        let b16: Vec<u16> = m
+            .part(Part::Biases)
+            .chunks_exact(2)
+            .map(|c| u16::from_ne_bytes(c.try_into().expect("2 bytes")))
+            .collect();
+        for g in 0..kg {
+            for j in 0..m.rows {
+                let pair = (g * rows + at + j) * 4;
+                out[pair..pair + 2].copy_from_slice(&s16[j * kg + g].to_ne_bytes());
+                out[pair + 2..pair + 4].copy_from_slice(&b16[j * kg + g].to_ne_bytes());
+            }
+        }
+        at += m.rows;
+    }
+    out
+}
+
+/// Row-concatenated members in the checkpoint's own MLX layout: a pure byte
+/// move per member (pack_lane.zig:73 concatPart).
+pub fn concat_part(members: &[Q<'_>], part: Part) -> Vec<u8> {
+    let n: usize = members.iter().map(|m| m.part(part).len()).sum();
+    let mut out = Vec::with_capacity(n);
+    for m in members {
+        out.extend_from_slice(m.part(part));
+    }
+    out
+}
+
+/// One width's `.wq` (tiled, or MLX's layout when ragged) and `.sbt`
+/// group-major pairs (pack_lane.zig:118 putRun).
+///
+/// # Errors
+/// [`PackError::LaneRowsNotFours`] when the rows are not whole column pairs.
+pub fn put_run(out: &mut Out, name: &str, members: &[Q<'_>]) -> Result<(), PackError> {
+    let rows: usize = members.iter().map(|m| m.rows).sum();
+    let spec = members[0].spec;
+    if rows % 4 != 0 {
+        // lane_matmul's column pairs and scale pairs
+        return Err(PackError::LaneRowsNotFours);
+    }
+    let w = spec.group * usize::from(spec.bits) / 32;
+    let flat = concat_part(members, Part::Weight);
+    let wq = if tiled(rows) {
+        tile_weight(&flat, rows, members[0].kw, 32, w)
+    } else {
+        flat
+    };
+    out.put(&format!("{name}.wq"), "U32", &[rows, members[0].kw], wq);
+    out.put(
+        &format!("{name}.sbt"),
+        "BF16",
+        &[members[0].s.dim(1), rows, 2],
+        pack_scales(members),
+    );
+    Ok(())
+}
 
 /// One bit width's members, in member order, at their smallest group: one
 /// product, as decode.py's `_stacked` (pack_lane.zig:87 Run).
@@ -273,5 +397,83 @@ mod tests {
             .map(|c| u32::from_ne_bytes(c.try_into().unwrap()))
             .collect();
         assert_eq!(words, [10, 12, 11, 13]);
+    }
+
+    /// The port's walk for the pack writer (upstream's own run through
+    /// `putLane` is still deferred): one run's words concatenate in member
+    /// order and its scale/bias pairs land group-major.
+    #[test]
+    fn a_run_packs_its_members_words_and_group_major_pairs() {
+        use tensorfold_safetensors::DType;
+        let a_w = [0x11u8; 64];
+        let b_w = [0x22u8; 64];
+        let bytes = |v: &[u16]| -> Vec<u8> { v.iter().flat_map(|x| x.to_ne_bytes()).collect() };
+        // [row, group] scale/bias tables
+        let a_s = bytes(&[1, 3, 2, 4]);
+        let a_b = bytes(&[10, 30, 20, 40]);
+        let b_s = bytes(&[5, 7, 6, 8]);
+        let b_b = bytes(&[50, 70, 60, 80]);
+        let w_shape = [2usize, 8];
+        let s_shape = [2usize, 2];
+        fn member<'a>(
+            w: &'a [u8],
+            s: &'a [u8],
+            b: &'a [u8],
+            w_shape: &'a [usize],
+            s_shape: &'a [usize],
+        ) -> Q<'a> {
+            Q {
+                w: Tensor {
+                    dtype: DType::U32,
+                    shape: w_shape,
+                    data: w,
+                },
+                s: Tensor {
+                    dtype: DType::BF16,
+                    shape: s_shape,
+                    data: s,
+                },
+                b: Tensor {
+                    dtype: DType::BF16,
+                    shape: s_shape,
+                    data: b,
+                },
+                rows: 2,
+                k: 64,
+                kw: 8,
+                spec: affine::Spec::init(4, 32).unwrap(),
+            }
+        }
+        let mut out = Out::init();
+        put_run(
+            &mut out,
+            "L0",
+            &[
+                member(&a_w, &a_s, &a_b, &w_shape, &s_shape),
+                member(&b_w, &b_s, &b_b, &w_shape, &s_shape),
+            ],
+        )
+        .unwrap();
+        assert_eq!(out.names, ["L0.wq", "L0.sbt"]);
+        assert_eq!(out.dtypes, ["U32", "BF16"]);
+        assert_eq!(out.shapes[0], [4, 8]);
+        assert_eq!(out.shapes[1], [2, 4, 2]);
+        // rows 4 do not tile: the weights concatenate in member order
+        assert_eq!(&out.blobs[0][..64], &a_w);
+        assert_eq!(&out.blobs[0][64..], &b_w);
+        let pairs: Vec<u16> = out.blobs[1]
+            .chunks_exact(2)
+            .map(|c| u16::from_ne_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(pairs[..8], [1, 10, 2, 20, 5, 50, 6, 60]);
+        assert_eq!(pairs[8..16], [3, 30, 4, 40, 7, 70, 8, 80]);
+        // rows not in fours have no lane layout
+        let one = member(&a_w, &a_s, &a_b, &w_shape, &s_shape);
+        let mut short = Q { rows: 2, ..one };
+        short.rows = 2;
+        assert_eq!(
+            put_run(&mut out, "L1", &[short]),
+            Err(PackError::LaneRowsNotFours)
+        );
     }
 }
