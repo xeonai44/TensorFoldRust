@@ -3896,3 +3896,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/keepalive.zig` | 101 | `crates/fabric/src/stage_keepalive.rs` | The ring's keep-alive as pure state: rank 0's beat (due after a whole 2 s interval, reset by any plan, an earlier clock never moving it back) and a stage's watch (a frame of any kind revives it, the missed count of strictly-before beats, dead at the third). All three upstream walks pass (the beat's edges, the watch's death boundary and revival, and a beat+watch pair keeping a ring alive for a minute before a silent rank 0 ends it within the expected window).
+
+## Ported (Phase 3, three-hundred-ninety-ninth tranche of the synced census — the stage driver's boot)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/driver.zig` (the boot part) | 132 | `crates/fabric/src/stage_driver.rs` | The driver's boot over the ring: the refusal set, the window and round-entry records, the hop as a trait, the checkpoint fingerprint (SHA-256 of config, version and every rank's range), the echo check, and the two boot rounds (each stage's description then ready report appended round the ring, rank 0 checking every one against its layout, ranges and backend, and returning round 3). Two walks: the fingerprint's binding, and a real two-rank boot handshake over loopback.
