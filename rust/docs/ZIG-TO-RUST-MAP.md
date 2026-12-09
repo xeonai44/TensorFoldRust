@@ -3902,3 +3902,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/driver.zig` (the boot part) | 132 | `crates/fabric/src/stage_driver.rs` | The driver's boot over the ring: the refusal set, the window and round-entry records, the hop as a trait, the checkpoint fingerprint (SHA-256 of config, version and every rank's range), the echo check, and the two boot rounds (each stage's description then ready report appended round the ring, rank 0 checking every one against its layout, ranges and backend, and returning round 3). Two walks: the fingerprint's binding, and a real two-rank boot handshake over loopback.
+
+## Ported (Phase 3, four-hundredth tranche of the synced census — the stage fixtures)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/fixtures.zig` | 311 | `crates/fabric/src/stage_fixtures.rs` | The golden bytes of every stage protocol message, good and bad: the toy model and rank 0's per-rank expectations, the round's streams and cut, the boxed builder closures (descriptions with edits, plans with edits, poked and shortened bytes, ready reports, rows frames), the fixture table (50+ messages with their wanted refusal names), and the **judge** (a description decoded then checked against its rank's expectation, a ready report, a plan, a rows frame against the round's plan). The walk runs every fixture through the judge and compares the wanted name. The port's `Text`/`Taps` fields are public again (as upstream's are). Fabric 93/0.

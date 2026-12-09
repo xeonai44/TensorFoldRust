@@ -29,6 +29,7 @@ pub mod sendrecv_fake;
 pub mod stage_boot;
 pub mod stage_config;
 pub mod stage_driver;
+pub mod stage_fixtures;
 pub mod stage_frame;
 pub mod stage_inbox;
 pub mod stage_keepalive;

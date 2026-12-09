@@ -134,8 +134,8 @@ pub struct Shapes {
 /// boot.zig:57 Text).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Text {
-    len: u8,
-    bytes: [u8; MOST_VERSION],
+    pub len: u8,
+    pub bytes: [u8; MOST_VERSION],
 }
 
 impl Default for Text {
@@ -172,8 +172,8 @@ impl Text {
 /// boot.zig:75 Taps).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Taps {
-    n: u8,
-    ids: [u32; MOST_TAPS],
+    pub n: u8,
+    pub ids: [u32; MOST_TAPS],
 }
 
 impl Taps {
