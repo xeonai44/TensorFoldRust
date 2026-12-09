@@ -599,3 +599,23 @@ observed red without the settlement, and the full FSR set and strict core clippy
 The safe API still relies on the caller not touching the arena's public fields while a
 worker runs (the same trusted-owner contract as the driver/inbox `Shared`); sealing that
 behind accessors is a follow-up, not part of this tranche.
+
+## ADR-033: Demand always joins a forecast; the conditional join is not ported
+
+**Context:** `arena.zig:196-200` lets demand read beside a forecast it does not need: it
+stops the worker, settles the finished jobs, and joins only when the in-flight read is
+one of the demand keys. In Rust the source is reached through `&mut R` (`FsrReader`),
+while the worker holds the raw `*mut R` in `Shared`; letting both run creates two live
+`&mut` to one value, which is undefined behavior regardless of the underlying reader's
+thread safety.
+
+**Decision:** Keep the unconditional join in demand, release the union on every error
+after protection (`arena.zig:204` errdefer, which the port had missed), and leave the
+adaptive `forecast_limit` (`arena.zig:29, 112-116`) unported. The divergence is recorded
+in the module header.
+
+**Consequences:** The demand walk and the new failed-demand release walk pass (the latter
+was observed red without the release: the protected count stayed 1), strict clippy is
+clean, and the full workspace is green. Demand waits for a forecast read it does not
+need, slower than upstream in that case but sound; a future `&self` shared-reader design
+could restore the conditional join.

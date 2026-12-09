@@ -4,8 +4,12 @@
 //! Port of `zig/src/core/fsr/arena.zig` (251 lines): the demand path (the slabs
 //! and their checks, the cache-backed demand union with its aborted or
 //! published reads) and the forecast half (a read-ahead worker over the same
-//! slabs, its settlement on join, and the adaptive cap's omission recorded).
-//! The adaptive `forecast_limit` (arena.zig:29, 112-116) has no port here.
+//! slabs, its settlement on join). Two upstream pieces have no port here: the
+//! adaptive `forecast_limit` (arena.zig:29, 112-116) and the conditional join
+//! (arena.zig:199-200) that lets demand read beside a forecast it does not
+//! need. The Rust source is read through `&mut` while the worker holds raw
+//! pointers to it, so demand always joins first; the union is still released
+//! on every error after protection (arena.zig:204).
 
 use crate::fsr_cache::{Cache, CacheError, Map, Ticket};
 use crate::fsr_read_ahead::{ReadAhead, Shared};
@@ -316,7 +320,9 @@ impl<'a, R: reader::FsrReader, const C: usize> Arena<'a, R, C> {
     }
 
     /// The expert union made resident: the caller drains every command using
-    /// the preceding leases first (upstream arena.zig:191 demand).
+    /// the preceding leases first (upstream arena.zig:191 demand). The union
+    /// is released on every error after it is protected (arena.zig:204
+    /// errdefer), so a failed demand never leaves the cache leased.
     pub fn demand(&mut self, keys: &[usize]) -> Result<(), ArenaError> {
         for key in keys {
             if *key >= self.experts.len() {
@@ -330,7 +336,16 @@ impl<'a, R: reader::FsrReader, const C: usize> Arena<'a, R, C> {
             return Err(ArenaError::NoExperts);
         }
         self.clock.protect(keys)?;
-        self.demand_keys += keys.len() as u64;
+        let result = self.read_union(keys.len());
+        if result.is_err() {
+            self.clock.release();
+        }
+        result
+    }
+
+    /// The protected union's reads and their publication.
+    fn read_union(&mut self, keys: usize) -> Result<(), ArenaError> {
+        self.demand_keys += keys as u64;
         self.unique_demand_keys += self.clock.current_count as u64;
         self.clock.current[..self.clock.current_count].sort_unstable();
         let union: Vec<usize> = self.clock.current[..self.clock.current_count].to_vec();
@@ -531,6 +546,72 @@ mod tests {
         assert_eq!(arena.clock.peek(1).unwrap(), Some(0));
         assert_eq!(&arena.slabs[0][..8], &data[8..16]);
         assert_eq!(&arena.slabs[1][..8], &data[24..32]);
+        arena.deinit();
+    }
+
+    /// A source whose first read fails, then reads normally.
+    struct FlakyOnce {
+        data: Vec<u8>,
+        failed: std::cell::Cell<bool>,
+    }
+
+    impl reader::FsrReader for FlakyOnce {
+        type Error = reader::ReadError;
+        fn file_size(&mut self, _file: usize) -> Result<u64, reader::ReadError> {
+            Ok(self.data.len() as u64)
+        }
+        fn read_at(
+            &mut self,
+            _file: usize,
+            buf: &mut [u8],
+            offset: u64,
+        ) -> Result<usize, reader::ReadError> {
+            if !self.failed.replace(true) {
+                return Err(reader::ReadError::ShortRead);
+            }
+            let data = &self.data[offset as usize..];
+            let n = buf.len().min(data.len());
+            buf[..n].copy_from_slice(&data[..n]);
+            Ok(n)
+        }
+    }
+
+    /// Upstream's errdefer (arena.zig:204): a failed demand releases its union.
+    #[test]
+    fn a_failed_demand_releases_its_union() {
+        let data: Vec<u8> = (0..64).collect();
+        let experts = [
+            [Span { file: 0, offset: 0, length: 8 }, Span { file: 0, offset: 16, length: 8 }],
+            [Span { file: 0, offset: 8, length: 8 }, Span { file: 0, offset: 24, length: 8 }],
+        ];
+        let (mut s0, mut s1) = ([0u8; 16], [0u8; 16]);
+        let mut arena = Arena::init(
+            FlakyOnce {
+                data: data.clone(),
+                failed: std::cell::Cell::new(false),
+            },
+            &experts,
+            [8, 8],
+            [&mut s0, &mut s1],
+        )
+        .unwrap();
+        assert_eq!(
+            arena.demand(&[0]),
+            Err(ArenaError::Reader(reader::ReadError::ShortRead))
+        );
+        // upstream arena.zig:204 errdefer: the union is released even though
+        // the demand failed, so a direct protect is not refused as leased
+        assert_eq!(arena.clock.current_count, 0);
+        arena.clock.protect(&[1]).unwrap();
+        arena.clock.release();
+        arena.demand(&[1]).unwrap();
+        let slot = arena
+            .clock
+            .peek(1)
+            .unwrap()
+            .expect("the second demand published expert 1");
+        assert_eq!(&arena.slabs[0][slot * 8..][..8], &data[8..16]);
+        assert_eq!(&arena.slabs[1][slot * 8..][..8], &data[24..32]);
         arena.deinit();
     }
 

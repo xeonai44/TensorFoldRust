@@ -4052,3 +4052,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/fsr/file.zig` | 102 | `crates/core/src/fsr_file.rs` | The phase-one Metal cold storage: **`File`** over a raw descriptor (open read-only close-on-exec, a borrow of an already-open one, the size recorded at open, and closing on drop), **`measure`** (the end offset), **`bypass`/`require_cache_bypass`** (`F_NOCACHE` set to 1, the syscall injected so its exact command is pinnable, a kernel refusal an error), and the **`FsrReader`** impl (file 0 only, the size re-checked against the open's so a truncated file refuses with `CheckpointChanged`, positional `pread` retrying `EINTR`). Both upstream walks pass: the fake `fcntl`'s exact `(fd 7, command 48, value 1)` and its failure, and a real uncached fixture reading exact bytes then refusing a file truncated after open. |
+
+## Ported (Phase 3, four-hundred-twenty-fifth tranche of the synced census — the demand union's release)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/fsr/arena.zig` (demand's errdefer) | ~15 | `crates/core/src/fsr_arena.rs` | The demand union's release on every error path after protection (arena.zig:204): the read half is its own method, and a refusal from a reservation, a batch read, publication or the final residency check releases the lease instead of leaving it to the next demand. A walk over a source whose first read fails pins it: the read failure is reported, the protected count is zero, and a direct protect then succeeds (observed red without the release: `current_count` 1). The conditional join (arena.zig:199-200) stays unported for Rust's `&mut` aliasing rules (ADR-033). |
