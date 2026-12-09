@@ -1,10 +1,9 @@
 //! Every kernel a checkpoint's widths need, compiled at load: a compile
 //! failure refuses the load, not a request.
 //!
-//! Port of `zig/src/families/flashnext/engine_warm.zig`'s warm walks (`role`,
-//! `hc`, `mtpHc`, `experts`, `lane`). `all` waits on the model's warm-path
-//! width fields (the runtime model, ADR-036); the FSR stream's pool is not
-//! ported, so the warm path compiles the un-slotted kernels.
+//! Port of `zig/src/families/flashnext/engine_warm.zig` (70 lines). The FSR
+//! stream's pool is not ported, so the warm path compiles the un-slotted
+//! kernels.
 
 use crate::engine_widths::Experts;
 use crate::lane_w::{self, PipelineError};
@@ -151,6 +150,71 @@ pub fn lane(r: &mut Run, l: &Lane) -> Result<(), WarmError> {
     Ok(())
 }
 
+/// A layer's, the mixer's, head's and PLE's warm walks in model order
+/// (engine_warm.zig:49 all). The port's `Model::layers` is the active set.
+///
+/// # Errors
+/// As the walks it calls.
+pub fn all(r: &mut Run, m: &crate::replay::Model) -> Result<(), WarmError> {
+    for layer in &m.layers {
+        hc(r, &layer.ahc, "ahc")?;
+        hc(r, &layer.mhc, "mhc")?;
+        if !layer.tfq3 {
+            experts(
+                r,
+                layer.xw,
+                "qa_expert_gateup@moe.gate",
+                "qa_expert_down_y@moe.down",
+            )?;
+        }
+        lane(r, &layer.proj)?;
+        lane(r, &layer.out)?;
+    }
+    hc(r, &m.mix, "mix")?;
+    for l in [&m.head, &m.ple.kv] {
+        lane(r, l)?;
+    }
+    let mut c = [Const { name: "", value: 0 }; 2];
+    role(
+        r,
+        "qa_embed_rows@embed",
+        variants::width(&mut c, "BITS", "GS", m.embed_w),
+    )?;
+    role(
+        r,
+        "qa_ple_lookup@ple",
+        variants::width(&mut c, "BITS", "GS", m.ple.w),
+    )?;
+    if m.has_mtp {
+        mtp_hc(r, &m.mtp.ahc, "mtp.ahc")?;
+        mtp_hc(r, &m.mtp.mhc, "mtp.mhc")?;
+        mtp_hc(r, &m.mtp.mix, "mtp.mix")?;
+        if !m.mtp.tfq3 {
+            experts(
+                r,
+                m.mtp.xw,
+                "mtp:qa_expert_gateup@mtp.moe.gate",
+                "mtp:qa_expert_down_y@mtp.moe.down",
+            )?;
+        }
+        for l in [
+            &m.mtp.proj,
+            &m.mtp.out,
+            &m.mtp.fce,
+            &m.mtp.fch,
+            &m.mtp.draft,
+        ] {
+            lane(r, l)?;
+        }
+        role(
+            r,
+            "mtp:qa_embed_rows@embed",
+            variants::width(&mut c, "BITS", "GS", m.embed_w),
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,15 +223,9 @@ mod tests {
     use std::rc::Rc;
     use tensorfold_metal::{Gpu, Library};
 
-    /// The warm walks on a real device: a role compiled at both of a
-    /// hyper-connection's widths and a lane compiled at both row tilings.
-    #[test]
-    fn the_warm_walks_compile_a_roles_widths_and_a_lanes_tilings() {
-        let Some(gpu) = Gpu::open() else {
-            return;
-        };
-        let mut r = Run::init(gpu);
-        let probe = r#"
+    /// A variant whose kernel declares BITS/GS, so a width patch compiles.
+    fn probe(r: &mut Run) -> Rc<Variant> {
+        let text = r#"
 #include <metal_stdlib>
 using namespace metal;
 [[kernel]] void warm_probe(device float* out [[buffer(0)]], uint i [[thread_position_in_grid]]) {
@@ -178,20 +236,31 @@ using namespace metal;
 "#;
         let lib = Library::from_source(
             r.device(),
-            probe,
+            text,
             tensorfold_metal::library::CompileOptions::mlx(),
         )
         .unwrap();
         let pipe = lib.pipeline(r.device(), "warm_probe", false).unwrap();
-        let v = Rc::new(Variant {
+        Rc::new(Variant {
             inputs: vec![],
             outputs: vec![],
             meta: vec![],
             pipe,
             file: String::new(),
             name: "warm_probe".to_owned(),
-            text: probe.to_owned(),
-        });
+            text: text.to_owned(),
+        })
+    }
+
+    /// The warm walks on a real device: a role compiled at both of a
+    /// hyper-connection's widths and a lane compiled at both row tilings.
+    #[test]
+    fn the_warm_walks_compile_a_roles_widths_and_a_lanes_tilings() {
+        let Some(gpu) = Gpu::open() else {
+            return;
+        };
+        let mut r = Run::init(gpu);
+        let v = probe(&mut r);
         let b = |r: &mut Run| r.buffer(64).unwrap();
         let connection = Hc {
             scale: b(&mut r),
@@ -244,5 +313,44 @@ using namespace metal;
         };
         lane(&mut r, &projection).unwrap();
         assert_eq!(r.wide_pipes.len(), 2);
+    }
+
+    /// `all` warms the model's widths in order: every role of a width-bearing
+    /// hyper-connection compiles at that width, and the embedding and PLE
+    /// lookups too.
+    #[test]
+    fn all_warms_a_models_roles() {
+        let Some(gpu) = Gpu::open() else {
+            return;
+        };
+        let mut r = Run::init(gpu);
+        let mut m = crate::replay::test_support::dummy_model(&mut r, 1, 0);
+        // the widths engine_widths::apply fills
+        m.layers[0].ahc.w = Some([[4, 32], [4, 32]]);
+        m.mix.w = Some([[4, 32], [4, 32]]);
+        m.embed_w = Some([4, 32]);
+        m.ple.w = Some([4, 32]);
+        let v = probe(&mut r);
+        for name in [
+            "qa_hc_down@ahc",
+            "qa_hc_up@ahc",
+            "qa_hc_down@mix",
+            "qa_hc_up@mix",
+            "qa_embed_rows@embed",
+            "qa_ple_lookup@ple",
+        ] {
+            r.roles.insert(
+                format!("{name}|1"),
+                Site {
+                    v: v.clone(),
+                    grid: (1, 1, 1),
+                    tg: (1, 1, 1),
+                },
+            );
+        }
+        all(&mut r, &m).unwrap();
+        // one width everywhere: one compiled variant
+        assert_eq!(r.variants.len(), 1);
+        assert!(r.variants.contains_key("warm_probe|BITS=4|GS=32"));
     }
 }

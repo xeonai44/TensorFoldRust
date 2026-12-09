@@ -1666,6 +1666,10 @@ pub fn lane_of(r: &mut Run, stem: &str) -> Result<Lane> {
 /// A target layer's tensors (upstream replay.zig:1668  Layer).
 pub struct Layer {
     pub ahc: Hc,
+    /// The experts' widths, when the pack declares them (engine_widths).
+    pub xw: Option<crate::engine_widths::Experts>,
+    /// The routed experts are TFQ3 sidecars (engine_widths).
+    pub tfq3: bool,
     pub mhc: Hc,
     pub linear: bool,
     pub proj: Lane,
@@ -1713,6 +1717,8 @@ impl PooledLayer for Layer {
 /// The PLE head's tensors (upstream replay.zig:1710  Ple).
 pub struct Ple {
     pub kv: Lane,
+    /// The PLE lookup's width (engine_widths).
+    pub w: Option<[usize; 2]>,
     pub ks: Buf,
     pub qs: Buf,
     pub cs: Buf,
@@ -1823,6 +1829,9 @@ pub fn draft_count(bytes: usize) -> std::result::Result<usize, DraftError> {
 /// cut head, its own attention cache (upstream replay.zig:1802  Mtp).
 pub struct Mtp {
     pub ahc: Hc,
+    /// The MTP experts' widths and TFQ3 flag (engine_widths).
+    pub xw: Option<crate::engine_widths::Experts>,
+    pub tfq3: bool,
     pub mhc: Hc,
     pub mix: Hc,
     pub proj: Lane,
@@ -2031,6 +2040,10 @@ impl std::error::Error for ModelError {}
 /// engine contract); TP is Phase 3.
 pub struct Model {
     pub layers: Vec<Layer>,
+    /// The embedding's width and whether the checkpoint has an MTP head
+    /// (engine_widths).
+    pub embed_w: Option<[usize; 2]>,
+    pub has_mtp: bool,
     pub mix: Hc,
     pub head: Lane,
     pub embed: [Buf; 3],
@@ -3769,6 +3782,8 @@ pub(crate) mod test_support {
         let mut ls = Vec::new();
         for i in 0..layers {
             ls.push(Layer {
+                xw: None,
+                tfq3: false,
                 ahc: hc(r),
                 mhc: hc(r),
                 linear: i % 4 != 3,
@@ -3807,11 +3822,14 @@ pub(crate) mod test_support {
             })
             .collect();
         Model {
+            embed_w: None,
+            has_mtp: false,
             layers: ls,
             mix: hc(r),
             head: lane(r),
             embed: [b(r), b(r), b(r)],
             ple: Ple {
+                w: None,
                 kv: lane(r),
                 ks: b(r),
                 qs: b(r),
@@ -3874,6 +3892,8 @@ pub(crate) mod test_support {
             state_row: 0,
             gpu_seconds: 0.0,
             mtp: Mtp {
+                xw: None,
+                tfq3: false,
                 ahc: hc(r),
                 mhc: hc(r),
                 mix: hc(r),
@@ -3993,6 +4013,8 @@ impl Model {
                 r.repack(&ex)?;
             }
             layers.push(Layer {
+                xw: None,
+                tfq3: false,
                 ahc,
                 mhc,
                 linear,
@@ -4029,6 +4051,7 @@ impl Model {
             r.load("language_model.model.embed_tokens.biases")?,
         ];
         let ple = Ple {
+            w: None,
             kv: lane_of(r, "ple.kv")?,
             ks: r.load("ple.ks")?,
             qs: r.load("ple.qs")?,
@@ -4128,6 +4151,8 @@ impl Model {
             })
             .collect();
         let mtp = Mtp {
+            xw: None,
+            tfq3: false,
             ahc: hc_of(r, "mtp.ahc")?,
             mhc: hc_of(r, "mtp.mhc")?,
             mix: hc_of(r, "mtp.mix")?,
@@ -4172,6 +4197,8 @@ impl Model {
         let ids = i32_buf(r, &[MAXR as i32, 1])?;
         r.shapes.borrow_mut().insert("IDS_shape".into(), ids.b);
         Ok(Model {
+            embed_w: None,
+            has_mtp: true,
             layers,
             mix,
             head,
