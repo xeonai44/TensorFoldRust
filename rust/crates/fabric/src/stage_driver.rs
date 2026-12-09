@@ -1917,15 +1917,15 @@ mod tests {
         } else {
             fake::PARALLEL
         };
-        if let Some(echo) = case.echo {
-            if rank + 1 == world {
-                if let Err(err) = bad_echo(&mut r, next, echo) {
-                    out.err = Some(format!("{err:?}"));
-                }
-                r.stop();
-                r.close();
-                return out;
+        if let Some(echo) = case.echo
+            && rank + 1 == world
+        {
+            if let Err(err) = bad_echo(&mut r, next, echo) {
+                out.err = Some(format!("{err:?}"));
             }
+            r.stop();
+            r.close();
+            return out;
         }
         if rank != 0 {
             if let Err(err) = serve::<fake::Fake>(&mut e, &mut r, width, fake::CONTEXT, next) {
