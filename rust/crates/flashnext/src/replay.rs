@@ -116,7 +116,10 @@ pub struct Buf {
 impl Buf {
     /// The same buffer `bytes` further on.
     pub fn at(&self, bytes: usize) -> Buf {
-        Buf { b: self.b.clone(), off: self.off + bytes }
+        Buf {
+            b: self.b.clone(),
+            off: self.off + bytes,
+        }
     }
 }
 
@@ -220,6 +223,8 @@ pub struct Run {
     /// the open tensor files, keeping their fds alive
     files: Vec<std::fs::File>,
     pub variants: HashMap<String, Rc<Variant>>,
+    /// The lane kernels compiled for this run's widths (lane_w.zig's Cache).
+    pub wide_pipes: crate::lane_w::Cache,
     pub roles: HashMap<String, Site>,
     pub shapes: std::cell::RefCell<HashMap<String, Buffer>>,
     pub loaded: usize,
@@ -283,6 +288,7 @@ impl Run {
             index: HashMap::new(),
             files: Vec::new(),
             variants: HashMap::new(),
+            wide_pipes: HashMap::new(),
             roles: HashMap::new(),
             shapes: std::cell::RefCell::new(HashMap::new()),
             loaded: 0,
@@ -364,11 +370,22 @@ impl Run {
                 .get("data_offsets")
                 .and_then(|v| v.as_array())
                 .ok_or_else(|| Error::Json(format!("{name}: no data_offsets")))?;
-            let lo = offs[0].as_u64().ok_or_else(|| Error::Json(format!("{name}: bad offset")))?
+            let lo = offs[0]
+                .as_u64()
+                .ok_or_else(|| Error::Json(format!("{name}: bad offset")))?
                 as usize;
-            let hi = offs[1].as_u64().ok_or_else(|| Error::Json(format!("{name}: bad offset")))?
+            let hi = offs[1]
+                .as_u64()
+                .ok_or_else(|| Error::Json(format!("{name}: bad offset")))?
                 as usize;
-            self.index.insert(name.clone(), Entry { fd, at: 8 + n + lo, len: hi - lo });
+            self.index.insert(
+                name.clone(),
+                Entry {
+                    fd,
+                    at: 8 + n + lo,
+                    len: hi - lo,
+                },
+            );
         }
         Ok(())
     }
@@ -435,11 +452,7 @@ impl Run {
                         name = format!("{}-lanes{}", &name[..at], &name[at..]);
                     }
                     let src = generated_sources::source(&name).ok_or(Error::NoSource)?;
-                    let lib = Library::from_source(
-                        self.device(),
-                        src,
-                        CompileOptions::mlx(),
-                    )?;
+                    let lib = Library::from_source(self.device(), src, CompileOptions::mlx())?;
                     let pipe = lib.pipeline(self.device(), e.function, false)?;
                     let nv = Rc::new(Variant {
                         inputs: e.inputs.iter().map(|s| s.to_string()).collect(),
@@ -456,7 +469,11 @@ impl Run {
             };
             self.roles.insert(
                 e.site.to_string(),
-                Site { v, grid: (e.grid[0] as u64, e.grid[1] as u64, e.grid[2] as u64), tg: (e.tg[0] as u64, e.tg[1] as u64, e.tg[2] as u64) },
+                Site {
+                    v,
+                    grid: (e.grid[0] as u64, e.grid[1] as u64, e.grid[2] as u64),
+                    tg: (e.tg[0] as u64, e.tg[1] as u64, e.tg[2] as u64),
+                },
             );
         }
         self.compile_glue()?;
@@ -488,9 +505,7 @@ impl Run {
     /// replay.zig:1109  compileGlue).
     fn compile_glue(&mut self) -> Result<()> {
         let glue = Library::from_source(self.device(), sources::GLUE, CompileOptions::mlx())?;
-        let p = |name: &str| -> Result<Pipeline> {
-            Ok(glue.pipeline(self.device(), name, false)?)
-        };
+        let p = |name: &str| -> Result<Pipeline> { Ok(glue.pipeline(self.device(), name, false)?) };
         let slib = Library::from_source(self.device(), sources::SELECT, CompileOptions::mlx())?;
         let sel_meta = slib.pipeline(self.device(), "fz_sel_meta", false)?;
         let pool_abs = slib.pipeline(self.device(), "fz_idx_pool_abs", false)?;
@@ -520,13 +535,15 @@ impl Run {
     /// compileXnew).
     fn compile_xnew(&mut self, text: &str) -> Result<()> {
         let cut = text.find("[[kernel]]").ok_or(Error::NoKernel)?;
-        let define = if self.xpack { "#define FZ_PACKED 1\n" } else { "#define FZ_PACKED 0\n" };
+        let define = if self.xpack {
+            "#define FZ_PACKED 1\n"
+        } else {
+            "#define FZ_PACKED 0\n"
+        };
         let full = format!("{define}{}{}", &text[..cut], sources::XNEW);
         self.xnew_header = format!("{define}{}", &text[..cut]);
         let lib = Library::from_source(self.device(), &full, CompileOptions::mlx())?;
-        let p = |name: &str| -> Result<Pipeline> {
-            Ok(lib.pipeline(self.device(), name, false)?)
-        };
+        let p = |name: &str| -> Result<Pipeline> { Ok(lib.pipeline(self.device(), name, false)?) };
         let xpart = self.buffer(MAXR * 11 * 4 * D * 4)?;
         let xdone = self.buffer(MAXR * 11 * 4)?;
         let ul = self.buffer((1 + 2 * 320 + 320 * 32) * 4)?;
@@ -566,7 +583,14 @@ impl Run {
                 continue;
             }
             let text = variant_text(v)?;
-            for c in ["int S = 4;", "int D = 2560;", "int BITS = 6;", "int GS = 32;", "int LOW = 320;", "int KS = 10;"] {
+            for c in [
+                "int S = 4;",
+                "int D = 2560;",
+                "int BITS = 6;",
+                "int GS = 32;",
+                "int LOW = 320;",
+                "int KS = 10;",
+            ] {
                 if !text.contains(c) {
                     return Err(Error::HcConstants);
                 }
@@ -580,13 +604,7 @@ impl Run {
 
     /// One launch of `role` at the current row count, inputs and outputs
     /// in the variant's order (upstream replay.zig:1420  call).
-    pub fn call(
-        &self,
-        enc: &Encoder<'_>,
-        role: &str,
-        ins: &[Buf],
-        outs: &[Buf],
-    ) -> Result<()> {
+    pub fn call(&self, enc: &Encoder<'_>, role: &str, ins: &[Buf], outs: &[Buf]) -> Result<()> {
         self.call_as(enc, role, self.rows.get(), ins, outs)
     }
 
@@ -611,7 +629,10 @@ impl Run {
             }
         }
         let name = format!("{role}|{as_rows}");
-        let s = self.roles.get(&name).ok_or_else(|| Error::NoSite(name.clone()))?;
+        let s = self
+            .roles
+            .get(&name)
+            .ok_or_else(|| Error::NoSite(name.clone()))?;
         if ins.len() != s.v.inputs.len() || outs.len() != s.v.outputs.len() {
             eprintln!(
                 "{name}: {} inputs and {} outputs given, the kernel takes {} and {}",
@@ -692,20 +713,16 @@ impl Run {
     /// The variant's pipeline with its buffers in the recorded order, its
     /// `_shape`/`_strides`/`_ndim` metas reading the Run's shape buffers
     /// (upstream replay.zig:1421  bindV).
-    pub fn bind_v(
-        &self,
-        enc: &Encoder<'_>,
-        v: &Variant,
-        ins: &[Buf],
-        outs: &[Buf],
-    ) -> Result<()> {
+    pub fn bind_v(&self, enc: &Encoder<'_>, v: &Variant, ins: &[Buf], outs: &[Buf]) -> Result<()> {
         bind_shapes(&self.shapes, enc, v, ins, outs)
     }
 
     /// The launch class of a role, for FZ_PROFILE's knock-outs (upstream
     /// replay.zig:1367  class).
     pub fn class(role: &str) -> u32 {
-        const NAMES: [&str; 8] = ["hc_", "lane_qmm", "expert", "router", "gdn", "attn", "ple", "head"];
+        const NAMES: [&str; 8] = [
+            "hc_", "lane_qmm", "expert", "router", "gdn", "attn", "ple", "head",
+        ];
         if role.contains("@head") {
             return 1 << 7;
         }
@@ -741,7 +758,16 @@ impl Run {
             enc,
             down,
             as_rows,
-            &[hn.clone(), ssp.clone(), hc.scale.clone(), hc.dw.clone(), hc.ds.clone(), hc.db.clone(), eps.clone(), rows.clone()],
+            &[
+                hn.clone(),
+                ssp.clone(),
+                hc.scale.clone(),
+                hc.dw.clone(),
+                hc.ds.clone(),
+                hc.db.clone(),
+                eps.clone(),
+                rows.clone(),
+            ],
             std::slice::from_ref(part),
         )?;
         let ins = [
@@ -784,24 +810,24 @@ impl Run {
     pub fn repack(&self, ex: &[Buf]) -> Result<()> {
         let pass = self.gpu.command().compute();
         {
-        let enc = pass.encoder();
-        for j in 0..6 {
-            let parts: u32 = if j < 4 { 16 } else { 4 };
-            let d = [parts, 5u32];
-            let words = ex[j * 3].b.len() / 4;
-            let rows = words / (parts as usize * 30);
-            let glue = self.glue.as_ref().expect("compileGlue");
-            enc.set_pipeline(&glue.repack_w);
-            enc.set_buffer(&ex[j * 3].b, ex[j * 3].off, 0);
-            enc.set_value(&d, 1);
-            enc.dispatch(((128 * rows) as u64, 1, 1), (128, 1, 1));
-            for k in 1..3 {
-                enc.set_pipeline(&glue.repack_s);
-                enc.set_buffer(&ex[j * 3 + k].b, ex[j * 3 + k].off, 0);
+            let enc = pass.encoder();
+            for j in 0..6 {
+                let parts: u32 = if j < 4 { 16 } else { 4 };
+                let d = [parts, 5u32];
+                let words = ex[j * 3].b.len() / 4;
+                let rows = words / (parts as usize * 30);
+                let glue = self.glue.as_ref().expect("compileGlue");
+                enc.set_pipeline(&glue.repack_w);
+                enc.set_buffer(&ex[j * 3].b, ex[j * 3].off, 0);
                 enc.set_value(&d, 1);
                 enc.dispatch(((128 * rows) as u64, 1, 1), (128, 1, 1));
+                for k in 1..3 {
+                    enc.set_pipeline(&glue.repack_s);
+                    enc.set_buffer(&ex[j * 3 + k].b, ex[j * 3 + k].off, 0);
+                    enc.set_value(&d, 1);
+                    enc.dispatch(((128 * rows) as u64, 1, 1), (128, 1, 1));
+                }
             }
-        }
         }
         pass.submit().map_err(Error::GpuFailed)
     }
@@ -874,7 +900,11 @@ impl Run {
         let narrow = n <= 4096;
         let dims = [1u32, n as u32, k as u32, t0 as u32];
         let pipes = self.xnew_pipes.as_ref().expect("compileXnew");
-        enc.set_pipeline(if narrow { &pipes.dense16 } else { &pipes.dense8 });
+        enc.set_pipeline(if narrow {
+            &pipes.dense16
+        } else {
+            &pipes.dense8
+        });
         enc.set_buffer(&x.b, x.off, 0);
         enc.set_buffer(&l.wq.b, l.wq.off, 1);
         enc.set_buffer(&l.sbt.b, l.sbt.off, 2);
@@ -889,15 +919,7 @@ impl Run {
 
     /// `rows` rows of the same, eight at a time (upstream replay.zig:1320
     /// denseRows).
-    pub fn dense_rows(
-        &self,
-        enc: &Encoder<'_>,
-        x: &Buf,
-        k: usize,
-        l: &Lane,
-        rows: usize,
-        y: &Buf,
-    ) {
+    pub fn dense_rows(&self, enc: &Encoder<'_>, x: &Buf, k: usize, l: &Lane, rows: usize, y: &Buf) {
         let n = l.wq.b.len() * 4 / (3 * k);
         let narrow = n <= 4096;
         let pipes = self.xnew_pipes.as_ref().expect("compileXnew");
@@ -905,14 +927,21 @@ impl Run {
         while at < rows {
             let rr = 8.min(rows - at);
             let dims = [rr as u32, n as u32, k as u32, 0];
-            enc.set_pipeline(if narrow { &pipes.dense16 } else { &pipes.dense8 });
+            enc.set_pipeline(if narrow {
+                &pipes.dense16
+            } else {
+                &pipes.dense8
+            });
             enc.set_buffer(&x.b, x.off + at * k * 2, 0);
             enc.set_buffer(&l.wq.b, l.wq.off, 1);
             enc.set_buffer(&l.sbt.b, l.sbt.off, 2);
             enc.set_buffer(&y.b, y.off + at * n * 2, 3);
             enc.set_value(&dims, 4);
             let sk: usize = if narrow { 16 } else { 8 };
-            enc.dispatch(((32 * sk * (n / 32)) as u64, 1, 1), ((32 * sk) as u64, 1, 1));
+            enc.dispatch(
+                ((32 * sk * (n / 32)) as u64, 1, 1),
+                ((32 * sk) as u64, 1, 1),
+            );
             if !self.serial {
                 enc.barrier();
             }
@@ -936,7 +965,12 @@ impl Run {
         rows: usize,
     ) -> Result<()> {
         if !self.xnew {
-            return self.call(enc, role, &[x.clone(), w.clone(), rows_buf.clone()], std::slice::from_ref(out));
+            return self.call(
+                enc,
+                role,
+                &[x.clone(), w.clone(), rows_buf.clone()],
+                std::slice::from_ref(out),
+            );
         }
         if self.skip & Self::class(role) != 0 {
             return Ok(());
@@ -979,9 +1013,20 @@ impl Run {
                 enc,
                 gu_role,
                 &[
-                    x.clone(), lg.clone(), e[0].clone(), e[1].clone(), e[2].clone(), e[3].clone(),
-                    e[4].clone(), e[5].clone(), e[6].clone(), e[7].clone(), e[8].clone(),
-                    e[9].clone(), e[10].clone(), e[11].clone(),
+                    x.clone(),
+                    lg.clone(),
+                    e[0].clone(),
+                    e[1].clone(),
+                    e[2].clone(),
+                    e[3].clone(),
+                    e[4].clone(),
+                    e[5].clone(),
+                    e[6].clone(),
+                    e[7].clone(),
+                    e[8].clone(),
+                    e[9].clone(),
+                    e[10].clone(),
+                    e[11].clone(),
                 ],
                 &[act.clone(), pick.clone(), wts.clone()],
             )?;
@@ -989,8 +1034,15 @@ impl Run {
                 enc,
                 down_role,
                 &[
-                    act.clone(), pick.clone(), e[12].clone(), e[13].clone(), e[14].clone(),
-                    e[15].clone(), e[16].clone(), e[17].clone(), rows_buf.clone(),
+                    act.clone(),
+                    pick.clone(),
+                    e[12].clone(),
+                    e[13].clone(),
+                    e[14].clone(),
+                    e[15].clone(),
+                    e[16].clone(),
+                    e[17].clone(),
+                    rows_buf.clone(),
                 ],
                 std::slice::from_ref(y),
             )?;
@@ -1001,9 +1053,31 @@ impl Run {
             let pipes = self.xnew_pipes.as_ref().expect("compileXnew");
             enc.set_pipeline(&pipes.xfused);
             let fb: Vec<&Buf> = vec![
-                x, lg, &e[0], &e[1], &e[2], &e[3], &e[4], &e[5], &e[6], &e[7], &e[8], &e[9],
-                &e[10], &e[11], &e[12], &e[13], &e[14], &e[15], &e[16], &e[17], pick, wts, y,
-                &pipes.xpart, &pipes.xdone,
+                x,
+                lg,
+                &e[0],
+                &e[1],
+                &e[2],
+                &e[3],
+                &e[4],
+                &e[5],
+                &e[6],
+                &e[7],
+                &e[8],
+                &e[9],
+                &e[10],
+                &e[11],
+                &e[12],
+                &e[13],
+                &e[14],
+                &e[15],
+                &e[16],
+                &e[17],
+                pick,
+                wts,
+                y,
+                &pipes.xpart,
+                &pipes.xdone,
             ];
             for (j, b) in fb.iter().enumerate() {
                 enc.set_buffer(&b.b, b.off, j);
@@ -1022,7 +1096,10 @@ impl Run {
                 for (j, b) in [lg, rows_buf, pick, wts, &pipes.ul].iter().enumerate() {
                     enc.set_buffer(&b.b, b.off, j);
                 }
-                enc.dispatch((32 * self.rows.get() as u64, 1, 1), (32 * self.rows.get() as u64, 1, 1));
+                enc.dispatch(
+                    (32 * self.rows.get() as u64, 1, 1),
+                    (32 * self.rows.get() as u64, 1, 1),
+                );
                 if !self.serial {
                     enc.barrier();
                 }
@@ -1032,8 +1109,8 @@ impl Run {
             }
             enc.set_pipeline(&pipes.ggu);
             let ggu: Vec<&Buf> = vec![
-                x, &pipes.ul, &e[0], &e[1], &e[2], &e[3], &e[4], &e[5], &e[6], &e[7], &e[8],
-                &e[9], &e[10], &e[11], act, rows_buf,
+                x, &pipes.ul, &e[0], &e[1], &e[2], &e[3], &e[4], &e[5], &e[6], &e[7], &e[8], &e[9],
+                &e[10], &e[11], act, rows_buf,
             ];
             for (j, b) in ggu.iter().enumerate() {
                 enc.set_buffer(&b.b, b.off, j);
@@ -1074,7 +1151,11 @@ impl Run {
         if !self.serial {
             enc.barrier();
         }
-        enc.set_pipeline(if self.xsx { &pipes.xdown_sx } else { &pipes.xdown });
+        enc.set_pipeline(if self.xsx {
+            &pipes.xdown_sx
+        } else {
+            &pipes.xdown
+        });
         let dn: Vec<&Buf> = vec![
             act, pick, &e[12], &e[13], &e[14], &e[15], &e[16], &e[17], rows_buf, y,
         ];
@@ -1189,7 +1270,10 @@ mod tests {
         // xnew is off by default: no expert pipelines
         assert!(r.xnew_pipes.is_none());
         // every role's site resolves through call_as's lookup shape
-        let s = r.roles.get("lane_qmm_bytes_grouped@att.o|1").expect("the site");
+        let s = r
+            .roles
+            .get("lane_qmm_bytes_grouped@att.o|1")
+            .expect("the site");
         assert_eq!(
             "custom_kernel_lane_qmm_bytes_grouped_68a0697c6f38c26d_bfloat16_t_float_uint32_t_bfloat16_t_int32_t_bfloat16_t",
             s.v.name
@@ -1423,11 +1507,23 @@ impl Select {
             return Ok(());
         }
         let at = catch_slot(buf_i32(&mut self.starts.b, CATCH * 64), k, l.pooled_n());
-        let out = Buf { b: l.pooled().b.clone(), off: l.pooled().off + l.pooled_n() * 128 * 2 };
+        let out = Buf {
+            b: l.pooled().b.clone(),
+            off: l.pooled().off + l.pooled_n() * 128 * 2,
+        };
         r.bind_v(
             enc,
             &self.pool,
-            &[l.raw().clone(), Buf { b: self.starts.b.clone(), off: at }, l.pool().clone(), eps.clone(), log2base.clone()],
+            &[
+                l.raw().clone(),
+                Buf {
+                    b: self.starts.b.clone(),
+                    off: at,
+                },
+                l.pool().clone(),
+                eps.clone(),
+                log2base.clone(),
+            ],
             std::slice::from_ref(&out),
         )?;
         enc.dispatch((128, (upto - l.pooled_n()) as u64, 1), (128, 1, 1));
@@ -1457,12 +1553,21 @@ impl Select {
         let last = (pos + rows) / 4;
         if last > l.pooled_n() {
             buf_i32(&mut self.start.b, 1)[0] = l.pooled_n() as i32; // read at run time: one window a command buffer
-            let out = Buf { b: l.pooled().b.clone(), off: l.pooled().off + l.pooled_n() * 128 * 2 };
+            let out = Buf {
+                b: l.pooled().b.clone(),
+                off: l.pooled().off + l.pooled_n() * 128 * 2,
+            };
             bind_shapes(
                 shapes,
                 enc,
                 &self.pool,
-                &[l.raw().clone(), self.start.clone(), l.pool().clone(), eps.clone(), log2base.clone()],
+                &[
+                    l.raw().clone(),
+                    self.start.clone(),
+                    l.pool().clone(),
+                    eps.clone(),
+                    log2base.clone(),
+                ],
                 std::slice::from_ref(&out),
             )?;
             enc.dispatch((128, (last - l.pooled_n()) as u64, 1), (128, 1, 1));
@@ -1476,9 +1581,15 @@ impl Select {
         buf_i32(&mut self.q_shape, 3).copy_from_slice(&[rows as i32, 4, 128]);
         buf_i32(&mut self.sc_shape, 2).copy_from_slice(&[rows as i32, nb as i32]);
         buf_i32(&mut self.ids_shape, 2).copy_from_slice(&[rows as i32, KW as i32]);
-        shapes.borrow_mut().insert("POOLED_shape".into(), self.pooled_shape.clone());
-        shapes.borrow_mut().insert("Q_shape".into(), self.q_shape.clone());
-        shapes.borrow_mut().insert("SC_shape".into(), self.sc_shape.clone());
+        shapes
+            .borrow_mut()
+            .insert("POOLED_shape".into(), self.pooled_shape.clone());
+        shapes
+            .borrow_mut()
+            .insert("Q_shape".into(), self.q_shape.clone());
+        shapes
+            .borrow_mut()
+            .insert("SC_shape".into(), self.sc_shape.clone());
         if let Some(pipe) = &self.nax_scores {
             enc.set_pipeline(pipe);
             enc.set_buffer(&iq.b, iq.off, 0);
@@ -1487,7 +1598,11 @@ impl Select {
             enc.set_value(&prm, 2);
             enc.set_buffer(&self.sc.b, self.sc.off, 3);
             enc.dispatch(
-                ((nb.div_ceil(64)) as u64 * 128, (rows.div_ceil(32)) as u64, 1),
+                (
+                    (nb.div_ceil(64)) as u64 * 128,
+                    (rows.div_ceil(32)) as u64,
+                    1,
+                ),
                 (128, 1, 1),
             );
         } else {
@@ -1567,7 +1682,10 @@ impl GSelect {
     }
 
     pub fn view(&self, at: usize) -> Buf {
-        Buf { b: self.sel.b.clone(), off: at * 4 }
+        Buf {
+            b: self.sel.b.clone(),
+            off: at * 4,
+        }
     }
 }
 
@@ -1839,10 +1957,7 @@ mod rounds_tests {
             .map(|k| catch_slot(&mut words, k, if k + 1 < CATCH { 648 + k } else { 0 })) // pair rank 0: the head pooled none
             .collect();
         for (k, a) in at.iter().enumerate() {
-            assert_eq!(
-                if k + 1 < CATCH { 648 + k } else { 0 } as i32,
-                words[a / 4]
-            );
+            assert_eq!(if k + 1 < CATCH { 648 + k } else { 0 } as i32, words[a / 4]);
         }
     }
 
@@ -1898,8 +2013,13 @@ mod rounds_tests {
         .unwrap();
         let pipe = lib.pipeline(r.device(), "fz_noop", false).unwrap();
         let dummy = Rc::new(Variant {
-            inputs: vec![], outputs: vec![], meta: vec![],
-            pipe, file: String::new(), name: "fz_noop".into(), text: String::new(),
+            inputs: vec![],
+            outputs: vec![],
+            meta: vec![],
+            pipe,
+            file: String::new(),
+            name: "fz_noop".into(),
+            text: String::new(),
         });
         let mut sel = Select {
             pool: dummy.clone(),
@@ -2049,7 +2169,11 @@ impl Model {
         if !r.fused_xsum {
             r.call(
                 enc,
-                if k == D { "lane_qmm_xsum#[2560]" } else { "lane_qmm_xsum#[6144]" },
+                if k == D {
+                    "lane_qmm_xsum#[2560]"
+                } else {
+                    "lane_qmm_xsum#[6144]"
+                },
                 &[x.clone(), self.t.mdims.clone()],
                 std::slice::from_ref(&self.t.xs),
             )?;
@@ -2057,7 +2181,13 @@ impl Model {
         r.call(
             enc,
             role,
-            &[x.clone(), self.t.xs.clone(), l.wq.clone(), l.sbt.clone(), self.t.mdims.clone()],
+            &[
+                x.clone(),
+                self.t.xs.clone(),
+                l.wq.clone(),
+                l.sbt.clone(),
+                self.t.mdims.clone(),
+            ],
             std::slice::from_ref(y),
         )
     }
@@ -2075,7 +2205,11 @@ impl Model {
         up: &str,
         inj: &Buf,
     ) -> Result<()> {
-        let as_rows = if r.hc_mma && r.rows.get() > 1 { 8 } else { r.rows.get() };
+        let as_rows = if r.hc_mma && r.rows.get() > 1 {
+            8
+        } else {
+            r.rows.get()
+        };
         r.hc_project(
             enc,
             down,
@@ -2141,7 +2275,11 @@ impl Model {
                 let in_seg = at as i64 - (before + 1);
                 let mut sh = [0i64; 3];
                 for s in 0..3 {
-                    sh[s] = if in_seg >= s as i64 { seq[at - s] } else { p_eos };
+                    sh[s] = if in_seg >= s as i64 {
+                        seq[at - s]
+                    } else {
+                        p_eos
+                    };
                 }
                 for ng in 2..4 {
                     let mut mixed: i64 = sh[0].wrapping_mul(p_mult[0]);
@@ -2150,8 +2288,7 @@ impl Model {
                     }
                     for k in 0..8 {
                         let hh = (ng - 2) * 8 + k;
-                        out[row * 16 + hh] =
-                            (mixed.rem_euclid(p_sizes[hh]) + p_offsets[hh]) as u32;
+                        out[row * 16 + hh] = (mixed.rem_euclid(p_sizes[hh]) + p_offsets[hh]) as u32;
                     }
                 }
             }
@@ -2292,7 +2429,12 @@ impl Model {
         r.call(
             enc,
             "qa_embed_rows@embed",
-            &[ids.clone(), self.embed[0].clone(), self.embed[1].clone(), self.embed[2].clone()],
+            &[
+                ids.clone(),
+                self.embed[0].clone(),
+                self.embed[1].clone(),
+                self.embed[2].clone(),
+            ],
             std::slice::from_ref(&self.t.h[0]),
         )?;
         let mut pending = false; // a MoE's grouped norm waits for the PLE layer's write
@@ -2310,7 +2452,12 @@ impl Model {
                 for table in p.tables.iter().take(3 * GROUPS) {
                     tabs.push(table.clone());
                 }
-                r.call(enc, "qa_ple_lookup@ple", &tabs, std::slice::from_ref(&self.t.emb))?;
+                r.call(
+                    enc,
+                    "qa_ple_lookup@ple",
+                    &tabs,
+                    std::slice::from_ref(&self.t.emb),
+                )?;
                 self.lane(
                     r,
                     enc,
@@ -2333,7 +2480,10 @@ impl Model {
                     ],
                     &[
                         self.t.gated.clone(),
-                        Buf { b: p.cin.b.clone(), off: PLE_TAIL * WIDE * 2 },
+                        Buf {
+                            b: p.cin.b.clone(),
+                            off: PLE_TAIL * WIDE * 2,
+                        },
                     ],
                 )?;
                 r.call(
@@ -2429,7 +2579,10 @@ impl Model {
                 r.copy_kept(
                     enc,
                     &self.t.pick,
-                    &Buf { b: pb.b.clone(), off: pb.off + i * MAXR * 10 * 4 },
+                    &Buf {
+                        b: pb.b.clone(),
+                        off: pb.off + i * MAXR * 10 * 4,
+                    },
                     rows * 10,
                     0,
                     0,
@@ -2466,7 +2619,15 @@ impl Model {
             "qa_hc_up@mix",
             &self.t.inj_a,
         )?;
-        self.lane(r, enc, &self.t.mixed, D, &self.head, "lane_qmm_bytes_grouped@head", &self.t.logits)?;
+        self.lane(
+            r,
+            enc,
+            &self.t.mixed,
+            D,
+            &self.head,
+            "lane_qmm_bytes_grouped@head",
+            &self.t.logits,
+        )?;
         let glue = r.glue.as_ref().expect("compileGlue");
         enc.set_pipeline(&glue.argmax);
         enc.set_buffer(&self.t.logits.b, 0, 0);
@@ -2499,8 +2660,14 @@ impl Model {
             &self.t.p,
         )?;
         let a = self.state;
-        let cs_in = Buf { b: l.cs[a].b.clone(), off: l.cs[a].off + self.state_row * CS_ROW };
-        let so_in = Buf { b: l.so[a].b.clone(), off: l.so[a].off + self.state_row * SO_ROW };
+        let cs_in = Buf {
+            b: l.cs[a].b.clone(),
+            off: l.cs[a].off + self.state_row * CS_ROW,
+        };
+        let so_in = Buf {
+            b: l.so[a].b.clone(),
+            off: l.so[a].off + self.state_row * SO_ROW,
+        };
         r.touch(enc, &l.out.wq);
         r.touch(enc, &l.out.sbt);
         let gins = [
@@ -2514,7 +2681,11 @@ impl Model {
             self.t.eps.clone(),
             self.t.rows.clone(),
         ];
-        let gouts = [self.t.gout.clone(), l.cs[1 - a].clone(), l.so[1 - a].clone()];
+        let gouts = [
+            self.t.gout.clone(),
+            l.cs[1 - a].clone(),
+            l.so[1 - a].clone(),
+        ];
         if let Some(recs) = self.kept_state(r) {
             let li = i - i / 4;
             crate::gdn::step_kept(
@@ -2554,13 +2725,7 @@ impl Model {
     /// A sparse-attention layer's projection, prep, cache write, (maybe
     /// selected) attention and merge (upstream windowEncode's else
     /// branch).
-    fn att_layer(
-        &mut self,
-        r: &Run,
-        enc: &Encoder<'_>,
-        li: usize,
-        rows: usize,
-    ) -> Result<()> {
+    fn att_layer(&mut self, r: &Run, enc: &Encoder<'_>, li: usize, rows: usize) -> Result<()> {
         {
             let l = &self.layers[li];
             self.lane(
@@ -2591,10 +2756,16 @@ impl Model {
             if r.skip & (1 << 5) == 0 {
                 let glue = r.glue.as_ref().expect("compileGlue");
                 enc.set_pipeline(&glue.kv);
-                for (j, b) in
-                    [&self.t.kout, &self.t.p, &l.keys, &l.vals, &l.raw, &self.t.kvmeta]
-                        .iter()
-                        .enumerate()
+                for (j, b) in [
+                    &self.t.kout,
+                    &self.t.p,
+                    &l.keys,
+                    &l.vals,
+                    &l.raw,
+                    &self.t.kvmeta,
+                ]
+                .iter()
+                .enumerate()
                 {
                     enc.set_buffer(&b.b, b.off, j);
                 }
@@ -2611,8 +2782,11 @@ impl Model {
         if !gpu_round && r.sel.borrow().is_some() {
             let any = r.sel.borrow_mut().as_mut().unwrap().meta(pos, rows);
             if any {
-                let (iq, eps, l2b) =
-                    (self.t.iq.clone(), self.t.eps.clone(), self.t.log2base.clone());
+                let (iq, eps, l2b) = (
+                    self.t.iq.clone(),
+                    self.t.eps.clone(),
+                    self.t.log2base.clone(),
+                );
                 let l_mut = &mut self.layers[li];
                 let mut sl = r.sel.borrow_mut();
                 let sl = sl.as_mut().unwrap();
@@ -2631,9 +2805,16 @@ impl Model {
             let sl = sel.as_ref().unwrap();
             let glue = r.glue.as_ref().expect("compileGlue");
             enc.set_pipeline(&glue.pool_abs);
-            for (j, b) in [&l.raw, &g.sel, &l.pool, &self.t.eps, &self.t.log2base, &l.pooled]
-                .iter()
-                .enumerate()
+            for (j, b) in [
+                &l.raw,
+                &g.sel,
+                &l.pool,
+                &self.t.eps,
+                &self.t.log2base,
+                &l.pooled,
+            ]
+            .iter()
+            .enumerate()
             {
                 enc.set_buffer(&b.b, b.off, j);
             }
@@ -2641,9 +2822,15 @@ impl Model {
             if !r.serial {
                 enc.barrier();
             }
-            r.shapes.borrow_mut().insert("POOLED_shape".into(), g.pooled_shape.clone());
-            r.shapes.borrow_mut().insert("Q_shape".into(), g.q_shape[rows].clone());
-            r.shapes.borrow_mut().insert("SC_shape".into(), g.sc_shape.clone());
+            r.shapes
+                .borrow_mut()
+                .insert("POOLED_shape".into(), g.pooled_shape.clone());
+            r.shapes
+                .borrow_mut()
+                .insert("Q_shape".into(), g.q_shape[rows].clone());
+            r.shapes
+                .borrow_mut()
+                .insert("SC_shape".into(), g.sc_shape.clone());
             r.bind_v(
                 enc,
                 &sl.scores,
@@ -2651,7 +2838,11 @@ impl Model {
                 std::slice::from_ref(&g.sc),
             )?;
             enc.dispatch(
-                ((g.nb_ub.div_ceil(8)) as u64 * 256, (rows.div_ceil(8)) as u64, 1),
+                (
+                    (g.nb_ub.div_ceil(8)) as u64 * 256,
+                    (rows.div_ceil(8)) as u64,
+                    1,
+                ),
                 (256, 1, 1),
             );
             if !r.serial {
@@ -2668,7 +2859,9 @@ impl Model {
                 enc.barrier();
             }
             let dense_ids = r.shapes.borrow().get("IDS_shape").cloned();
-            r.shapes.borrow_mut().insert("IDS_shape".into(), g.ids_shape[rows].clone());
+            r.shapes
+                .borrow_mut()
+                .insert("IDS_shape".into(), g.ids_shape[rows].clone());
             r.call(
                 enc,
                 "q4_attn_parts#[24, 256]",
@@ -2851,10 +3044,18 @@ impl Model {
         // launches (the meta mutates the Select and the head's pooled_n)
         let mut selected: Option<(Buf, Buf, Buf)> = None;
         if !gpu_round && r.sel.borrow().is_some() {
-            let any = r.sel.borrow_mut().as_mut().unwrap().meta(self.mtp.pos, rows);
+            let any = r
+                .sel
+                .borrow_mut()
+                .as_mut()
+                .unwrap()
+                .meta(self.mtp.pos, rows);
             if any {
-                let (iq, eps, l2b) =
-                    (self.t.iq.clone(), self.t.eps.clone(), self.t.log2base.clone());
+                let (iq, eps, l2b) = (
+                    self.t.iq.clone(),
+                    self.t.eps.clone(),
+                    self.t.log2base.clone(),
+                );
                 let hpos = self.mtp.pos;
                 let h = &mut self.mtp;
                 let mut sl = r.sel.borrow_mut();
@@ -2872,7 +3073,12 @@ impl Model {
         r.call(
             enc,
             "mtp:qa_embed_rows@embed",
-            &[ids.clone(), self.embed[0].clone(), self.embed[1].clone(), self.embed[2].clone()],
+            &[
+                ids.clone(),
+                self.embed[0].clone(),
+                self.embed[1].clone(),
+                self.embed[2].clone(),
+            ],
             std::slice::from_ref(&h.emb),
         )?;
         r.call(
@@ -3043,9 +3249,15 @@ impl Model {
             if !r.serial {
                 enc.barrier();
             }
-            r.shapes.borrow_mut().insert("POOLED_shape".into(), g.pooled_shape.clone());
-            r.shapes.borrow_mut().insert("Q_shape".into(), g.q_shape[rows].clone());
-            r.shapes.borrow_mut().insert("SC_shape".into(), g.sc_shape.clone());
+            r.shapes
+                .borrow_mut()
+                .insert("POOLED_shape".into(), g.pooled_shape.clone());
+            r.shapes
+                .borrow_mut()
+                .insert("Q_shape".into(), g.q_shape[rows].clone());
+            r.shapes
+                .borrow_mut()
+                .insert("SC_shape".into(), g.sc_shape.clone());
             r.bind_v(
                 enc,
                 &ss.scores,
@@ -3053,7 +3265,11 @@ impl Model {
                 std::slice::from_ref(&g.sc),
             )?;
             enc.dispatch(
-                ((g.nb_ub.div_ceil(8)) as u64 * 256, (rows.div_ceil(8)) as u64, 1),
+                (
+                    (g.nb_ub.div_ceil(8)) as u64 * 256,
+                    (rows.div_ceil(8)) as u64,
+                    1,
+                ),
                 (256, 1, 1),
             );
             if !r.serial {
@@ -3070,7 +3286,9 @@ impl Model {
                 enc.barrier();
             }
             let dense_ids = r.shapes.borrow().get("IDS_shape").cloned();
-            r.shapes.borrow_mut().insert("IDS_shape".into(), g.ids_shape[rows].clone());
+            r.shapes
+                .borrow_mut()
+                .insert("IDS_shape".into(), g.ids_shape[rows].clone());
             r.call(
                 enc,
                 "mtp:q4_attn_parts#[24, 256]",
@@ -3210,7 +3428,13 @@ impl Model {
         r.call(
             enc,
             "mtp:q4_hc_norm_grouped#[10240]",
-            &[h.h[0].clone(), t.inj_m.clone(), t.ydown.clone(), t.wts.clone(), t.lg.clone()],
+            &[
+                h.h[0].clone(),
+                t.inj_m.clone(),
+                t.ydown.clone(),
+                t.wts.clone(),
+                t.lg.clone(),
+            ],
             &[h.h[1].clone(), t.ssp.clone()],
         )?;
         drop(t);
@@ -3325,7 +3549,10 @@ impl Model {
             d = self.mtp_run(
                 r,
                 &nexts[at..at + n],
-                &Buf { b: streams.b.clone(), off: streams.off + at * WIDE * 2 },
+                &Buf {
+                    b: streams.b.clone(),
+                    off: streams.off + at * WIDE * 2,
+                },
             )?;
             at += n;
         }
@@ -3389,7 +3616,11 @@ pub struct DepthRule {
 
 impl Default for DepthRule {
     fn default() -> Self {
-        DepthRule { rate: 0.6, depth: 3, pair: false }
+        DepthRule {
+            rate: 0.6,
+            depth: 3,
+            pair: false,
+        }
     }
 }
 
@@ -3507,7 +3738,10 @@ mod model_tests {
     /// to 8 and falls back (upstream's test).
     #[test]
     fn the_depth_rule_pins() {
-        let mut pair = DepthRule { pair: true, ..Default::default() };
+        let mut pair = DepthRule {
+            pair: true,
+            ..Default::default()
+        };
         for _ in 0..20 {
             pair.update(pair.pick(), pair.pick());
         }
@@ -3699,7 +3933,10 @@ pub(crate) mod test_support {
             us: b(r),
             ub: b(r),
         };
-        let lane = |r: &mut Run| Lane { wq: b(r), sbt: b(r) };
+        let lane = |r: &mut Run| Lane {
+            wq: b(r),
+            sbt: b(r),
+        };
         let mut ls = Vec::new();
         for i in 0..layers {
             ls.push(Layer {
@@ -3853,7 +4090,6 @@ pub(crate) mod test_support {
             marks: None,
         }
     }
-
 }
 
 impl Model {
@@ -3976,7 +4212,9 @@ impl Model {
                     tables.push(r.group(16 * g, 16, "scales")?);
                     tables.push(r.group(16 * g, 16, "biases")?);
                 }
-                tables.try_into().map_err(|_| Error::NoTensor("tables".into()))?
+                tables
+                    .try_into()
+                    .map_err(|_| Error::NoTensor("tables".into()))?
             },
             cin: b(r, (PLE_TAIL + MAXR) * WIDE * 2)?,
             hist: [ple_values.eos, ple_values.eos],
@@ -4029,7 +4267,8 @@ impl Model {
             vocab: i32_buf(r, &[VOCAB as i32])?,
         };
         // the MTP head
-        let ids_n = draft_count(r.entry("mtp.draft_ids")?.len).map_err(|_| Error::NoTensor("draft ids".into()))?;
+        let ids_n = draft_count(r.entry("mtp.draft_ids")?.len)
+            .map_err(|_| Error::NoTensor("draft ids".into()))?;
         let ids = r.load("mtp.draft_ids")?;
         let ex_mtp: [Buf; 18] = {
             let mut ex: Vec<Buf> = Vec::with_capacity(18);
@@ -4047,7 +4286,8 @@ impl Model {
                     ))?);
                 }
             }
-            ex.try_into().map_err(|_| Error::NoTensor("mtp ex".into()))?
+            ex.try_into()
+                .map_err(|_| Error::NoTensor("mtp ex".into()))?
         };
         let slots: Vec<Slot> = (0..2 * MAXR)
             .map(|_| Slot {
@@ -4117,7 +4357,14 @@ impl Model {
             state_row: 0,
             gpu_seconds: 0.0,
             mtp,
-            last: Buf { b: Buf { b: r.gpu.buffer_with_len(64), off: 0 }.b, off: 0 },
+            last: Buf {
+                b: Buf {
+                    b: r.gpu.buffer_with_len(64),
+                    off: 0,
+                }
+                .b,
+                off: 0,
+            },
             recs: None,
             rec_slot: 0,
             marks: None,

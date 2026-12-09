@@ -374,6 +374,39 @@ pub fn touch(r: &Run, enc: &tensorfold_metal::Encoder<'_>, l: &Lane) {
     }
 }
 
+/// `w` on `enc` at `rows` rows, unless the role is knocked out
+/// (lane_w.zig:115 launch). Upstream reads the run's own encoder and cache;
+/// the encoder is a parameter and the cache is passed beside the run because
+/// a pass borrows the GPU the run owns.
+///
+/// # Errors
+/// As [`encode`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors upstream lane_w.zig:115 launch plus the split borrows"
+)]
+pub fn launch(
+    r: &Run,
+    enc: &tensorfold_metal::Encoder<'_>,
+    cache: &mut Cache,
+    w: &Wide,
+    role: &str,
+    x: &Buf,
+    mdims: &Buf,
+    rows: usize,
+    y: &Buf,
+) -> Result<(), PipelineError> {
+    if r.skip & Run::class(role) != 0 {
+        return Ok(());
+    }
+    let device = r.device().clone();
+    encode(enc, &device, cache, w, x, mdims, rows, y)?;
+    if !r.serial {
+        enc.barrier();
+    }
+    Ok(())
+}
+
 /// K slices for an n by k product as lane_qmm.split_k: fixed by the shape,
 /// never by the row count (lane_w.zig:39 splitK).
 pub fn split_k(n: usize, k: usize) -> usize {
@@ -737,5 +770,62 @@ mod tests {
             pipeline(device, &mut cache, Spec { n: 33, ..s }),
             Err(PipelineError::Lane(LaneError::LaneShape))
         ));
+    }
+
+    /// The dispatch walk: a launched run writes its output through the real
+    /// lane kernel. Zero tables and inputs make every output zero, which
+    /// pins the plumbing (spec, buffers, grid, mdims); the exact arithmetic
+    /// is upstream's golden lane test, not yet ported.
+    #[test]
+    fn a_lane_launch_dispatches_into_its_output() {
+        let Some(gpu) = tensorfold_metal::Gpu::open() else {
+            return;
+        };
+        // one run: 4 columns over 64 inputs at 4/32
+        let wq = gpu.buffer_with_len(4 * (64 * 4 / 32) * 4);
+        let sbt = gpu.buffer_with_len((64 / 32) * 4 * 2 * 2);
+        let x = gpu.buffer_with_len(64 * 2);
+        let mut mdims = gpu.buffer_with_len(8);
+        mdims.bytes_mut().copy_from_slice(
+            &[1i32, 16]
+                .iter()
+                .flat_map(|v| v.to_ne_bytes())
+                .collect::<Vec<_>>(),
+        );
+        let y = gpu.buffer_with_len(4 * 2);
+        let wide = Wide {
+            runs: vec![Product {
+                wq: Buf { b: wq, off: 0 },
+                sbt: Buf { b: sbt, off: 0 },
+                n: 4,
+                k: 64,
+                bits: 4,
+                group: 32,
+                map: None,
+                tiled: false,
+            }],
+            n: 4,
+        };
+        let r = Run::init(gpu);
+        let mut cache = Cache::new();
+        let pass = r.gpu.compute_pass();
+        let enc = pass.encoder();
+        launch(
+            &r,
+            &enc,
+            &mut cache,
+            &wide,
+            "lane_qmm_bytes_grouped@att.o",
+            &Buf { b: x, off: 0 },
+            &Buf { b: mdims, off: 0 },
+            1,
+            &Buf {
+                b: y.clone(),
+                off: 0,
+            },
+        )
+        .unwrap();
+        pass.submit().unwrap();
+        assert!(y.bytes().iter().all(|b| *b == 0));
     }
 }
