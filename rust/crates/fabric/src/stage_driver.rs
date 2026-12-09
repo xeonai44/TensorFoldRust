@@ -543,10 +543,9 @@ impl Hop for Link<'_, '_> {
         if let Some(p) = self.sent.take() {
             echoed(self.ring, self.round, &p, self.echo)?;
         }
-        let h = self.ring.recv(crate::stage_frame::Kind::Rows, self.round, bytes).map_err(|e| { eprintln!("link take recv: {e:?}"); e })?;
-        let r = plan::check_rows(h, self.plan, self.bound).map_err(|e| { eprintln!("link take check: {e:?} h {} {}", h.rows, h.bytes); e })?;
+        let h = self.ring.recv(crate::stage_frame::Kind::Rows, self.round, bytes)?;
+        let r = plan::check_rows(h, self.plan, self.bound)?;
         if r.rows as usize != rows {
-            eprintln!("link take rows: got {} want {rows}", r.rows);
             return Err(DriverError::PromptParts.into());
         }
         Ok(())
