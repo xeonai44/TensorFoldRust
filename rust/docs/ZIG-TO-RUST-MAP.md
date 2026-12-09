@@ -3835,3 +3835,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/slide_input.zig` | 40 | `crates/server/src/slide_input.rs` | Lessons take text only: any media-bearing field (images, image parts, messages, content) refuses before a model or learner call, an array text refuses, a missing or non-string text is its own refusal, and each refusal carries its message. Upstream's walk passes.
+
+## Ported (Phase 3, three-hundred-eighty-ninth tranche of the synced census — the rank key)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `platform/rank_key.zig` | 177 | `crates/core/src/rank_key.rs` | A rank group's shared key: the owner-only regular file (mode checked) read up to 4 KiB, its trailing whitespace dropped and SHA-256'd at a caller's least length; 32 bytes of kernel randomness a nonce; the HMAC-SHA256 over parts (written over the ported SHA-256, the Zig std supplying one); and the constant-time comparison. Two walks cover the digest and length rules, the file mode and type refusals, the MAC binding every part, and the fresh nonces.
