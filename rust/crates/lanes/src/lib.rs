@@ -39,6 +39,7 @@ pub mod hold_price;
 pub mod lane_trace;
 pub mod long_loop;
 pub mod mtp_policy;
+pub mod pocket_usage;
 pub mod prefill_widths;
 pub mod readout;
 pub mod step_cap;

@@ -3781,3 +3781,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `lanes/long_loop.zig` | 115 | `crates/lanes/src/long_loop.rs` | Long reasoning loops: a repeated passage found from where each 32-token run ended. The index chains each run's end to the previous end with the same hash (reserved before publication, committed without a failing allocation), and `cycle_at` walks back to a run at least the shortest period old, then checks max(period, 1024) tokens all equal to a period before. Both upstream walks pass (a repeated passage firing at the same token in windows of 1 and 6; no fire for non-repeating or nearly-repeated text). The crate now names its core dependency for the shared Wyhash and test generator.
+
+## Ported (Phase 3, three-hundred-eightieth tranche of the synced census — the pocket usage)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `lanes/pocket_usage.zig` | 141 | `crates/lanes/src/pocket_usage.rs` | Prompt firing receipts: the audit floor and layer ceiling, the enable rule (learning and forgetting, and only the legacy branch with a consuming observer), the 64-neuron mask with its completeness mark (merge, has), the firing rule, the Metal products (widths past 64 or a non-finite activation marking incomplete without shifting), the observer trait, and the row-mask **`Capture`** (init, chunk start over the prefix's union, per-layer row writes, the union through a position, and a saved restore). Both upstream walks pass (the strict floor, negative firing, the interior marks and restored prefixes; 64/65/128 neurons never shifting outside the mask).
