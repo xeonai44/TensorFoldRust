@@ -4016,3 +4016,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/fsr/catalog.zig` | 98 | `crates/core/src/fsr_catalog.rs` | Header-only spans for the routed experts and the PLE rows: the projection and component names, the expert spans a block a layer (the draft layer last) with per-component strides checked, the strides-only walk for locality tracing, and the PLE shards with their recipe checks and uniform rows. Upstream's expert walk passes (spans, strides, the draft layer's file) plus a PLE walk (a valid recipe, the width and shard refusals).
+
+## Ported (Phase 3, four-hundred-nineteenth tranche of the synced census — the restore identity)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `sessions/restore.zig` | 39 | `crates/core/src/restore.rs` | The leader's restored-entry identity before any rank mutates its slot: the position and 16-byte key, the three signed wire words that keep the key's high bits, the decode refusing a short or negative position, and the check against a slot index (`Holds`). Upstream's walk passes.

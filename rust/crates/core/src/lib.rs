@@ -49,6 +49,7 @@ pub mod embedding_vector;
 pub mod qwen_vl_rope;
 pub mod rank_auth;
 pub mod rank_key;
+pub mod restore;
 pub mod row_cutover;
 pub mod rows_chain;
 pub mod rows_starts;
