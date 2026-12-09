@@ -654,3 +654,24 @@ Metal fence implements `Fence<Pass>`.
 this Mac; core 290/0, metal 20/0, strict clippy clean. The pass is single-threaded by
 construction (the raw encoder pointer is not `Send`), which matches the command owner's
 contract: the owner thread encodes.
+
+## ADR-036: The warm path's runtime model is a separate port, not a leaf
+
+**Context:** `variants::patched`, `scale_index::build`/`bind` and `engine_warm::all` need the
+runtime fields that upstream keeps outside `replay.zig` -- `sb_index`, the `sbix` map
+(`replay_run.zig:78-79`), buffer release, the encoder and the FSR stream handle.
+`replay_run.zig` is 569 lines and unported; the port's `replay::Run` models the loaded
+pack and its buffers, not that runtime state. The pure pieces before them are landed:
+the width table and its helpers, `experts4`, `variants`' key/constants/`source`,
+`scale_pairs`, `lane_w`'s host and Metal halves, and `rows_w`'s geometry.
+
+**Decision:** Do not half-extend `Run`. The next unit is `replay_run.zig`'s runtime model
+(or the subset the warm path needs) as its own ported tranche, with the `sbix` map,
+buffer release and encoder ownership designed together; `variants::patched` and
+`scale_index` follow it. The FSR stream handle joins with the arena/file/stream
+integration it belongs to.
+
+**Consequences:** No tranche is claimed for the warm path's run-bound half this session.
+Everything before it is ported with upstream walks, tagged and pushed; the port is
+explicitly unfinished there, and `engine_warm::all` and `engine_widths::apply`'s Metal half
+remain open until the runtime model lands.
