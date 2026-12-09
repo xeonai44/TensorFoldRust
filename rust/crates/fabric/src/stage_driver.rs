@@ -1851,6 +1851,8 @@ mod tests {
         k: usize,
         /// The last stage echoes a round's plan short or empty.
         echo: Option<Echo>,
+        /// One rank describes another range than the layout's.
+        misdescribe: Option<(u32, boot::Range)>,
     }
 
     /// How the last stage mangles the echo (upstream driver_test.zig:275).
@@ -1894,7 +1896,13 @@ mod tests {
             plant: plants[o.rank as usize],
             ..fake::Engine::default()
         };
-        let own = describe::<fake::Fake>(&e, o.rank, o.world, mine, fake::PARALLEL, fake::CONTEXT).unwrap();
+        let mut said = mine;
+        if let Some((rank, range)) = case.misdescribe
+            && rank == o.rank
+        {
+            said = range;
+        }
+        let own = describe::<fake::Fake>(&e, o.rank, o.world, said, fake::PARALLEL, fake::CONTEXT).unwrap();
         let b = <fake::Fake as Binding>::boundary(&e);
         let model = boot::Model {
             version: <fake::Fake as Binding>::VERSION,
@@ -2229,5 +2237,44 @@ mod tests {
         assert_eq!(lead.complete().err(), Some(DriverError::NothingInFlight));
         assert_eq!(lead.in_flight(), 0);
         lead.deinit();
+    }
+
+    #[test]
+    fn a_follower_that_rolls_back_its_position_but_not_its_state_changes_the_bytes() {
+        // upstream driver_test.zig:383's test
+        let reference = whole();
+        for (layout, plants) in [
+            (&TWO[..], [fake::Plant::None, fake::Plant::NoRestore, fake::Plant::None]),
+            (&THREE[..], [fake::Plant::None, fake::Plant::None, fake::Plant::NoRestore]),
+        ] {
+            let res = ring_run(Case { layout, plants, ..Case::default() });
+            for x in &res[..layout.len()] {
+                assert_eq!(x.err, None);
+            }
+            assert_ne!(reference, res[0].out);
+        }
+    }
+
+    #[test]
+    fn a_follower_that_drops_a_rollback_is_refused_by_name_and_rank_0_ends() {
+        // upstream driver_test.zig:388's test (the 5 s ring timeout ends rank 0)
+        let res = ring_run(Case {
+            layout: &THREE,
+            plants: [fake::Plant::None, fake::Plant::NoRollback, fake::Plant::None],
+            ..Case::default()
+        });
+        assert_eq!(res[1].err.as_deref(), Some("OtherPosition"));
+        assert!(res[0].err.is_some());
+    }
+
+    #[test]
+    fn a_stage_that_describes_another_range_than_the_layouts_is_refused_at_boot() {
+        // upstream driver_test.zig:396's test
+        let res = ring_run(Case {
+            layout: &THREE,
+            misdescribe: Some((2, boot::Range { first: 4, end: 6 })),
+            ..Case::default()
+        });
+        assert_eq!(res[0].err.as_deref(), Some("Boot(OtherRange)"));
     }
 }
