@@ -1,14 +1,16 @@
 //! Prompt products at any MLX width: which weights take which width.
 //!
 //! Port of `zig/src/families/flashnext/prompt_w.zig:14-119` (the width
-//! records, the weight/pipeline registry, its queries, the qmmw compile and
-//! the registry fill). `attach` waits on a whole-prompt fixture.
+//! records, the weight/pipeline registry, its queries, the qmmw compile, the
+//! registry fill and `attach`).
 //!
 //! The qmmw kernel text is upstream's `kernels/metal/prefill/qmmw_nax.metal`,
 //! copied byte-identically.
 
+use crate::engine_widths::Experts;
+use crate::prompt::Prompt;
 use crate::prompt_index_source;
-use crate::replay::{Buf, Hc, Run};
+use crate::replay::{Buf, Hc, Model, Run};
 use tensorfold_metal::{Device, Library, Pipeline};
 
 /// One width's kernels: dense, split-K, sorted-expert gathers (32, 64, 128
@@ -59,7 +61,7 @@ pub struct Key {
 /// Every prompt weight by buffer and offset (6/32 too: a missing one is
 /// refused, never read at 6 bits) and its kernels
 /// (prompt_w.zig:29 Wide).
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Wide {
     pub weights: std::collections::HashMap<Key, Weight>,
     pub pipes: std::collections::HashMap<u32, Pipes>,
@@ -336,8 +338,116 @@ pub fn hc(
     Ok(())
 }
 
-// attach (:122) is deferred: it walks a whole `Prompt`, whose fixture the
-// port does not have yet.
+/// Why the attachment refused: the registry fill or the runner's table read.
+#[derive(Debug)]
+pub enum AttachError {
+    Compile(CompileError),
+    Replay(crate::replay::Error),
+}
+
+impl std::fmt::Display for AttachError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AttachError::Compile(e) => e.fmt(f),
+            AttachError::Replay(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for AttachError {}
+
+impl From<CompileError> for AttachError {
+    fn from(e: CompileError) -> Self {
+        AttachError::Compile(e)
+    }
+}
+
+impl From<crate::replay::Error> for AttachError {
+    fn from(e: crate::replay::Error) -> Self {
+        AttachError::Replay(e)
+    }
+}
+
+/// The prompt's weights at their widths: none on a 6/32 checkpoint, which
+/// keeps every recorded launch (prompt_w.zig:122 attach).
+///
+/// # Errors
+/// The registry fill's compile refusal or the runner's parts-table read.
+pub fn attach(p: &mut Prompt, m: &Model) -> Result<(), AttachError> {
+    const BODY: &str = include_str!("../../../kernels/metal/prefill/qmmw_nax.metal");
+    let (device, index) = {
+        let r = p.run();
+        (r.device().clone(), r.sb_index)
+    };
+    let mut w = Wide::default();
+    for i in 0..m.layers.len() {
+        let layer = &m.layers[i];
+        hc(&mut w, &device, BODY, &layer.ahc, index)?;
+        hc(&mut w, &device, BODY, &layer.mhc, index)?;
+        let x = layer.xw.unwrap_or(Experts {
+            gu: [6, 32, 6, 32],
+            down: [6, 32, 6, 32],
+        });
+        let widths = [
+            [x.gu[0], x.gu[1]],
+            [x.gu[0], x.gu[1]],
+            [x.gu[2], x.gu[3]],
+            [x.gu[2], x.gu[3]],
+            [x.down[0], x.down[1]],
+            [x.down[2], x.down[3]],
+        ];
+        for (j, v) in [0usize, 3, 6, 9, 12, 15].into_iter().zip(widths) {
+            if (layer.tfq3 || index) && (j == 0 || j == 3 || j == 12) {
+                if !layer.tfq3 && (v[0] != 6 || v[1] != 32) {
+                    need(&mut w, &device, BODY, v[0] as u8, v[1] as u16, index)?;
+                }
+            } else {
+                // routed gate and up (one fused pass or two), shared, then the downs
+                put(&mut w, &device, BODY, layer.ex[j].clone(), width(v), index)?;
+            }
+        }
+        let kind = if layer.linear { "gdn" } else { "att" };
+        let names = if layer.linear {
+            ["in", "out"]
+        } else {
+            ["proj", "o"]
+        };
+        let bufs = [p.proj[i][0].clone(), p.out[i][0].clone()];
+        for (n, b) in names.into_iter().zip(bufs) {
+            let weight = match parts(p.run(), &format!("L{i}.{kind}.{n}"))? {
+                Some(ps) => uniform_or(&ps),
+                None => SIX,
+            };
+            put(&mut w, &device, BODY, b, weight, index)?;
+        }
+    }
+    hc(&mut w, &device, BODY, &m.mix, index)?;
+    if m.has_mtp {
+        hc(&mut w, &device, BODY, &m.mtp.ahc, index)?;
+    }
+    let weight = match parts(p.run(), "ple.kv")? {
+        Some(ps) => uniform_or(&ps),
+        None => SIX,
+    };
+    put(&mut w, &device, BODY, p.ple_kv[0].clone(), weight, index)?;
+    if m.has_mtp
+        && let Some(mw) = &p.mtp_w
+    {
+        for (j, n) in ["mtp.att.proj", "mtp.fce", "mtp.fch"]
+            .into_iter()
+            .enumerate()
+        {
+            let weight = match parts(p.run(), n)? {
+                Some(ps) => uniform_or(&ps),
+                None => SIX,
+            };
+            put(&mut w, &device, BODY, mw[j][0].clone(), weight, index)?;
+        }
+    }
+    // all 6/32: every recorded launch as before
+    p.wide = if w.pipes.is_empty() { None } else { Some(w) };
+    Ok(())
+}
 
 /// Members of one width are one product at that width; several widths stay
 /// members (prompt_w.zig:149 uniformOr).
@@ -361,6 +471,7 @@ pub fn uniform_or(parts: &[Part]) -> Weight {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::replay::Site;
     use tensorfold_metal::{Gpu, Library};
 
     fn one_pipe(r: &tensorfold_metal::Device) -> Pipeline {
@@ -563,5 +674,142 @@ mod tests {
         );
         assert_eq!(parts(&r, "L0.att.missing").unwrap(), None);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// A variant whose kernel declares BITS/GS, so a width patch compiles.
+    fn probe(r: &mut Run) -> std::rc::Rc<crate::replay::Variant> {
+        let text = r#"
+#include <metal_stdlib>
+using namespace metal;
+[[kernel]] void warm_probe(device float* out [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    constexpr int BITS = 6;
+    constexpr int GS = 32;
+    out[i] = float(BITS + GS);
+}
+"#;
+        let lib = Library::from_source(
+            r.device(),
+            text,
+            tensorfold_metal::library::CompileOptions::mlx(),
+        )
+        .unwrap();
+        let pipe = lib.pipeline(r.device(), "warm_probe", false).unwrap();
+        std::rc::Rc::new(crate::replay::Variant {
+            inputs: vec![],
+            outputs: vec![],
+            meta: vec![],
+            pipe,
+            file: String::new(),
+            name: "warm_probe".to_owned(),
+            text: text.to_owned(),
+        })
+    }
+
+    fn dummy_pipe(r: &Run) -> Pipeline {
+        let lib = Library::from_source(
+            r.device(),
+            "#include <metal_stdlib>\nusing namespace metal;\nkernel void fz_noop3(device float* x [[buffer(0)]]) {}\n",
+            tensorfold_metal::library::CompileOptions::mlx(),
+        )
+        .unwrap();
+        lib.pipeline(r.device(), "fz_noop3", false).unwrap()
+    }
+
+    fn dummy_variant(r: &Run) -> std::rc::Rc<crate::replay::Variant> {
+        std::rc::Rc::new(crate::replay::Variant {
+            inputs: vec![],
+            outputs: vec![],
+            meta: vec![],
+            pipe: dummy_pipe(r),
+            file: String::new(),
+            name: "fz_noop3".into(),
+            text: String::new(),
+        })
+    }
+
+    /// A prompt with `layers` projection slots, its tensors dummy pipelines.
+    fn prompt_fixture(r: &mut Run, layers: usize) -> Prompt {
+        let pipe = dummy_pipe(r);
+        let triple = |r: &mut Run| {
+            [
+                r.buffer(16).unwrap(),
+                r.buffer(16).unwrap(),
+                r.buffer(16).unwrap(),
+            ]
+        };
+        let proj: Vec<[Buf; 3]> = (0..layers).map(|_| triple(r)).collect();
+        let out: Vec<[Buf; 3]> = (0..layers).map(|_| triple(r)).collect();
+        Prompt {
+            run: r as *const Run,
+            qmm6: pipe.clone(),
+            gather64: pipe.clone(),
+            gather32: pipe.clone(),
+            qmm6_128: pipe.clone(),
+            gather128: pipe.clone(),
+            gu64: pipe.clone(),
+            gu32: pipe.clone(),
+            seg_queue: None,
+            last: r.buffer(16).unwrap(),
+            fused_gu: true,
+            expert_bm: 0,
+            mtp_w: None,
+            tall_tiles: false,
+            router_mm: pipe.clone(),
+            attn256: pipe.clone(),
+            splitk: pipe.clone(),
+            parts_sum: pipe.clone(),
+            pl: std::array::from_fn(|_| pipe.clone()),
+            scan8: true,
+            scan4: true,
+            gdn: dummy_variant(r),
+            gdn_grid: (1, 1, 1),
+            gdn_tg: (1, 1, 1),
+            sel: None,
+            step: 1,
+            fast_attn: true,
+            sattn: pipe.clone(),
+            scores_nax: pipe,
+            skip: 0,
+            proj,
+            out,
+            ple_kv: triple(r),
+            wide: None,
+            b: crate::prompt::buffers(r).unwrap(),
+        }
+    }
+
+    /// The attach walk: a width-bearing model compiles its widths into the
+    /// prompt's registry; a 6/32 one leaves it none.
+    #[test]
+    fn attach_registers_a_wide_models_widths_and_none_for_six_bit() {
+        let Some(gpu) = Gpu::open() else {
+            return;
+        };
+        let mut r = Run::init(gpu);
+        let v = probe(&mut r);
+        for name in ["qa_hc_down@ahc", "qa_hc_up@ahc"] {
+            r.roles.insert(
+                format!("{name}|1"),
+                Site {
+                    v: v.clone(),
+                    grid: (1, 1, 1),
+                    tg: (1, 1, 1),
+                },
+            );
+        }
+        let mut m = crate::replay::test_support::dummy_model(&mut r, 2, 0);
+        m.layers[0].ahc.w = Some([[4, 32], [8, 64]]);
+        let mut p = prompt_fixture(&mut r, 2);
+        attach(&mut p, &m).unwrap();
+        let wide = p.wide.as_ref().expect("the widths registered");
+        // the down's 4/32 and the up's 8/64
+        assert_eq!(wide.pipes.len(), 2);
+
+        // a 6/32 model: no widths, the recorded launches stay
+        let mut r2 = Run::init(Gpu::open().unwrap());
+        let m2 = crate::replay::test_support::dummy_model(&mut r2, 1, 0);
+        let mut p2 = prompt_fixture(&mut r2, 1);
+        attach(&mut p2, &m2).unwrap();
+        assert!(p2.wide.is_none());
     }
 }

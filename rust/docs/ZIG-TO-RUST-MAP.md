@@ -4249,3 +4249,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/flashnext/prompt_w.zig:87-119` (`need`, `put`, `parts`, `hc`) | ~28 | `crates/flashnext/src/prompt_w.rs` | The registry fill over the landed qmmw compile: **`need`** (a width's kernels compiled once into the registry), **`put`** (one weight recorded, the recorded 6/32 launching nothing, else every width of its members compiled), **`parts`** (a projection's `.parts` table as members -- rows, bits, group -- or none, the runner's refusals kept), and **`hc`** (a hyper-connection's up weight at its width, the down's split-K width compiled). `hc` is surfaced publicly while `attach`, its only production caller, is deferred on a whole-prompt fixture. Two GPU walks: a 4/32-down 8/64-up connection compiles both widths and records its up weight while a 6/32 one compiles nothing, and a written `.parts` table reads back as its members. |
+
+## Ported (Phase 3, four-hundred-fifty-ninth tranche of the synced census — the prompt attachment)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/flashnext/prompt_w.zig:122-146` (`attach`) | ~25 | `crates/flashnext/src/prompt_w.rs` | The prompt's weights at their widths: each layer's two hyper-connections, its expert slots (the TFQ3 or indexed ones only compiling a non-6/32 width, the rest registered), and its projection and output lane weights from their `.parts` tables; then the mixer's and MTP hyper-connections, the PLE lane, and the MTP projection/fce/fch; the registry kept only when something compiled (all 6/32 keeps every recorded launch). **`AttachError`** joins the fill's and the runner's refusals. `Prompt` gains the registry field and a crate-visible runner accessor. A GPU walk builds a whole prompt fixture: a width-bearing model compiles the down's 4/32 and up's 8/64 into the registry, and a 6/32 model leaves it none. |

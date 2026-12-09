@@ -167,7 +167,7 @@ impl Buffers {
 pub struct Prompt {
     /// the runner the prompt serves on (upstream's `r: *Run`; the engine
     /// owns the Run and outlives every prompt it makes)
-    run: *const Run,
+    pub(crate) run: *const Run,
     pub qmm6: Pipeline,
     pub gather64: Pipeline,
     pub gather32: Pipeline,
@@ -221,6 +221,9 @@ pub struct Prompt {
     pub proj: Vec<[Buf; 3]>,
     pub out: Vec<[Buf; 3]>,
     pub ple_kv: [Buf; 3],
+    /// The prompt's weights at their widths (prompt_w.zig's Wide); none on a
+    /// 6/32 checkpoint, which keeps every recorded launch.
+    pub wide: Option<crate::prompt_w::Wide>,
     pub b: Buffers,
 }
 
@@ -320,6 +323,7 @@ impl Prompt {
         let last = b.h[0].clone();
         Ok(Prompt {
             run: r as *const Run,
+            wide: None,
             qmm6: p("tf_qmm6_t_nax")?,
             gather64: p("tf_gather_qmm6_nax_64")?,
             gather32: p("tf_gather_qmm6_nax_32")?,
@@ -397,12 +401,13 @@ impl Prompt {
             proj: self.proj.clone(),
             out: self.out.clone(),
             ple_kv: self.ple_kv.clone(),
+            wide: self.wide.clone(),
             b,
         })
     }
 
     /// The runner (the engine's own; see the `run` field's note).
-    fn run(&self) -> &Run {
+    pub(crate) fn run(&self) -> &Run {
         // Safety: the engine owns the Run and outlives every prompt.
         unsafe { &*self.run }
     }
@@ -1657,6 +1662,7 @@ mod tests {
             skip: 0,
             proj: vec![],
             out: vec![],
+            wide: None,
             ple_kv: [r.buffer(16).unwrap(), r.buffer(16).unwrap(), r.buffer(16).unwrap()],
             b: buffers(&mut r).unwrap(),
         };
