@@ -155,7 +155,7 @@ pub fn addressed(question: &str) -> Option<String> {
             .map(|(_, to)| *to);
         if let Some(t) = to {
             swapped = true;
-            let first_person = word.as_bytes()[0].to_ascii_lowercase() == b'i';
+            let first_person = (word.as_bytes()[0] as char).eq_ignore_ascii_case(&'i');
             let upper = word.as_bytes()[0].is_ascii_uppercase() && (at == 0 || !first_person);
             if upper {
                 out.push(t.as_bytes()[0].to_ascii_uppercase() as char);
