@@ -41,6 +41,7 @@ pub mod stage_ring;
 pub mod stage_secret;
 pub mod step_header;
 pub mod step_section;
+pub mod tp_gpu_cli;
 pub mod verbs;
 pub mod verbs_abi;
 pub mod verbs_link;

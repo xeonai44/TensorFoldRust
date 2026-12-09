@@ -3950,3 +3950,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/tp/roce_guard.zig` | 73 | `crates/fabric/src/roce_guard.rs` | Every RoCE post's bounds before the verb: the two-HCA stripe of a slot's padded bytes (each stripe's local/remote windows and its flag word), the never-raised 1 MiB write ceiling, and the layout checks (each stripe fully inside its slot and the registered region, each flag word in the flags' own region). Both upstream walks pass (the tiling over two HCAs with distinct flag words; the refusals for a post past its slot, a third slot, unpadded or empty posts, no HCA, an oversized write, and a short region).
+
+## Ported (Phase 3, four-hundred-eighth tranche of the synced census — the TP runner's CLI)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/tp/gpu_cli.zig` | 71 | `crates/fabric/src/tp_gpu_cli.rs` | The runner's command validated before any driver, bootstrap or fate channel opens: the usage text, the eight bare commands, the failfast settings (victim, the three modes, the 50 default and optional hold, transport-only extras), and the twenty-one refused argument lists. Both upstream walks pass (every invalid list refused; every documented command and the failfast defaults).
