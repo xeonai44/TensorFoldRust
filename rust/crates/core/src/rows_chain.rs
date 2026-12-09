@@ -113,7 +113,7 @@ pub fn blocks(
     out: &mut [Name],
 ) {
     let mut d = k.seed();
-    for i in 0..n as usize {
+    for (i, slot) in out.iter_mut().enumerate().take(n as usize) {
         let lo = i * k.block as usize;
         let hi = lo + k.block as usize;
         let mut h = Sha256::new();
@@ -133,7 +133,7 @@ pub fn blocks(
             };
             words(&mut b, &[next]);
         }
-        out[i] = b.finalize().into();
+        *slot = b.finalize().into();
     }
 }
 
