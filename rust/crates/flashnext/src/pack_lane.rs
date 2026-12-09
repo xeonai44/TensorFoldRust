@@ -423,6 +423,52 @@ pub fn tiled(rows: usize) -> bool {
 }
 
 #[cfg(test)]
+/// A pack linear of `rows` by `k` at `bits`/`group`, its bytes seeded
+/// (upstream's synthetic in the widen test).
+pub(crate) fn synthetic(seed: u8, rows: usize, k: usize, bits: u8, group: usize) -> Q<'static> {
+    use tensorfold_safetensors::DType;
+    let kw = k * usize::from(bits) / 32;
+    let kg = k / group;
+    let words: &'static [u8] = Box::leak(
+        (0..rows * kw * 4)
+            .map(|i| seed.wrapping_add(i as u8))
+            .collect::<Vec<u8>>()
+            .into_boxed_slice(),
+    );
+    let table = |base: u16| -> &'static [u8] {
+        Box::leak(
+            (0..rows * kg)
+                .flat_map(|i| (base + i as u16).to_ne_bytes())
+                .collect::<Vec<u8>>()
+                .into_boxed_slice(),
+        )
+    };
+    let w_shape: &'static [usize] = Box::leak(vec![rows, kw].into_boxed_slice());
+    let t_shape: &'static [usize] = Box::leak(vec![rows, kg].into_boxed_slice());
+    Q {
+        w: Tensor {
+            dtype: DType::U32,
+            shape: w_shape,
+            data: words,
+        },
+        s: Tensor {
+            dtype: DType::BF16,
+            shape: t_shape,
+            data: table(seed as u16),
+        },
+        b: Tensor {
+            dtype: DType::BF16,
+            shape: t_shape,
+            data: table(1000 + seed as u16),
+        },
+        rows,
+        k,
+        kw,
+        spec: affine::Spec::init(bits as usize, group).unwrap(),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -650,51 +696,6 @@ mod tests {
             put_run(&mut out, "L1", &[short]),
             Err(PackError::LaneRowsNotFours)
         );
-    }
-
-    /// A pack linear of `rows` by `k` at `bits`/`group`, its bytes seeded
-    /// (upstream's synthetic in the widen test).
-    fn synthetic(seed: u8, rows: usize, k: usize, bits: u8, group: usize) -> Q<'static> {
-        use tensorfold_safetensors::DType;
-        let kw = k * usize::from(bits) / 32;
-        let kg = k / group;
-        let words: &'static [u8] = Box::leak(
-            (0..rows * kw * 4)
-                .map(|i| seed.wrapping_add(i as u8))
-                .collect::<Vec<u8>>()
-                .into_boxed_slice(),
-        );
-        let table = |base: u16| -> &'static [u8] {
-            Box::leak(
-                (0..rows * kg)
-                    .flat_map(|i| (base + i as u16).to_ne_bytes())
-                    .collect::<Vec<u8>>()
-                    .into_boxed_slice(),
-            )
-        };
-        let w_shape: &'static [usize] = Box::leak(vec![rows, kw].into_boxed_slice());
-        let t_shape: &'static [usize] = Box::leak(vec![rows, kg].into_boxed_slice());
-        Q {
-            w: Tensor {
-                dtype: DType::U32,
-                shape: w_shape,
-                data: words,
-            },
-            s: Tensor {
-                dtype: DType::BF16,
-                shape: t_shape,
-                data: table(seed as u16),
-            },
-            b: Tensor {
-                dtype: DType::BF16,
-                shape: t_shape,
-                data: table(1000 + seed as u16),
-            },
-            rows,
-            k,
-            kw,
-            spec: affine::Spec::init(bits as usize, group).unwrap(),
-        }
     }
 
     /// Upstream's second stack walk (pack_lane_test.zig:50): a stack of

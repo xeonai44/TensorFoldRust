@@ -2,17 +2,23 @@
 //! launch per bit-width run, mapped columns.
 //!
 //! Port of `zig/src/families/flashnext/lane_w.zig`'s host half: the spec, the
-//! K-slice arithmetic, the rows tile, the kernel function name, the kernel
-//! text patching and the column maps. The run tables and the pipeline
-//! compilation wait on the replay and Metal runtime.
+//! product and lane handles, the K-slice arithmetic, the rows tile, the kernel
+//! function name, the kernel text patching, the column maps and the run
+//! tables read from a pack. The pipeline compilation and dispatch wait on the
+//! Metal runtime.
 
+use crate::pack_lane;
+use crate::replay::{self, Buf, Run};
 use crate::{generated_sources, variants};
 
 /// The lane's refusals (the source's own set, this half of it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaneError {
     BadLaneMembers,
+    BadLaneRuns,
+    BadPackTable,
     LanePatch,
+    LaneNot6Bit32,
     NoSource,
 }
 
@@ -20,7 +26,10 @@ impl std::fmt::Display for LaneError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             LaneError::BadLaneMembers => "BadLaneMembers",
+            LaneError::BadLaneRuns => "BadLaneRuns",
+            LaneError::BadPackTable => "BadPackTable",
             LaneError::LanePatch => "LanePatch",
+            LaneError::LaneNot6Bit32 => "LaneNot6Bit32",
             LaneError::NoSource => "NoSource",
         })
     }
@@ -55,6 +64,184 @@ impl Default for Spec {
             tiled: true,
         }
     }
+}
+
+/// Why a lane read refused: its own checks or the runner's.
+#[derive(Debug)]
+pub enum LaneIoError {
+    Lane(LaneError),
+    Replay(replay::Error),
+}
+
+impl std::fmt::Display for LaneIoError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LaneIoError::Lane(e) => e.fmt(f),
+            LaneIoError::Replay(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for LaneIoError {}
+
+impl From<LaneError> for LaneIoError {
+    fn from(e: LaneError) -> Self {
+        LaneIoError::Lane(e)
+    }
+}
+
+impl From<replay::Error> for LaneIoError {
+    fn from(e: replay::Error) -> Self {
+        LaneIoError::Replay(e)
+    }
+}
+
+/// One run's product: n columns over k inputs at one width, and where its
+/// columns land in the fused output (lane_w.zig:13 Product).
+#[derive(Clone)]
+pub struct Product {
+    pub wq: Buf,
+    pub sbt: Buf,
+    pub n: usize,
+    pub k: usize,
+    pub bits: u8,
+    pub group: u16,
+    pub map: Option<Buf>,
+    pub tiled: bool,
+}
+
+/// A lane projection read at its own widths: its runs and the fused output's
+/// width (lane_w.zig:16 Wide).
+#[derive(Clone)]
+pub struct Wide {
+    pub runs: Vec<Product>,
+    pub n: usize,
+}
+
+/// A pack lane: the recorded 6/32 `.wq` and `.sbt`, or its runs at other
+/// widths; never both (lane_w.zig:19 Lane).
+#[derive(Clone)]
+pub struct Lane {
+    pub six: Option<Six>,
+    pub w: Option<Wide>,
+}
+
+/// The recorded 6/32 pair (lane_w.zig:24 Six).
+#[derive(Clone)]
+pub struct Six {
+    pub wq: Buf,
+    pub sbt: Buf,
+}
+
+impl Lane {
+    /// The buffers a 6/32 kernel reads; a lane at other widths has none
+    /// (lane_w.zig:27 recorded).
+    ///
+    /// # Errors
+    /// [`LaneError::LaneNot6Bit32`] for a width-run lane.
+    pub fn recorded(&self) -> Result<&Six, LaneError> {
+        self.six.as_ref().ok_or(LaneError::LaneNot6Bit32)
+    }
+}
+
+/// A `.runs`/`.members` table read into host memory (variants.zig:25 table).
+fn host_table(r: &mut Run, name: &str) -> Result<Vec<u32>, LaneIoError> {
+    let e = r.entry(name)?;
+    if e.len % 4 != 0 {
+        return Err(LaneError::BadPackTable.into());
+    }
+    let mut bytes = vec![0u8; e.len];
+    replay::read_all(e.fd, &mut bytes, e.at)?;
+    Ok(bytes
+        .chunks_exact(4)
+        .map(|c| u32::from_ne_bytes(c.try_into().expect("4 bytes")))
+        .collect())
+}
+
+/// A pack lane's widths: none for a 6/32 lane (no `.runs` table), else its
+/// runs, each `.rN` when there are several (lane_w.zig:158 of).
+///
+/// # Errors
+/// A malformed runs or members table, a zero run width, or the runner's own
+/// refusal.
+pub fn of(r: &mut Run, stem: &str) -> Result<Option<Wide>, LaneIoError> {
+    let runs_name = format!("{stem}.runs");
+    if !r.index.contains_key(&runs_name) {
+        return Ok(None);
+    }
+    let t = host_table(r, &runs_name)?;
+    let n_runs = t.len() / 3;
+    if n_runs == 0 || t.len() % 3 != 0 {
+        return Err(LaneError::BadLaneRuns.into());
+    }
+    let run_rows: Vec<usize> = (0..n_runs).map(|i| t[i * 3 + 2] as usize).collect();
+    let maps = if n_runs > 1 {
+        let members_name = format!("{stem}.members");
+        let members = host_table(r, &members_name)?;
+        Some(column_maps(&members, &run_rows)?)
+    } else {
+        None
+    };
+    let mut runs = Vec::with_capacity(n_runs);
+    let mut total = 0;
+    for i in 0..n_runs {
+        let base = if n_runs == 1 {
+            stem.to_owned()
+        } else {
+            format!("{stem}.r{i}")
+        };
+        let wq_name = format!("{base}.wq");
+        let bits = t[i * 3] as u8;
+        let n = run_rows[i];
+        if n == 0 || bits == 0 {
+            return Err(LaneError::BadLaneRuns.into());
+        }
+        let k = r.entry(&wq_name)?.len * 8 / (n * usize::from(bits));
+        let wq = r.load(&wq_name)?;
+        let sbt = r.load(&format!("{base}.sbt"))?;
+        let mut product = Product {
+            wq,
+            sbt,
+            n,
+            k,
+            bits,
+            group: t[i * 3 + 1] as u16,
+            map: None,
+            tiled: pack_lane::tiled(n),
+        };
+        if let Some(maps) = &maps {
+            let mut b = r.buffer(n * 4)?;
+            let destination = b.b.bytes_mut();
+            for (j, value) in maps[i].iter().enumerate() {
+                destination[j * 4..][..4].copy_from_slice(&value.to_ne_bytes());
+            }
+            product.map = Some(b);
+        }
+        total += n;
+        runs.push(product);
+    }
+    Ok(Some(Wide { runs, n: total }))
+}
+
+/// A pack lane: its runs when not 6/32 ([`of`]), else the recorded `.wq` and
+/// `.sbt` (lane_w.zig:195 laneOf).
+///
+/// # Errors
+/// As [`of`], or the recorded pair's load.
+pub fn lane_of(r: &mut Run, stem: &str) -> Result<Lane, LaneIoError> {
+    if let Some(w) = of(r, stem)? {
+        return Ok(Lane {
+            six: None,
+            w: Some(w),
+        });
+    }
+    Ok(Lane {
+        six: Some(Six {
+            wq: r.load(&format!("{stem}.wq"))?,
+            sbt: r.load(&format!("{stem}.sbt"))?,
+        }),
+        w: None,
+    })
 }
 
 /// K slices for an n by k product as lane_qmm.split_k: fixed by the shape,
@@ -312,5 +499,81 @@ mod tests {
             function_name("[[kernel]] void broken"),
             Err(LaneError::LanePatch)
         );
+    }
+
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        std::env::temp_dir().join(format!(
+            "tensorfold-lane-w-{}-{}-{name}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
+    }
+
+    fn words(bytes: &[u8], count: usize) -> Vec<u32> {
+        bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_ne_bytes(c.try_into().unwrap()))
+            .take(count)
+            .collect()
+    }
+
+    /// The port's walk for the run tables (upstream lane_w_test.zig:68 reads
+    /// them through a whole pack): a written lane reads back as its runs with
+    /// their column maps, and a 6/32 lane as its recorded pair.
+    #[test]
+    fn a_packs_runs_read_back_with_their_maps_and_a_six_bit_lane_as_its_pair() {
+        use crate::pack_io::Out;
+        let Some(gpu) = tensorfold_metal::Gpu::open() else {
+            return;
+        };
+        let widths = [(8u8, 64usize), (3, 64)];
+        let members: Vec<pack_lane::Q> = widths
+            .iter()
+            .enumerate()
+            .map(|(i, (bits, group))| pack_lane::synthetic(40 + i as u8, 4, 64, *bits, *group))
+            .collect();
+        let mut out = Out::init();
+        pack_lane::put_lane(&mut out, "L0.att.proj", &members).unwrap();
+        // 32 rows tile, so the uniform 6/32 lane keeps its bytes and no table
+        pack_lane::put_lane(
+            &mut out,
+            "L0.att.o",
+            &[pack_lane::synthetic(60, 32, 64, 6, 32)],
+        )
+        .unwrap();
+        let path = temp_path("lane.safetensors");
+        out.write(path.to_str().unwrap(), "test").unwrap();
+        let mut r = Run::init(gpu);
+        r.index_file(path.to_str().unwrap()).unwrap();
+
+        let wide = of(&mut r, "L0.att.proj").unwrap().unwrap();
+        assert_eq!(wide.runs.len(), 2);
+        assert_eq!(wide.n, 8);
+        assert_eq!(
+            (wide.runs[0].bits, wide.runs[0].n, wide.runs[0].group),
+            (8, 4, 64)
+        );
+        assert_eq!((wide.runs[1].bits, wide.runs[1].n), (3, 4));
+        assert_eq!(wide.runs[0].k, 64);
+        // the maps put each run's columns at their fused places
+        assert_eq!(
+            words(wide.runs[0].map.as_ref().unwrap().b.bytes(), 4),
+            [0, 1, 2, 3]
+        );
+        assert_eq!(
+            words(wide.runs[1].map.as_ref().unwrap().b.bytes(), 4),
+            [4, 5, 6, 7]
+        );
+        // a width-run lane refuses the recorded read
+        let other = lane_of(&mut r, "L0.att.proj").unwrap();
+        assert_eq!(other.recorded().err(), Some(LaneError::LaneNot6Bit32));
+        // the 6/32 lane has no runs table: its recorded pair is the lane
+        let lane = lane_of(&mut r, "L0.att.o").unwrap();
+        assert!(lane.w.is_none());
+        let six = lane.recorded().unwrap();
+        // 32 rows of 64 columns at 6 bits: twelve words a row
+        assert_eq!(six.wq.b.bytes().len(), 32 * (64 * 6 / 32) * 4);
+        std::fs::remove_file(&path).unwrap();
     }
 }
