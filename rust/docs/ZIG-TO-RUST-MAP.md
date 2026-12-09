@@ -3589,3 +3589,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/cortheon/phrase.zig` | 45 | `crates/server/src/phrase.rs` | Phrase search preserving UTF-8 byte offsets: the ASCII fast path (byte-wise case folding) and the accented path folding the seven Spanish capital pairs after their 0xc3 lead, leaving other accents and malformed UTF-8 distinct. Both upstream walks pass (all seven pairs in either direction at offset 0, the mixed phrase at 2 and not past it, ASCII, other accents and malformed bytes).
+
+## Ported (Phase 3, three-hundred-forty-eighth tranche of the synced census — the public address and the attention projection)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/public_address.zig`, `families/qwen27/attention_input.zig` | 47 + 50 | `crates/server/src/public_address.rs`, `crates/qwen27/src/attention_input.rs` | The address admission (metadata host names blocked before resolution, the fourteen IPv4 ranges and the IPv6 unicast exclusions, the special 168.63.129.16) with upstream's host walk plus an address walk; and the attention projection stage (the q projection from `t0` with the sums offset, the interleaved kv over all rows, the barrier) as one `AttentionStage` object (the port cannot share `&mut` twice as upstream's pointers do) with a `Fields` source, upstream's walk asserting the call order for three row counts.

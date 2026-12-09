@@ -14,6 +14,7 @@
 //! Sliding Weights (slide*.zig), the dashboard and metrics — Phase 2 and Phase 3, each
 //! mapped in docs/ZIG-TO-RUST-MAP.md.
 
+pub mod public_address;
 pub mod phrase;
 pub mod anthropic;
 pub mod anthropic_translate;
