@@ -4074,3 +4074,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 ## Fixed (Phase 3, the fabric ring walks' port race)
 
 The ring, inbox and driver walks chose a port by binding and dropping a probe listener, then bound it later; a parallel test could take it in between (`AddressInUse`, reproduced in 1 of 5 full fabric runs). `stage_fixtures::loopback_ring` now binds every listener first and reads its port back with `net::port`, so each peer names a port its listener already holds; all six sites use it. The ring's crossing state (`sent`/`received`/`broken`) was already atomic with `send`/`recv` over `&self`. After the fix: 8 of 8 full fabric runs and 20 of 20 pipelined runs pass.
+
+## Ported (Phase 3, four-hundred-twenty-ninth tranche of the synced census — the command owner's upstream walk)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/fsr/commands_test.zig` | 91 | `crates/core/src/fsr_commands.rs` (tests) | Upstream's own walk for the command owner, mirrored exactly over a fake that records each buffer's opened/ended/committed/waited/failed state, reference count, and fence marks: a pause waits its buffer; an overlap marks the fence update before the cut's commit and the fence wait on the reopened buffer, whose commit is not waited; a failed cut buffer makes the next pause return `GpuFailed` after both buffers wait, with the cut buffer's references back to zero; abort; a concurrent-mode begin and pause; end returns the actual buffer (4); the caller's commit and wait do not count, so completed reports the four waited GPU seconds; and aborting an open encoder ends it without committing. The fake's clone is `retain` and its drop is `release`. Two port walks stay beside it (the no-active refusals and the overlap-in-flight refusal). |

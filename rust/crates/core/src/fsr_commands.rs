@@ -214,25 +214,59 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    /// What the fake GPU records, shared by every handle.
-    #[derive(Default)]
-    struct Gpu {
-        log: Vec<String>,
-        next: usize,
-        gpu_seconds: f64,
-        failure: Option<String>,
+    /// Upstream's Fake records (commands_test.zig:5): one entry per buffer.
+    #[derive(Clone, Default)]
+    struct Record {
+        opened: bool,
+        ended: bool,
+        committed: bool,
+        waited: bool,
+        failed: bool,
+        refs: i32,
+        fence_update: bool,
+        fence_wait: bool,
     }
 
-    #[derive(Clone)]
+    struct Gpu {
+        records: Vec<Record>,
+        used: usize,
+    }
+
+    impl Default for Gpu {
+        fn default() -> Self {
+            Gpu {
+                records: vec![Record::default(); 12],
+                used: 0,
+            }
+        }
+    }
+
+    /// A command buffer handle: a reference count over the shared records
+    /// (upstream's retain/release pair).
     struct FakeBuffer(Rc<RefCell<Gpu>>, usize);
+
+    impl Clone for FakeBuffer {
+        fn clone(&self) -> Self {
+            self.0.borrow_mut().records[self.1].refs += 1;
+            FakeBuffer(self.0.clone(), self.1)
+        }
+    }
+
+    impl Drop for FakeBuffer {
+        fn drop(&mut self) {
+            self.0.borrow_mut().records[self.1].refs -= 1;
+        }
+    }
 
     struct FakeQueue(Rc<RefCell<Gpu>>);
 
-    #[derive(PartialEq, Eq)]
-    struct FakeEncoder(usize);
+    struct FakeEncoder(Rc<RefCell<Gpu>>, usize);
 
-    #[derive(Clone, Copy)]
-    struct Serial;
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Dispatch {
+        Serial,
+        Concurrent,
+    }
 
     struct FakeFence;
 
@@ -242,93 +276,101 @@ mod tests {
         type CommandBuffer = FakeBuffer;
         type Encoder = FakeEncoder;
         type Queue = FakeQueue;
-        type Dispatch = Serial;
-        const SERIAL: Serial = Serial;
+        type Dispatch = Dispatch;
+        const SERIAL: Dispatch = Dispatch::Serial;
 
         fn command_buffer(queue: &FakeQueue) -> FakeBuffer {
             let mut gpu = queue.0.borrow_mut();
-            let id = gpu.next;
-            gpu.next += 1;
-            gpu.log.push(format!("new {id}"));
+            let id = gpu.used;
+            gpu.used += 1;
+            gpu.records[id].refs = 1;
             FakeBuffer(queue.0.clone(), id)
         }
-        fn compute(buffer: &FakeBuffer, _mode: Serial) -> FakeEncoder {
-            buffer
-                .0
-                .borrow_mut()
-                .log
-                .push(format!("compute {}", buffer.1));
-            FakeEncoder(buffer.1)
+        fn compute(buffer: &FakeBuffer, _mode: Dispatch) -> FakeEncoder {
+            let mut gpu = buffer.0.borrow_mut();
+            assert!(!gpu.records[buffer.1].opened);
+            gpu.records[buffer.1].opened = true;
+            FakeEncoder(buffer.0.clone(), buffer.1)
         }
         fn commit(buffer: &FakeBuffer) {
-            buffer
-                .0
-                .borrow_mut()
-                .log
-                .push(format!("commit {}", buffer.1));
+            let mut gpu = buffer.0.borrow_mut();
+            assert!(gpu.records[buffer.1].ended && !gpu.records[buffer.1].committed);
+            gpu.records[buffer.1].committed = true;
         }
         fn wait(buffer: &FakeBuffer) {
-            buffer.0.borrow_mut().log.push(format!("wait {}", buffer.1));
+            let mut gpu = buffer.0.borrow_mut();
+            assert!(gpu.records[buffer.1].committed);
+            gpu.records[buffer.1].waited = true;
         }
-        fn gpu_seconds(buffer: &FakeBuffer) -> f64 {
-            buffer.0.borrow().gpu_seconds
+        fn gpu_seconds(_buffer: &FakeBuffer) -> f64 {
+            1.0
         }
         fn failure(buffer: &FakeBuffer) -> Option<String> {
-            buffer.0.borrow().failure.clone()
+            buffer.0.borrow().records[buffer.1]
+                .failed
+                .then(|| "failed".to_owned())
         }
         fn end(encoder: &FakeEncoder) {
-            // the encoder is ended by its buffer's log owner
-            let _ = encoder;
+            let mut gpu = encoder.0.borrow_mut();
+            assert!(gpu.records[encoder.1].opened && !gpu.records[encoder.1].ended);
+            gpu.records[encoder.1].ended = true;
         }
     }
 
     impl Fence<FakeEncoder> for FakeFence {
         fn update(&self, encoder: &FakeEncoder) {
-            let _ = encoder;
+            let mut gpu = encoder.0.borrow_mut();
+            assert!(gpu.records[encoder.1].opened && !gpu.records[encoder.1].ended);
+            gpu.records[encoder.1].fence_update = true;
         }
         fn wait(&self, encoder: &FakeEncoder) {
-            let _ = encoder;
+            let mut gpu = encoder.0.borrow_mut();
+            assert!(gpu.records[encoder.1].opened && !gpu.records[encoder.1].ended);
+            gpu.records[encoder.1].fence_wait = true;
         }
     }
 
-    fn gpu() -> Rc<RefCell<Gpu>> {
-        Rc::new(RefCell::new(Gpu {
-            gpu_seconds: 0.5,
-            ..Gpu::default()
-        }))
-    }
-
-    /// commands.zig carries no test in the file; this pins the pause contract.
+    /// Upstream's walk (commands_test.zig:64): cuts end the actual buffer,
+    /// preserve order and surface an earlier asynchronous failure.
     #[test]
-    fn a_pause_waits_both_buffers_and_reopens_on_a_fresh_one() {
-        let gpu = gpu();
+    fn cuts_end_the_actual_buffer_preserve_order_and_surface_an_earlier_asynchronous_failure() {
+        let gpu = Rc::new(RefCell::new(Gpu::default()));
         let queue = FakeQueue(gpu.clone());
         let mut commands = Commands::<FakeMetal>::new();
-        let mut encoder = commands.begin(FakeMetal::command_buffer(&queue), Serial);
-        commands.pause(&queue, &mut encoder).unwrap();
-        assert_eq!(encoder.0, 1);
-        assert_eq!(commands.completed().unwrap(), 0.5);
-        assert_eq!(commands.waits, 1);
+        let mut enc = commands.begin(FakeMetal::command_buffer(&queue), Dispatch::Serial);
+        commands.pause(&queue, &mut enc).unwrap();
+        assert!(gpu.borrow().records[0].waited);
+        commands.overlap(&queue, &mut enc, &FakeFence).unwrap();
+        assert!(gpu.borrow().records[1].fence_update);
+        assert!(gpu.borrow().records[2].fence_wait);
+        assert!(gpu.borrow().records[1].committed && !gpu.borrow().records[1].waited);
+        gpu.borrow_mut().records[1].failed = true;
         assert_eq!(
-            gpu.borrow().log,
-            [
-                "new 0",
-                "compute 0",
-                "commit 0",
-                "wait 0",
-                "new 1",
-                "compute 1"
-            ]
+            commands.pause(&queue, &mut enc),
+            Err(CommandsError::GpuFailed)
         );
+        assert!(gpu.borrow().records[1].waited && gpu.borrow().records[2].waited);
+        assert_eq!(gpu.borrow().records[1].refs, 0);
+        commands.abort(enc);
+        let mut enc = commands.begin(FakeMetal::command_buffer(&queue), Dispatch::Concurrent);
+        commands.pause(&queue, &mut enc).unwrap();
+        let last = commands.end(enc).unwrap();
+        assert_eq!(last.1, 4);
+        FakeMetal::commit(&last);
+        FakeMetal::wait(&last);
+        assert_eq!(commands.completed().unwrap(), 4.0);
+        let enc = commands.begin(FakeMetal::command_buffer(&queue), Dispatch::Serial);
+        commands.abort(enc);
+        assert!(gpu.borrow().records[5].ended && !gpu.borrow().records[5].committed);
     }
 
     /// One unwritten-encoder walk: no active buffer refuses.
     #[test]
     fn pause_overlap_and_end_need_an_active_buffer() {
-        let gpu = gpu();
+        let gpu = Rc::new(RefCell::new(Gpu::default()));
         let queue = FakeQueue(gpu.clone());
         let mut commands = Commands::<FakeMetal>::new();
-        let mut encoder = FakeEncoder(0);
+        let mut encoder = FakeEncoder(gpu.clone(), 0);
         assert_eq!(
             commands.pause(&queue, &mut encoder),
             Err(CommandsError::NoActiveCommandBuffer)
@@ -347,12 +389,11 @@ mod tests {
     /// second overlap refuses while it is in flight.
     #[test]
     fn an_overlap_holds_the_cut_buffer_until_it_is_joined() {
-        let gpu = gpu();
+        let gpu = Rc::new(RefCell::new(Gpu::default()));
         let queue = FakeQueue(gpu.clone());
         let mut commands = Commands::<FakeMetal>::new();
-        let mut encoder = commands.begin(FakeMetal::command_buffer(&queue), Serial);
+        let mut encoder = commands.begin(FakeMetal::command_buffer(&queue), Dispatch::Serial);
         commands.overlap(&queue, &mut encoder, &FakeFence).unwrap();
-        assert_eq!(encoder.0, 1);
         assert_eq!(
             commands.overlap(&queue, &mut encoder, &FakeFence),
             Err(CommandsError::ForecastStillInFlight)
@@ -360,49 +401,7 @@ mod tests {
         // the pause joins the pending 0 before waiting the active 1
         commands.pause(&queue, &mut encoder).unwrap();
         assert_eq!(commands.waits, 2);
-        assert_eq!(
-            gpu.borrow().log,
-            [
-                "new 0",
-                "compute 0",
-                "commit 0",
-                "new 1",
-                "compute 1",
-                "commit 1",
-                "wait 0",
-                "wait 1",
-                "new 2",
-                "compute 2"
-            ]
-        );
-    }
-
-    /// A failed buffer surfaces on the pause and leaves nothing active.
-    #[test]
-    fn a_failed_buffer_surfaces_and_leaves_nothing_active() {
-        let gpu = gpu();
-        gpu.borrow_mut().failure = Some("boom".to_owned());
-        let queue = FakeQueue(gpu.clone());
-        let mut commands = Commands::<FakeMetal>::new();
-        let mut encoder = commands.begin(FakeMetal::command_buffer(&queue), Serial);
-        assert_eq!(
-            commands.pause(&queue, &mut encoder),
-            Err(CommandsError::GpuFailed)
-        );
-        assert!(commands.active.is_none());
-    }
-
-    /// Abort ends an open encoder and joins a pending buffer.
-    #[test]
-    fn an_abort_drops_the_encoder_and_joins() {
-        let gpu = gpu();
-        let queue = FakeQueue(gpu.clone());
-        let mut commands = Commands::<FakeMetal>::new();
-        let mut encoder = commands.begin(FakeMetal::command_buffer(&queue), Serial);
-        commands.overlap(&queue, &mut encoder, &FakeFence).unwrap();
-        commands.abort(encoder);
-        assert!(commands.active.is_none());
-        assert!(commands.pending.is_none());
-        assert_eq!(commands.waits, 1);
+        assert!(gpu.borrow().records[0].waited && gpu.borrow().records[1].waited);
+        assert_eq!(gpu.borrow().records[0].refs, 0);
     }
 }
