@@ -147,8 +147,7 @@ pub fn fingerprint(version: &[u8], config: &[u8], ranges: &[boot::Range]) -> [u8
 /// one sent (upstream driver.zig:39 echoed).
 #[allow(dead_code)] // the round Link calls it
 fn echoed(ring: &mut Ring, round: u64, sent: &[u8], buf: &mut [u8]) -> Result<(), DriverError> {
-    let h = ring.recv(crate::stage_frame::Kind::Plan, round, buf).map_err(|e| { eprintln!("echoed recv: {e:?}"); e })?;
-    if buf[..h.bytes as usize] != *sent { eprintln!("echoed mismatch: got {} sent {}", h.bytes, sent.len()); }
+    let h = ring.recv(crate::stage_frame::Kind::Plan, round, buf)?;
     if buf[..h.bytes as usize] != *sent {
         return Err(DriverError::OtherEcho);
     }
