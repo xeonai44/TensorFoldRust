@@ -283,4 +283,117 @@ mod tests {
         );
         assert_eq!(trace.close(), Err(TraceError::IncompleteTrace));
     }
+
+    /// Upstream's plan golden (trace_stages_test.zig:13): the layout-independent
+    /// fields equal the fixture. `metadata` counts the port's own struct
+    /// layouts, so it is not compared (the fixture pins Zig's).
+    #[test]
+    fn the_flashnext_plan_matches_the_golden_layout_independent_fields() {
+        let p = crate::fsr_plan::pool(
+            8 << 30,
+            [
+                819200, 102400, 102400, 819200, 102400, 102400, 819200, 102400, 102400,
+            ],
+            49 * 512,
+            512,
+        )
+        .unwrap();
+        let golden: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/flashnext-plan.json")).unwrap();
+        assert_eq!(golden["requested"].as_u64().unwrap(), p.requested);
+        assert_eq!(golden["slots"].as_u64().unwrap(), p.slots as u64);
+        assert_eq!(golden["stride"].as_u64().unwrap(), p.stride);
+        assert_eq!(golden["slabs"].as_u64().unwrap(), p.slabs);
+        assert_eq!(golden["unused"].as_u64().unwrap(), p.unused);
+    }
+
+    /// Upstream's FlashNext trace golden (trace_stages_test.zig:13): every mode's
+    /// window over 48 layers plus one MTP route equals the supplied bytes.
+    #[test]
+    fn the_flashnext_trace_equals_the_supplied_golden_bytes() {
+        let bytes = RefCell::new(Vec::new());
+        let mut trace = Trace::init(&bytes, 48, 512, 3072000, 0xabc).unwrap();
+        for mode in [Mode::Decode, Mode::Prompt, Mode::Batch] {
+            for layer in 0..48 {
+                trace.route_meta(mode, layer, &[0, 9, 511], 2, 2).unwrap();
+            }
+        }
+        trace.route(Mode::Mtp, 48, &[5, 511]).unwrap();
+        trace.close().unwrap();
+        assert_eq!(
+            String::from_utf8(bytes.borrow().clone()).unwrap(),
+            include_str!("../fixtures/flashnext-trace.jsonl")
+        );
+    }
+
+    /// Upstream's MTP stages golden (trace_stages_test.zig:29): three MTP stages
+    /// with their own expert range, window by window.
+    #[test]
+    fn the_trace_includes_all_three_mtp_stages_with_their_own_expert_range() {
+        let bytes = RefCell::new(Vec::new());
+        let mut trace = TraceOf::<_, 3, 128>::init(&bytes, 40, 384, 18800640, 0xdef).unwrap();
+        for layer in 0..40 {
+            trace.route(Mode::Decode, layer, &[0, 383]).unwrap();
+        }
+        trace.route(Mode::Mtp, 40, &[127]).unwrap();
+        assert_eq!(trace.close(), Err(TraceError::IncompleteTrace));
+        trace.route(Mode::Mtp, 41, &[0, 127]).unwrap();
+        assert_eq!(trace.close(), Err(TraceError::IncompleteTrace));
+        trace.route(Mode::Mtp, 42, &[1]).unwrap();
+        trace.close().unwrap();
+        assert_eq!(
+            String::from_utf8(bytes.borrow().clone()).unwrap(),
+            include_str!("../fixtures/mtp-stages.jsonl")
+        );
+        assert_eq!(trace.windows, 2);
+    }
+
+    /// Upstream's multi-stage refusals (trace_stages_test.zig:44).
+    #[test]
+    fn the_multi_stage_trace_refuses_a_missing_reordered_or_out_of_range_stage() {
+        for case in 0..5 {
+            let bytes = RefCell::new(Vec::new());
+            let mut trace = TraceOf::<_, 3, 128>::init(&bytes, 40, 384, 18800640, 0xdef).unwrap();
+            match case {
+                0 => assert_eq!(
+                    trace.route(Mode::Mtp, 41, &[0]),
+                    Err(TraceError::InvalidTraceOrder)
+                ),
+                1 => {
+                    trace.route(Mode::Mtp, 40, &[0]).unwrap();
+                    assert_eq!(
+                        trace.route(Mode::Mtp, 42, &[0]),
+                        Err(TraceError::InvalidTraceOrder)
+                    );
+                }
+                2 => {
+                    trace.route(Mode::Mtp, 40, &[0]).unwrap();
+                    assert_eq!(
+                        trace.route(Mode::Decode, 0, &[0]),
+                        Err(TraceError::InvalidTraceOrder)
+                    );
+                }
+                3 => assert_eq!(
+                    trace.route(Mode::Mtp, 40, &[128]),
+                    Err(TraceError::InvalidExpert)
+                ),
+                4 => assert_eq!(
+                    trace.route(Mode::Decode, 0, &[384]),
+                    Err(TraceError::InvalidExpert)
+                ),
+                _ => unreachable!(),
+            }
+            assert_eq!(trace.close(), Err(TraceError::IncompleteTrace));
+        }
+        let bytes = RefCell::new(Vec::new());
+        assert_eq!(
+            TraceOf::<_, 3, 128>::init(&bytes, 0, 384, 18800640, 0).err(),
+            Some(TraceError::InvalidTraceHeader)
+        );
+        assert_eq!(
+            TraceOf::<_, 3, 128>::init(&bytes, usize::MAX, 384, 18800640, 0).err(),
+            Some(TraceError::InvalidTraceHeader)
+        );
+        assert_eq!(bytes.borrow().len(), 0);
+    }
 }
