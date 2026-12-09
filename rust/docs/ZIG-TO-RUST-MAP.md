@@ -3607,3 +3607,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/rope_config.zig` | 134 | `crates/core/src/rope_config.rs` | A tower's RoPE keys read one way: the `rope_parameters` object (absent or null as None, a non-object refused), the typed key naming any non-default RoPE, the legacy `rope_scaling` presence, the scaled key in either form, the `From`-directed pick (params only, both, or truthy), Python's JSON truth, and the block the parameters come from (a legacy object wins; a non-null non-object is refused). All three upstream walks pass.
+
+## Ported (Phase 3, three-hundred-fifty-first tranche of the synced census — the affine formats' resolution)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/dflash_affine.zig` | 144 | `crates/core/src/dflash_affine.rs` | Resolving checkpoint affine formats and per-module aliases without changing native words or floating metadata: the width `Spec` and its admitted sets, the block search (root then text tower, `quantization` then `quantization_config`), and **`Formats`** (parse, the MLX/affine method gate, and **`resolve`** by canonical module key with booleans inheriting or dropping the global, empty objects dropping, object overrides defaulting to 4 bits, and conflicting aliases refused). All six upstream walks pass (every width/group, dense and mixed overrides, root precedence, conflicting aliases, the malformed metadata, and no-metadata staying explicit).
