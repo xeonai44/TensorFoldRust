@@ -45,6 +45,7 @@ pub mod marks;
 pub mod ngram_geometry;
 pub mod pack;
 pub mod pack_io;
+pub mod pack_lane;
 pub mod pack_raw;
 pub mod pack_source_binding;
 pub mod pack_widen;
