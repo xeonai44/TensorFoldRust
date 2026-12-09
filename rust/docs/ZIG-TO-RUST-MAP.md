@@ -4092,3 +4092,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `metal/command.zig` (encoder ownership) | -- | `crates/metal/src/owned_pass.rs` + `crates/core/src/fsr_commands_metal.rs` | The owning compute pass that closes ADR-034's gate (ADR-035): **`Pass`** keeps its retained command buffer alive, opens one compute encoder (the raw pointer kept under the buffer's ownership), hands out the borrowed **`Encoder`**, and ends on `end`/drop; **`Serial`** is the serial mode marker. `sync::CommandBuffer` exposes its system ref, and the **`Metal`** impl for **`MetalSurface`** binds the real queue, buffer, pass and dispatch, with **`Fence<Pass>`** for the Metal fence. A live GPU-gated walk pauses, overlaps and ends real command buffers. Core 290/0, metal 20/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-thirty-second tranche of the synced census — the MLX width table)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/mlx.zig:18-79` (the width half) | ~65 | `crates/core/src/quant/mlx_widths.rs` | The affine width table the direct-read widths sit on: **`Width`** (bits and group), the launched bit widths and groups, **`Config`** (the global width, overrides by exact key, and the same entries by canonical module so every spelling resolves) with **`width`** (exact key, then module, then global; a refused entry is `UnsupportedQuantization`) and **`add`** (an alias declaring a different width is refused), and **`detect`** over the checkpoint's `quantization` object (affine only; integral JSON floats are integers below 1e15). Four walks (upstream carries no test in the file): the global and every spelling of an override, conflicting aliases, a non-affine mode or unlaunched width, and a refused override. The tensor host/device/view/dequant halves of `mlx.zig` remain in their own modules and the later runtime tranches. |
