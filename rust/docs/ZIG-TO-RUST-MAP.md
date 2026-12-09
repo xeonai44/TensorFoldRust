@@ -3703,3 +3703,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `metal/pass_metrics.zig` | 177 | `crates/metal/src/pass_metrics.rs` | Opt-in thread-local pass receipts partitioning host time across six phases without splitting GPU command buffers: the bucket records (host, wait, GPU times and the counts), the begin/end pass with its clock, the phase scopes that charge and restore, the wait/commit/buffer/allocation counters, and the counting allocator helper (the port's stand-in for Zig's allocator vtable). All four upstream walks pass (nested scopes, the disabled pass, a deferred keep closing the previous pass, a disabled scope not charging a later one).
+
+## Ported (Phase 3, three-hundred-sixty-seventh tranche of the synced census — the phase trace)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `metal/phase_trace.zig` | 255 | `crates/metal/src/phase_trace.rs` | Bounded timestamp receipts from existing command-buffer waits: the command kinds and records, the round's request metadata and receipt, the trace over a thread-local current round (the port's bracketed erased pointer), the submission and wait bookkeeping matched by key and use, the next-request comparison, the log line, and **finish** (the target and argmax spans, the validity rules, the argmax boundary, and the union of covered work between the target's end and the argmax's start). The command buffer's reads are the `TracedCommand` trait. All four upstream walks pass (off reading nothing; both verify queues; the covered union excluding argmax; missing feedback, overflow and transitions). Gate: metal 20 / 0, clippy clean on the new file.
