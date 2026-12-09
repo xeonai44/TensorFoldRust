@@ -1,9 +1,10 @@
 //! Per-module MLX widths: one module under any key spelling, its own width
 //! or a refusal, never a guess from shapes.
 //!
-//! Port of `zig/src/families/flashnext/widths.zig:1-78` (the table half:
-//! init, uniform, of, reads, shaped; the Config-table `quantization` helper
-//! waits on a widths handle in the config).
+//! Port of `zig/src/families/flashnext/widths.zig` (the table half: init,
+//! uniform, of, reads, shaped, and the Config-table `quantization` helper,
+//! whose table is an explicit parameter here because the port's config owns
+//! no aliasable widths pointer).
 
 use crate::affine;
 use crate::config::Config;
@@ -75,6 +76,67 @@ impl From<affine::MetadataError> for ShapedError {
     fn from(e: affine::MetadataError) -> Self {
         ShapedError::Metadata(e)
     }
+}
+
+/// Why the width lookup refused (widths.zig:81 quantization).
+#[derive(Debug, PartialEq)]
+pub enum QuantizationError {
+    Width(mlx_widths::WidthError),
+    Spec(affine::Error),
+    Config(crate::config::Error),
+}
+
+impl std::fmt::Display for QuantizationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            QuantizationError::Width(e) => e.fmt(f),
+            QuantizationError::Spec(e) => e.fmt(f),
+            QuantizationError::Config(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for QuantizationError {}
+
+impl From<mlx_widths::WidthError> for QuantizationError {
+    fn from(e: mlx_widths::WidthError) -> Self {
+        QuantizationError::Width(e)
+    }
+}
+
+impl From<affine::Error> for QuantizationError {
+    fn from(e: affine::Error) -> Self {
+        QuantizationError::Spec(e)
+    }
+}
+
+impl From<crate::config::Error> for QuantizationError {
+    fn from(e: crate::config::Error) -> Self {
+        QuantizationError::Config(e)
+    }
+}
+
+/// A module's width: the reader's table when `widths` is given, else the
+/// config's own entries under core's keys (widths.zig:81 quantization).
+///
+/// # Errors
+/// The table's refusal of a half-declared width, an unlaunched width, or the
+/// config's own declaration refusal.
+pub fn quantization(
+    c: &Config,
+    widths: Option<&Widths>,
+    path: &str,
+) -> Result<Option<affine::Spec>, QuantizationError> {
+    if let Some(w) = widths {
+        let Some(width) = w.of(path)? else {
+            return Ok(None);
+        };
+        return Ok(Some(affine::Spec::init(
+            width.bits as usize,
+            width.group as usize,
+        )?));
+    }
+    Ok(c.quantization(path)?)
 }
 
 /// A safetensors entry as the affine reader sees it (the port's `Header`).
@@ -329,6 +391,35 @@ mod tests {
                 global[2].clone()
             ),
             Err(ShapedError::UnquantizedAffineTensor)
+        );
+    }
+
+    /// The port's walk for the Config-table helper (upstream has none in its
+    /// width test file): the table wins when given, the config answers otherwise.
+    #[test]
+    fn a_widths_table_overrides_the_configs_own_declaration() {
+        let bytes = overridden(MIXED);
+        let c = crate::config::parse(&bytes).unwrap();
+        let w = Widths::init(&c).unwrap();
+        assert_eq!(
+            quantization(&c, Some(&w), "model.layers.0.self_attn.v_proj").unwrap(),
+            Some(affine::Spec::init(8, 64).unwrap())
+        );
+        assert_eq!(
+            quantization(&c, Some(&w), "model.layers.0.mlp.gate").unwrap(),
+            None
+        );
+        assert_eq!(
+            quantization(&c, Some(&w), "model.layers.2.self_attn.o_proj"),
+            Err(QuantizationError::Width(
+                mlx_widths::WidthError::UnsupportedQuantization
+            ))
+        );
+        // without a table the config's own declaration answers
+        assert!(
+            quantization(&c, None, "model.layers.0.self_attn.v_proj")
+                .unwrap()
+                .is_some()
         );
     }
 }

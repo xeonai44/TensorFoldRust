@@ -4110,3 +4110,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/flashnext/widths.zig:74-77` (`shaped`) | ~4 | `crates/flashnext/src/widths.rs` | The module's stored matrix checked against its own width, never one inferred from the shapes: the width under any spelling (a half-declared one refused), a plain module as `UnquantizedAffineTensor`, the affine spec from that width, and the affine reader's shape proof over the three safetensors entries (the port's `Header` carries the entry's byte range). Upstream's third walk passes: an override-width tensor admitted (k = 128, two groups), the global width refused where a prefix-blind lookup would guess it, a module without an override read at the global width only, and a plain module refused. The Config-table `quantization` helper still waits on a widths handle in the config. |
+
+## Ported (Phase 3, four-hundred-thirty-fifth tranche of the synced census — the width-table quantization helper)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/flashnext/widths.zig:80-88` (`quantization`) | ~8 | `crates/flashnext/src/widths.rs` | A module's width for a path: the reader's table when one is given (its width under any spelling, a plain module as none, the affine spec from that width), else the config's own declaration under core's keys. The table is an explicit `Option<&Widths>` parameter rather than upstream's opaque pointer field on the config: the port's config owns no aliasable pointer. **`QuantizationError`** joins the table's, the spec's and the config's refusals. A walk (upstream has none for the helper): the table resolves an override and a plain module, refuses a half-declared one, and the config answers when no table is given. |
