@@ -6,6 +6,7 @@
 //! closure builders are boxed closures.
 
 use crate::stage_boot as boot;
+use crate::stage_net as net;
 use crate::stage_frame as frame;
 use crate::stage_plan as plan;
 
@@ -341,4 +342,26 @@ mod tests {
             }
         }
     }
+}
+
+/// `world` loopback ring peers whose listeners are already bound: each peer
+/// names the port its listener holds, so a parallel test cannot take it
+/// between the choice and the bind. The listeners are passed to `Ring::join`.
+pub fn loopback_ring(
+    world: usize,
+) -> (&'static [crate::stage_ring::Peer<'static>], Vec<net::Fd>) {
+    let listeners: Vec<net::Fd> = (0..world)
+        .map(|_| net::listen("127.0.0.1", 0).expect("a loopback listener"))
+        .collect();
+    let peers: &'static [crate::stage_ring::Peer<'static>] = Box::leak(
+        listeners
+            .iter()
+            .map(|fd| crate::stage_ring::Peer {
+                host: "127.0.0.1",
+                port: net::port(*fd).expect("the bound port"),
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    );
+    (peers, listeners)
 }

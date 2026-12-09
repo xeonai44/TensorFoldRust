@@ -233,28 +233,17 @@ mod tests {
     use super::*;
     use crate::stage_frame::Kind;
     use crate::stage_net as net;
-    use crate::stage_ring::{Options, Peer};
+    use crate::stage_ring::Options;
     use crate::stage_secret;
-
-    fn free_port() -> u16 {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
-    }
 
     #[test]
     fn a_posted_round_is_taken_off_the_ring_in_order() {
-        let peers: &'static [Peer<'static>] = Box::leak(
-            vec![
-                Peer { host: "127.0.0.1", port: free_port() },
-                Peer { host: "127.0.0.1", port: free_port() },
-            ]
-            .into_boxed_slice(),
-        );
+        let (peers, mut listeners) = crate::stage_fixtures::loopback_ring(2);
         let key = stage_secret::from_bytes(b"a shared ring secret!").unwrap();
         let o0 = Options { timeout_ns: 3_000_000_000, ..Options::new(0, 2, peers, [7; 32], key) };
         let o1 = Options { timeout_ns: 3_000_000_000, ..Options::new(1, 2, peers, [7; 32], key) };
-        let l0 = Ring::bind(o0).unwrap();
-        let l1 = Ring::bind(o1).unwrap();
+        let l0 = listeners.remove(0);
+        let l1 = listeners.remove(0);
         let thread = std::thread::spawn(move || Ring::join(o0, l0));
         let r1 = Ring::join(o1, l1).unwrap();
         let mut r0 = thread.join().unwrap().unwrap();
@@ -290,18 +279,12 @@ mod tests {
 
     #[test]
     fn the_inbox_refuses_more_than_its_bound_and_latches_the_first_failure() {
-        let peers: &'static [Peer<'static>] = Box::leak(
-            vec![
-                Peer { host: "127.0.0.1", port: free_port() },
-                Peer { host: "127.0.0.1", port: free_port() },
-            ]
-            .into_boxed_slice(),
-        );
+        let (peers, mut listeners) = crate::stage_fixtures::loopback_ring(2);
         let key = stage_secret::from_bytes(b"a shared ring secret!").unwrap();
         let o0 = Options { timeout_ns: 3_000_000_000, ..Options::new(0, 2, peers, [7; 32], key) };
         let o1 = Options { timeout_ns: 3_000_000_000, ..Options::new(1, 2, peers, [7; 32], key) };
-        let l0 = Ring::bind(o0).unwrap();
-        let l1 = Ring::bind(o1).unwrap();
+        let l0 = listeners.remove(0);
+        let l1 = listeners.remove(0);
         let thread = std::thread::spawn(move || Ring::join(o0, l0));
         let mut r1 = Ring::join(o1, l1).unwrap();
         let mut r0 = thread.join().unwrap().unwrap();

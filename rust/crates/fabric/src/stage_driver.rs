@@ -1042,15 +1042,10 @@ pub fn serve<B: Binding>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stage_ring::{Options, Peer};
+    use crate::stage_ring::Options;
     use crate::stage_secret;
     use crate::stage_payload::Dtype;
     use crate::stage_net as net;
-
-    fn free_port() -> u16 {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
-    }
 
     fn model<'a>(taps: &'a [u32]) -> boot::Model<'a> {
         boot::Model {
@@ -1103,18 +1098,12 @@ mod tests {
     #[test]
     fn two_ranks_boot_on_a_ring_and_return_round_3() {
         // the real boot handshake: rank 0 plans and checks, rank 1 appends
-        let peers: &'static [Peer<'static>] = Box::leak(
-            vec![
-                Peer { host: "127.0.0.1", port: free_port() },
-                Peer { host: "127.0.0.1", port: free_port() },
-            ]
-            .into_boxed_slice(),
-        );
+        let (peers, mut listeners) = crate::stage_fixtures::loopback_ring(2);
         let key = stage_secret::from_bytes(b"a shared ring secret!").unwrap();
         let o0 = Options { timeout_ns: 3_000_000_000, ..Options::new(0, 2, peers, [7; 32], key) };
         let o1 = Options { timeout_ns: 3_000_000_000, ..Options::new(1, 2, peers, [7; 32], key) };
-        let l0 = Ring::bind(o0).unwrap();
-        let l1 = Ring::bind(o1).unwrap();
+        let l0 = listeners.remove(0);
+        let l1 = listeners.remove(0);
         let thread = std::thread::spawn(move || Ring::join(o0, l0));
         let mut r1 = Ring::join(o1, l1).unwrap();
         let mut r0 = thread.join().unwrap().unwrap();
@@ -1355,18 +1344,12 @@ mod tests {
 
     #[test]
     fn a_follower_serves_rank_0s_round_until_the_stop() {
-        let peers: &'static [crate::stage_ring::Peer<'static>] = Box::leak(
-            vec![
-                crate::stage_ring::Peer { host: "127.0.0.1", port: free_port() },
-                crate::stage_ring::Peer { host: "127.0.0.1", port: free_port() },
-            ]
-            .into_boxed_slice(),
-        );
+        let (peers, mut listeners) = crate::stage_fixtures::loopback_ring(2);
         let key = crate::stage_secret::from_bytes(b"a shared ring secret!").unwrap();
         let o0 = Options { timeout_ns: 3_000_000_000, ..Options::new(0, 2, peers, [7; 32], key) };
         let o1 = Options { timeout_ns: 3_000_000_000, ..Options::new(1, 2, peers, [7; 32], key) };
-        let l0 = Ring::bind(o0).unwrap();
-        let l1 = Ring::bind(o1).unwrap();
+        let l0 = listeners.remove(0);
+        let l1 = listeners.remove(0);
         let thread = std::thread::spawn(move || Ring::join(o0, l0));
         let mut r1 = Ring::join(o1, l1).unwrap();
         let mut r0 = thread.join().unwrap().unwrap();
@@ -1978,16 +1961,7 @@ mod tests {
     fn ring_run(case: Case) -> Vec<RankResult> {
         let layout = case.layout;
         let world = layout.len();
-        let peers: &'static [Peer<'static>] = Box::leak(
-            (0..world)
-                .map(|_| Peer { host: "127.0.0.1", port: free_port() })
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        );
-        let mut listeners = Vec::new();
-        for peer in peers {
-            listeners.push(net::listen(peer.host, peer.port).unwrap());
-        }
+        let (peers, listeners) = crate::stage_fixtures::loopback_ring(world);
         let key = crate::stage_secret::from_bytes(b"a shared ring secret!").unwrap();
         let fp = fingerprint(<fake::Fake as Binding>::VERSION, b"{}", layout);
         let mut threads = Vec::new();

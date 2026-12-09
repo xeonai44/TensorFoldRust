@@ -378,11 +378,6 @@ fn check(o: Options<'_>) -> Result<(), RingError> {
 mod tests {
     use super::*;
 
-    fn free_port() -> u16 {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
-    }
-
     fn options<'a>(peers: &'a [Peer<'a>], rank: u32) -> Options<'a> {
         Options::new(
             rank,
@@ -396,17 +391,11 @@ mod tests {
     #[test]
     fn two_ranks_form_a_ring_and_pass_a_plan_round() {
         // the spawn needs the options to be 'static: the test's peers live as long
-        let peers: &'static [Peer<'static>] = Box::leak(
-            vec![
-                Peer { host: "127.0.0.1", port: free_port() },
-                Peer { host: "127.0.0.1", port: free_port() },
-            ]
-            .into_boxed_slice(),
-        );
+        let (peers, mut listeners) = crate::stage_fixtures::loopback_ring(2);
         let o0 = Options { timeout_ns: 3_000_000_000, ..options(peers, 0) };
         let o1 = Options { timeout_ns: 3_000_000_000, ..options(peers, 1) };
-        let l0 = Ring::bind(o0).unwrap();
-        let l1 = Ring::bind(o1).unwrap();
+        let l0 = listeners.remove(0);
+        let l1 = listeners.remove(0);
         let thread = std::thread::spawn(move || Ring::join(o0, l0));
         let mut r1 = Ring::join(o1, l1).unwrap();
         let r0 = thread.join().unwrap().unwrap();
