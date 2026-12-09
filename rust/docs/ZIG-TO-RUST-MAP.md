@@ -3956,3 +3956,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/tp/gpu_cli.zig` | 71 | `crates/fabric/src/tp_gpu_cli.rs` | The runner's command validated before any driver, bootstrap or fate channel opens: the usage text, the eight bare commands, the failfast settings (victim, the three modes, the 50 default and optional hold, transport-only extras), and the twenty-one refused argument lists. Both upstream walks pass (every invalid list refused; every documented command and the failfast defaults).
+
+## Ported (Phase 3, four-hundred-ninth tranche of the synced census — the mailbox layout)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/tp/mailbox_layout.zig` | 242 | `crates/fabric/src/mailbox_layout.rs` | The mailbox region for 2-8 ranks on one host: the control page, per-rank inboxes, page-aligned data slots, the LL slots (two ranks), the copy-engine flag page and slot (two ranks), the grid function (16 KiB blocks, a power of two), and every offset accessor (inbox, source order, flags by parity and block, slots). All six upstream walks pass, including the tiling property: every flag line and slot of every (rank pair, parity, block) appears once with no gap or overlap and the spans end exactly at the region's length.
