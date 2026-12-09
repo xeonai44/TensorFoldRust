@@ -3727,3 +3727,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/audio.zig` | 111 | `crates/core/src/audio.rs` | torchaudio's `sinc_interp_hann` resample in fp32: the rational rate, the per-phase sinc-Hann kernel table, and the padded gather into the torchaudio output length. All three upstream walks pass (a constant's level and output length, a sine's frequency and amplitude both down and up, and an impulse's localized symmetric kernel with its DC gain).
+
+## Ported (Phase 3, three-hundred-seventy-first tranche of the synced census — Qwen-VL M-RoPE)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/qwen_vl/rope.zig` | 123 | `crates/core/src/qwen_vl_rope.rs` | Qwen-VL's M-RoPE positions: the image spans (grid merged, base and shift), the layout over a prompt with its placeholder runs checked, each row's (t, h, w) (an image row's grid place, any other row shifted), the held-row query, and the interleaved-section axis. All four upstream walks pass (the one-image layout's rows, two images' shifts and the identity, the bad placeholders, and the 27B's [11, 11, 10] sections).

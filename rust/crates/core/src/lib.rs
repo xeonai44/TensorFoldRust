@@ -39,6 +39,7 @@ pub mod qmmw_source;
 pub mod engine_slide;
 pub mod benchmark_info;
 pub mod embedding_vector;
+pub mod qwen_vl_rope;
 pub mod row_cutover;
 pub mod rows_chain;
 pub mod rows_starts;
