@@ -3577,3 +3577,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/mtp_widths.zig`, `families/nemotron/cuda_prompt_cuts.zig` | 44 + 45 | `crates/qwen27/src/mtp_widths.rs`, `crates/nemotron/src/cuda_prompt_cuts.rs` | The MTP head's router/gate widths as their tensors declare them (the u32 words and scale groups to bits and group, the admitted sets, the shared-gate and routed-width gates) with upstream's walk; and where a prompt pass cuts its chunks (a step, the prompt's end, the first cut before them) with upstream's two walks proving a row's bits are the same wherever the cuts fall.
+
+## Ported (Phase 3, three-hundred-forty-sixth tranche of the synced census — the startup line and the MTP chance)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `native/qwen27_startup.zig`, `families/glm/cuda_mtp_chance.zig` | 44 + 46 | `crates/qwen27/src/startup_line.rs`, `crates/glm/src/cuda_mtp_chance.rs` | The 27B server's startup line (the drafting clause by streams and draft slots for a named drafter, the stream/context line with its images suffix) with upstream's walk plus a clause walk; and the MTP draft's chance (the ranks' top-1 with the lowest id on a tie, its whole-vocabulary softmax when the sums ride) with upstream's exact walk.

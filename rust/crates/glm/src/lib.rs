@@ -2,6 +2,7 @@
 //! and its qualification checks first (the engine, weights and checks
 //! follow tranche by tranche).
 
+pub mod cuda_mtp_chance;
 pub mod config;
 pub mod ep_control;
 pub mod learned_pair;
