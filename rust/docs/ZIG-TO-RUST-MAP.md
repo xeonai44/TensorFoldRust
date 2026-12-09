@@ -3649,3 +3649,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/tool_json_close.zig` | 75 | `crates/server/src/tool_json_close.rs` | The legacy envelope closer outside a JSON-led payload's strings, retained between stream feeds: the first non-blank byte decides JSON-led, a non-JSON payload finds the first closer anywhere (resuming where a partial closer may begin), and a JSON payload tracks its strings and escapes, returning a closer only when whole and outside them (a cut closer waits for the next feed). Upstream's walk passes both whole and fed a byte at a time. It caught a real semantic slip in the port: Zig's `startsWithIgnoreCase(haystack, needle)` admits a needle longer than the remaining text's prefix check, which the fed walk exposed.
+
+## Ported (Phase 3, three-hundred-fifty-eighth tranche of the synced census — the slide span)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/slide_span.zig` | 93 | `crates/server/src/slide_span.rs` | Whole subject phrases for near-miss replacements, separate from a single-word key: the possessive-stripped word, the whitespace rule, **`subject`** (the keyed phrase extended over adjacent known names separated only by whitespace, ending when the adjacency breaks), **`find`** (a phrase's first whole occurrence, neither end inside a longer name, the endings walked by bare length) and **`replace`** (once, possessive preserved). Both upstream walks pass.
