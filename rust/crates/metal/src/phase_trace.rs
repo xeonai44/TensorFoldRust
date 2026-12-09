@@ -5,7 +5,7 @@
 //! trace reads are the [`TracedCommand`] trait; the thread-local current
 //! trace is the port's erased-pointer pattern, bracketed by begin/end.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 /// The command kinds the trace marks (upstream phase_trace.zig:3 Kind).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
