@@ -17,6 +17,7 @@ pub mod backend;
 pub mod config;
 pub mod forward;
 pub mod kernels;
+pub mod loop_arith;
 pub mod model;
 pub mod qualify;
 pub mod snapshot;

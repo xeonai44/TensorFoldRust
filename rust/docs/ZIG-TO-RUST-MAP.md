@@ -3986,3 +3986,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `platform/file_identity.zig` | 128 | `crates/core/src/file_identity.rs` | Bounded fingerprints of serving code and kernel files: the stat-validated digest cache (an acquire spinlock over size/inode/mtime/ctime), the cached file hash, the streaming SHA-256 with its stop flag and its stamps re-checked across the read, the digest binding, and the running binary's identity. Upstream's walk passes (the cache hits then invalidates on rewrite, the running binary is stable, a stop ends the walk, an oversized file refuses). Core 263/0, clippy clean.
+
+## Ported (Phase 3, four-hundred-fourteenth tranche of the synced census — the loop arithmetic)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen3_5/loop_arith.zig` | 2 | `crates/qwen35/src/loop_arith.rs` | The loop schedule's arithmetic choice (Qwen's BF16 dt_bias, the default; SenseNova's FP32 dt_bias with mHC streams), a walk pinning the default. The census's other two-line leaves are aliases or build stubs: the aliases are the same module paths where their targets are ported, and the `no_family` stubs are the workspace's per-crate structure (an unbuilt family has no crate to register).
