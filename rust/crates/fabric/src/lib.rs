@@ -27,6 +27,7 @@ pub mod registration;
 pub mod sendrecv;
 pub mod sendrecv_fake;
 pub mod stage_boot;
+pub mod stage_config;
 pub mod stage_frame;
 pub mod stage_inbox;
 pub mod stage_net;
