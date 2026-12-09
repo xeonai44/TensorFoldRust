@@ -30,6 +30,7 @@ pub enum DriverError {
     NothingInFlight,
     StreamInFlight,
     RoundsInFlight,
+    OtherGeneration,
     Ring(crate::stage_ring::RingError),
     Boot(boot::BootError),
     Plan(plan::PlanError),
@@ -59,6 +60,8 @@ impl std::fmt::Display for DriverError {
                 DriverError::NothingInFlight => "NothingInFlight",
                 DriverError::StreamInFlight => "StreamInFlight",
                 DriverError::RoundsInFlight => "RoundsInFlight",
+                DriverError::OtherGeneration => "OtherGeneration",
+                DriverError::OtherGeneration => "OtherGeneration",
                 _ => unreachable!(),
             }),
         }
@@ -236,6 +239,155 @@ pub fn boot_ring(
     Ok(3)
 }
 
+
+/// The engine binding a stage drives (upstream's comptime `B`): the engine
+/// and its per-stream cache, the shapes it serves, and the device calls
+/// the driver's rounds make.
+pub trait Binding {
+    type Engine;
+    type Cache;
+
+    /// The most streams one round takes.
+    const MOST_STREAMS: usize;
+
+    /// This stage's engine version (the boot's).
+    const VERSION: &'static [u8];
+    /// This stage's backend (the boot's).
+    const BACKEND: BootBackend;
+
+    /// A stream's cache of `context` positions.
+    fn open(e: &mut Self::Engine, context: u32) -> Result<Self::Cache, DriverError>;
+    /// Release a cache after its work drained.
+    fn close(cache: Self::Cache);
+    /// The cache's state back to its start.
+    fn reset(e: &mut Self::Engine, cache: &mut Self::Cache) -> Result<(), DriverError>;
+    /// The last window the cache decoded, if any.
+    fn window(cache: &Self::Cache) -> Option<Window>;
+    /// Keep only the first `accepted` rows of that window.
+    fn rollback(e: &mut Self::Engine, cache: &mut Self::Cache, accepted: u32) -> Result<(), DriverError>;
+    /// The committed position.
+    fn position(cache: &Self::Cache) -> u32;
+}
+
+/// One stream's state on this stage: its cache and its state generation
+/// (upstream driver.zig:141 Slot).
+pub struct Slot<C> {
+    pub cache: C,
+    pub id: u32,
+    pub used: bool,
+    pub generation: u32,
+}
+
+/// A stage's streams: the same code on rank 0 and on every follower
+/// (upstream driver.zig:144 Slots).
+pub struct Slots<'e, B: Binding> {
+    pub e: &'e mut B::Engine,
+    pub all: Vec<Slot<B::Cache>>,
+}
+
+impl<'e, B: Binding> Slots<'e, B> {
+    /// `n` caches of `context` positions.
+    pub fn init(e: &'e mut B::Engine, n: usize, context: u32) -> Result<Slots<'e, B>, DriverError> {
+        let mut all = Vec::with_capacity(n);
+        for _ in 0..n {
+            match B::open(e, context) {
+                Ok(cache) => all.push(Slot {
+                    cache,
+                    id: 0,
+                    used: false,
+                    generation: 0,
+                }),
+                Err(e) => {
+                    for slot in all {
+                        B::close(slot.cache);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(Slots { e, all })
+    }
+
+    /// Release every cache (upstream driver.zig:162 deinit).
+    pub fn deinit(self) {
+        for slot in self.all {
+            B::close(slot.cache);
+        }
+    }
+
+    /// The live stream's slot.
+    pub fn find(&self, id: u32) -> Option<usize> {
+        self.all
+            .iter()
+            .position(|x| x.used && x.id == id)
+    }
+
+    /// The stream's previous window kept to its first `accepted` rows (a
+    /// keep advances the generation) (upstream driver.zig:173 settle).
+    fn settle(&mut self, at: usize, accepted: u32) -> Result<(), DriverError> {
+        let Some(w) = B::window(&self.all[at].cache) else {
+            return if accepted != 0 {
+                Err(DriverError::BadAccepted)
+            } else {
+                Ok(())
+            };
+        };
+        if accepted > w.rows {
+            return Err(DriverError::BadAccepted);
+        }
+        B::rollback(self.e, &mut self.all[at].cache, accepted)?;
+        self.all[at].generation = self.all[at].generation.wrapping_add(1);
+        Ok(())
+    }
+
+    /// One stream entry before the round's forward: opened, kept and
+    /// checked, or closed; its slot with rows (upstream driver.zig:181
+    /// apply).
+    pub fn apply(&mut self, st: &plan::Stream) -> Result<Option<usize>, DriverError> {
+        match st.op {
+            plan::Op::Open => {
+                if self.find(st.id).is_some() {
+                    return Err(DriverError::StreamOpen);
+                }
+                let Some(x) = self.all.iter().position(|x| !x.used) else {
+                    return Err(DriverError::NoFreeSlot);
+                };
+                B::reset(self.e, &mut self.all[x].cache)?;
+                self.all[x].id = st.id;
+                self.all[x].used = true;
+                self.all[x].generation = 0;
+                check_generation(self.all[x].generation, st)?;
+                Ok(Some(x))
+            }
+            plan::Op::Continue => {
+                let x = self.find(st.id).ok_or(DriverError::UnknownStream)?;
+                self.settle(x, st.accepted)?;
+                check_generation(self.all[x].generation, st)?;
+                if B::position(&self.all[x].cache) != st.first {
+                    return Err(DriverError::OtherPosition);
+                }
+                Ok(if st.rows > 0 { Some(x) } else { None })
+            }
+            plan::Op::Close | plan::Op::Cancel => {
+                let x = self.find(st.id).ok_or(DriverError::UnknownStream)?;
+                check_generation(self.all[x].generation, st)?;
+                self.all[x].used = false;
+                Ok(None)
+            }
+            plan::Op::Resume => Err(DriverError::ResumeNotInV1),
+        }
+    }
+}
+
+/// A stage refuses a stream whose generation is not its slot's (upstream
+/// plan.zig:36 sameGeneration, the driver's error).
+fn check_generation(own: u32, s: &plan::Stream) -> Result<(), DriverError> {
+    if s.generation != own {
+        return Err(DriverError::OtherGeneration);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,5 +483,91 @@ mod tests {
         assert_eq!(round, 3);
         assert_eq!(follower.join().unwrap(), Ok(3));
         r0.close();
+    }
+
+    /// A fake binding: its cache is a position and a window.
+    struct FakeEngine;
+
+    #[derive(Clone, Copy, Default)]
+    struct FakeCache {
+        pos: u32,
+        window: Option<Window>,
+        resets: u32,
+    }
+
+    struct Fake;
+
+    impl Binding for Fake {
+        type Engine = FakeEngine;
+        type Cache = FakeCache;
+        const MOST_STREAMS: usize = 4;
+        const VERSION: &'static [u8] = b"fake";
+        const BACKEND: BootBackend = BootBackend::Metal;
+
+        fn open(_: &mut FakeEngine, _: u32) -> Result<FakeCache, DriverError> {
+            Ok(FakeCache::default())
+        }
+        fn close(_: FakeCache) {}
+        fn reset(_: &mut FakeEngine, cache: &mut FakeCache) -> Result<(), DriverError> {
+            cache.resets += 1;
+            cache.pos = 0;
+            cache.window = None;
+            Ok(())
+        }
+        fn window(cache: &FakeCache) -> Option<Window> {
+            cache.window
+        }
+        fn rollback(_: &mut FakeEngine, cache: &mut FakeCache, accepted: u32) -> Result<(), DriverError> {
+            if let Some(mut w) = cache.window {
+                w.rows = accepted;
+                cache.window = Some(w);
+                cache.pos = w.start + accepted;
+            }
+            Ok(())
+        }
+        fn position(cache: &FakeCache) -> u32 {
+            cache.pos
+        }
+    }
+
+    #[test]
+    fn the_slots_open_keep_and_close_as_the_plan_says() {
+        let mut engine = FakeEngine;
+        let mut slots = Slots::<Fake>::init(&mut engine, 2, 64).unwrap();
+        // open a stream
+        let open = plan::Stream { id: 5, op: plan::Op::Open, rows: 2, ..plan::Stream::default() };
+        let at = slots.apply(&open).unwrap().unwrap();
+        assert!(slots.all[at].used);
+        assert_eq!(slots.all[at].cache.resets, 1);
+        // the same open again refuses
+        assert_eq!(slots.apply(&open).err(), Some(DriverError::StreamOpen));
+        // a continue with a mismatched position refuses
+        let cont = plan::Stream { id: 5, op: plan::Op::Continue, first: 9, rows: 2, ..plan::Stream::default() };
+        assert_eq!(slots.apply(&cont).err(), Some(DriverError::OtherPosition));
+        // a kept window settles to the accepted rows, advancing the generation
+        // the post-keep position is the window's start plus the accepted rows
+        slots.all[at].cache.pos = 5;
+        slots.all[at].cache.window = Some(Window { start: 4, rows: 2 });
+        let cont = plan::Stream { id: 5, op: plan::Op::Continue, first: 5, rows: 2, accepted: 1, generation: 1, ..plan::Stream::default() };
+        let got = slots.apply(&cont).unwrap();
+        assert_eq!(got, Some(at));
+        assert_eq!(slots.all[at].generation, 1);
+        // an accepted count past the window refuses
+        let bad = plan::Stream { accepted: 9, ..cont };
+        assert_eq!(slots.apply(&bad).err(), Some(DriverError::BadAccepted));
+        // an unknown stream refuses
+        let unknown = plan::Stream { id: 99, op: plan::Op::Close, ..plan::Stream::default() };
+        assert_eq!(slots.apply(&unknown).err(), Some(DriverError::UnknownStream));
+        // the generation must match
+        let stale = plan::Stream { id: 5, op: plan::Op::Close, generation: 0, ..plan::Stream::default() };
+        assert_eq!(slots.apply(&stale).err(), Some(DriverError::OtherGeneration));
+        // a matching close frees it
+        let close = plan::Stream { id: 5, op: plan::Op::Close, generation: 1, ..plan::Stream::default() };
+        assert_eq!(slots.apply(&close).unwrap(), None);
+        assert!(slots.find(5).is_none());
+        // the resume op is not in v1
+        let resume = plan::Stream { id: 6, op: plan::Op::Resume, first: 3, resume_at: 2, rows: 1, ..plan::Stream::default() };
+        assert_eq!(slots.apply(&resume).err(), Some(DriverError::ResumeNotInV1));
+        slots.deinit();
     }
 }

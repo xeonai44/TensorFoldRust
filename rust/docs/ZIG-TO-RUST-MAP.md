@@ -3908,3 +3908,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `fabric/stage/fixtures.zig` | 311 | `crates/fabric/src/stage_fixtures.rs` | The golden bytes of every stage protocol message, good and bad: the toy model and rank 0's per-rank expectations, the round's streams and cut, the boxed builder closures (descriptions with edits, plans with edits, poked and shortened bytes, ready reports, rows frames), the fixture table (50+ messages with their wanted refusal names), and the **judge** (a description decoded then checked against its rank's expectation, a ready report, a plan, a rows frame against the round's plan). The walk runs every fixture through the judge and compares the wanted name. The port's `Text`/`Taps` fields are public again (as upstream's are). Fabric 93/0.
+
+## Ported (Phase 3, four-hundred-first tranche of the synced census — the driver's slots)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `fabric/stage/driver.zig` (the slots) | 95 | `crates/fabric/src/stage_driver.rs` (extended) | The stream-state core of the driver over the **`Binding`** trait (the engine and its per-stream cache, the shapes, and the device calls: open/close/reset/window/rollback/position): the **`Slot`** record and **`Slots`** (caches opened with cleanup on failure, the live-stream find, the settle that rolls a kept window back and advances the generation, and the apply that opens (checking the reset generation), continues (settling then checking the position), closes or cancels (checking the generation), and refuses a resume in v1). A fake binding walk covers every branch (the open, the duplicate, the position mismatch, the keep, the over-accepted, the unknown, the stale generation, the close and the resume refusal).
