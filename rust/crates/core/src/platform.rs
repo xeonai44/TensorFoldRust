@@ -14,6 +14,36 @@ pub mod grammar_library {
     );
 }
 
+pub mod working_set {
+    //! Windows: a released checkpoint step's pages leave the working set;
+    //! the standby list keeps them for a refault.
+    //!
+    //! Port of `zig/src/platform/working_set.zig` (14 lines).
+
+    /// Trim the process's working set once, best effort: Windows has no
+    /// per-range advice, so a step's pages go together (upstream
+    /// working_set.zig:8 release). Everywhere else it does nothing.
+    pub fn release() {
+        #[cfg(windows)]
+        {
+            // both bounds (SIZE_T)-1: the system takes out as many pages as
+            // it can, and takes none that are in use
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GetCurrentProcess() -> *mut core::ffi::c_void;
+                fn SetProcessWorkingSetSize(
+                    process: *mut core::ffi::c_void,
+                    min: usize,
+                    max: usize,
+                ) -> i32;
+            }
+            unsafe {
+                SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            }
+        }
+    }
+}
+
 pub mod experimental {
     //! Whole-model release gates remain separate from host compilation and
     //! kernel availability.

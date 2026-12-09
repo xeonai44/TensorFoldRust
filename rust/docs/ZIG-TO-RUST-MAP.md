@@ -3968,3 +3968,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/checkpoint_index.zig` | 32 | `crates/core/src/checkpoint_names.rs` (the upstream walks added) | The index's portable name validation re-exports an already-ported module; its two walks (path and Windows device aliases excluded from a plain shard name, and each folder part of a shard name plain with no leading dot) now run against the port and pass beside its own.
+
+## Ported (Phase 3, four-hundred-eleventh tranche of the synced census — the working-set release)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `platform/working_set.zig` | 14 | `crates/core/src/platform.rs` (`working_set`) | A released checkpoint step's pages leaving the working set on Windows (both bounds at SIZE_T max, the standby list keeping them), and nothing anywhere else, exactly the source's shape.
