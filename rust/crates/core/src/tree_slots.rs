@@ -152,10 +152,10 @@ impl Builder<'_> {
         self.at += 1;
         let mut last: Option<usize> = None;
         for (child, parent) in self.parents.iter().enumerate() {
-            if *parent == row as i32 {
-                if last.is_none() || self.sizes[child] >= self.sizes[last.expect("set")] {
-                    last = Some(child);
-                }
+            if *parent == row as i32
+                && (last.is_none() || self.sizes[child] >= self.sizes[last.expect("set")])
+            {
+                last = Some(child);
             }
         }
         if let Some(heavy) = last {
