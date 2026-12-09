@@ -3739,3 +3739,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/picture/tags.zig` | 124 | `crates/core/src/picture_tags.rs` | A picture's orientation as Pillow read it: EXIF IFD0's 0x0112 first (either byte order, the value read by its TIFF type through the Entry's numeric conversion, only 2-8 surviving), else XMP's first quoted or element-style digit; an unreadable EXIF block refused or ignored per the caller. Upstream's walk passes (both byte orders, the XMP fallbacks, the invalid block, and the byte-typed tag that suppresses XMP and turns nothing).
+
+## Ported (Phase 3, three-hundred-seventy-third tranche of the synced census — the lane trace)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/lanes/lane_trace.zig` | 120 | `crates/lanes/src/lane_trace.rs` | The optional per-action JSON-lines trace: the five action kinds, the event with its prompt-row span and failure mark, the clock and file behind the `TF_LANE_TRACE` environment variable, the open-into/drop helpers, and one streaming write a line that stops the trace (once, with a warning) on a short write rather than emitting a partial line. Upstream's line-format walk passes, plus an end/failed walk.
