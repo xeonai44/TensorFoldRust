@@ -27,6 +27,7 @@ pub mod fsr_plan;
 pub mod fsr_read_ahead;
 pub mod fsr_reader;
 pub mod fsr_rows;
+pub mod fsr_trace;
 pub mod hc;
 pub mod hc_activation_metal_impl;
 pub mod hc_pointwise;
