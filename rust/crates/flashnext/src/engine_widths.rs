@@ -44,6 +44,7 @@ pub enum Error {
     Config(crate::config::Error),
     Widths(crate::widths::Error),
     Warm(crate::engine_warm::WarmError),
+    Attach(crate::prompt_w::AttachError),
 }
 
 impl std::fmt::Display for Error {
@@ -57,6 +58,7 @@ impl std::fmt::Display for Error {
             Self::Config(e) => write!(f, "{e}"),
             Self::Widths(e) => write!(f, "{e}"),
             Self::Warm(e) => write!(f, "{e}"),
+            Self::Attach(e) => write!(f, "{e}"),
         }
     }
 }
@@ -198,6 +200,7 @@ pub fn apply(
     map: &serde_json::Map<String, Value>,
     m: &mut crate::replay::Model,
     r: &mut crate::replay::Run,
+    p: &mut crate::prompt::Prompt,
 ) -> Result<bool, Error> {
     // the table is validated here; the index's own widths are what readFor reads
     let _widths = crate::widths::Widths::init(c).map_err(Error::Widths)?;
@@ -223,6 +226,9 @@ pub fn apply(
     }
     m.embed_w = set.embed;
     m.ple.w = set.ple;
+    // the prompt's weights at their widths before the warm compile
+    // (engine_widths.zig:128)
+    crate::prompt_w::attach(p, m).map_err(Error::Attach)?;
     crate::engine_warm::all(r, m).map_err(Error::Warm)?;
     Ok(set.uniform)
 }
@@ -366,7 +372,8 @@ mod tests {
         let mut r = crate::replay::Run::init(gpu);
         // two layers are enough to see the per-layer assignment
         let mut m = crate::replay::test_support::dummy_model(&mut r, 2, 0);
-        let uniform = apply(&config, &weight_map(), &mut m, &mut r).unwrap();
+        let mut p = crate::prompt_w::prompt_fixture(&mut r, 2);
+        let uniform = apply(&config, &weight_map(), &mut m, &mut r, &mut p).unwrap();
         assert!(uniform);
         assert_eq!(m.embed_w, None);
         assert!(m.layers.iter().all(|l| l.xw.is_none()));
@@ -386,7 +393,8 @@ mod tests {
         let config = crate::config::parse(bytes.as_bytes()).unwrap();
         let mut r = crate::replay::Run::init(gpu);
         let mut m = crate::replay::test_support::dummy_model(&mut r, 2, 0);
-        let uniform = apply(&config, &weight_map(), &mut m, &mut r).unwrap();
+        let mut p = crate::prompt_w::prompt_fixture(&mut r, 2);
+        let uniform = apply(&config, &weight_map(), &mut m, &mut r, &mut p).unwrap();
         assert!(!uniform);
         assert_eq!(m.embed_w, Some([8, 64]));
     }

@@ -4255,3 +4255,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/flashnext/prompt_w.zig:122-146` (`attach`) | ~25 | `crates/flashnext/src/prompt_w.rs` | The prompt's weights at their widths: each layer's two hyper-connections, its expert slots (the TFQ3 or indexed ones only compiling a non-6/32 width, the rest registered), and its projection and output lane weights from their `.parts` tables; then the mixer's and MTP hyper-connections, the PLE lane, and the MTP projection/fce/fch; the registry kept only when something compiled (all 6/32 keeps every recorded launch). **`AttachError`** joins the fill's and the runner's refusals. `Prompt` gains the registry field and a crate-visible runner accessor. A GPU walk builds a whole prompt fixture: a width-bearing model compiles the down's 4/32 and up's 8/64 into the registry, and a 6/32 model leaves it none. |
+
+## Ported (Phase 3, four-hundred-sixtieth tranche of the synced census — the width application's prompt attach)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/flashnext/engine_widths.zig:128` (the `prompt_w.attach` call) | ~2 | `crates/flashnext/src/engine_widths.rs` | `apply` now takes the prompt and attaches its weights at their widths after filling the model's warm fields and before the warm walk (upstream's order). **`Error`** gains the attachment's refusal. The prompt fixture moves to a crate-test item shared by the prompt and width walks, and both `apply` walks build one: the uniform 6/32 checkpoint (nothing warm, a uniform return) and the mixed declaration reaching `embed_w`. |

@@ -469,6 +469,83 @@ pub fn uniform_or(parts: &[Part]) -> Weight {
 }
 
 #[cfg(test)]
+pub(crate) fn dummy_pipe(r: &Run) -> Pipeline {
+    let lib = Library::from_source(
+        r.device(),
+        "#include <metal_stdlib>\nusing namespace metal;\nkernel void fz_noop3(device float* x [[buffer(0)]]) {}\n",
+        tensorfold_metal::library::CompileOptions::mlx(),
+    )
+    .unwrap();
+    lib.pipeline(r.device(), "fz_noop3", false).unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn dummy_variant(r: &Run) -> std::rc::Rc<crate::replay::Variant> {
+    std::rc::Rc::new(crate::replay::Variant {
+        inputs: vec![],
+        outputs: vec![],
+        meta: vec![],
+        pipe: dummy_pipe(r),
+        file: String::new(),
+        name: "fz_noop3".into(),
+        text: String::new(),
+    })
+}
+
+#[cfg(test)]
+/// A prompt with `layers` projection slots, its tensors dummy pipelines
+/// (the shared test fixture for the prompt pass).
+pub(crate) fn prompt_fixture(r: &mut Run, layers: usize) -> Prompt {
+    let pipe = dummy_pipe(r);
+    let triple = |r: &mut Run| {
+        [
+            r.buffer(16).unwrap(),
+            r.buffer(16).unwrap(),
+            r.buffer(16).unwrap(),
+        ]
+    };
+    let proj: Vec<[Buf; 3]> = (0..layers).map(|_| triple(r)).collect();
+    let out: Vec<[Buf; 3]> = (0..layers).map(|_| triple(r)).collect();
+    Prompt {
+        run: r as *const Run,
+        qmm6: pipe.clone(),
+        gather64: pipe.clone(),
+        gather32: pipe.clone(),
+        qmm6_128: pipe.clone(),
+        gather128: pipe.clone(),
+        gu64: pipe.clone(),
+        gu32: pipe.clone(),
+        seg_queue: None,
+        last: r.buffer(16).unwrap(),
+        fused_gu: true,
+        expert_bm: 0,
+        mtp_w: None,
+        tall_tiles: false,
+        router_mm: pipe.clone(),
+        attn256: pipe.clone(),
+        splitk: pipe.clone(),
+        parts_sum: pipe.clone(),
+        pl: std::array::from_fn(|_| pipe.clone()),
+        scan8: true,
+        scan4: true,
+        gdn: dummy_variant(r),
+        gdn_grid: (1, 1, 1),
+        gdn_tg: (1, 1, 1),
+        sel: None,
+        step: 1,
+        fast_attn: true,
+        sattn: pipe.clone(),
+        scores_nax: pipe,
+        skip: 0,
+        proj,
+        out,
+        ple_kv: triple(r),
+        wide: None,
+        b: crate::prompt::buffers(r).unwrap(),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::replay::Site;
@@ -703,79 +780,6 @@ using namespace metal;
             name: "warm_probe".to_owned(),
             text: text.to_owned(),
         })
-    }
-
-    fn dummy_pipe(r: &Run) -> Pipeline {
-        let lib = Library::from_source(
-            r.device(),
-            "#include <metal_stdlib>\nusing namespace metal;\nkernel void fz_noop3(device float* x [[buffer(0)]]) {}\n",
-            tensorfold_metal::library::CompileOptions::mlx(),
-        )
-        .unwrap();
-        lib.pipeline(r.device(), "fz_noop3", false).unwrap()
-    }
-
-    fn dummy_variant(r: &Run) -> std::rc::Rc<crate::replay::Variant> {
-        std::rc::Rc::new(crate::replay::Variant {
-            inputs: vec![],
-            outputs: vec![],
-            meta: vec![],
-            pipe: dummy_pipe(r),
-            file: String::new(),
-            name: "fz_noop3".into(),
-            text: String::new(),
-        })
-    }
-
-    /// A prompt with `layers` projection slots, its tensors dummy pipelines.
-    fn prompt_fixture(r: &mut Run, layers: usize) -> Prompt {
-        let pipe = dummy_pipe(r);
-        let triple = |r: &mut Run| {
-            [
-                r.buffer(16).unwrap(),
-                r.buffer(16).unwrap(),
-                r.buffer(16).unwrap(),
-            ]
-        };
-        let proj: Vec<[Buf; 3]> = (0..layers).map(|_| triple(r)).collect();
-        let out: Vec<[Buf; 3]> = (0..layers).map(|_| triple(r)).collect();
-        Prompt {
-            run: r as *const Run,
-            qmm6: pipe.clone(),
-            gather64: pipe.clone(),
-            gather32: pipe.clone(),
-            qmm6_128: pipe.clone(),
-            gather128: pipe.clone(),
-            gu64: pipe.clone(),
-            gu32: pipe.clone(),
-            seg_queue: None,
-            last: r.buffer(16).unwrap(),
-            fused_gu: true,
-            expert_bm: 0,
-            mtp_w: None,
-            tall_tiles: false,
-            router_mm: pipe.clone(),
-            attn256: pipe.clone(),
-            splitk: pipe.clone(),
-            parts_sum: pipe.clone(),
-            pl: std::array::from_fn(|_| pipe.clone()),
-            scan8: true,
-            scan4: true,
-            gdn: dummy_variant(r),
-            gdn_grid: (1, 1, 1),
-            gdn_tg: (1, 1, 1),
-            sel: None,
-            step: 1,
-            fast_attn: true,
-            sattn: pipe.clone(),
-            scores_nax: pipe,
-            skip: 0,
-            proj,
-            out,
-            ple_kv: triple(r),
-            wide: None,
-            b: crate::prompt::buffers(r).unwrap(),
-        }
     }
 
     /// The attach walk: a width-bearing model compiles its widths into the
