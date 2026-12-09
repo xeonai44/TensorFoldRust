@@ -631,11 +631,9 @@ impl<'a, B: Binding> Lead<'a, B> {
     /// inbox thread's wait with it.
     pub fn deinit(mut self) {
         if let Some(mut ib) = self.ib.take() {
-            if ib.pending() > 0 {
-                if let Some(ring) = self.ring {
-                    // SAFETY: the ring outlives the Lead.
-                    unsafe { &mut *ring }.stop();
-                }
+            if ib.pending() > 0 && let Some(ring) = self.ring {
+                // SAFETY: the ring outlives the Lead.
+                unsafe { &mut *ring }.stop();
             }
             ib.stop();
         }
@@ -737,7 +735,7 @@ impl<'a, B: Binding> Lead<'a, B> {
     /// Up to `depth` rounds in flight: rank 0 sends round r + 1 while the
     /// later stages run round r (upstream driver.zig:327 pipe).
     pub fn pipe(&mut self, depth: usize) -> Result<(), DriverError> {
-        if depth < 1 || depth > crate::stage_inbox::Inbox::MOST || !self.flights.is_empty() {
+        if !(1..=crate::stage_inbox::Inbox::MOST).contains(&depth) || !self.flights.is_empty() {
             return Err(DriverError::BadDepth);
         }
         let mut flights = Vec::with_capacity(depth);
