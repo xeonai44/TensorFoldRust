@@ -142,4 +142,45 @@ mod tests {
             Some(NamesError::BadIndex)
         );
     }
+
+    #[test]
+    fn portable_shard_names_exclude_path_and_windows_device_aliases() {
+        // upstream checkpoint_index.zig's walk
+        for name in [
+            "", ".", "..", ".. ", "model.", "model ", "model\u{0}suffix", "model\nname",
+            "../model", "sub/model", "..\\model", "C:model", "C:\\model", "model:stream", "CON",
+            "nul.safetensors", "LPT1.safetensors", "com9", "file?", "file*",
+        ] {
+            assert!(!plain_name(name), "{name:?}");
+        }
+        for name in [
+            "model.safetensors",
+            "model-00001-of-00002.safetensors",
+            "model.v1",
+            "unicode-λ",
+        ] {
+            assert!(plain_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_shard_name_may_name_a_folder_inside_the_model_folder_each_part_plain_and_none_starting_with_a_dot() {
+        // upstream checkpoint_index.zig's walk
+        for name in [
+            "", "/model.safetensors", "sub/", "sub//model", "./model", "sub/./model",
+            "sub/../model", "../sub", "sub/..", "sub\\model", "C:/model", "CON/model",
+            "sub/CON", "sub./model", "sub /model", "sub/model ", "sub/m\u{0}x",
+            "a/b/../../x", ".cache/model", "sub/.hid/model", "sub/.model",
+            "tensors/native-QB.",
+        ] {
+            assert!(!shard_name(name), "{name:?}");
+        }
+        for name in [
+            "model.safetensors",
+            "tensors/native-QB.safetensors",
+            "a/b/c.safetensors",
+        ] {
+            assert!(shard_name(name), "{name}");
+        }
+    }
 }
