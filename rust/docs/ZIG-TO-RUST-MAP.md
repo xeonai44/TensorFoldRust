@@ -4265,3 +4265,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 ## Fixed (Phase 3, the fabric crate's unsafe-op lint gate)
 
 `cargo clippy -p tensorfold-fabric --all-targets -- -D warnings` is now clean: every unsafe operation inside an `unsafe fn` (or an unsafe extern call) in `mcdma_abi.rs`, `verbs_link.rs` and `verbs_qp.rs` is wrapped in its own `unsafe` block with a SAFETY comment (edition 2024's `unsafe_op_in_unsafe_fn`), and `stage_fixtures::loopback_ring` sits before the test module instead of after it. The fabric suite is 116/0 and `cargo clippy --workspace` is clean.
+
+## Ported (Phase 3, four-hundred-sixty-second tranche of the synced census — the MLX scalar dequant)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/mlx.zig:239-273` (`dequant`) | ~35 | `crates/core/src/quant/mlx_dequant.rs` | The scalar oracle: MLX affine words and tables as fp32 `[R, K]` the way torch computes them (the product rounded, then the sum), widths 2 to 8. The tensor checks (two-dimensional words and tables, matching table shapes, `u32`/`i32` words, float tables that are not f64) refuse as `UnexpectedTensor`; k and the packed bit width come from the geometry's products; `scalarShape` bounds the elements; a code spanning two words is read as the little-endian pair, and the scale and bias at their dtype through `convert::load`. Upstream's two walks pass (the 4-bit low-nibble unpack, and 3- and 6-bit codes across words at their formula). `hostOf`, `reference` and the tensor/upload halves remain where they are not yet ported. |

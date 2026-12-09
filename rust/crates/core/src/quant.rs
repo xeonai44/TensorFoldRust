@@ -7,6 +7,7 @@ pub mod convert;
 pub mod fp8;
 pub mod keys;
 pub mod mlx_affine;
+pub mod mlx_dequant;
 pub mod mlx_geometry;
 pub mod mlx_widths;
 pub mod nvfp4;
