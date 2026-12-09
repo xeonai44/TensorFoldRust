@@ -55,6 +55,7 @@ pub mod pack_widen;
 pub mod prompt;
 pub mod proposal_table;
 #[cfg(target_os = "macos")]
+pub mod prompt_w;
 pub mod replay;
 pub mod replay_hc_source;
 pub mod roles_gen;
