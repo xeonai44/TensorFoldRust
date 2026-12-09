@@ -374,7 +374,7 @@ fn accept_as(
     }
     let rank = read32(&h[16..20]);
     let world = read32(&h[20..24]);
-    if world < 2 || world > MAX_WORLD || rank == 0 || rank >= world {
+    if !(2..=MAX_WORLD).contains(&world) || rank == 0 || rank >= world {
         return Err(AuthError::RankAuthBadClaim);
     }
     let their_keyed = read32(&h[24..28]) != 0;
