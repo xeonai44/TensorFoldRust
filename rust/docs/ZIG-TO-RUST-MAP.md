@@ -3673,3 +3673,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/slide_untold.zig` | 65 | `crates/server/src/slide_untold.rs` | Questions about the user no lesson tells: the checked set (asked every round, never trained, a lesson that makes one invent a fact taken out), the kept set (trained to keep their answers), the protected check (case and space insensitive), the taught check against a lesson's own questions, and the unjudged rule (an invented-fact check only when unchanged, any other when alike). All three upstream walks pass.
+
+## Ported (Phase 3, three-hundred-sixty-second tranche of the synced census — the KV ledger)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/kv_ledger.zig` | 182 | `crates/core/src/kv_ledger.rs` | The byte budget admitted requests promise from: the **`Lease`** (its promised bytes and standing-stream binding), the **`Standing`** streams, the pool's **`Pages`** as a sub-count over the **`CountedPool`** trait (upstream's ctx + fn pointers), and the **`Ledger`** — whole-budget-from-pages, free (standing streams, leases and used pool pages subtracted), price (a free standing stream pays the first part), fits (reclaimable pages as room) and holds (none), want and its gate entry, detach, promise/grow/finish with the standing-stream binding, and idle. All five upstream walks pass (the budget edges, finish once, the zero total, the standing stream, full pricing without one), plus a paged-pool walk over a fake.

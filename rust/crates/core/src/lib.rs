@@ -22,6 +22,7 @@ pub mod hc_activation_metal_impl;
 pub mod hc_pointwise;
 pub mod hc_pointwise_metal_impl;
 #[cfg(target_os = "macos")]
+pub mod kv_ledger;
 pub mod lane_projection;
 #[cfg(target_os = "macos")]
 pub mod modelopt;
