@@ -3757,3 +3757,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/tokenizer/trie.zig` | 70 | `crates/core/src/tokenizer/trie.rs` | The byte trie over added-token contents for leftmost-longest matching: a per-first-byte root table, the edge map, the token ends, the insert, the longest match at a position, and the counted walk (with the one-first-byte fast path and the matcher work). Two walks cover the leftmost-longest behavior across several first bytes and the fast path against the full scan.
+
+## Ported (Phase 3, three-hundred-seventy-sixth tranche of the synced census — the bounded config reader)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `checkpoint_config.zig` | 81 | `crates/core/src/checkpoint_config.rs` | One bounded checkpoint-config reader: `config.json` from a directory, absent as None but a failed read as its refusal with a diagnostic (the size and the 64 MiB bound named), a non-file refused by name, and the over-limit case at exactly the bound admitted; the qwen4_moe to qwen4_exp model-type canonicalization; and the optional wrapper. Both upstream walks pass (the name mapping with every other type unchanged; the 64 MiB bound inclusive, the missing file, and the directory refused).

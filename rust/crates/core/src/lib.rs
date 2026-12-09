@@ -84,6 +84,7 @@ pub mod rope_config;
 pub mod rope_freq;
 pub mod rope_yarn;
 #[cfg(target_os = "macos")]
+pub mod checkpoint_config;
 pub mod checkpoint_fixture;
 pub mod checkpoint_metal;
 #[cfg(target_os = "macos")]
