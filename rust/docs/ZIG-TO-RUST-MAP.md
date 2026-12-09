@@ -4289,3 +4289,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/mlx.zig:180-203` (`Matrix`, `View`, `tableKind`, `view`; `Device` declared) | ~20 | `crates/core/src/quant/mlx_dequant.rs` | The projection's kernel view over the uploaded tensors: **`Device`** (the three `Buf`s and the width), **`Matrix`** (the three addresses, the tables' type and the width), **`View`** (N, K and the matrix), **`table_kind`** (f32/f16/bf16, else `UnsupportedTables`) and **`view`** (the geometry, the tables' matching dtypes, every address checked, then the matrix). Upstream's device arm of the slice walk now passes (an unadmitted group refuses), and a new walk pins the (N, K), addresses and table kind plus a null address, mismatched tables and an unread table dtype. `upload` waits on the uploader's device half. Core 300/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-sixty-sixth tranche of the synced census — the MLX upload)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/mlx.zig:175-178` (`upload`) | ~4 | `crates/core/src/quant/mlx_dequant.rs` | The checkpoint's words and tables on the device as stored (this format keeps its layout): the geometry checked first, then the three tensors through the `Uploader` trait, the width kept. A walk over a fake uploader pins the three buffers' metadata and the width, and a bad geometry refused before any upload. `mlx.zig`'s host and device halves are now ported except the remaining `matches`/`tables`/`read` forms tracked with their runtime. Core 301/0, strict clippy clean. |

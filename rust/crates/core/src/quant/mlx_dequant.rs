@@ -288,6 +288,32 @@ pub struct Device {
     pub group: u16,
 }
 
+/// The checkpoint's words and tables on the device as stored: this format
+/// keeps its layout (mlx.zig:175 upload).
+///
+/// # Errors
+/// The geometry's refusal, or the uploader's own.
+pub fn upload<U: types::Uploader>(
+    u: &mut U,
+    h: &Host<'_>,
+) -> Result<Device, Box<dyn std::error::Error>> {
+    geometry::shape(
+        &h.words,
+        &h.scales,
+        &h.biases,
+        usize::from(h.bits),
+        usize::from(h.group),
+        h.words.shape.len() == 3,
+    )?;
+    Ok(Device {
+        words: types::tensor(u, &h.words)?,
+        scales: types::tensor(u, &h.scales)?,
+        biases: types::tensor(u, &h.biases)?,
+        bits: h.bits,
+        group: h.group,
+    })
+}
+
 /// What the kernels read of an MLX projection: the three addresses, the
 /// tables' type and the width (mlx.zig:181 Matrix).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -609,6 +635,49 @@ mod tests {
             .chunks_exact(2)
             .map(|c| u16::from_ne_bytes(c.try_into().unwrap()))
             .collect()
+    }
+
+    /// The upload: the three tensors on the device with their width kept, and
+    /// a bad geometry refused.
+    #[test]
+    fn an_upload_puts_the_three_tensors_and_keeps_the_width() {
+        struct Fake;
+        impl types::Uploader for Fake {
+            fn put(&mut self, t: &Tensor<'_>) -> Result<types::Buf, Box<dyn std::error::Error>> {
+                Ok(buf(0x1000, t.data.len(), t.dtype, t.shape))
+            }
+        }
+        let words: Vec<u32> = (0..8).collect();
+        let scales = [10u16, 11, 12, 13];
+        let word_bytes: Vec<u8> = words.iter().flat_map(|w| w.to_ne_bytes()).collect();
+        let table_bytes: Vec<u8> = scales.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        let h = Host {
+            words: Tensor {
+                dtype: DType::U32,
+                shape: &[2, 4],
+                data: &word_bytes,
+            },
+            scales: Tensor {
+                dtype: DType::BF16,
+                shape: &[2, 2],
+                data: &table_bytes,
+            },
+            biases: Tensor {
+                dtype: DType::BF16,
+                shape: &[2, 2],
+                data: &table_bytes,
+            },
+            bits: 2,
+            group: 32,
+        };
+        let d = upload(&mut Fake, &h).unwrap();
+        assert_eq!((d.bits, d.group), (2, 32));
+        assert_eq!(d.words.len, word_bytes.len());
+        assert_eq!(d.scales.len, table_bytes.len());
+        assert_eq!(d.biases.dtype, DType::BF16);
+        // a width the geometry cannot read refuses before the upload
+        let bad = Host { bits: 7, ..h };
+        assert!(upload(&mut Fake, &bad).is_err());
     }
 
     /// The view: the projection's shape, the three addresses and the table
