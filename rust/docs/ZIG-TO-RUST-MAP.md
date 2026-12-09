@@ -3679,3 +3679,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/kv_ledger.zig` | 182 | `crates/core/src/kv_ledger.rs` | The byte budget admitted requests promise from: the **`Lease`** (its promised bytes and standing-stream binding), the **`Standing`** streams, the pool's **`Pages`** as a sub-count over the **`CountedPool`** trait (upstream's ctx + fn pointers), and the **`Ledger`** — whole-budget-from-pages, free (standing streams, leases and used pool pages subtracted), price (a free standing stream pays the first part), fits (reclaimable pages as room) and holds (none), want and its gate entry, detach, promise/grow/finish with the standing-stream binding, and idle. All five upstream walks pass (the budget edges, finish once, the zero total, the standing stream, full pricing without one), plus a paged-pool walk over a fake.
+
+## Ported (Phase 3, three-hundred-sixty-third tranche of the synced census — the tree slot planner)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/tree_slots.zig` | 206 | `crates/core/src/tree_slots.rs` | Depth-first trees that recycle a parent's register slot at its last child while preserving original output rows: the **`Step`** record, **`build`** (subtree sizes, then the heavy-last depth-first walk, the peak slots), **`flows`** (a schedule as packed row/restore/save words, false for a forest) and **`validate`** (each row once, its parent the read slot's owner, the root reading none). All six upstream walks pass (the retained parent state with the largest child last, the flow words replaying the same values, chains one slot and stars two, the balanced tree's seven, forests, and the irregular replay).
