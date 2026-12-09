@@ -14,6 +14,7 @@ pub mod dflash_affine;
 pub mod act_ref;
 pub mod affine_mm;
 #[cfg(target_os = "macos")]
+pub mod file_identity;
 pub mod frags;
 #[cfg(target_os = "macos")]
 pub mod fence;

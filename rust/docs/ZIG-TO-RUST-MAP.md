@@ -3980,3 +3980,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/fsr/rows.zig` | 266 | `crates/core/src/fsr_rows.rs` (+ the reader's batched read restored) | PLE rows over immutable spans: the shard spans, the table checking every shard's uniform widths and slabs, the id locate, and **gather** (deduplicated sorted ids with the inverse map, contiguous same-shard runs coalesced under 1 MiB, queued 1024 at a time, each file sized once and rechecked before publication). The queued destinations are materialized by one split a slab, the tail kept, and reordered to queue order. All three upstream walks pass (the bytes, duplicate order and shard edges; the readMany batch with one size check before and after; more than one batch split with every byte landing). The reader's optional `readMany` is back in the trait, as upstream has it.
+
+## Ported (Phase 3, four-hundred-thirteenth tranche of the synced census — the file identity)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `platform/file_identity.zig` | 128 | `crates/core/src/file_identity.rs` | Bounded fingerprints of serving code and kernel files: the stat-validated digest cache (an acquire spinlock over size/inode/mtime/ctime), the cached file hash, the streaming SHA-256 with its stop flag and its stamps re-checked across the read, the digest binding, and the running binary's identity. Upstream's walk passes (the cache hits then invalidates on rewrite, the running binary is stable, a stop ends the walk, an oversized file refuses). Core 263/0, clippy clean.
