@@ -4086,3 +4086,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/fsr/trace_stages_test.zig` | 70 | `crates/core/src/fsr_trace.rs` (tests) + `crates/core/fixtures/` | Upstream's three stage-trace walks, with its fixtures copied byte-identical (SHA-256 checked) from `zig/src/core/fsr/fixtures/`. The plan walk compares the five layout-independent fields of an 8 GiB Flash Next pool (requested, slots, stride, slabs, unused) against the golden; `metadata` is not compared because it counts the port's own `Slot`/`Job` layouts, where the fixture pins Zig's. The FlashNext trace walk pins the exact golden JSONL for 48 layers in every mode plus one MTP route, and the MTP walk pins the exact golden for three MTP stages with their own expert range (`windows == 2`) -- both byte-identical, so the header and event formatting agree with upstream exactly. The refusal walk covers the five missing/reordered/out-of-range cases and the zero and overflowing layer counts, with no bytes written. |
+
+## Ported (Phase 3, four-hundred-thirty-first tranche of the synced census — the Metal owning pass)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `metal/command.zig` (encoder ownership) | -- | `crates/metal/src/owned_pass.rs` + `crates/core/src/fsr_commands_metal.rs` | The owning compute pass that closes ADR-034's gate (ADR-035): **`Pass`** keeps its retained command buffer alive, opens one compute encoder (the raw pointer kept under the buffer's ownership), hands out the borrowed **`Encoder`**, and ends on `end`/drop; **`Serial`** is the serial mode marker. `sync::CommandBuffer` exposes its system ref, and the **`Metal`** impl for **`MetalSurface`** binds the real queue, buffer, pass and dispatch, with **`Fence<Pass>`** for the Metal fence. A live GPU-gated walk pauses, overlaps and ends real command buffers. Core 290/0, metal 20/0, strict clippy clean. |

@@ -13,29 +13,30 @@
 // are the dependency's, not ours.
 #![allow(unexpected_cfgs)]
 
+pub mod ane;
 pub mod checkpoint;
 pub mod device;
 pub mod encoder;
-pub mod library;
-pub mod objc;
-pub mod pass_metrics;
-pub mod phase_trace;
-pub mod pipeline;
-pub mod ane;
 pub mod gpu_profile;
 pub mod icb;
 pub mod keepalive;
+pub mod library;
+pub mod objc;
+pub mod owned_pass;
+pub mod pass_metrics;
+pub mod phase_trace;
+pub mod pipeline;
 pub mod residency;
 pub mod sync;
 
 pub use checkpoint::{Checkpoint, Error as CheckpointError, Tensor};
 pub use device::{Buffer, Device, Gpu, MappedFile, Queue};
-pub use encoder::{ComputePass, Encoder, Fence};
 pub use encoder::Command;
-pub use sync::{CommandBuffer, SharedEvent};
+pub use encoder::{ComputePass, Encoder, Fence};
 /// The resource-option bits the families name (upstream's
 /// mtl.ResourceOptions): shared storage, the hazard bits.
 pub use metal::MTLResourceOptions;
+pub use sync::{CommandBuffer, SharedEvent};
 
 /// An autorelease pool around a scope (the encoding threads' rule: the
 /// autoreleased objects stay until the scope ends).

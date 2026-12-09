@@ -636,3 +636,21 @@ the owning-pass redesign as the gate for instantiating it.
 **Consequences:** Five walks pass, strict clippy is clean, and the module has no
 production instantiation yet. `pause`/`overlap`/`abort`/`end`/`completed` behavior is
 pinned for whenever the owning pass lands; no GPU path is claimed by this tranche.
+
+## ADR-035: The owning compute pass
+
+**Context:** ADR-034 deferred instantiating `fsr_commands` because the metal crate's
+encoder borrowed its command buffer, while the command owner reassigns the encoder across
+`pause`/`overlap`.
+
+**Decision:** `metal::owned_pass::Pass` owns a retained `sync::CommandBuffer`, opens one
+compute encoder, and keeps it as a raw pointer under the buffer's ownership
+(`encoder()` hands out the borrowed `Encoder`; `end`/drop ends it; `Serial` marks the
+serial mode). `sync::CommandBuffer` exposes its system ref, `Metal::end` takes
+`&mut Encoder`, `MetalSurface` in core binds the real queue/buffer/pass/dispatch, and the
+Metal fence implements `Fence<Pass>`.
+
+**Consequences:** The live GPU-gated walk (pause, overlap, end on a real queue) passes on
+this Mac; core 290/0, metal 20/0, strict clippy clean. The pass is single-threaded by
+construction (the raw encoder pointer is not `Send`), which matches the command owner's
+contract: the owner thread encodes.

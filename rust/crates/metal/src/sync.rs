@@ -8,8 +8,8 @@
 
 use ::objc::{msg_send, sel, sel_impl};
 
-use crate::objc::Id;
 use crate::Device;
+use crate::objc::Id;
 
 /// Upstream: sync.zig:6  SharedEvent.
 pub struct SharedEvent {
@@ -128,6 +128,14 @@ impl CommandBuffer {
     /// The buffer's raw id (the owned-pass construction reads it).
     pub(crate) fn id(&self) -> Id {
         self.id
+    }
+
+    /// The system command buffer behind this handle (an encoder opens on it).
+    pub(crate) fn raw(&self) -> &metal::CommandBufferRef {
+        use metal::foreign_types::ForeignTypeRef;
+        // SAFETY: `id` is the live ObjC command buffer this handle retained;
+        // the ref is repr(transparent) over it and borrows this handle.
+        unsafe { metal::CommandBufferRef::from_ptr(self.id.cast()) }
     }
 
     /// Upstream: command.zig:19  `commit` on a retained buffer (the
@@ -412,33 +420,33 @@ mod owned_tests {
     #[test]
     fn the_sync_shape_round_trips() {
         objc::rc::autoreleasepool(|| {
-        let gpu = gpu();
-        let device = gpu.device().clone();
-        let ev = device.shared_event().expect("no event");
-        let fence = crate::encoder::Fence::init(&device).expect("no fence");
-        let cb = CommandBuffer::from_queue(&gpu.queue());
-        let pass = OwnedPass::compute(cb.clone());
-        {
-            let enc = pass.encoder();
-            fence.update(&enc);
-        }
-        pass.end();
-        cb.signal(&ev, 1);
-        let cb2 = CommandBuffer::from_queue(&gpu.queue());
-        let pass2 = OwnedPass::compute(cb2.clone());
-        {
-            let enc = pass2.encoder();
-            fence.wait(&enc);
-        }
-        pass2.end();
-        cb2.wait_for(&ev, 1);
-        cb.commit();
-        cb2.commit();
-        cb.wait();
-        cb2.wait();
-        assert!(cb.failure().is_none());
-        assert!(cb2.failure().is_none());
-        assert_eq!(1, ev.value());
+            let gpu = gpu();
+            let device = gpu.device().clone();
+            let ev = device.shared_event().expect("no event");
+            let fence = crate::encoder::Fence::init(&device).expect("no fence");
+            let cb = CommandBuffer::from_queue(&gpu.queue());
+            let pass = OwnedPass::compute(cb.clone());
+            {
+                let enc = pass.encoder();
+                fence.update(&enc);
+            }
+            pass.end();
+            cb.signal(&ev, 1);
+            let cb2 = CommandBuffer::from_queue(&gpu.queue());
+            let pass2 = OwnedPass::compute(cb2.clone());
+            {
+                let enc = pass2.encoder();
+                fence.wait(&enc);
+            }
+            pass2.end();
+            cb2.wait_for(&ev, 1);
+            cb.commit();
+            cb2.commit();
+            cb.wait();
+            cb2.wait();
+            assert!(cb.failure().is_none());
+            assert!(cb2.failure().is_none());
+            assert_eq!(1, ev.value());
         });
     }
 }

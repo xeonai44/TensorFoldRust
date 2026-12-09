@@ -26,7 +26,7 @@ pub trait Metal {
     fn gpu_seconds(buffer: &Self::CommandBuffer) -> f64;
     /// The buffer's failure message, if any (upstream's `?anyerror`).
     fn failure(buffer: &Self::CommandBuffer) -> Option<String>;
-    fn end(encoder: &Self::Encoder);
+    fn end(encoder: &mut Self::Encoder);
 }
 
 /// A GPU fence the overlap orders around the cut (upstream's `fence:
@@ -181,7 +181,8 @@ impl<M: Metal> Commands<M> {
             .active
             .take()
             .ok_or(CommandsError::NoActiveCommandBuffer)?;
-        M::end(&encoder);
+        let mut encoder = encoder;
+        M::end(&mut encoder);
         Ok(buffer)
     }
 
@@ -190,7 +191,8 @@ impl<M: Metal> Commands<M> {
     pub fn abort(&mut self, encoder: M::Encoder) {
         if self.active.is_some() {
             self.active = None;
-            M::end(&encoder);
+            let mut encoder = encoder;
+            M::end(&mut encoder);
         }
         let _ = self.join();
     }
@@ -310,7 +312,7 @@ mod tests {
                 .failed
                 .then(|| "failed".to_owned())
         }
-        fn end(encoder: &FakeEncoder) {
+        fn end(encoder: &mut FakeEncoder) {
             let mut gpu = encoder.0.borrow_mut();
             assert!(gpu.records[encoder.1].opened && !gpu.records[encoder.1].ended);
             gpu.records[encoder.1].ended = true;
