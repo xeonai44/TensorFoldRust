@@ -228,6 +228,9 @@ pub struct Run {
     pub rows: std::cell::Cell<usize>,
     pub fused_xsum: bool,
     pub serial: bool,
+    /// The compute pass being encoded into, owned so a cut can swap it
+    /// (replay_run.zig's enc; the driver tranche fills it).
+    pub enc: Option<tensorfold_metal::owned_pass::Pass>,
     /// The 4/32 expert kernels read scales and biases through the scale index
     /// (replay_run.zig:78).
     pub sb_index: bool,
@@ -300,6 +303,7 @@ impl Run {
             rows: std::cell::Cell::new(1),
             fused_xsum: false,
             serial: false,
+            enc: None,
             sb_index: false,
             sbix: HashMap::new(),
             sb_pairs: 0,

@@ -14,6 +14,8 @@ pub struct Const<'a> {
 
 use crate::experts4;
 use crate::fsr_source;
+use crate::replay::{variant_text, Run, Variant};
+use std::rc::Rc;
 
 /// Why a kernel text was refused (variants.zig:18).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +142,69 @@ impl From<fsr_source::FsrError> for SourceError {
     fn from(e: fsr_source::FsrError) -> Self {
         SourceError::Slot(e)
     }
+}
+
+/// Why a variant patch refused: the source assembly, or the Metal compile.
+#[derive(Debug)]
+pub enum PatchedError {
+    Source(SourceError),
+    Compile(String),
+}
+
+impl std::fmt::Display for PatchedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PatchedError::Source(e) => e.fmt(f),
+            PatchedError::Compile(e) => f.write_str(e),
+        }
+    }
+}
+
+impl std::error::Error for PatchedError {}
+
+/// The recorded variant `v` at `consts`, compiled once and kept beside the
+/// recorded variants under its own key (variants.zig:34 patched).
+///
+/// Upstream reads `slotted` from the FSR stream's pool; the stream runtime is
+/// not ported (ADR-036), so the caller states it.
+///
+/// # Errors
+/// The source assembly's refusal, or the Metal library or pipeline compile's.
+pub fn patched(
+    r: &mut Run,
+    v: &Rc<Variant>,
+    consts: &[Const<'_>],
+    slotted: bool,
+) -> Result<Rc<Variant>, PatchedError> {
+    let ix = r.sb_index && v.name.contains("qa_expert_") && experts4::q4(consts);
+    let key = variant_key(&v.name, slotted, ix, consts);
+    if let Some(hit) = r.variants.get(&key) {
+        return Ok(hit.clone());
+    }
+    let text = source(
+        &variant_text(v).map_err(|e| PatchedError::Compile(e.to_string()))?,
+        consts,
+        crate::rows_w::nib(r.device().generation(), 2) == 1,
+        slotted,
+        v.name.contains("gateup"),
+        ix,
+    )
+    .map_err(PatchedError::Source)?;
+    let lib = tensorfold_metal::Library::from_source(
+        r.device(),
+        &text,
+        tensorfold_metal::library::CompileOptions::mlx(),
+    )
+    .map_err(PatchedError::Compile)?;
+    let pipe = lib
+        .pipeline(r.device(), &v.name, false)
+        .map_err(PatchedError::Compile)?;
+    let mut patched = v.as_ref().clone();
+    patched.pipe = pipe;
+    patched.text = text;
+    let patched = Rc::new(patched);
+    r.variants.insert(key, patched.clone());
+    Ok(patched)
 }
 
 /// The loader's width and expert-layout transformations before compilation
@@ -308,4 +373,55 @@ mod tests {
             Err(SourceError::Patch(PatchError::KernelPatch))
         ));
     }
+
+    /// The run-bound walk: a recorded expert variant is patched, compiled, and
+    /// kept under its key, so the second call is the cache hit.
+    #[test]
+    fn a_recorded_expert_variant_patches_once_and_is_cached() {
+        use crate::generated_sources;
+        use crate::lane_w::function_name;
+        use tensorfold_metal::Library;
+        let Some(gpu) = tensorfold_metal::Gpu::open() else {
+            return;
+        };
+        let mut r = Run::init(gpu);
+        let recorded = generated_sources::SOURCES
+            .iter()
+            .find(|s| s.name.contains("qa_expert_down_y"))
+            .unwrap();
+        // the loader's sizing (scale_index_fixture.zig:22): TOPK and D
+        let sized = constant(recorded.text, "TOPK", 2).unwrap();
+        let sized = constant(&sized, "D", 64).unwrap();
+        let name = function_name(&sized).unwrap().to_owned();
+        // a stand-in recorded pipeline; the patched variant replaces it
+        let lib = Library::from_source(
+            r.device(),
+            "[[kernel]] void nothing() {}",
+            tensorfold_metal::library::CompileOptions::mlx(),
+        )
+        .unwrap();
+        let pipe = lib.pipeline(r.device(), "nothing", false).unwrap();
+        let v = Rc::new(Variant {
+            inputs: vec![],
+            outputs: vec![],
+            meta: vec![],
+            pipe,
+            file: String::new(),
+            name,
+            text: sized,
+        });
+        r.sb_index = true;
+        let at4 = [
+            Const { name: "WB", value: 4 },
+            Const { name: "WG", value: 32 },
+            Const { name: "SWB", value: 4 },
+            Const { name: "SWG", value: 32 },
+        ];
+        let first = patched(&mut r, &v, &at4, false).unwrap();
+        assert!(first.text.contains("half nibbles: the same 16 values"));
+        assert_eq!(r.variants.len(), 1);
+        let second = patched(&mut r, &v, &at4, false).unwrap();
+        assert!(Rc::ptr_eq(&first, &second));
+    }
+
 }
