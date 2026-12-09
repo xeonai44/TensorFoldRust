@@ -4319,3 +4319,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/gptq.zig:14-24, 182-216` (the constants, `Kind`/`Rule`, `regexMatch`) | ~60 | `crates/core/src/quant/gptq.rs` | The AutoGPTQ dialect's constants (4 bits, groups of 128, the symmetric zero nibble 7), its **`Kind`** and **`Rule`**, and the matcher shaped like Python's `re.match`: literals, `.`, escapes, `*` and `+` with backtracking, and a trailing `$`, anchored at the start. Upstream's matcher walk passes (the eleven rule cases plus the anchoring, escape and backtracking pins). The config admission, the stored tensors and the fp64 reference wait on the checkpoint and modelopt halves. Core 309/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-seventy-first tranche of the synced census — the GPTQ config)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/gptq.zig:26-179` (the config half) | ~80 | `crates/core/src/quant/gptq.rs` | The AutoGPTQ quantization_config after admission: **`Config`** (its rules) with **`quantizedDefault`/`quantized`** (the last matching rule decides, the default where none does), **`admit`** (the parsed JSON), **`config`** (the root and its text tower, a `quant_method` of gptq in any case), **`dialect`** (4 bits, groups of 128, symmetric, no act order, the gptq checkpoint format, the dynamic rules with their `+:`/`-:` prefixes, the matcher subset, each rule's own width, and the head stored), **`ruleMath`**, **`supported`** and the JSON field helpers, with **`Error`** (the dialect's or a JSON parse). `Rule` now owns its pattern. Three upstream walks pass: the field-by-field refusals with their exact reasons (24 cases), the no-block/head-alone/empty-rules/case-insensitive admission, and the last-rule-decides table. The stored tensors and the fp64 reference wait on the checkpoint half. Core 312/0, strict clippy clean. |
