@@ -3751,3 +3751,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/fsr/reader.zig` | 124 | `crates/core/src/fsr_reader.rs` | Exact bounded positional reads over the `FsrReader` trait (size and positional reads; the optional batched read and rolling widths are a later performance shape, recorded): the span validation, the retrying whole read that refuses a changed file, the expert's all-or-none components, and the bounded batch (every file validated first, contiguous runs coalesced, the final length re-check before publication). Three walks cover the span reads, an expert, and the batch's run merge with its refusals.
+
+## Ported (Phase 3, three-hundred-seventy-fifth tranche of the synced census — the added-token trie)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/tokenizer/trie.zig` | 70 | `crates/core/src/tokenizer/trie.rs` | The byte trie over added-token contents for leftmost-longest matching: a per-first-byte root table, the edge map, the token ends, the insert, the longest match at a position, and the counted walk (with the one-first-byte fast path and the matcher work). Two walks cover the leftmost-longest behavior across several first bytes and the fast path against the full scan.
