@@ -3655,3 +3655,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/slide_span.zig` | 93 | `crates/server/src/slide_span.rs` | Whole subject phrases for near-miss replacements, separate from a single-word key: the possessive-stripped word, the whitespace rule, **`subject`** (the keyed phrase extended over adjacent known names separated only by whitespace, ending when the adjacency breaks), **`find`** (a phrase's first whole occurrence, neither end inside a longer name, the endings walked by bare length) and **`replace`** (once, possessive preserved). Both upstream walks pass.
+
+## Ported (Phase 3, three-hundred-fifty-ninth tranche of the synced census — the held-out pick)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/slide_pick.zig` | 92 | `crates/server/src/slide_pick.rs` | Which of a fact's questions check its lesson: the Dice share of two questions' words (case-insensitive, possessives as their owners), the stray-word penalty (a notable word neither the fact nor another question says), and the two held-out picks by shared typicality, never the first. Both upstream walks pass (a vague wording never picked for the dog or the sister), plus a Dice/owner walk.
