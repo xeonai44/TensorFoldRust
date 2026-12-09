@@ -44,6 +44,7 @@ pub mod process_memory;
 pub mod request_log;
 pub mod memory_routes;
 pub mod ids;
+pub mod json;
 pub mod json_parse;
 pub mod log;
 pub mod json_write;

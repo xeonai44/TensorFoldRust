@@ -3691,3 +3691,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/startup_receipt.zig` | 177 | `crates/core/src/startup_receipt.rs` | Optional startup spans on the serving clock, nested phases inclusive: the nineteen phases, the per-phase range (first start, last end, accumulating totals and calls), the receipt record, the state (start/end/finish, ready once the target is named and the model ready, the first completion once after ready), and the process-wide hooks behind a mutex with the clock a trait (enable/disable, offset, spans, target, ready, complete). All three upstream walks pass (never ready early and completion once; repeated builds counting work; disabled hooks needing no clock).
+
+## Ported (Phase 3, three-hundred-sixty-fifth tranche of the synced census — the Python-flavoured JSON accessors)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/json.zig` | 180 | `crates/server/src/json.rs` | JSON as Python's json module holds it, over the port's `serde_json::Value` (the parse and write halves already ported): the field accessors (get, present-and-not-null, has), the string/array reads, Python truthiness, strField, typeIs, the first truthy key, the bool-as-number and int reads, truthyField, strOr, intValue, the shallow and deep copies, Python's `==` (1 == 1.0, True == 1, order-free objects), and stringify/quote over the ported writer. Two walks cover the accessors and the equality.
