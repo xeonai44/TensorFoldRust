@@ -26,6 +26,8 @@ pub mod fsr_commands;
 #[cfg(target_os = "macos")]
 pub mod fsr_file;
 #[cfg(target_os = "macos")]
+pub mod fsr_io_macos;
+#[cfg(target_os = "macos")]
 pub mod fsr_plan;
 pub mod fsr_read_ahead;
 pub mod fsr_reader;

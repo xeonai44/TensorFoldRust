@@ -89,6 +89,11 @@ impl File {
             size: measure(fd)?,
         })
     }
+
+    /// The descriptor, for a queue that submits asynchronous reads on it.
+    pub(crate) fn descriptor(&self) -> libc::c_int {
+        self.fd
+    }
 }
 
 impl Drop for File {
