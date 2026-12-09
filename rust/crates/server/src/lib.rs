@@ -47,6 +47,7 @@ pub mod logprobs;
 pub mod pyrepr;
 pub mod responses;
 pub mod responses_translate;
+pub mod tool_json_close;
 pub mod tool_parse;
 pub mod tokens;
 pub mod tool_params;

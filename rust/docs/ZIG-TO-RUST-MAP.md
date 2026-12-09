@@ -3643,3 +3643,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/eos_phase.zig` | 94 | `crates/server/src/eos_phase.rs` | A reply's end tokens under its grammar: the phase (none, waiting for the token after the think close, on) with its next step, the ends rule (any end token, and with ignore_eos only one under the grammar), the keeps-trailing negation, and a chunk's streamed prefix judged token by token at its own phase. All three upstream walks pass (a chunk's end token judged at its own phase; keeps-trailing exactly when it does not end; no-ignore_eos ending any end token and ignore_eos keeping them all without a grammar).
+
+## Ported (Phase 3, three-hundred-fifty-seventh tranche of the synced census — the tool-envelope closer)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/tool_json_close.zig` | 75 | `crates/server/src/tool_json_close.rs` | The legacy envelope closer outside a JSON-led payload's strings, retained between stream feeds: the first non-blank byte decides JSON-led, a non-JSON payload finds the first closer anywhere (resuming where a partial closer may begin), and a JSON payload tracks its strings and escapes, returning a closer only when whole and outside them (a cut closer waits for the next feed). Upstream's walk passes both whole and fed a byte at a time. It caught a real semantic slip in the port: Zig's `startsWithIgnoreCase(haystack, needle)` admits a needle longer than the remaining text's prefix check, which the fed walk exposed.
