@@ -688,6 +688,13 @@ impl<'a, B: Binding> Lead<'a, B> {
         ids: &[u32],
         mode: plan::Mode,
     ) -> Result<(), DriverError> {
+        if !self.flights.is_empty() {
+            if self.count > 0 {
+                return Err(DriverError::RoundsInFlight);
+            }
+            self.issue(entries, ids, mode)?;
+            return self.complete();
+        }
         if entries.len() > B::MOST_STREAMS {
             return Err(DriverError::TooManyStreams);
         }
@@ -1962,5 +1969,159 @@ mod tests {
             assert_eq!(x.err, None);
         }
         assert_ne!(reference, res[0].out);
+    }
+
+    /// The streams a pipelined walk keeps (upstream driver_test.zig:449).
+    const PIPE_STREAMS: usize = 4;
+    /// The rounds a stream's group runs (upstream driver_test.zig:20).
+    const PIPE_STEPS: usize = 6;
+
+    /// Group `g` of `k`: contiguous streams, the first groups one longer
+    /// (upstream driver_test.zig:452 group).
+    fn group(k: usize, g: usize) -> &'static [usize] {
+        // the four streams, a static table
+        const ALL: [usize; PIPE_STREAMS] = [0, 1, 2, 3];
+        let base = PIPE_STREAMS / k;
+        let extra = PIPE_STREAMS % k;
+        let first = g * base + g.min(extra);
+        let len = base + usize::from(g < extra);
+        &ALL[first..][..len]
+    }
+
+    /// Group `g`'s round `j`: per stream 1-3 rows from its own history, its
+    /// last window kept as the history says (upstream driver_test.zig:460
+    /// issueGroup).
+    fn issue_group<B: Binding>(
+        lead: &mut Lead<'_, B>,
+        hist: &mut [Vec<u32>; PIPE_STREAMS],
+        rows: &mut [u32; PIPE_STREAMS],
+        k: usize,
+        g: usize,
+        j: usize,
+    ) -> Result<(), DriverError> {
+        let mut entries: Vec<Entry> = Vec::new();
+        let mut ids: Vec<u32> = Vec::new();
+        for stream in group(k, g) {
+            let s = *stream;
+            let last = *hist[s].last().expect("a history");
+            let accepted: u32 = if j == 0 { 0 } else { last % (rows[s] + 1) };
+            rows[s] = (1 + (j + s) % 3) as u32;
+            entries.push(Entry { id: s as u32 + 1, op: plan::Op::Continue, rows: rows[s], accepted });
+            for i in 0..rows[s] {
+                ids.push(1000 + (last.wrapping_add(31 * i + j as u32)) % 50000);
+            }
+        }
+        lead.issue(&entries, &ids, plan::Mode::Window)
+    }
+
+    /// Each stream's head bytes in stream order, for `k` groups pipelined
+    /// (upstream driver_test.zig:404 piped).
+    fn piped(lead: &mut Lead<'_, fake::Fake>, k: usize) -> Result<Vec<u32>, DriverError> {
+        lead.pipe(k)?;
+        let mut hist: [Vec<u32>; PIPE_STREAMS] = std::array::from_fn(|_| Vec::new());
+        for (stream, h) in hist.iter_mut().enumerate() {
+            let n = 3 + stream;
+            let ids: Vec<u32> = (0..n).map(|i| 500 + 11 * stream as u32 + i as u32).collect();
+            let before = lead.slots.e.out.len();
+            lead.step(
+                &[Entry { id: stream as u32 + 1, op: plan::Op::Open, rows: n as u32, accepted: 0 }],
+                &ids,
+                plan::Mode::Prompt,
+            )?;
+            h.extend_from_slice(&lead.slots.e.out[before..]);
+        }
+        let mut rows: [u32; PIPE_STREAMS] = [0; PIPE_STREAMS];
+        let mut steps: [usize; 3] = [0; 3];
+        let mut order: Vec<usize> = Vec::new();
+        for g in 0..k {
+            issue_group(lead, &mut hist, &mut rows, k, g, 0)?;
+            order.push(g);
+        }
+        while !order.is_empty() {
+            let g = order.remove(0);
+            let before = lead.slots.e.out.len();
+            lead.complete()?;
+            let mut at = before;
+            for stream in group(k, g) {
+                let s = *stream;
+                hist[s].extend_from_slice(&lead.slots.e.out[at..][..rows[s] as usize * fake::HIDDEN]);
+                at += rows[s] as usize * fake::HIDDEN;
+            }
+            steps[g] += 1;
+            if steps[g] == PIPE_STEPS {
+                continue;
+            }
+            issue_group(lead, &mut hist, &mut rows, k, g, steps[g])?;
+            order.push(g);
+        }
+        let mut closes: Vec<Entry> = Vec::new();
+        for id in 1..=PIPE_STREAMS as u32 {
+            closes.push(Entry { id, op: plan::Op::Close, rows: 0, accepted: 0 });
+        }
+        lead.step(&closes, &[], plan::Mode::Window)?;
+        Ok(hist.concat())
+    }
+
+    /// One engine, no ring, pipelined alike: the reference
+    /// (upstream driver_test.zig:476 wholePiped).
+    fn whole_piped(k: usize) -> Vec<u32> {
+        let mut e = fake::Engine {
+            first: 0,
+            end: fake::LAYERS as u32,
+            ..fake::Engine::default()
+        };
+        let mut lead = Lead::<fake::Fake>::init(&mut e, None, PIPE_STREAMS as u32, fake::CONTEXT, 1).unwrap();
+        let out = piped(&mut lead, k).unwrap();
+        lead.deinit();
+        out
+    }
+
+    #[test]
+    fn pipelined_rounds_one_engines_streams_are_the_same_in_1_2_and_3_groups() {
+        // upstream driver_test.zig:484's test
+        let reference = whole_piped(1);
+        assert!(reference.len() > PIPE_STREAMS * PIPE_STEPS * fake::HIDDEN);
+        for k in [2usize, 3] {
+            let got = whole_piped(k);
+            assert_eq!(reference, got, "{k} groups");
+        }
+    }
+
+    #[test]
+    fn pipelined_rounds_a_stream_in_flight_a_step_beside_rounds_in_flight_and_one_round_too_many_are_refused() {
+        // upstream driver_test.zig:519's test
+        let mut e = fake::Engine {
+            first: 0,
+            end: fake::LAYERS as u32,
+            ..fake::Engine::default()
+        };
+        let mut lead =
+            Lead::<fake::Fake>::init(&mut e, None, PIPE_STREAMS as u32, fake::CONTEXT, 1).unwrap();
+        lead.pipe(2).unwrap();
+        let ids = [5u32, 6, 7];
+        let open = |id| Entry { id, op: plan::Op::Open, rows: 3, accepted: 0 };
+        lead.step(&[open(1)], &ids, plan::Mode::Prompt).unwrap();
+        lead.step(&[open(2)], &ids, plan::Mode::Prompt).unwrap();
+        let cont = |id, accepted| Entry { id, op: plan::Op::Continue, rows: 1, accepted };
+        lead.issue(&[cont(1, 0)], &ids[..1], plan::Mode::Window).unwrap();
+        assert_eq!(
+            lead.issue(&[cont(1, 1)], &ids[..1], plan::Mode::Window).err(),
+            Some(DriverError::StreamInFlight)
+        );
+        assert_eq!(
+            lead.step(&[cont(2, 0)], &ids[..1], plan::Mode::Window).err(),
+            Some(DriverError::RoundsInFlight)
+        );
+        lead.issue(&[cont(2, 0)], &ids[..1], plan::Mode::Window).unwrap();
+        assert_eq!(lead.beat().err(), Some(DriverError::RoundsInFlight));
+        assert_eq!(
+            lead.issue(&[], &[], plan::Mode::Window).err(),
+            Some(DriverError::TooManyInFlight)
+        );
+        lead.complete().unwrap();
+        lead.complete().unwrap();
+        assert_eq!(lead.complete().err(), Some(DriverError::NothingInFlight));
+        assert_eq!(lead.in_flight(), 0);
+        lead.deinit();
     }
 }
