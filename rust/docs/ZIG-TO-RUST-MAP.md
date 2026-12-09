@@ -3721,3 +3721,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/row_cutover.zig` | 118 | `crates/core/src/row_cutover.rs` | The row projection's narrow/wide cutover by chip: the six code widths, the tier read from the Metal device name (Apple M<n> base, Pro/Max/Ultra the tier; anything else no tier), the cutover table (generation 17 at 8 rows for every width, the M5 Max narrow except 2 bits at 32), the lookup by generation then exact tier, the per-width routing test, and the key line the measurement tool prints. All five upstream walks pass (the generation coverage, the M5 Max's measurements, the name parsing with its unknown forms, the key lines, and the per-width routing).
+
+## Ported (Phase 3, three-hundred-seventieth tranche of the synced census — the audio resampler)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/audio.zig` | 111 | `crates/core/src/audio.rs` | torchaudio's `sinc_interp_hann` resample in fp32: the rational rate, the per-phase sinc-Hann kernel table, and the padded gather into the torchaudio output length. All three upstream walks pass (a constant's level and output length, a sine's frequency and amplitude both down and up, and an impulse's localized symmetric kernel with its DC gain).
