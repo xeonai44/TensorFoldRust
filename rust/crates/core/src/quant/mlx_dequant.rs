@@ -41,6 +41,71 @@ fn unexpected() -> Error {
     Error::Tensor(types::Error::UnexpectedTensor)
 }
 
+/// The tensor registry the MLX reader queries (upstream's `t: anytype`,
+/// the shape `quant::bf16::Source` already has).
+pub trait Source {
+    fn get(&self, key: &str) -> Result<Tensor<'_>, types::Error>;
+    fn has(&self, key: &str) -> bool;
+}
+
+/// Whether `key` holds an MLX affine projection (a table of scales beside
+/// its words) (mlx.zig:85 matches).
+pub fn matches(t: &impl Source, key: &str) -> bool {
+    t.has(&format!("{key}.scales"))
+}
+
+/// A table tensor: borrowed at a stored dtype, or converted to fp32
+/// (the port's shape of upstream's arena-owned conversions).
+#[derive(Clone, Debug)]
+pub struct Table<'a> {
+    pub dtype: DType,
+    pub shape: Vec<usize>,
+    pub data: std::borrow::Cow<'a, [u8]>,
+}
+
+impl<'a> Table<'a> {
+    /// The table as the shared [`Tensor`] view.
+    pub fn tensor(&self) -> Tensor<'_> {
+        Tensor {
+            dtype: self.dtype,
+            shape: &self.shape,
+            data: &self.data,
+        }
+    }
+}
+
+impl<'a> From<&'a Tensor<'_>> for Table<'a> {
+    fn from(t: &'a Tensor<'_>) -> Self {
+        Table {
+            dtype: t.dtype,
+            shape: t.shape.to_vec(),
+            data: std::borrow::Cow::Borrowed(t.data),
+        }
+    }
+}
+
+/// The fp32 scale and bias tables when the pair is not one of the dtypes the
+/// kernels read as stored (mlx.zig:91 tables).
+///
+/// # Errors
+/// The widening's refusal.
+pub fn tables<'a>(
+    scale: &'a Tensor<'_>,
+    bias: &'a Tensor<'_>,
+) -> Result<[Table<'a>; 2], convert::Error> {
+    if scale.dtype == bias.dtype && convert::table_dtype(scale.dtype) {
+        return Ok([Table::from(scale), Table::from(bias)]);
+    }
+    let convert_one = |t: &'a Tensor<'_>| -> Result<Table<'a>, convert::Error> {
+        Ok(Table {
+            dtype: DType::F32,
+            shape: t.shape.to_vec(),
+            data: convert::float32(t)?,
+        })
+    };
+    Ok([convert_one(scale)?, convert_one(bias)?])
+}
+
 /// A projection's stored words and tables with their width
 /// (mlx.zig:82 Host).
 #[derive(Clone, Debug)]
@@ -717,6 +782,63 @@ mod tests {
             ..d
         };
         assert_eq!(view(&wide, false).err(), Some(UnsupportedTables));
+    }
+
+    struct Registry(&'static str);
+
+    impl Source for Registry {
+        fn get(&self, key: &str) -> Result<Tensor<'_>, types::Error> {
+            if key == self.0 {
+                Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &[1],
+                    data: &[0, 1],
+                })
+            } else {
+                Err(types::Error::UnexpectedTensor)
+            }
+        }
+        fn has(&self, key: &str) -> bool {
+            key == self.0
+        }
+    }
+
+    /// `matches` asks the registry for the scale table beside the words.
+    #[test]
+    fn an_affine_projection_is_matched_by_its_scale_table() {
+        let t = Registry("w.scales");
+        assert!(matches(&t, "w"));
+        assert!(!matches(&t, "other"));
+    }
+
+    /// A stored table pair is borrowed whole; a mixed pair widens both to fp32.
+    #[test]
+    fn a_table_pair_is_borrowed_when_stored_and_widened_otherwise() {
+        let scale_bytes = 0x3F80u16.to_ne_bytes(); // 1.0
+        let bias_bytes = 0x4000u16.to_ne_bytes(); // 2.0
+        let scale = Tensor {
+            dtype: DType::BF16,
+            shape: &[1],
+            data: &scale_bytes,
+        };
+        let bias = Tensor {
+            dtype: DType::BF16,
+            shape: &[1],
+            data: &bias_bytes,
+        };
+        let pair = tables(&scale, &bias).unwrap();
+        assert_eq!(pair[0].tensor().dtype, DType::BF16);
+        assert_eq!(pair[0].data.as_ref(), scale_bytes);
+        // a mixed pair is widened to fp32 (1.0 and 2.0)
+        let fp32 = Tensor {
+            dtype: DType::F32,
+            shape: &[1],
+            data: &1.0f32.to_ne_bytes(),
+        };
+        let pair = tables(&scale, &fp32).unwrap();
+        assert_eq!(pair[0].tensor().dtype, DType::F32);
+        assert_eq!(pair[0].data.as_ref(), 1.0f32.to_le_bytes());
+        assert_eq!(pair[1].data.as_ref(), 1.0f32.to_le_bytes());
     }
 
     /// Upstream's walk (mlx.zig:343): a projection splits its words and group

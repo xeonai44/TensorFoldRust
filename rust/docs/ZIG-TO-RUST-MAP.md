@@ -4295,3 +4295,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/mlx.zig:175-178` (`upload`) | ~4 | `crates/core/src/quant/mlx_dequant.rs` | The checkpoint's words and tables on the device as stored (this format keeps its layout): the geometry checked first, then the three tensors through the `Uploader` trait, the width kept. A walk over a fake uploader pins the three buffers' metadata and the width, and a bad geometry refused before any upload. `mlx.zig`'s host and device halves are now ported except the remaining `matches`/`tables`/`read` forms tracked with their runtime. Core 301/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-sixty-seventh tranche of the synced census — the MLX table forms)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/mlx.zig:84-94` (`matches`, `tables`) | ~10 | `crates/core/src/quant/mlx_dequant.rs` | **`Source`** (the tensor registry the reader queries, as `quant::bf16::Source` already is), **`matches`** (an affine projection is one with a scale table beside its words), **`Table`** (a table tensor borrowed at a stored dtype or converted, the port's shape of upstream's arena-owned conversions), and **`tables`** (a matching stored pair borrowed whole, otherwise both widened to fp32). Two walks: the scale-table match, and the borrowed pair versus a mixed pair widened to fp32. `read` waits on the registry's width lookup and the pack's owned-table shape. Core 301/0 + 2, strict clippy clean. |
