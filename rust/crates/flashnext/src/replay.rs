@@ -174,6 +174,9 @@ pub struct Hc {
 pub struct Lane {
     pub wq: Buf,
     pub sbt: Buf,
+    /// The lane's runs at other widths, when the pack has them
+    /// (lane_w.zig's Wide).
+    pub w: Option<crate::lane_w::Wide>,
 }
 
 /// The glue pipelines both compile paths share (upstream's compileGlue
@@ -1656,6 +1659,7 @@ pub fn lane_of(r: &mut Run, stem: &str) -> Result<Lane> {
     Ok(Lane {
         wq: r.load(&format!("{stem}.wq"))?,
         sbt: r.load(&format!("{stem}.sbt"))?,
+        w: None,
     })
 }
 
@@ -3761,7 +3765,7 @@ pub(crate) mod test_support {
             ub: b(r),
             w: None,
         };
-        let lane = |r: &mut Run| Lane { wq: b(r), sbt: b(r) };
+        let lane = |r: &mut Run| Lane { wq: b(r), sbt: b(r), w: None };
         let mut ls = Vec::new();
         for i in 0..layers {
             ls.push(Layer {

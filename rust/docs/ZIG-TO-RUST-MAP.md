@@ -4212,3 +4212,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/flashnext/variants.zig:25-31, 124-129` (`table`, `hcOf`'s widths) | ~10 | `crates/flashnext/src/replay.rs` | `Hc` gains its optional `.widths` table (down and up as bit/group pairs) and `replay::hc_of` reads it when the pack has it: a tensor read into host `u32`s (`table`), four words into two pairs, any other count refused as `BadPackTable` (a new runner refusal). A GPU-gated walk writes a pack with one, none and a short widths table and pins the three outcomes. The same walk exposed and fixed a pre-existing overread: `Run::load` read the whole `max(64, len)` allocation at the tensor's offset instead of its `len` bytes, so a small tensor near the file's end hit EOF (and others silently read their neighbour); it now reads exactly the tensor. |
+
+## Ported (Phase 3, four-hundred-fifty-third tranche of the synced census — the warm walks)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/flashnext/engine_warm.zig:10-46` (`role`, `hc`, `mtpHc`, `experts`, `lane`) | ~37 | `crates/flashnext/src/engine_warm.rs` | The warm walks that compile every kernel a checkpoint's widths need at load: **`role`** (a named role at every recorded row count, each patched at its constants), **`hc`/`mtp_hc`** (a hyper-connection's down and up at their width pairs), **`experts`** (gate/up and down at their four widths), and **`lane`** (a lane's runs at both row tilings through the lane pipeline cache). **`WarmError`** joins the patch and pipeline refusals. A GPU walk on this Mac seeds a probe role and compiles it at both widths of a hyper-connection (two cached variants), then warms a lane at both tilings (two cached pipelines). `all` waits on the model's warm-path width fields (ADR-036); the FSR stream's pool is unported, so the walks compile the un-slotted kernels. |
