@@ -3631,3 +3631,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/reply_stops.zig` (against the ported `reply_text.Stops`) | 142 | `crates/server/src/reply_text.rs` (extended) | The synced upstream split the stop handling into its own file, changed `tail` from characters to **bytes** (a token may carry one byte), and added the **resumable scan**: a scan record (the memoized cut, what was searched, the held tail) that resumes each search where the last chunk left it, holding only the suffix that could still grow into a stop. Both reconciling changes are in the ported `Stops`, and the two upstream walks that do not need the unported split scan pass (every prefix's resuming scan equals a fresh one, the held-back suffix tracked and re-searched). Server 197 / 0.
+
+## Ported (Phase 3, three-hundred-fifty-fifth tranche of the synced census — the seen URL set)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/cortheon/seen.zig` | 162 | `crates/server/src/seen.rs` | Which URLs the fetch tool may read: the compared form of a URL (scheme and host lowercased, the default port, fragment and trailing slash dropped), the bounded set of URLs the conversation showed (extracted from text, capped at 4096), and the registry allowlist (one named package's JSON on PyPI, npm with scoped names, or crates.io, path-exact and query-free, names length- and charset-checked). All three upstream walks pass (the comparison forms; shown-only plus the registry list; the case-insensitive hosts).

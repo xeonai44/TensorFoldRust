@@ -23,6 +23,7 @@ pub mod chat;
 pub mod decisions;
 pub mod chunk_plan;
 pub mod compact;
+pub mod seen;
 pub mod slide_units;
 pub mod slide_words;
 pub mod slide;
