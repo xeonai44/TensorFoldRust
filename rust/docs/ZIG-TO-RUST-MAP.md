@@ -3715,3 +3715,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/speech_guard.zig` | 276 | `crates/core/src/speech_guard.rs` | Frame-level silence accounting for speech backends: the threshold **`Config`** with its validation (finite ordered seconds, an explicit floor, the mid pair, the onset pair), the enabled/refusal/startup-sentence rules, and the running **`Guard`** (the floor power, the limits in samples, per-frame accounting that resets on voiced frames, the tail and onset trips, and the end-of-speech mid trip needing both its silent run and prior voiced audio). All eleven upstream walks pass (the frame boundary latching, quiet voiced frames, the threshold validation table, the mid trips, the tail-not-mid, the flag refusals, the startup sentences, the voiced calibration, and the onset+mid together).
+
+## Ported (Phase 3, three-hundred-sixty-ninth tranche of the synced census — the row cutover)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/row_cutover.zig` | 118 | `crates/core/src/row_cutover.rs` | The row projection's narrow/wide cutover by chip: the six code widths, the tier read from the Metal device name (Apple M<n> base, Pro/Max/Ultra the tier; anything else no tier), the cutover table (generation 17 at 8 rows for every width, the M5 Max narrow except 2 bits at 32), the lookup by generation then exact tier, the per-width routing test, and the key line the measurement tool prints. All five upstream walks pass (the generation coverage, the M5 Max's measurements, the name parsing with its unknown forms, the key lines, and the per-width routing).
