@@ -54,6 +54,16 @@ pub enum Regrouped<'a> {
     Owned(OwnedQ),
 }
 
+impl Regrouped<'_> {
+    /// The regrouped linear, borrowed or owned.
+    pub fn q(&self) -> Q<'_> {
+        match self {
+            Regrouped::Borrowed(q) => *q,
+            Regrouped::Owned(o) => o.as_q(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     NarrowsBits,

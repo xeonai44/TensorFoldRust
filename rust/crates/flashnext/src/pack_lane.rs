@@ -3,8 +3,8 @@
 //!
 //! Port of `zig/src/families/flashnext/pack_lane.zig`'s host half: the tensor
 //! handles, the word permutation, the scale pairing, the run grouping, the
-//! tiling rule and one run's pack. The stack writer (`putLane`) waits on the
-//! regroup bridge into the widen module's view.
+//! tiling rule, one run's pack and the stack writer over the widen module's
+//! regroup view.
 
 use crate::affine;
 use crate::pack_io::Out;
@@ -42,6 +42,58 @@ impl Q<'_> {
     }
 }
 
+/// The stored views a run packs: the checkpoint's tensor handles and the
+/// widen module's byte view.
+pub trait Member {
+    fn part(&self, which: Part) -> &[u8];
+    fn rows(&self) -> usize;
+    fn kw(&self) -> usize;
+    /// The scale table's columns (k / group).
+    fn groups(&self) -> usize;
+    fn spec(&self) -> affine::Spec;
+}
+
+impl Member for Q<'_> {
+    fn part(&self, which: Part) -> &[u8] {
+        Q::part(self, which)
+    }
+    fn rows(&self) -> usize {
+        self.rows
+    }
+    fn kw(&self) -> usize {
+        self.kw
+    }
+    fn groups(&self) -> usize {
+        self.s.dim(1)
+    }
+    fn spec(&self) -> affine::Spec {
+        self.spec
+    }
+}
+
+impl Member for crate::pack::Q<'_> {
+    fn part(&self, which: Part) -> &[u8] {
+        match which {
+            Part::Weight => self.w,
+            Part::Scales => self.s,
+            Part::Biases => self.b,
+        }
+    }
+    fn rows(&self) -> usize {
+        self.rows
+    }
+    fn kw(&self) -> usize {
+        self.kw
+    }
+    fn groups(&self) -> usize {
+        // the byte view carries no shape: its table is k / group
+        self.k / self.spec.group
+    }
+    fn spec(&self) -> affine::Spec {
+        self.spec
+    }
+}
+
 /// The pack's refusals (the source's own set, this half of it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PackError {
@@ -63,10 +115,10 @@ impl std::error::Error for PackError {}
 ///
 /// # Panics
 /// With no members.
-pub fn pack_scales(members: &[Q<'_>]) -> Vec<u8> {
+pub fn pack_scales<M: Member>(members: &[M]) -> Vec<u8> {
     assert!(!members.is_empty(), "a lane stack has members");
-    let rows: usize = members.iter().map(|m| m.rows).sum();
-    let kg = members[0].s.dim(1);
+    let rows: usize = members.iter().map(Member::rows).sum();
+    let kg = members[0].groups();
     let mut out = vec![0u8; kg * rows * 4];
     let mut at: usize = 0;
     for m in members {
@@ -81,20 +133,20 @@ pub fn pack_scales(members: &[Q<'_>]) -> Vec<u8> {
             .map(|c| u16::from_ne_bytes(c.try_into().expect("2 bytes")))
             .collect();
         for g in 0..kg {
-            for j in 0..m.rows {
+            for j in 0..m.rows() {
                 let pair = (g * rows + at + j) * 4;
                 out[pair..pair + 2].copy_from_slice(&s16[j * kg + g].to_ne_bytes());
                 out[pair + 2..pair + 4].copy_from_slice(&b16[j * kg + g].to_ne_bytes());
             }
         }
-        at += m.rows;
+        at += m.rows();
     }
     out
 }
 
 /// Row-concatenated members in the checkpoint's own MLX layout: a pure byte
 /// move per member (pack_lane.zig:73 concatPart).
-pub fn concat_part(members: &[Q<'_>], part: Part) -> Vec<u8> {
+pub fn concat_part<M: Member>(members: &[M], part: Part) -> Vec<u8> {
     let n: usize = members.iter().map(|m| m.part(part).len()).sum();
     let mut out = Vec::with_capacity(n);
     for m in members {
@@ -108,9 +160,9 @@ pub fn concat_part(members: &[Q<'_>], part: Part) -> Vec<u8> {
 ///
 /// # Errors
 /// [`PackError::LaneRowsNotFours`] when the rows are not whole column pairs.
-pub fn put_run(out: &mut Out, name: &str, members: &[Q<'_>]) -> Result<(), PackError> {
-    let rows: usize = members.iter().map(|m| m.rows).sum();
-    let spec = members[0].spec;
+pub fn put_run<M: Member>(out: &mut Out, name: &str, members: &[M]) -> Result<(), PackError> {
+    let rows: usize = members.iter().map(Member::rows).sum();
+    let spec = members[0].spec();
     if rows % 4 != 0 {
         // lane_matmul's column pairs and scale pairs
         return Err(PackError::LaneRowsNotFours);
@@ -118,16 +170,139 @@ pub fn put_run(out: &mut Out, name: &str, members: &[Q<'_>]) -> Result<(), PackE
     let w = spec.group * usize::from(spec.bits) / 32;
     let flat = concat_part(members, Part::Weight);
     let wq = if tiled(rows) {
-        tile_weight(&flat, rows, members[0].kw, 32, w)
+        tile_weight(&flat, rows, members[0].kw(), 32, w)
     } else {
         flat
     };
-    out.put(&format!("{name}.wq"), "U32", &[rows, members[0].kw], wq);
+    out.put(&format!("{name}.wq"), "U32", &[rows, members[0].kw()], wq);
     out.put(
         &format!("{name}.sbt"),
         "BF16",
-        &[members[0].s.dim(1), rows, 2],
+        &[members[0].groups(), rows, 2],
         pack_scales(members),
+    );
+    Ok(())
+}
+
+/// The stack writer's refusals.
+#[derive(Debug, PartialEq)]
+pub enum PutError {
+    Run(RunError),
+    Pack(PackError),
+    Widen(crate::pack_widen::Error),
+}
+
+impl std::fmt::Display for PutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PutError::Run(e) => e.fmt(f),
+            PutError::Pack(e) => e.fmt(f),
+            PutError::Widen(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for PutError {}
+
+impl From<RunError> for PutError {
+    fn from(e: RunError) -> Self {
+        PutError::Run(e)
+    }
+}
+
+impl From<PackError> for PutError {
+    fn from(e: PackError) -> Self {
+        PutError::Pack(e)
+    }
+}
+
+impl From<crate::pack_widen::Error> for PutError {
+    fn from(e: crate::pack_widen::Error) -> Self {
+        PutError::Widen(e)
+    }
+}
+
+/// The lane projection: any width but 6/32 adds a `.runs` table, several
+/// widths `.rN` per run and `.members` (pack_lane.zig:135 putLane).
+///
+/// # Errors
+/// The stack's grouping, run packing or regrouping refusal; the lane's name
+/// is logged with it.
+pub fn put_lane(out: &mut Out, name: &str, given: &[Q<'_>]) -> Result<(), PutError> {
+    put_stack(out, name, given).inspect_err(|e| eprintln!("lane {name}: {e}"))
+}
+
+/// The checkpoint's tensor handles as the widen module's byte view.
+fn bridge<'a>(m: &Q<'a>) -> crate::pack::Q<'a> {
+    crate::pack::Q {
+        w: m.w.data,
+        s: m.s.data,
+        b: m.b.data,
+        rows: m.rows,
+        k: m.k,
+        kw: m.kw,
+        spec: m.spec,
+    }
+}
+
+fn put_stack(out: &mut Out, name: &str, given: &[Q<'_>]) -> Result<(), PutError> {
+    if given.len() > 16 {
+        return Err(RunError::TooManyLaneMembers.into());
+    }
+    let specs: Vec<affine::Spec> = given.iter().map(|m| m.spec).collect();
+    let rows: Vec<usize> = given.iter().map(|m| m.rows).collect();
+    let mut buf = [Run::default(); 8];
+    let runs = runs_of(&specs, &rows, &mut buf)?;
+    // run, row within the run, row within the fused output
+    let mut place = [[0u32; 3]; 16];
+    let mut fused: u32 = 0;
+    for (ri, r) in runs.iter().enumerate() {
+        // the owned regroups must outlive their views
+        let mut regrouped: Vec<crate::pack_widen::Regrouped<'_>> = Vec::new();
+        let mut at: u32 = 0;
+        for (i, m) in given.iter().enumerate() {
+            if (r.members >> i) & 1 == 0 {
+                continue;
+            }
+            regrouped.push(crate::pack_widen::regroup(bridge(m), r.group)?);
+            place[i] = [ri as u32, at, 0];
+            at += m.rows as u32;
+        }
+        let storage: Vec<crate::pack::Q<'_>> = regrouped.iter().map(|g| g.q()).collect();
+        let run_name = if runs.len() == 1 {
+            name.to_owned()
+        } else {
+            format!("{name}.r{ri}")
+        };
+        put_run(out, &run_name, &storage)?;
+    }
+    // the uniform packs keep their bytes
+    if runs.len() == 1 && runs[0].bits == 6 && runs[0].group == 32 && tiled(runs[0].rows) {
+        return Ok(());
+    }
+    let table: Vec<u8> = runs
+        .iter()
+        .flat_map(|r| [r.bits as u32, r.group as u32, r.rows as u32])
+        .flat_map(u32::to_ne_bytes)
+        .collect();
+    out.put(&format!("{name}.runs"), "U32", &[runs.len(), 3], table);
+    if runs.len() == 1 {
+        return Ok(());
+    }
+    for (i, m) in given.iter().enumerate() {
+        place[i][2] = fused;
+        fused += m.rows as u32;
+    }
+    let members: Vec<u8> = place[..given.len()]
+        .iter()
+        .flatten()
+        .flat_map(|v| v.to_ne_bytes())
+        .collect();
+    out.put(
+        &format!("{name}.members"),
+        "U32",
+        &[given.len(), 3],
+        members,
     );
     Ok(())
 }
@@ -475,5 +650,94 @@ mod tests {
             put_run(&mut out, "L1", &[short]),
             Err(PackError::LaneRowsNotFours)
         );
+    }
+
+    /// A pack linear of `rows` by `k` at `bits`/`group`, its bytes seeded
+    /// (upstream's synthetic in the widen test).
+    fn synthetic(seed: u8, rows: usize, k: usize, bits: u8, group: usize) -> Q<'static> {
+        use tensorfold_safetensors::DType;
+        let kw = k * usize::from(bits) / 32;
+        let kg = k / group;
+        let words: &'static [u8] = Box::leak(
+            (0..rows * kw * 4)
+                .map(|i| seed.wrapping_add(i as u8))
+                .collect::<Vec<u8>>()
+                .into_boxed_slice(),
+        );
+        let table = |base: u16| -> &'static [u8] {
+            Box::leak(
+                (0..rows * kg)
+                    .flat_map(|i| (base + i as u16).to_ne_bytes())
+                    .collect::<Vec<u8>>()
+                    .into_boxed_slice(),
+            )
+        };
+        let w_shape: &'static [usize] = Box::leak(vec![rows, kw].into_boxed_slice());
+        let t_shape: &'static [usize] = Box::leak(vec![rows, kg].into_boxed_slice());
+        Q {
+            w: Tensor {
+                dtype: DType::U32,
+                shape: w_shape,
+                data: words,
+            },
+            s: Tensor {
+                dtype: DType::BF16,
+                shape: t_shape,
+                data: table(seed as u16),
+            },
+            b: Tensor {
+                dtype: DType::BF16,
+                shape: t_shape,
+                data: table(1000 + seed as u16),
+            },
+            rows,
+            k,
+            kw,
+            spec: affine::Spec::init(bits as usize, group).unwrap(),
+        }
+    }
+
+    /// Upstream's second stack walk (pack_lane_test.zig:50): a stack of
+    /// several widths writes a pack per run with its rows' places, and a
+    /// regrouped one keeps the plain names.
+    #[test]
+    fn a_stack_of_several_widths_writes_a_pack_per_run_with_its_rows_places() {
+        let widths = [(4u8, 64usize), (5, 128), (5, 128), (6, 64)];
+        let members: Vec<Q> = GDN
+            .iter()
+            .zip(widths)
+            .enumerate()
+            .map(|(i, (rows, (bits, group)))| synthetic(20 + i as u8, *rows, 256, bits, group))
+            .collect();
+        let mut out = Out::init();
+        put_lane(&mut out, "L21.gdn.in", &members).unwrap();
+        let find =
+            |out: &Out, name: &str| -> usize { out.names.iter().position(|n| n == name).unwrap() };
+        let words = |blob: &[u8]| -> Vec<u32> {
+            blob.chunks_exact(4)
+                .map(|c| u32::from_ne_bytes(c.try_into().unwrap()))
+                .collect()
+        };
+        assert_eq!(
+            words(&out.blobs[find(&out, "L21.gdn.in.runs")]),
+            [4, 64, 10240, 5, 64, 6192, 6, 64, 48]
+        );
+        // the ragged 5-bit run is z then b row by row, and the 48-row a is its
+        // own bytes
+        let r1 = &out.blobs[find(&out, "L21.gdn.in.r1.wq")];
+        assert_eq!(&r1[..members[1].w.data.len()], members[1].w.data);
+        assert_eq!(&r1[members[1].w.data.len()..], members[2].w.data);
+        assert_eq!(
+            out.blobs[find(&out, "L21.gdn.in.r2.wq")].as_slice(),
+            members[3].w.data
+        );
+        assert_eq!(
+            words(&out.blobs[find(&out, "L21.gdn.in.members")]),
+            [0, 0, 0, 1, 0, 10240, 1, 6144, 16384, 2, 0, 16432]
+        );
+        // a 6/32 lane whose rows don't tile carries its table, so it is never
+        // read as a tiled uniform lane
+        put_lane(&mut out, "L0.gdn.out", &[synthetic(30, 48, 256, 6, 32)]).unwrap();
+        assert!(out.names.iter().any(|n| n == "L0.gdn.out.runs"));
     }
 }
