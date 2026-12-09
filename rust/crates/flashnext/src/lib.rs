@@ -61,6 +61,7 @@ pub mod rotary_config;
 pub mod rotary_domain;
 pub mod rows_w;
 pub mod rotary_fixture;
+pub mod scale_index;
 pub mod scale_pairs;
 pub mod shape;
 pub mod shape_edit;

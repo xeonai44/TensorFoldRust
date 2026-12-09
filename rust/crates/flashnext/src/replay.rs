@@ -228,6 +228,14 @@ pub struct Run {
     pub rows: std::cell::Cell<usize>,
     pub fused_xsum: bool,
     pub serial: bool,
+    /// The 4/32 expert kernels read scales and biases through the scale index
+    /// (replay_run.zig:78).
+    pub sb_index: bool,
+    /// Each projection's scale-index pair by its codes buffer's identity
+    /// (replay_run.zig:79).
+    pub sbix: HashMap<crate::scale_index::Key, [Buf; 2]>,
+    /// The most distinct pairs any indexed tensor has (replay_run.zig:80).
+    pub sb_pairs: usize,
     pub glue: Option<Glue>,
     pub gpu_round: bool,
     /// the arena's history metadata words (RING_WORDS a round; the decode
@@ -292,6 +300,9 @@ impl Run {
             rows: std::cell::Cell::new(1),
             fused_xsum: false,
             serial: false,
+            sb_index: false,
+            sbix: HashMap::new(),
+            sb_pairs: 0,
             glue: None,
             gpu_round: false,
             ar: None,
@@ -336,6 +347,12 @@ impl Run {
 
     /// A zeroed buffer, 64 bytes at least (upstream replay.zig:975
     /// buffer).
+    /// Release a buffer the run held (upstream replay's release; the port's
+    /// owned handle releases on drop).
+    pub fn release(&mut self, buffer: Buffer) {
+        drop(buffer);
+    }
+
     pub fn buffer(&self, len: usize) -> Result<Buf> {
         let n = len.max(64);
         let mut b = self.gpu.buffer_with_options(n, opts());
