@@ -32,6 +32,7 @@ pub mod moe_route;
 pub mod mxfp4;
 #[cfg(target_os = "macos")]
 pub mod norms_ref;
+pub mod qk_ref;
 pub mod qmmw_source;
 pub mod engine_slide;
 pub mod benchmark_info;

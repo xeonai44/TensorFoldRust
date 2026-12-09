@@ -3613,3 +3613,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/dflash_affine.zig` | 144 | `crates/core/src/dflash_affine.rs` | Resolving checkpoint affine formats and per-module aliases without changing native words or floating metadata: the width `Spec` and its admitted sets, the block search (root then text tower, `quantization` then `quantization_config`), and **`Formats`** (parse, the MLX/affine method gate, and **`resolve`** by canonical module key with booleans inheriting or dropping the global, empty objects dropping, object overrides defaulting to 4 bits, and conflicting aliases refused). All six upstream walks pass (every width/group, dense and mixed overrides, root precedence, conflicting aliases, the malformed metadata, and no-metadata staying explicit).
+
+## Ported (Phase 3, three-hundred-fifty-second tranche of the synced census — the QK reference)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/qk_ref.zig` | 143 | `crates/core/src/qk_ref.rs` | One head's QK norm and rotate-half RoPE in float64, the reference for every backend: the point value (RMS by the weight, the paired halves' rotation), the range form over an inverse's spread and per-operation strays (interval products widened, NaN through), the unit-norm v head, and the squares. Both upstream walks pass (the pair rotation; the rounding points equal the point value with no options and MLX's row order reproduced, most outputs decided under the strays). The port's generator replays the draws, a uniform standing in for the normal since the properties are distribution-free.
