@@ -3595,3 +3595,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/public_address.zig`, `families/qwen27/attention_input.zig` | 47 + 50 | `crates/server/src/public_address.rs`, `crates/qwen27/src/attention_input.rs` | The address admission (metadata host names blocked before resolution, the fourteen IPv4 ranges and the IPv6 unicast exclusions, the special 168.63.129.16) with upstream's host walk plus an address walk; and the attention projection stage (the q projection from `t0` with the sums offset, the interleaved kv over all rows, the barrier) as one `AttentionStage` object (the port cannot share `&mut` twice as upstream's pointers do) with a `Fields` source, upstream's walk asserting the call order for three row counts.
+
+## Ported (Phase 3, three-hundred-forty-ninth tranche of the synced census — XXH64 and the prompt marks)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/xxhash64.zig`, `families/qwen27/prompt_marks.zig` | 106 + 92 | `crates/core/src/xxhash64.rs`, `crates/qwen27/src/prompt_marks.rs` | XXH64 (the EXLR8 checksum) as a streaming hasher that agrees with the one-shot at every length, seed and split (the empty input pinned to the spec's value; a second independent implementation cross-checks the one-shot); and the prompt-cache marks (four sorted interior destinations, a fifth becoming the chunk end, the per-layer four-copy layout, and the published position checked against its slot and completed end) with all three upstream walks passing.

@@ -112,6 +112,7 @@ pub mod weight_only;
 pub mod weight_only_metal_impl;
 pub mod wait_reason;
 pub mod wyhash;
+pub mod xxhash64;
 pub mod draft_depth;
 pub mod heat;
 pub mod bf16_round;
