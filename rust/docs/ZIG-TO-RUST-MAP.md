@@ -3637,3 +3637,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/cortheon/seen.zig` | 162 | `crates/server/src/seen.rs` | Which URLs the fetch tool may read: the compared form of a URL (scheme and host lowercased, the default port, fragment and trailing slash dropped), the bounded set of URLs the conversation showed (extracted from text, capped at 4096), and the registry allowlist (one named package's JSON on PyPI, npm with scoped names, or crates.io, path-exact and query-free, names length- and charset-checked). All three upstream walks pass (the comparison forms; shown-only plus the registry list; the case-insensitive hosts).
+
+## Ported (Phase 3, three-hundred-fifty-sixth tranche of the synced census — the EOS phase)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/eos_phase.zig` | 94 | `crates/server/src/eos_phase.rs` | A reply's end tokens under its grammar: the phase (none, waiting for the token after the think close, on) with its next step, the ends rule (any end token, and with ignore_eos only one under the grammar), the keeps-trailing negation, and a chunk's streamed prefix judged token by token at its own phase. All three upstream walks pass (a chunk's end token judged at its own phase; keeps-trailing exactly when it does not end; no-ignore_eos ending any end token and ignore_eos keeping them all without a grammar).
