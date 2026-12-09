@@ -1,10 +1,12 @@
 //! Widths of tensors the engine reads directly from the checkpoint:
 //! experts, embedding, and n-gram tables.
 //!
-//! Host half of `zig/src/families/flashnext/engine_widths.zig:8-105`.
-//! Metal `apply`/warmup remains with the engine runtime tranche.
+//! Port of `zig/src/families/flashnext/engine_widths.zig:8-105` and the host
+//! half of `apply` (:113-131). The prompt attachment remains with the engine
+//! runtime tranche.
 
 use crate::config::{Config, MAX_LAYERS};
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Experts {
@@ -40,6 +42,8 @@ pub enum Error {
     ExpertGateUpWidths,
     NgramTableWidths,
     Config(crate::config::Error),
+    Widths(crate::widths::Error),
+    Warm(crate::engine_warm::WarmError),
 }
 
 impl std::fmt::Display for Error {
@@ -51,6 +55,8 @@ impl std::fmt::Display for Error {
             Self::ExpertGateUpWidths => f.write_str("an expert's gate and up widths differ"),
             Self::NgramTableWidths => f.write_str("n-gram table widths differ"),
             Self::Config(e) => write!(f, "{e}"),
+            Self::Widths(e) => write!(f, "{e}"),
+            Self::Warm(e) => write!(f, "{e}"),
         }
     }
 }
@@ -72,11 +78,7 @@ fn same(x: [usize; 2], y: [usize; 2]) -> bool {
     x == y
 }
 fn or_null(x: [usize; 2]) -> Option<[usize; 2]> {
-    if same(x, [6, 32]) {
-        None
-    } else {
-        Some(x)
-    }
+    if same(x, [6, 32]) { None } else { Some(x) }
 }
 
 /// One layer's experts: gate and up share a width because one kernel reads both.
@@ -182,6 +184,47 @@ pub fn read_for(
     }
     set.uniform = six_uniform(config) && !any_tfq3;
     Ok(set)
+}
+
+/// Widths from the engine's own config and index into `m`, the warm walk run;
+/// true when all 6/32 (engine_widths.zig:113 apply). The prompt attachment
+/// (`replay.prompt_w.attach`) is not ported yet.
+///
+/// # Errors
+/// The width table's, the index's, the direct-read widths', or the warm
+/// walk's refusal.
+pub fn apply(
+    c: &Config,
+    map: &serde_json::Map<String, Value>,
+    m: &mut crate::replay::Model,
+    r: &mut crate::replay::Run,
+) -> Result<bool, Error> {
+    // the table is validated here; the index's own widths are what readFor reads
+    let _widths = crate::widths::Widths::init(c).map_err(Error::Widths)?;
+    let tfq3_layers: Vec<bool> = m.layers.iter().map(|l| l.tfq3).collect();
+    let text_root = crate::index::text_root(map)?;
+    let spelling = crate::index::ngram_spelling(map);
+    let layout = crate::index::ngram_layout(map, c)?;
+    let ngram_count = crate::index::ngram_table_count(c, layout)?;
+    let set = read_for(
+        c,
+        text_root,
+        spelling,
+        ngram_count,
+        &tfq3_layers,
+        m.has_mtp && m.mtp.tfq3,
+        m.has_mtp,
+    )?;
+    for (layer, xw) in m.layers.iter_mut().zip(set.layers.iter()) {
+        layer.xw = *xw;
+    }
+    if m.has_mtp {
+        m.mtp.xw = set.mtp;
+    }
+    m.embed_w = set.embed;
+    m.ple.w = set.ple;
+    crate::engine_warm::all(r, m).map_err(Error::Warm)?;
+    Ok(set.uniform)
 }
 
 #[cfg(test)]
@@ -303,5 +346,48 @@ mod tests {
             read_for(&config, "", "", 16, &[], false, false),
             Err(Error::NgramTableWidths)
         ));
+    }
+
+    const CHECKED_INDEX: &str = include_str!("../fixtures/index.json");
+
+    fn weight_map() -> serde_json::Map<String, Value> {
+        let index: serde_json::Value = serde_json::from_str(CHECKED_INDEX).unwrap();
+        index["weight_map"].as_object().unwrap().clone()
+    }
+
+    /// `apply` fills the model's warm fields from the config and index and
+    /// warms them; the uniform 6/32 checkpoint keeps every recorded kernel.
+    #[test]
+    fn apply_fills_the_models_warm_fields_and_warms_them() {
+        let Some(gpu) = tensorfold_metal::Gpu::open() else {
+            return;
+        };
+        let config = crate::config::parse(CHECKED_CONFIG.as_bytes()).unwrap();
+        let mut r = crate::replay::Run::init(gpu);
+        // two layers are enough to see the per-layer assignment
+        let mut m = crate::replay::test_support::dummy_model(&mut r, 2, 0);
+        let uniform = apply(&config, &weight_map(), &mut m, &mut r).unwrap();
+        assert!(uniform);
+        assert_eq!(m.embed_w, None);
+        assert!(m.layers.iter().all(|l| l.xw.is_none()));
+    }
+
+    /// A mixed-width declaration reaches the model's fields.
+    #[test]
+    fn apply_carries_a_mixed_width_into_the_model() {
+        let Some(gpu) = tensorfold_metal::Gpu::open() else {
+            return;
+        };
+        let bytes = with(
+            "\"bits\": 2,",
+            "\"group_size\": 32,",
+            r#""language_model.model.embed_tokens": {"bits": 8, "group_size": 64}"#,
+        );
+        let config = crate::config::parse(bytes.as_bytes()).unwrap();
+        let mut r = crate::replay::Run::init(gpu);
+        let mut m = crate::replay::test_support::dummy_model(&mut r, 2, 0);
+        let uniform = apply(&config, &weight_map(), &mut m, &mut r).unwrap();
+        assert!(!uniform);
+        assert_eq!(m.embed_w, Some([8, 64]));
     }
 }
