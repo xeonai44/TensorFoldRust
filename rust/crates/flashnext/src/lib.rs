@@ -36,6 +36,7 @@ pub mod hybrid_hc_sources;
 pub mod hybrid_ple_source;
 pub mod hybrid_sources;
 pub mod index;
+pub mod lane_w;
 pub mod load_admission;
 pub mod load_prefix;
 pub mod load_weights;
