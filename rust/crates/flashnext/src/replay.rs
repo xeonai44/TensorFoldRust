@@ -56,6 +56,7 @@ pub enum Error {
     NoKernel,
     HcConstants,
     NoHcHeader,
+    BadPackTable,
     LanePatch,
     GdnPatch,
     Compile(String),
@@ -79,6 +80,7 @@ impl std::fmt::Display for Error {
             Error::NoKernel => write!(f, "no kernel in a source"),
             Error::HcConstants => write!(f, "a recorded hc_up variant lacks the constants"),
             Error::NoHcHeader => write!(f, "no qa_hc_down_row variant for the header"),
+            Error::BadPackTable => write!(f, "a pack table is malformed"),
             Error::LanePatch => write!(f, "the lane kernel's patch points missed"),
             Error::GdnPatch => write!(f, "the gdn kernel's patch points missed"),
             Error::Compile(m) => write!(f, "compile: {m}"),
@@ -157,6 +159,8 @@ pub struct Site {
 #[derive(Clone)]
 pub struct Hc {
     pub scale: Buf,
+    /// The `.widths` table (down, up) when not 6/32 (variants.zig:124).
+    pub w: Option<[[usize; 2]; 2]>,
     pub dw: Buf,
     pub ds: Buf,
     pub db: Buf,
@@ -410,7 +414,7 @@ impl Run {
     pub fn load(&mut self, name: &str) -> Result<Buf> {
         let e = self.entry(name)?;
         let mut b = self.gpu.buffer_with_options(e.len.max(64), opts());
-        read_all(e.fd, b.as_mut_ptr_bytes(), e.at)?;
+        read_all(e.fd, &mut b.as_mut_ptr_bytes()[..e.len], e.at)?;
         self.loaded += e.len;
         Ok(Buf { b, off: 0 })
     }
@@ -1125,6 +1129,24 @@ pub fn variant_text(v: &Variant) -> Result<String> {
 
 /// `pread` whole, restarts on short reads (upstream replay.zig:883
 /// readAll).
+/// A tensor read into host `u32`s (variants.zig:25 table).
+///
+/// # Errors
+/// The runner's own refusals: a missing tensor, a byte count not in words, or
+/// a read failure.
+pub fn table(r: &mut Run, name: &str) -> Result<Vec<u32>> {
+    let e = r.entry(name)?;
+    if e.len % 4 != 0 {
+        return Err(Error::BadPackTable);
+    }
+    let mut bytes = vec![0u8; e.len];
+    read_all(e.fd, &mut bytes, e.at)?;
+    Ok(bytes
+        .chunks_exact(4)
+        .map(|c| u32::from_ne_bytes(c.try_into().expect("4 bytes")))
+        .collect())
+}
+
 pub fn read_all(fd: RawFd, dest: &mut [u8], at: usize) -> Result<()> {
     let mut done = 0usize;
     while done < dest.len() {
@@ -1610,6 +1632,21 @@ pub fn hc_of(r: &mut Run, stem: &str) -> Result<Hc> {
         uw: r.load(&format!("{stem}.up.w"))?,
         us: r.load(&format!("{stem}.up.s"))?,
         ub: r.load(&format!("{stem}.up.b"))?,
+        w: (
+            // any width but 6/32 (variants.zig:124-129)
+            if r.index.contains_key(&format!("{stem}.widths")) {
+                let v = table(r, &format!("{stem}.widths"))?;
+                if v.len() != 4 {
+                    return Err(Error::BadPackTable);
+                }
+                Some([
+                    [v[0] as usize, v[1] as usize],
+                    [v[2] as usize, v[3] as usize],
+                ])
+            } else {
+                None
+            }
+        ),
     })
 }
 
@@ -3722,6 +3759,7 @@ pub(crate) mod test_support {
             uw: b(r),
             us: b(r),
             ub: b(r),
+            w: None,
         };
         let lane = |r: &mut Run| Lane { wq: b(r), sbt: b(r) };
         let mut ls = Vec::new();
@@ -4197,4 +4235,45 @@ impl Model {
         n[0] = (rows * WIDE) as u32;
         Ok(())
     }
+
+}
+
+/// The hyper-connection's optional `.widths` table (variants.zig:124):
+/// read into width pairs when present, none when absent, and a short
+/// table refused.
+#[test]
+fn a_hyper_connections_widths_table_is_read_only_when_valid() {
+    use crate::pack_io::Out;
+    let mut out = Out::init();
+    for stem in ["L0.ahc", "L1.ahc", "L2.ahc"] {
+        for part in ["scale", "down.w", "down.s", "down.b", "up.w", "up.s", "up.b"] {
+            out.put(&format!("{stem}.{part}"), "U8", &[16], vec![0u8; 16]);
+        }
+    }
+    out.put(
+        "L0.ahc.widths",
+        "U32",
+        &[4],
+        [4u32, 64, 8, 32].into_iter().flat_map(u32::to_ne_bytes).collect(),
+    );
+    out.put(
+        "L2.ahc.widths",
+        "U32",
+        &[3],
+        [4u32, 64, 8].into_iter().flat_map(u32::to_ne_bytes).collect(),
+    );
+    let path = std::env::temp_dir().join(format!(
+        "fz-hc-widths-{}.safetensors",
+        std::process::id()
+    ));
+    out.write(path.to_str().unwrap(), "test").unwrap();
+    let Some(gpu) = Gpu::open() else {
+        return;
+    };
+    let mut r = Run::init(gpu);
+    r.index_file(path.to_str().unwrap()).unwrap();
+    assert_eq!(hc_of(&mut r, "L0.ahc").unwrap().w, Some([[4, 64], [8, 32]]));
+    assert_eq!(hc_of(&mut r, "L1.ahc").unwrap().w, None);
+    assert!(matches!(hc_of(&mut r, "L2.ahc"), Err(Error::BadPackTable)));
+    std::fs::remove_file(&path).unwrap();
 }
