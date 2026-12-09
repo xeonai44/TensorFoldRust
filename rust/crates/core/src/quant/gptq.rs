@@ -1,13 +1,14 @@
 //! AutoGPTQ v1 weights: the dialect's constants, its rules and the rule
 //! matcher.
 //!
-//! Port of `zig/src/core/quant/gptq.zig:14-179, 182-216` (the constants,
-//! `Kind`/`Rule`, the config admission and the Python-`re.match`-shaped
-//! matcher). The stored tensors and the fp64 reference wait on the
-//! checkpoint half.
+//! Port of `zig/src/core/quant/gptq.zig` (349 lines): the constants,
+//! `Kind`/`Rule`, the config admission, the stored tensors with their fp64
+//! reference, and the Python-`re.match`-shaped matcher.
 
+use crate::checkpoint::Checkpoint;
 use crate::modelopt::Why;
 use serde_json::{Map, Value};
+use tensorfold_safetensors::{DType, Tensor};
 
 /// The width and group a config declares (gptq.zig:15-16).
 pub const BITS: u8 = 4;
@@ -325,6 +326,212 @@ pub fn supported(pattern: &str) -> bool {
         i += 1;
     }
     true
+}
+
+/// Why a stored module was refused (gptq.zig's set over the checkpoint's).
+#[derive(Debug, PartialEq)]
+pub enum ReadError {
+    MissingTensor,
+    UnexpectedTensor,
+    UnsupportedQuantization,
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            ReadError::MissingTensor => "MissingTensor",
+            ReadError::UnexpectedTensor => "UnexpectedTensor",
+            ReadError::UnsupportedQuantization => "UnsupportedQuantization",
+        })
+    }
+}
+
+impl std::error::Error for ReadError {}
+
+/// One module as stored: qweight int32 [k / 8, n], scales f16 [k / 128, n],
+/// qzeros int32 [k / 128, n / 8] (gptq.zig:219 Host; the views live as long as
+/// the checkpoint).
+pub struct Host<'a> {
+    pub qweight: Tensor<'a>,
+    pub scales: Tensor<'a>,
+    pub qzeros: Tensor<'a>,
+    pub n: usize,
+    pub k: usize,
+}
+
+/// `module`'s tensors from `ck`, each refusal logged
+/// (gptq.zig:222 read).
+///
+/// # Errors
+/// As [`read_why`].
+pub fn read<'a>(
+    ck: &'a Checkpoint,
+    module: &str,
+    n: usize,
+    k: usize,
+) -> Result<Host<'a>, ReadError> {
+    let mut why = Why::default();
+    read_why(ck, module, n, k, &mut why).inspect_err(|_| {
+        if !why.text().is_empty() {
+            eprintln!("{}", why.text());
+        }
+    })
+}
+
+/// `read`, the refusal kept in `why` instead of the log
+/// (gptq.zig:231 readWhy).
+///
+/// # Errors
+/// [`ReadError::UnexpectedTensor`] for a shape that is not 4-bit groups of
+/// 128 in words of 8 codes, a malformed tensor, or an act-order table;
+/// [`ReadError::MissingTensor`] for an absent one;
+/// [`ReadError::UnsupportedQuantization`] for a non-symmetric zero point.
+pub fn read_why<'a>(
+    ck: &'a Checkpoint,
+    module: &str,
+    n: usize,
+    k: usize,
+    why: &mut Why,
+) -> Result<Host<'a>, ReadError> {
+    if n == 0 || k == 0 || n % 8 != 0 || k % GROUP != 0 {
+        why.set(format!(
+            "{module}: [n, k] of [{n}, {k}] is not 4-bit groups of 128 in words of 8 codes"
+        ));
+        return Err(ReadError::UnexpectedTensor);
+    }
+    let qweight = fetch(ck, module, "qweight", DType::I32, &[k / 8, n], why)?;
+    let scales = fetch(ck, module, "scales", DType::F16, &[k / GROUP, n], why)?;
+    let qzeros = fetch(ck, module, "qzeros", DType::I32, &[k / GROUP, n / 8], why)?;
+    if let Some(at) = zeros_off(qzeros.data) {
+        why.set(format!(
+            "{module}.qzeros: byte {at} is 0x{:02x}, a symmetric weight's every nibble is 7",
+            qzeros.data[at]
+        ));
+        return Err(ReadError::UnsupportedQuantization);
+    }
+    let gidx = format!("{module}.g_idx");
+    if ck.contains(&gidx) {
+        let g = ck.get(&gidx).map_err(|_| ReadError::MissingTensor)?;
+        if g.shape.iter().product::<usize>() != 0 {
+            why.set(format!(
+                "{module}.g_idx: {:?} {:?}, act order is not read",
+                g.dtype, g.shape
+            ));
+            return Err(ReadError::UnexpectedTensor);
+        }
+    }
+    Ok(Host {
+        qweight,
+        scales,
+        qzeros,
+        n,
+        k,
+    })
+}
+
+/// `{module}.{tail}` of `dtype` and `shape`, its bytes whole; a missing
+/// tensor refused by name (gptq.zig:256 fetch).
+fn fetch<'a>(
+    ck: &'a Checkpoint,
+    module: &str,
+    tail: &str,
+    dtype: DType,
+    shape: &[usize],
+    why: &mut Why,
+) -> Result<Tensor<'a>, ReadError> {
+    let name = format!("{module}.{tail}");
+    let Ok(t) = ck.get(&name) else {
+        why.set(format!("{module}: no {tail}, a GPTQ weight stores it"));
+        return Err(ReadError::MissingTensor);
+    };
+    let need: usize = shape.iter().product();
+    if t.is(dtype, shape) {
+        if need * dtype.size() == t.data.len() {
+            return Ok(t);
+        }
+        why.set(format!(
+            "{name}: {} bytes, {:?} {:?} needs {}",
+            t.data.len(),
+            dtype,
+            shape,
+            need * dtype.size()
+        ));
+        return Err(ReadError::UnexpectedTensor);
+    }
+    why.set(format!(
+        "{name}: {:?} {:?}, expected {:?} {:?}",
+        t.dtype, t.shape, dtype, shape
+    ));
+    Err(ReadError::UnexpectedTensor)
+}
+
+/// The first qzeros byte whose two nibbles are not both the zero nibble,
+/// else none (gptq.zig:313 zerosOff).
+pub fn zeros_off(qzeros: &[u8]) -> Option<usize> {
+    let all: u8 = ZERO_NIBBLE << 4 | ZERO_NIBBLE;
+    qzeros.iter().position(|b| *b != all)
+}
+
+/// Weights of a module: its columns by its inputs (gptq.zig:276 elements).
+pub fn elements(h: &Host<'_>) -> usize {
+    h.n * h.k
+}
+
+/// The code of input `k` in column `n`: nibble `k % 8` of the word at
+/// [k / 8, n] (gptq.zig:286 code).
+pub fn code(h: &Host<'_>, n: usize, k: usize) -> u8 {
+    assert!(n < h.n && k < h.k);
+    let at = ((k / 8) * h.n + n) * 4;
+    let w = u32::from_le_bytes(h.qweight.data[at..][..4].try_into().expect("4 bytes"));
+    ((w >> (4 * (k % 8))) & 0xF) as u8
+}
+
+/// The fp16 scale of the group holding input `k` in column `n`, widened
+/// exactly (gptq.zig:294 scale).
+pub fn scale(h: &Host<'_>, n: usize, k: usize) -> f64 {
+    assert!(n < h.n && k < h.k);
+    let at = ((k / GROUP) * h.n + n) * 2;
+    let half = u16::from_le_bytes(h.scales.data[at..][..2].try_into().expect("2 bytes"));
+    crate::exl3_format::f64_of_f16_bits(half)
+}
+
+/// The dequantized weight of input `k` in column `n`: (code - 8) * scale,
+/// exact in binary64 (gptq.zig:281 weight).
+pub fn weight(h: &Host<'_>, n: usize, k: usize) -> f64 {
+    (i32::from(code(h, n, k)) - 8) as f64 * scale(h, n, k)
+}
+
+/// The stored tensors hold exactly what `Host`'s [n, k] says
+/// (gptq.zig:307 sized).
+fn sized(h: &Host<'_>) -> bool {
+    if h.n == 0 || h.k == 0 || h.n % 8 != 0 || h.k % GROUP != 0 {
+        return false;
+    }
+    let words = h.k / 8 * h.n;
+    if !h.qweight.is(DType::I32, &[h.k / 8, h.n]) || h.qweight.data.len() != words * 4 {
+        return false;
+    }
+    let scales = h.k / GROUP * h.n;
+    if !h.scales.is(DType::F16, &[h.k / GROUP, h.n]) || h.scales.data.len() != scales * 2 {
+        return false;
+    }
+    h.qzeros.is(DType::I32, &[h.k / GROUP, h.n / 8]) && h.qzeros.data.len() == scales / 8 * 4
+}
+
+/// Every weight, row-major [n, k], into `out` (gptq.zig:301 reference).
+///
+/// # Errors
+/// `UnexpectedTensor` for a malformed store or a wrong output length.
+pub fn reference(h: &Host<'_>, out: &mut [f64]) -> Result<(), ReadError> {
+    if !sized(h) || out.len() != elements(h) {
+        return Err(ReadError::UnexpectedTensor);
+    }
+    for n in 0..h.n {
+        for k in 0..h.k {
+            out[n * h.k + k] = weight(h, n, k);
+        }
+    }
+    Ok(())
 }
 
 /// Whether `pattern` matches the start of `module`, the subset of Python's
@@ -669,5 +876,70 @@ mod tests {
         assert!(!other.quantized("m.experts.0.gate_proj"));
         assert!(!other.quantized("m.experts.0.up_proj"));
         assert!(other.quantized("m.layers.0.mlp.gate_proj"));
+    }
+
+    /// The stored module over a synthetic checkpoint: read, code, scale,
+    /// weight and the fp64 reference, plus the refusals gptq names
+    /// (gptq_test.zig's tensor walks).
+    #[test]
+    fn a_stored_module_reads_and_references_its_weights() {
+        use crate::checkpoint_fixture::Entry;
+        let n = 8usize;
+        let k = 128usize;
+        let qweight: Vec<u8> = (0..(k / 8) * n * 4).map(|i| (i % 251) as u8).collect();
+        let scales: Vec<u8> = std::iter::repeat_n(0x3C00u16.to_le_bytes(), (k / 128) * n)
+            .flatten()
+            .collect();
+        let qzeros: Vec<u8> = std::iter::repeat_n(0x77777777u32, (k / 128) * (n / 8))
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let dir = std::env::temp_dir().join(format!("fz-gptq-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let entries = [
+            Entry {
+                name: "m.qweight",
+                dtype: "I32",
+                shape: &[k / 8, n],
+                bytes: &qweight,
+            },
+            Entry {
+                name: "m.scales",
+                dtype: "F16",
+                shape: &[k / 128, n],
+                bytes: &scales,
+            },
+            Entry {
+                name: "m.qzeros",
+                dtype: "I32",
+                shape: &[k / 128, n / 8],
+                bytes: &qzeros,
+            },
+        ];
+        crate::checkpoint_fixture::write(&dir.join("model.safetensors"), &entries).unwrap();
+        let ck = Checkpoint::open(&dir).unwrap();
+        let h = read(&ck, "m", n, k).unwrap();
+        assert_eq!(elements(&h), n * k);
+        let w0 = u32::from_le_bytes(qweight[0..4].try_into().unwrap());
+        assert_eq!(code(&h, 0, 0), (w0 & 0xF) as u8);
+        assert_eq!(scale(&h, 0, 0), 1.0);
+        assert_eq!(weight(&h, 0, 0), f64::from((w0 & 0xF) as i32 - 8));
+        let mut out = vec![0f64; n * k];
+        reference(&h, &mut out).unwrap();
+        assert_eq!(out[0], weight(&h, 0, 0));
+        assert_eq!(out[n * k - 1], weight(&h, n - 1, k - 1));
+        // the refusals: a bad [n, k], a missing module, a non-symmetric zero point
+        let mut why = Why::default();
+        assert_eq!(
+            read_why(&ck, "m", 7, k, &mut why).err(),
+            Some(ReadError::UnexpectedTensor)
+        );
+        assert_eq!(
+            read_why(&ck, "missing", n, k, &mut why).err(),
+            Some(ReadError::MissingTensor)
+        );
+        assert!(why.text().contains("no qweight"));
+        assert_eq!(zeros_off(&[0x77, 0x70]), Some(1));
+        assert_eq!(zeros_off(&[0x77, 0x77]), None);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
