@@ -3992,3 +3992,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/loop_arith.zig` | 2 | `crates/qwen35/src/loop_arith.rs` | The loop schedule's arithmetic choice (Qwen's BF16 dt_bias, the default; SenseNova's FP32 dt_bias with mHC streams), a walk pinning the default. The census's other two-line leaves are aliases or build stubs: the aliases are the same module paths where their targets are ported, and the `no_family` stubs are the workspace's per-crate structure (an unbuilt family has no crate to register).
+
+## Ported (Phase 3, four-hundred-fifteenth tranche of the synced census — the FSR expert cache)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/fsr/cache.zig` | 203 | `crates/core/src/fsr_cache.rs` | Persistent expert addressing with CLOCK eviction over saturating use counts and explicit read/consumer ownership: the owned or borrowed GPU map, the slots with generations, the demand union leased before any victim is chosen, the reservations (a forecast's single sweep and its displaced expert), the ticket-validated publish/give-back/abort, and the occupancy. Two walks pin the reserve-publish-lease contract and a forecast's give-back (upstream carries none in the file).
