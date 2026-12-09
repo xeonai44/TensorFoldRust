@@ -3763,3 +3763,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `checkpoint_config.zig` | 81 | `crates/core/src/checkpoint_config.rs` | One bounded checkpoint-config reader: `config.json` from a directory, absent as None but a failed read as its refusal with a diagnostic (the size and the 64 MiB bound named), a non-file refused by name, and the over-limit case at exactly the bound admitted; the qwen4_moe to qwen4_exp model-type canonicalization; and the optional wrapper. Both upstream walks pass (the name mapping with every other type unchanged; the 64 MiB bound inclusive, the missing file, and the directory refused).
+
+## Ported (Phase 3, three-hundred-seventy-seventh tranche of the synced census — the readout request)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `lanes/readout.zig` | 71 | `crates/lanes/src/readout.rs` | Readout requests: the kind and the known question types, the engine's **`Info`** bounds, the **`Spec`** (question and option spans, types, option-to-question ids, the borrowed BF16 logits) with **`validate`** (served kind, prompt bounds, sized question/option lists, spans inside, known types, contiguous option groups, and the logits never aliasing an input), and the **`admit`** over the `Engine`/`Request` traits (nothing generated, drafted, sampled, constrained or shown). Every refusal is one `ReadoutError` variant a caller can branch on (rust-errors: the internal closed set stays an enum). Two walks cover the validation rules and the admission.

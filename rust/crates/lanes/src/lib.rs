@@ -38,6 +38,7 @@ pub mod grammar_readiness;
 pub mod lane_trace;
 pub mod mtp_policy;
 pub mod prefill_widths;
+pub mod readout;
 pub mod step_cap;
 pub mod why;
 pub mod cache_modes;
