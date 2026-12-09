@@ -4010,3 +4010,9 @@ Verified against the Zig engine: three streaming probes with identical concatena
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/fsr/arena.zig` (the demand path) | ~150 | `crates/core/src/fsr_arena.rs` | The bounded expert slabs over the ported cache and reader: the slab checks (a stride dividing each slab, every expert span within its stride, files bounded), the file sizes validated once, the cache over an owned or borrowed map, and **demand** (the union protected before any victim, reserved in sorted order, read as one batch, published or all aborted, then every key checked resident). Two walks cover the demand union's reads and residency and the init refusals. The forecast's read-ahead worker is the next unit.
+
+## Ported (Phase 3, four-hundred-eighteenth tranche of the synced census — the FSR catalog)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/fsr/catalog.zig` | 98 | `crates/core/src/fsr_catalog.rs` | Header-only spans for the routed experts and the PLE rows: the projection and component names, the expert spans a block a layer (the draft layer last) with per-component strides checked, the strides-only walk for locality tracing, and the PLE shards with their recipe checks and uniform rows. Upstream's expert walk passes (spans, strides, the draft layer's file) plus a PLE walk (a valid recipe, the width and shard refusals).

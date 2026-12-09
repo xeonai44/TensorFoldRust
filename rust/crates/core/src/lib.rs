@@ -21,6 +21,7 @@ pub mod fence;
 #[cfg(target_os = "macos")]
 pub mod fsr_arena;
 pub mod fsr_cache;
+pub mod fsr_catalog;
 pub mod fsr_reader;
 pub mod fsr_rows;
 pub mod hc;
