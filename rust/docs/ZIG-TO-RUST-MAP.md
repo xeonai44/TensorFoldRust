@@ -4821,3 +4821,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/responses_background_request.zig` | 11 | `crates/server/src/responses_background_request.rs` | A background Responses request's admission: `background` must be a JSON boolean (absent refused rather than unwrapped, the port's safe shape), `store` must be on for the response to be polled, and the POST must not stream -- each refusal the exact upstream words. A walk pins the admitted form and the three named refusals. Server 249/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fifty-sixth tranche of the synced census -- the FSR serve flags)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/cli_fsr.zig` | 15 | `crates/server/src/cli_fsr.rs` | The Metal residency flags parsed before the adapter checks support: `--ssd-experts` (a finite positive GiB size below 2^33, else refused), `--ple-on-ssd`, and `--fsr-route-trace` (a non-empty path without a NUL, else refused), any other name not theirs. The options shape upstream writes through an `anytype` is named here (`Options`), and the refusals are its `Error`. Two walks pin the fields and the named refusals. Server 251/0, strict all-target clippy clean. |
