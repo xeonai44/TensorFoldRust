@@ -4779,3 +4779,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/tool_closers.zig`, `server/http_deadline.zig` | 82 | `crates/server/src/tool_closers.rs`, `crates/server/src/http_deadline.rs` | The namespaced tool-call closers found in one pass by lowered name and searched forward only (a name's bytes, the shared-NUL-free map read at the first lookup), and the read budget that belongs to a whole head or body: the policy's default milliseconds and rate, the budget's head (idle or not), its arrival, its body and the declarations extending the original deadline by the bytes at the rate, the wait the lesser of the idle budget and the time left, refused past the deadline. Two walks pin the closers' forward search and the budgets' arming and extension. Server 236/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-forty-ninth tranche of the synced census -- the query parameters)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/query.zig` | 66 | `crates/server/src/query.rs` | The request path's query parameters decoded as form fields are: the named value after the `?` (empty without `=`), a repeated name refused, the key compared decoded without allocating (a malformed escape never matches), `+` a space and `%XX` a byte with a bad escape or hex digit refused, the value borrowed when nothing was escaped and copied otherwise, and pydantic's boolean words in any case. Two walks pin the values, the repeat and the malformed escapes, and the boolean table. Server 238/0, strict all-target clippy clean. |
