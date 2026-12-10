@@ -467,6 +467,101 @@ pub fn router_rows<R: Registry>(t: &R, key: &str) -> Result<RouterRows, RouterEr
     })
 }
 
+/// Why a layer's experts refused (the source's set and the dialect's).
+#[derive(Debug)]
+pub enum ExpertsError {
+    Tensor(types::Error),
+    UnsupportedQuantization,
+}
+
+impl std::fmt::Display for ExpertsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ExpertsError::Tensor(e) => e.fmt(f),
+            ExpertsError::UnsupportedQuantization => f.write_str("UnsupportedQuantization"),
+        }
+    }
+}
+
+impl std::error::Error for ExpertsError {}
+
+impl From<types::Error> for ExpertsError {
+    fn from(e: types::Error) -> Self {
+        ExpertsError::Tensor(e)
+    }
+}
+
+/// `_experts`: a layer's E + 1 affine experts, the shared one last, gate and
+/// up fused per expert (experts.zig:236 experts).
+///
+/// # Errors
+/// The registry's refusal, an unsupported quantization, or a gate/up
+/// disagreement refused by name.
+pub fn experts<'a, R: Registry>(t: &'a R, prefix: &str) -> Result<Experts<'a>, ExpertsError> {
+    let mine = format!("{prefix}switch_mlp.");
+    let shared = format!("{prefix}shared_expert.");
+    if !t.has(&format!("{mine}up_proj.weight")) {
+        if t.has(&format!("{mine}up_proj.qweight")) {
+            return Err(ExpertsError::UnsupportedQuantization);
+        }
+        let _ = t.get(&format!("{mine}up_proj.weight"))?;
+    }
+    let gated = t.has(&format!("{mine}gate_proj.weight"));
+    let keys = ["up_proj", "gate_proj", "down_proj"];
+    let routed_keys: Vec<String> = keys.iter().map(|k| format!("{mine}{k}")).collect();
+    let shared_keys: Vec<String> = keys.iter().map(|k| format!("{shared}{k}")).collect();
+    let up_w = t.width(&routed_keys[0])?;
+    let down_w = t.width(&routed_keys[2])?;
+    if gated && t.width(&routed_keys[1])? != up_w {
+        types::refuse(&mine, "gate and up differ in width")?;
+    }
+    // one width throughout stacks the shared expert in as expert E; another
+    // leaves it beside the stack
+    let mut joined = same_width(t, &shared_keys[0], up_w)?;
+    if joined && gated {
+        joined = same_width(t, &shared_keys[1], up_w)?;
+    }
+    if joined {
+        joined = same_width(t, &shared_keys[2], down_w)?;
+    }
+    let up = part(t, &routed_keys[0], &shared_keys[0], up_w, joined)?;
+    let down = part(t, &routed_keys[2], &shared_keys[2], down_w, joined)?;
+    let mut fused_parts: Vec<Part<'_>> = vec![up.clone()];
+    if gated {
+        let gate = part(t, &routed_keys[1], &shared_keys[1], up_w, joined)?;
+        if gate.words.mine.shape[..3] != up.words.mine.shape[..3] {
+            types::refuse(&mine, "gate and up differ in shape")?;
+        }
+        fused_parts.insert(0, gate);
+    }
+    let n = fused_parts.len();
+    if !joined {
+        return Ok(Experts {
+            fused: side(&fused_parts[..n], up_w, false)?,
+            gated,
+            down: side(std::slice::from_ref(&down), down_w, false)?,
+            width: up.words.mine.shape[1],
+            dims: down.words.mine.shape[1],
+            count: up.words.mine.shape[0],
+            separate: Some(separate(
+                t,
+                &shared_keys.iter().map(String::as_str).collect::<Vec<_>>(),
+                cols_stack(&up, up_w),
+                down.words.mine.shape[1],
+            )?),
+        });
+    }
+    Ok(Experts {
+        fused: side(&fused_parts[..n], up_w, true)?,
+        gated,
+        down: side(std::slice::from_ref(&down), down_w, true)?,
+        width: up.words.mine.shape[1],
+        dims: down.words.mine.shape[1],
+        count: up.words.mine.shape[0] + 1,
+        separate: None,
+    })
+}
+
 /// A rank's contiguous routed experts, the shared one on rank 0, and the
 /// remap to its own ids (-1: another rank's) (experts.zig:321 sliceRank).
 ///
@@ -964,5 +1059,113 @@ mod tests {
         assert!(separate(&t, &["gate", "up", "down"], 64, 4).is_err());
         // a missing side refuses
         assert!(separate(&t, &["gate", "up"], 32, 4).is_err());
+    }
+
+    struct Moe;
+    struct Unsupported;
+    struct Mismatch;
+
+    static ROUTED_W: [usize; 3] = [2, 2, 8];
+    static ROUTED_T: [usize; 3] = [2, 2, 2];
+    static MOE_SHARED_W: [usize; 3] = [1, 2, 8];
+    static MOE_SHARED_T: [usize; 3] = [1, 2, 2];
+    static ROUTED_WORDS: [u8; 2 * 2 * 8 * 4] = [0; 2 * 2 * 8 * 4];
+    static ROUTED_TABLE: [u8; 2 * 2 * 2 * 2] = [0; 2 * 2 * 2 * 2];
+    static MOE_MOE_SHARED_WORDS: [u8; 2 * 8 * 4] = [0; 2 * 8 * 4];
+    static MOE_MOE_SHARED_TABLE: [u8; 2 * 2 * 2] = [0; 2 * 2 * 2];
+
+    impl Registry for Moe {
+        fn get(&self, key: &str) -> Result<Tensor<'_>, types::Error> {
+            if key.starts_with("L0.switch_mlp.") {
+                if key.ends_with(".weight") {
+                    return Ok(Tensor {
+                        dtype: DType::U32,
+                        shape: &ROUTED_W,
+                        data: &ROUTED_WORDS,
+                    });
+                }
+                return Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &ROUTED_T,
+                    data: &ROUTED_TABLE,
+                });
+            }
+            if key.starts_with("L0.shared_expert.") {
+                if key.ends_with(".weight") {
+                    return Ok(Tensor {
+                        dtype: DType::U32,
+                        shape: &MOE_SHARED_W,
+                        data: &MOE_MOE_SHARED_WORDS,
+                    });
+                }
+                return Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &MOE_SHARED_T,
+                    data: &MOE_MOE_SHARED_TABLE,
+                });
+            }
+            Err(types::Error::UnexpectedTensor)
+        }
+        fn has(&self, key: &str) -> bool {
+            (key.starts_with("L0.switch_mlp.") || key.starts_with("L0.shared_expert."))
+                && !key.ends_with(".qweight")
+        }
+        fn width(&self, _key: &str) -> Result<mlx_widths::Width, types::Error> {
+            Ok(mlx_widths::Width { bits: 4, group: 32 })
+        }
+    }
+
+    impl Registry for Unsupported {
+        fn get(&self, key: &str) -> Result<Tensor<'_>, types::Error> {
+            if key == "L0.switch_mlp.up_proj.qweight" {
+                return Ok(Tensor {
+                    dtype: DType::I32,
+                    shape: &ROUTED_W,
+                    data: &ROUTED_WORDS,
+                });
+            }
+            Err(types::Error::UnexpectedTensor)
+        }
+        fn has(&self, key: &str) -> bool {
+            key == "L0.switch_mlp.up_proj.qweight"
+        }
+        fn width(&self, _key: &str) -> Result<mlx_widths::Width, types::Error> {
+            Err(types::Error::UnexpectedTensor)
+        }
+    }
+
+    impl Registry for Mismatch {
+        fn get(&self, key: &str) -> Result<Tensor<'_>, types::Error> {
+            Moe.get(key)
+        }
+        fn has(&self, key: &str) -> bool {
+            Moe.has(key)
+        }
+        fn width(&self, key: &str) -> Result<mlx_widths::Width, types::Error> {
+            if key == "L0.switch_mlp.gate_proj" {
+                return Ok(mlx_widths::Width { bits: 8, group: 32 });
+            }
+            Ok(mlx_widths::Width { bits: 4, group: 32 })
+        }
+    }
+
+    /// A layer's experts read through the stack when every width agrees, the
+    /// shared expert stacked as the last one; a legacy qweight is unsupported
+    /// and a gate/up width disagreement is refused (experts.zig:236).
+    #[test]
+    fn a_layers_experts_stack_with_the_shared_one_last() {
+        let ex = experts(&Moe, "L0.").unwrap();
+        assert!(ex.gated);
+        assert!(ex.separate.is_none());
+        assert_eq!(ex.count, 3);
+        assert_eq!(ex.width, 2);
+        assert_eq!(ex.dims, 2);
+        assert_eq!(ex.fused.rows(), 3);
+        assert_eq!(ex.down.rows(), 3);
+        assert!(matches!(
+            experts(&Unsupported, "L0."),
+            Err(ExpertsError::UnsupportedQuantization)
+        ));
+        assert!(experts(&Mismatch, "L0.").is_err());
     }
 }
