@@ -16,7 +16,7 @@
 #![cfg(target_os = "macos")]
 
 use sha2::{Digest, Sha256};
-use tensorfold_core::segments::{self, Lane, SegmentsHooks, SegWait};
+use tensorfold_core::segments::{self, Lane, SegWait, SegmentsHooks};
 use tensorfold_metal::library::{CompileOptions, Library};
 use tensorfold_metal::sync::{CommandBuffer, OwnedPass};
 use tensorfold_metal::{Buffer, Device, Encoder, MTLResourceOptions};
@@ -92,7 +92,8 @@ pub struct Runner {
     offsets: Vec<u32>,
     /// the scratch caches' buffers (the pool's own drop order; the port
     /// keeps them alive with the runner)
-    #[allow(dead_code)] // upstream's owned list frees in deinit; the port drops with the runner
+    #[allow(dead_code)]
+    // upstream's owned list frees in deinit; the port drops with the runner
     owned: Vec<Buffer>,
     taps: Taps,
     slots: u32,
@@ -114,11 +115,7 @@ impl Runner {
     #[allow(clippy::not_unsafe_ptr_arg_deref)] // upstream's *Model signature
     pub fn init(model: *mut Model, slots: u32, capacity: u32) -> Result<Runner, Error> {
         let m = unsafe { &*model };
-        if slots == 0
-            || slots > 8
-            || capacity == 0
-            || m.frame.capacity % 16 != 0
-        {
+        if slots == 0 || slots > 8 || capacity == 0 || m.frame.capacity % 16 != 0 {
             return Err(Error::BadRoundCapacity);
         }
         let mut linear_index = vec![u32::MAX; m.config.layers];
@@ -135,53 +132,41 @@ impl Runner {
             }
         }
         let shape = abi::Shape::init(m.config.clone()).map_err(|_| Error::BadPlan)?;
-        let pool = Pool::init(&m.device, shape, ng as usize, slots as usize, m.frame.capacity as usize)
-            .map_err(|_| Error::BadGpuInit)?;
+        let pool = Pool::init(
+            &m.device,
+            shape,
+            ng as usize,
+            slots as usize,
+            m.frame.capacity as usize,
+        )
+        .map_err(|_| Error::BadGpuInit)?;
         let units = m.device.tensor_units();
         // before M5 the tail attention reads its tensor-op results in the
         // simdgroup-matrix layout (simd_attention.zig)
         if !units {
             simd_attention::check(&m.device, &m.queue).map_err(|_| Error::BadGpuInit)?;
         }
-        let text = if units {
-            format!(
-                "{}{}{}{}",
-                sources::GLUE,
-                sources::ATTENTION_MPP,
-                sources::ATTENTION_IO,
-                sources::ATTENTION_PROMPT
-            )
-        } else {
-            simd_attention::rewrite(&format!(
-                "{}{}{}",
-                sources::GLUE,
-                sources::ATTENTION_MPP,
-                sources::ATTENTION_IO
-            ))
-            .map_err(|_| Error::BadKernelSource)?
-        };
+        let text = simd_attention::library(units).map_err(|_| Error::BadKernelSource)?;
         // the KV-group defines the kernel reads (simd_attention.zig:98)
-        let group = u32::try_from(m.config.heads / m.config.kv_heads).map_err(|_| Error::BadPlan)?;
+        let group =
+            u32::try_from(m.config.heads / m.config.kv_heads).map_err(|_| Error::BadPlan)?;
         let kv_heads = u32::try_from(m.config.kv_heads).map_err(|_| Error::BadPlan)?;
         let text = simd_attention::grouped(&text, group, kv_heads);
         let library = Library::from_source(&m.device, &text, CompileOptions::mlx())
             .map_err(|_| Error::BadKernelSource)?;
-        let attention = attn::Attention::init(&m.device, &library, units)
-            .map_err(|_| Error::BadGpuInit)?;
+        let attention =
+            attn::Attention::init(&m.device, &library, units).map_err(|_| Error::BadGpuInit)?;
         let limits = attn::Limits {
             rows: m.frame.capacity,
             streams: slots,
             keys: capacity,
             shared_prefix: m.device.tensor_units(),
         };
-        let mut scratch =
-            attn::Scratch::init(&m.device, limits).map_err(|_| Error::BadGpuInit)?;
+        let mut scratch = attn::Scratch::init(&m.device, limits).map_err(|_| Error::BadGpuInit)?;
         let _ = &mut scratch;
         let mut bindings: Vec<attn::Binding> = Vec::with_capacity(na as usize);
         for _ in 0..na {
-            bindings.push(
-                attn::Binding::init(&m.device, limits).map_err(|_| Error::BadGpuInit)?,
-            );
+            bindings.push(attn::Binding::init(&m.device, limits).map_err(|_| Error::BadGpuInit)?);
         }
         let mut caches: Vec<attn::Cache> = Vec::with_capacity(na as usize * slots as usize);
         let mut owned: Vec<Buffer> = Vec::new();
@@ -190,8 +175,14 @@ impl Runner {
             let key = allocation(&m.device, &mut owned, bytes);
             let value = allocation(&m.device, &mut owned, bytes);
             caches.push(attn::Cache {
-                keys: attn::Ref { buffer: key, offset: 0 },
-                values: attn::Ref { buffer: value, offset: 0 },
+                keys: attn::Ref {
+                    buffer: key,
+                    offset: 0,
+                },
+                values: attn::Ref {
+                    buffer: value,
+                    offset: 0,
+                },
                 capacity,
                 key_stride: 0,
                 value_stride: 0,
@@ -261,9 +252,7 @@ impl Runner {
         let mut accepted_paths: Vec<Vec<u32>> = vec![Vec::new(); round.windows.len()];
         let mut accepted_rows = [0u32; 128];
         if accepted {
-            for (w, (window, first)) in
-                round.windows.iter().zip(round.firsts.iter()).enumerate()
-            {
+            for (w, (window, first)) in round.windows.iter().zip(round.firsts.iter()).enumerate() {
                 for (row, &parent) in window.parents.iter().enumerate() {
                     let expected = if row == 0 { -1 } else { row as i32 - 1 };
                     if parent != expected {
@@ -277,7 +266,9 @@ impl Runner {
         let paths: Vec<&[u32]> = accepted_paths.iter().map(|p| p.as_slice()).collect();
         self.accepted_chain = accepted;
         let params = self.params(round.ids.len())?;
-        let recurrent = round.recurrent(&params, &paths).map_err(|_| Error::BadPlan)?;
+        let recurrent = round
+            .recurrent(&params, &paths)
+            .map_err(|_| Error::BadPlan)?;
         let attention_plan = self.attention_plan(round)?;
         unsafe {
             (*self.model)
@@ -300,7 +291,11 @@ impl Runner {
             head,
             gdn: Some(gdn_fn(runner_ptr)),
             attention: Some(attention_fn(runner_ptr)),
-            tap: if self.capture_taps { Some(tap_fn(runner_ptr)) } else { None },
+            tap: if self.capture_taps {
+                Some(tap_fn(runner_ptr))
+            } else {
+                None
+            },
             stages: None,
         };
         let result = segments::run_committing(
@@ -326,8 +321,7 @@ impl Runner {
         }
         if accepted {
             for (slot, window) in round.slots.iter().zip(round.windows.iter()) {
-                self.offsets[*slot as usize] =
-                    window.start + window.parents.len() as u32;
+                self.offsets[*slot as usize] = window.start + window.parents.len() as u32;
             }
         } else {
             self.active = Some(fingerprint(round));
@@ -343,7 +337,9 @@ impl Runner {
             return Err(Error::RoundNotReady);
         }
         let params = self.params(round.ids.len())?;
-        let recurrent = round.recurrent(&params, paths).map_err(|_| Error::BadPlan)?;
+        let recurrent = round
+            .recurrent(&params, paths)
+            .map_err(|_| Error::BadPlan)?;
         let attention_plan = self.attention_plan(round)?;
         let queue = unsafe { (*self.model).queue.clone() };
         let cb = CommandBuffer::from_queue(&queue);
@@ -360,14 +356,16 @@ impl Runner {
             match mixer {
                 gpu_weights::Mixer::Linear(_) => {
                     let metadata = self.metadata();
-                    let plan = DevicePlan { host: &recurrent, metadata };
+                    let plan = DevicePlan {
+                        host: &recurrent,
+                        metadata,
+                    };
                     self.gdn.commit(gi, &plan, &e).map_err(|_| Error::BadPlan)?;
                     gi += 1;
                 }
                 gpu_weights::Mixer::Attention(_) => {
                     let caches = self.layer_caches(ai, round);
-                    let kept = self
-                        .bindings[ai]
+                    let kept = self.bindings[ai]
                         .upload_keep(&attention_plan, &caches, paths)
                         .map_err(|_| Error::BadPlan)?;
                     self.attention
@@ -390,8 +388,7 @@ impl Runner {
             .zip(round.windows.iter())
             .zip(paths.iter())
         {
-            self.offsets[*slot as usize] =
-                window.keep(path).map_err(|_| Error::BadPlan)?.length;
+            self.offsets[*slot as usize] = window.keep(path).map_err(|_| Error::BadPlan)?.length;
         }
         self.active = None;
         Ok(())
@@ -417,7 +414,9 @@ impl Runner {
         }
         let params = self.params(round.ids.len())?;
         let empty: [&[u32]; 1] = [&[]];
-        let recurrent = round.recurrent(&params, &empty).map_err(|_| Error::BadPlan)?;
+        let recurrent = round
+            .recurrent(&params, &empty)
+            .map_err(|_| Error::BadPlan)?;
         let attention_plan = self.attention_plan(round)?;
         let metadata = self.metadata();
         metadata.upload(&recurrent).map_err(|_| Error::BadPlan)?;
@@ -724,7 +723,9 @@ impl Runner {
         // (the port's leaked-engine contract).
         unsafe {
             let glue: &crate::glue_gpu::Kernels = &(*self.model).glue;
-            std::mem::transmute::<&crate::glue_gpu::Kernels, &'static crate::glue_gpu::Kernels>(glue)
+            std::mem::transmute::<&crate::glue_gpu::Kernels, &'static crate::glue_gpu::Kernels>(
+                glue,
+            )
         }
     }
 
@@ -742,8 +743,14 @@ impl Runner {
             glue,
             e,
             path,
-            &crate::glue_gpu::Ref { buffer: kept.clone(), offset: 0 },
-            &crate::glue_gpu::Ref { buffer: out.clone(), offset: 0 },
+            &crate::glue_gpu::Ref {
+                buffer: kept.clone(),
+                offset: 0,
+            },
+            &crate::glue_gpu::Ref {
+                buffer: out.clone(),
+                offset: 0,
+            },
         )
     }
 
@@ -763,7 +770,6 @@ impl Runner {
         self.taps.width()
     }
 
-
     pub fn taps_capacity(&self) -> u32 {
         self.taps.capacity()
     }
@@ -772,7 +778,10 @@ impl Runner {
     pub fn logits_ref(&self) -> crate::attention::Ref {
         let m = unsafe { &*self.model };
         let g = m.frame.get(crate::gpu_frame::Field::Logits);
-        crate::attention::Ref { buffer: g.buffer.clone(), offset: g.offset }
+        crate::attention::Ref {
+            buffer: g.buffer.clone(),
+            offset: g.offset,
+        }
     }
 
     /// The generation's failure latch (upstream's `g.runner.failed = true`).
@@ -853,8 +862,7 @@ pub fn layer_caches_into(
 fn allocation(device: &Device, owned: &mut Vec<Buffer>, bytes: usize) -> Buffer {
     let buffer = device.buffer_with_options(
         bytes,
-        MTLResourceOptions::StorageModeShared
-            | MTLResourceOptions::HazardTrackingModeUntracked,
+        MTLResourceOptions::StorageModeShared | MTLResourceOptions::HazardTrackingModeUntracked,
     );
     owned.push(buffer.clone());
     buffer
@@ -864,10 +872,7 @@ fn allocation(device: &Device, owned: &mut Vec<Buffer>, bytes: usize) -> Buffer 
 fn fingerprint(round: &Round) -> [u8; 32] {
     fn bytes<T>(slice: &[T]) -> &[u8] {
         unsafe {
-            std::slice::from_raw_parts(
-                slice.as_ptr() as *const u8,
-                std::mem::size_of_val(slice),
-            )
+            std::slice::from_raw_parts(slice.as_ptr() as *const u8, std::mem::size_of_val(slice))
         }
     }
     let mut hash = Sha256::new();
@@ -915,9 +920,11 @@ fn gdn_fn(runner: *mut Runner) -> GdnFn {
               -> HookResult {
             let r = unsafe { &mut *runner };
             let plan = unsafe {
-                r.current_gdn.as_ref().ok_or_else(
-                    || -> Box<dyn std::error::Error> { "RoundNotReady".to_string().into() },
-                )?
+                r.current_gdn
+                    .as_ref()
+                    .ok_or_else(|| -> Box<dyn std::error::Error> {
+                        "RoundNotReady".to_string().into()
+                    })?
             };
             let model = unsafe { &mut *r.model };
             let mut hook = gdn_hook::Hook {
@@ -945,24 +952,22 @@ fn attention_fn(runner: *mut Runner) -> AttnFn {
               -> HookResult {
             let r = unsafe { &mut *runner };
             let plan = unsafe {
-                r.current_attention.as_ref().ok_or_else(
-                    || -> Box<dyn std::error::Error> { "RoundNotReady".to_string().into() },
-                )?
+                r.current_attention
+                    .as_ref()
+                    .ok_or_else(|| -> Box<dyn std::error::Error> {
+                        "RoundNotReady".to_string().into()
+                    })?
             };
             let round = unsafe {
-                r.current_round.as_ref().ok_or_else(
-                    || -> Box<dyn std::error::Error> { "RoundNotReady".to_string().into() },
-                )?
+                r.current_round
+                    .as_ref()
+                    .ok_or_else(|| -> Box<dyn std::error::Error> {
+                        "RoundNotReady".to_string().into()
+                    })?
             };
             let model = unsafe { &mut *r.model };
             let layer = r.attention_index[block] as usize;
-            layer_caches_into(
-                &r.caches,
-                r.slots,
-                layer,
-                round,
-                &mut r.cache_scratch,
-            );
+            layer_caches_into(&r.caches, r.slots, layer, round, &mut r.cache_scratch);
             r.bindings[layer]
                 .upload(plan, &r.cache_scratch)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
@@ -1174,19 +1179,15 @@ mod cache_scratch_tests {
             eprintln!("skipping: no Metal device");
             return;
         };
-        let buffer = gpu.device().buffer_with_options(
-            16,
-            MTLResourceOptions::StorageModeShared,
-        );
+        let buffer = gpu
+            .device()
+            .buffer_with_options(16, MTLResourceOptions::StorageModeShared);
         let cache = attn::Cache {
             keys: attn::Ref {
                 buffer: buffer.clone(),
                 offset: 0,
             },
-            values: attn::Ref {
-                buffer,
-                offset: 0,
-            },
+            values: attn::Ref { buffer, offset: 0 },
             capacity: 1,
             key_stride: 0,
             value_stride: 0,

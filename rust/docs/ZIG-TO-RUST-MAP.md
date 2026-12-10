@@ -4719,3 +4719,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/attention_memory.zig` | 23 | `crates/qwen27/src/attention_memory.rs` | The allocation geometry prompt admission and the attention scratch owner share: **`Limits`** (the geometry and the round's rows, streams, keys and shared-prefix flag -- upstream's `anytype`, named) and **`Layout`** with **`init`**: the tiles from rows and the GQA group, the chunks from the keys or the fine-chunk floor, the prefix scratch only when shared, the tail chunks and tree rows, and the seventeen buffer sizes (meta, nodes, paths, caches, the indirect grids). A walk sizes a shared-prefix round and a tree round. Qwen27 128/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-thirty-ninth tranche of the synced census -- the joined attention library)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/simd_attention.zig:82-110` (`library`, `joined`) | ~18 | `crates/qwen27/src/simd_attention.rs` (+ the decode round using it) | The attention library's text assembly (the glue, kernel and io, the prompt part on the tensor-unit path, the M5 rewrite otherwise) moved out of the decode round, and **`joined`**: the Q27_JOIN switch, then the KV-group defines over the library. The paged and prompt-twin parts ride the paging tranches. A walk pins the switches' lead and the prompt part. Qwen27 129/0, strict all-target clippy clean. |

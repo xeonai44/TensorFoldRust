@@ -7,6 +7,7 @@
 
 #![cfg(target_os = "macos")]
 
+use crate::runtime_sources as sources;
 use tensorfold_metal::library::{CompileOptions, Library};
 use tensorfold_metal::sync::{CommandBuffer, OwnedPass};
 use tensorfold_metal::{Device, MTLResourceOptions, Queue};
@@ -25,7 +26,9 @@ impl std::fmt::Display for Error {
         let text = match self {
             Error::AttentionSource => "the attention source does not fit the rewrite's marks",
             Error::GpuFailed => "the layout check's command buffer failed",
-            Error::AttentionLayout => "the tensor op's results are not in the simdgroup-matrix layout",
+            Error::AttentionLayout => {
+                "the tensor op's results are not in the simdgroup-matrix layout"
+            }
         };
         write!(f, "{text}")
     }
@@ -135,9 +138,8 @@ using namespace mpp::tensor_ops;
 /// simd_attention.zig:93  check).
 pub fn check(device: &Device, queue: &Queue) -> Result<(), Error> {
     tensorfold_metal::pool(|| {
-        let lib =
-            Library::from_source(device, CHECK_SOURCE, CompileOptions::mlx())
-                .map_err(|_| Error::GpuFailed)?;
+        let lib = Library::from_source(device, CHECK_SOURCE, CompileOptions::mlx())
+            .map_err(|_| Error::GpuFailed)?;
         let pipe = lib
             .pipeline(device, "tf_q27_attn_layout", false)
             .map_err(|_| Error::GpuFailed)?;
@@ -172,6 +174,43 @@ pub fn check(device: &Device, queue: &Queue) -> Result<(), Error> {
     })
 }
 
+/// The attention library's text: the glue, kernel and io, the prompt part on
+/// the tensor-unit path, the M5 rewrite otherwise (simd_attention.zig:82
+/// library, as this port assembles it -- the paged and prompt-twin parts ride
+/// the paging tranches).
+///
+/// # Errors
+/// The rewrite's refusal.
+pub fn library(units: bool) -> Result<String, Error> {
+    if units {
+        return Ok(format!(
+            "{}{}{}{}",
+            sources::GLUE,
+            sources::ATTENTION_MPP,
+            sources::ATTENTION_IO,
+            sources::ATTENTION_PROMPT
+        ));
+    }
+    rewrite(&format!(
+        "{}{}{}",
+        sources::GLUE,
+        sources::ATTENTION_MPP,
+        sources::ATTENTION_IO
+    ))
+}
+
+/// `grouped` with Q27_JOIN: pack_b, the tail and the merges take a plan's
+/// pairs (simd_attention.zig:106 joined).
+///
+/// # Errors
+/// The library's.
+pub fn joined(units: bool, group: u32, kv_heads: u32) -> Result<String, Error> {
+    Ok(format!(
+        "#define Q27_JOIN 1\n{}",
+        grouped(&library(units)?, group, kv_heads)
+    ))
+}
+
 /// The attention body behind the KV-group defines the kernel reads
 /// (simd_attention.zig:98 grouped): the query heads a KV head and the KV
 /// heads themselves.
@@ -196,10 +235,17 @@ mod tests {
         assert!(!text[begin..end].contains("(i & 4)"));
         assert!(!text[begin..end].contains("float4(Olo"));
         assert_eq!(&source[..begin], &text[..begin]);
-        assert_eq!(
-            &source[source.len() - (text.len() - end)..],
-            &text[end..]
-        );
+        assert_eq!(&source[source.len() - (text.len() - end)..], &text[end..]);
+    }
+
+    /// The joined text is the join switch, the KV-group defines and the library.
+    #[test]
+    fn the_joined_text_leads_with_the_switches() {
+        let text = joined(false, 6, 4).unwrap();
+        assert!(text.starts_with("#define Q27_JOIN 1\n#define Q27_G 6\n#define Q27_KVH 4\n"));
+        // the tensor-unit library keeps the prompt part
+        let prompt = library(true).unwrap();
+        assert!(prompt.contains("q27_attn_prompt"));
     }
 
     /// The KV-group defines precede the body, the geometry's own numbers.
@@ -208,5 +254,4 @@ mod tests {
         let text = grouped("kernel void x() {}", 6, 4);
         assert!(text.starts_with("#define Q27_G 6\n#define Q27_KVH 4\nkernel void x"));
     }
-
 }
