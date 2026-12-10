@@ -3,13 +3,11 @@
 //!
 //! Port of `zig/src/core/exlr8_experts.zig` (131 lines).
 
-use tensorfold_safetensors::Tensor;
 
 use crate::exlr8_codebooks::Trellis;
 use crate::exlr8_codec as codec;
 use crate::exl3_format::f64_of_f16_bits;
 use crate::exlr8_metadata::View;
-use crate::exlr8_native::Native;
 use crate::xxhash64;
 
 pub const HIDDEN: usize = 6144;
@@ -39,17 +37,6 @@ impl Proj {
 /// Bytes of one 128-channel half at width k: 3,072 tiles.
 pub fn half_bytes(k: u8) -> usize {
     3072 * codec::tile_bytes(u32::from(k))
-}
-
-fn f16_at(bytes: &[u8], i: usize) -> u16 {
-    u16::from_le_bytes(bytes[2 * i..][..2].try_into().expect("2 bytes"))
-}
-
-fn f16_values(bytes: &[u8]) -> Vec<u16> {
-    bytes
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes(c.try_into().expect("2 bytes")))
-        .collect()
 }
 
 /// One half's trellis bytes and side data, decoded on its own with its
@@ -208,7 +195,7 @@ mod tests {
     fn the_half_shapes_follow_the_projection() {
         let chan = [0x3C00u16; 128]; // 1.0
         let block = [0x4000u16; 48]; // 2.0
-        let signs = [1i8; 128];
+        let signs = [1i8; HIDDEN];
         let base = Half {
             k: 2,
             half_width: 0,
@@ -232,11 +219,15 @@ mod tests {
         };
         assert_eq!((down.rows(), down.cols()), (128, HIDDEN));
         assert_eq!(down.order(), codec::Order::InMajor);
-        // the scales: a down half reads the hidden side from signs x block
+        // the scales: a down half's suh is its input channels, its svh the
+        // hidden side from signs x block
         let mut suh = [0f32; HIDDEN];
         down.suh(&mut suh);
-        assert_eq!(suh[0], 2.0);
-        assert_eq!(suh[127], 2.0);
+        assert_eq!(suh[0], 1.0);
+        let mut svh_down = [0f32; HIDDEN];
+        down.svh(&mut svh_down);
+        assert_eq!(svh_down[0], 2.0);
+        assert_eq!(svh_down[127], 2.0);
         // and a gate half's svh is its channel values
         let mut svh = [0f32; 128];
         base.svh(&mut svh);

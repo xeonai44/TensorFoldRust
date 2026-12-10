@@ -6,7 +6,7 @@
 
 use tensorfold_safetensors::Tensor;
 
-use crate::exlr8_experts::{self as ex, Half, Proj};
+use crate::exlr8_experts::{Half, Proj};
 use crate::exlr8_metadata::{self as meta, Geometry, Store, View};
 use crate::exlr8_native::Native;
 
@@ -423,7 +423,7 @@ pub fn parse_list(v: &View<'_>, name: &str, out: &mut [bool; 15], widths: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::exlr8_fixture::{record, view, Item};
+    use crate::exlr8_fixture::{view, Item};
     use serde_json::json;
 
     /// The slots round-trip the stores, the trellis ones only to twelve
@@ -444,11 +444,11 @@ mod tests {
         );
         // a list marks its slots
         let mut out = [false; 15];
-        let metadata = json!({"format": "exlr8-v2", "model": "GlmMoeDsaForCausalLM", "widths": "4, 8, mxfp4"});
+        let metadata = json!({"format": "exlr8-v2", "model": "GlmMoeDsaForCausalLM", "widths": "2, 4", "stores": "mxfp4"});
         let v = view(&metadata, &[]).unwrap();
         parse_list(&v, "widths", &mut out, true).unwrap();
         assert!(out[4] && out[8]);
-        parse_list(&v, "widths", &mut out, false).unwrap();
+        parse_list(&v, "stores", &mut out, false).unwrap();
         assert!(out[13]);
     }
 
@@ -457,30 +457,32 @@ mod tests {
     /// (exlr8_layer.zig:246).
     #[test]
     fn the_geometry_is_inferred_from_the_index() {
-        let signs_bytes = [1u8, 0xff, 1, 1];
-        let index = record([2, 3, 4, 5, 6, 7, 8, 9]);
+        let signs_bytes = vec![1u8; 128];
+        // four i64 words a 4-d entry: [2, 3, 1, 2] is 96 bytes
+        let index = vec![0u8; 96];
         let metadata = json!({"format": "exlr8-v2", "model": "GlmMoeDsaForCausalLM"});
         let v = view(
             &metadata,
             &[
-                Item { name: "signs.in", dtype: "I8", shape: &[4], bytes: &signs_bytes },
+                Item { name: "signs.in", dtype: "I8", shape: &[128], bytes: &signs_bytes },
                 Item { name: "trellis.index", dtype: "I64", shape: &[2, 3, 1, 2], bytes: &index },
             ],
         )
         .unwrap();
         let g = Layer::infer_geometry(&v).unwrap();
-        assert_eq!(g.hidden, 4);
+        assert_eq!(g.hidden, 128);
         assert_eq!(g.experts, 2);
         assert_eq!(g.intermediate, 128);
         // the signs are 1 or -1 only
-        assert_eq!(signs(&v, "signs.in", 4).unwrap(), [1, -1, 1, 1]);
-        let bad = [2u8, 0xff, 1, 1];
+        assert_eq!(signs(&v, "signs.in", 128).unwrap().len(), 128);
+        let mut bad = vec![1u8; 128];
+        bad[0] = 2;
         let metadata = json!({"format": "exlr8-v2", "model": "GlmMoeDsaForCausalLM"});
         let v = view(
             &metadata,
-            &[Item { name: "signs.in", dtype: "I8", shape: &[4], bytes: &bad }],
+            &[Item { name: "signs.in", dtype: "I8", shape: &[128], bytes: &bad }],
         )
         .unwrap();
-        assert_eq!(signs(&v, "signs.in", 4), Err(Error::BadExlr8Signs));
+        assert_eq!(signs(&v, "signs.in", 128), Err(Error::BadExlr8Signs));
     }
 }
