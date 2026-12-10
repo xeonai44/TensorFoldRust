@@ -186,6 +186,57 @@ pub fn flat<Buf: Clone>(
     Ok(Tensor { rows, width, ..t })
 }
 
+/// The EXLR8 runtime: one backend, its kernels, the layers' uploaded
+/// operands and the scratch buffers (exlr8_runtime.zig:21 Experts).
+pub struct Experts<B: Backend, K: Kernels<B>> {
+    pub b: B,
+    pub k: K,
+    pub layers: Vec<Layer<B::Buffer>>,
+    pub scratch: [Option<B::Buffer>; SIZES.len()],
+    pub made: usize,
+}
+
+impl<B: Backend, K: Kernels<B>> Experts<B, K> {
+    /// A scratch tensor at `index`.
+    ///
+    /// # Panics
+    /// When the buffer was not opened.
+    pub fn tensor(
+        &self,
+        index: usize,
+        offset: usize,
+        rows: usize,
+        width: usize,
+        kind: crate::arena::Kind,
+    ) -> Tensor<B::Buffer> {
+        Tensor {
+            buffer: self.scratch[index].clone().expect("opened before use"),
+            offset,
+            rows,
+            width,
+            kind,
+            allocation_bytes: rows * width * kind.bytes(),
+        }
+    }
+
+    /// The layers' and scratch buffers released, then the kernels
+    /// (exlr8_runtime.zig:56 deinit).
+    pub fn deinit(mut self) {
+        for l in self.layers {
+            for buffer in [l.weights, l.halves, l.signs, l.bases, l.descriptors] {
+                self.b.release(buffer);
+            }
+        }
+        for buffer in self.scratch[..self.made]
+            .iter_mut()
+            .filter_map(Option::take)
+        {
+            self.b.release(buffer);
+        }
+        self.k.deinit();
+    }
+}
+
 /// The scratch buffers opened (the ninth the all-ones vector), their total
 /// bytes (exlr8_runtime.zig:96 openScratch).
 ///
@@ -246,6 +297,7 @@ mod tests {
     struct Fake {
         made: usize,
         uploaded: Vec<Vec<u8>>,
+        releases: std::rc::Rc<std::cell::Cell<usize>>,
     }
 
     impl Backend for Fake {
@@ -262,6 +314,7 @@ mod tests {
             Ok(())
         }
         fn release(&mut self, buffer: Self::Buffer) {
+            self.releases.set(self.releases.get() + 1);
             drop(buffer);
         }
     }
@@ -279,9 +332,11 @@ mod tests {
     /// (exlr8_runtime.zig:96).
     #[test]
     fn the_scratch_buffers_open_once_each() {
+        let releases = std::rc::Rc::new(std::cell::Cell::new(0));
         let mut b = Fake {
             made: 0,
             uploaded: Vec::new(),
+            releases: releases.clone(),
         };
         let mut buffers: [Option<Vec<u8>>; SIZES.len()] = std::array::from_fn(|_| None);
         let mut made = 0;
@@ -303,6 +358,117 @@ mod tests {
         for (j, buffer) in buffers.iter().enumerate() {
             assert_eq!(buffer.as_ref().unwrap().len(), SIZES[j]);
         }
+    }
+
+    /// A runtime's scratch tensors view the opened buffers, and its teardown
+    /// releases every layer word and opened buffer once
+    /// (exlr8_runtime.zig:21-56).
+    #[test]
+    fn the_experts_view_scratch_and_release_it() {
+        struct FakeKernels;
+        impl Kernels<Fake> for FakeKernels {
+            fn init(_: &mut Fake) -> Result<Self, std::io::Error> {
+                Ok(FakeKernels)
+            }
+            fn deinit(self) {}
+            fn route(
+                &mut self,
+                _: &mut Fake,
+                _: Tensor<Vec<u8>>,
+                _: Tensor<Vec<u8>>,
+                _: Tensor<Vec<u8>>,
+                _: usize,
+            ) -> Result<(), std::io::Error> {
+                Ok(())
+            }
+            fn jobs(
+                &mut self,
+                _: &mut Fake,
+                _: &Layer<Vec<u8>>,
+                _: &[Vec<u8>],
+                _: Tensor<Vec<u8>>,
+                _: usize,
+            ) -> Result<(), std::io::Error> {
+                Ok(())
+            }
+            fn rotate(
+                &mut self,
+                _: &mut Fake,
+                _: Tensor<Vec<u8>>,
+                _: &Layer<Vec<u8>>,
+                _: Tensor<Vec<u8>>,
+                _: tensorfold_core::exlr8_job::Rotate,
+                _: u32,
+                _: u32,
+                _: Option<&Vec<u8>>,
+            ) -> Result<(), std::io::Error> {
+                Ok(())
+            }
+            fn project(
+                &mut self,
+                _: &mut Fake,
+                _: &Layer<Vec<u8>>,
+                _: &[Vec<u8>],
+                _: Tensor<Vec<u8>>,
+                _: Tensor<Vec<u8>>,
+                _: Projection,
+                _: Project,
+            ) -> Result<(), std::io::Error> {
+                Ok(())
+            }
+            fn combine(
+                &mut self,
+                _: &mut Fake,
+                _: &Layer<Vec<u8>>,
+                _: &[Vec<u8>],
+                _: Tensor<Vec<u8>>,
+                _: tensorfold_core::exlr8_job::Combine,
+            ) -> Result<(), std::io::Error> {
+                Ok(())
+            }
+            fn mix(
+                &mut self,
+                _: &mut Fake,
+                _: Tensor<Vec<u8>>,
+                _: Tensor<Vec<u8>>,
+                _: Tensor<Vec<u8>>,
+                _: Tensor<Vec<u8>>,
+                _: Tensor<Vec<u8>>,
+                _: usize,
+            ) -> Result<(), std::io::Error> {
+                Ok(())
+            }
+        }
+        let releases = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut b = Fake {
+            made: 0,
+            uploaded: Vec::new(),
+            releases: releases.clone(),
+        };
+        let mut buffers: [Option<Vec<u8>>; SIZES.len()] = std::array::from_fn(|_| None);
+        let mut made = 0;
+        let _ = open_scratch(&mut b, &mut buffers, &mut made);
+        let layer = Layer {
+            weights: vec![1],
+            halves: vec![2],
+            signs: vec![3],
+            bases: vec![4],
+            descriptors: vec![5],
+            sign: 7,
+        };
+        let experts: Experts<Fake, FakeKernels> = Experts {
+            b,
+            k: FakeKernels,
+            layers: vec![layer],
+            scratch: buffers,
+            made,
+        };
+        let t = experts.tensor(0, 16, 4, 8, crate::arena::Kind::F32);
+        assert_eq!((t.rows, t.width, t.offset), (4, 8, 16));
+        assert_eq!(t.allocation_bytes, 4 * 8 * 4);
+        experts.deinit();
+        // five words of the one layer, and every opened scratch buffer
+        assert_eq!(releases.get(), 5 + made);
     }
 
     /// A tensor re-views at another rows by width with the same extent, and
