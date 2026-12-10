@@ -287,6 +287,7 @@ mod tests {
     /// Upstream's plan golden (trace_stages_test.zig:13): the layout-independent
     /// fields equal the fixture. `metadata` counts the port's own struct
     /// layouts, so it is not compared (the fixture pins Zig's).
+    #[cfg(target_os = "macos")] // the FSR arena and plan are the Metal backend's
     #[test]
     fn the_flashnext_plan_matches_the_golden_layout_independent_fields() {
         let p = crate::fsr_plan::pool(

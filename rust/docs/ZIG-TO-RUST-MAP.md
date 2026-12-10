@@ -4587,3 +4587,7 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/weights/config.zig:15-37` (`isModelOpt`, `declaresModelOpt`) | ~20 | `crates/qwen35/src/weights_config.rs` | Whether a checkpoint declares ModelOpt's own formats, at the root's `quantization_config` or in the quantization map: `quant_method` modelopt, a `producer.name` of modelopt, `quant_algo` NVFP4 or MIXED_PRECISION, or any `quantized_layers` entry NVFP4 or FP8. Two walks pin every declaration, an unrelated table, and the root-versus-map routing. The rest of `weights/config.zig` waits on `core/modelopt.zig`'s recipe admission and the family config's helpers. Qwen35 21/0, strict all-target clippy clean. |
+
+## Fixed (Phase 3, the workspace's Linux build)
+
+The first Linux build (on the Ubuntu machine, Rust 1.98) found the port's gating errors, now fixed: `libc` is a Unix-wide dependency of core rather than macOS-only (its socket and mapping calls are), the pure modules `fsr_arena`, `modelopt` and `norms_ref` are no longer macOS-gated, the Metal-only modules (`affine_mm`, `frags`, `hc`, `hc_activation_metal_impl`, `hc_pointwise_metal_impl`, `lane_projection`, `moe_route`, `owned`, `weight_only_metal_impl`) and the macOS-specific `paced_read` are, and the `fsr_trace` plan walk is gated with the plan it reads. `cargo check` and `cargo test` of `tensorfold-core` and `tensorfold-safetensors` pass on Linux (288 + 8 walks), and macOS is unchanged (core 336/0, workspace check passing).

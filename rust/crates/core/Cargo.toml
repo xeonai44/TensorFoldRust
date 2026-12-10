@@ -19,5 +19,8 @@ minijinja.workspace = true
 # host layer, which exists on macOS alone — the same target gate upstream's
 # native registry applies.
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
 tensorfold-metal = { path = "../metal" }
+
+# The host-side socket and mapping calls are Unix-wide, not Metal's.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

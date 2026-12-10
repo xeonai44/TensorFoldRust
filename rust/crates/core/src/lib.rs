@@ -9,6 +9,7 @@
 // exist on macOS alone, like the metal crate they bind (upstream compiles
 // them only into the native Metal registry).
 pub mod act_ref;
+#[cfg(target_os = "macos")]
 pub mod affine_mm;
 pub mod attention_ref;
 #[cfg(target_os = "macos")]
@@ -37,9 +38,9 @@ pub mod exlr8_v4_vectors;
 pub mod fence;
 #[cfg(target_os = "macos")]
 pub mod file_identity;
+#[cfg(target_os = "macos")]
 pub mod frags;
 pub mod frame_rounds;
-#[cfg(target_os = "macos")]
 pub mod fsr_arena;
 pub mod fsr_cache;
 pub mod fsr_catalog;
@@ -57,28 +58,33 @@ pub mod fsr_reader;
 pub mod fsr_rows;
 pub mod fsr_trace;
 pub mod gdn_prep_ref;
+#[cfg(target_os = "macos")]
 pub mod hc;
 pub mod hc_activation;
+#[cfg(target_os = "macos")]
 pub mod hc_activation_metal_impl;
 pub mod hc_pointwise;
+#[cfg(target_os = "macos")]
 pub mod hc_pointwise_metal_impl;
 pub mod image_rows;
 pub mod json_depth;
 #[cfg(target_os = "macos")]
 pub mod kv_ledger;
 pub mod kv_reclaim;
+#[cfg(target_os = "macos")]
 pub mod lane_projection;
 pub mod learned_plan;
 pub mod load_budget;
 pub mod mapped_tables;
-#[cfg(target_os = "macos")]
 pub mod modelopt;
 pub mod moe_ref;
+#[cfg(target_os = "macos")]
 pub mod moe_route;
 pub mod mxfp4;
-#[cfg(target_os = "macos")]
 pub mod norms_ref;
+#[cfg(target_os = "macos")]
 pub mod owned;
+#[cfg(target_os = "macos")]
 pub mod paced_read;
 pub mod page_disk_manifest;
 pub mod picture_identity;
@@ -158,6 +164,7 @@ pub mod tree_round_gpu;
 pub mod tree_slots;
 pub mod wait_reason;
 pub mod weight_only;
+#[cfg(target_os = "macos")]
 pub mod weight_only_metal_impl;
 pub mod wyhash;
 pub mod xxhash64;
