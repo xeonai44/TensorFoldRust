@@ -35,9 +35,13 @@ pub struct Mix {
 }
 
 /// A device buffer's byte length (upstream's `t.buffer.length()`).
-pub trait BufferLen {
+pub(crate) trait BufferLen {
     fn len(&self) -> usize;
 
+    #[expect(
+        dead_code,
+        reason = "paired with len for clippy; the routed check reads only len"
+    )]
     fn is_empty(&self) -> bool {
         self.len() == 0
     }

@@ -67,17 +67,25 @@ pub fn source(label: &str) -> Result<String, Error> {
     if label.starts_with("qwen4-native moe ") {
         return Ok(moe(control as usize));
     }
-    let _ = production(label)?;
-    // TODO(upstream: limits_sources.zig:17) Phase 3: the hc, gdn, ple and qsa
-    // source generators (their control-source transforms are ported, the
-    // production text is not).
+    production(label)?;
+    // TODO(upstream: limits_sources.zig:13-21) Phase 3: the hc, gdn, ple and
+    // qsa control transforms once their production text is ported.
     Err(Error::Unported)
 }
 
 /// The production source for a label (limits_sources.zig:17 production).
 fn production(label: &str) -> Result<String, Error> {
-    if label.starts_with("qwen4-native ") {
-        return Err(Error::Unported);
+    for prefix in [
+        "qwen4-native hc ",
+        "qwen4-native gdn-",
+        "qwen4-native ple ",
+        "qwen4-native qsa ",
+    ] {
+        if label.starts_with(prefix) {
+            // TODO(upstream: limits_sources.zig:17) Phase 3: the production
+            // text once its source generator is ported.
+            return Err(Error::Unported);
+        }
     }
     Err(Error::UnknownQwen4Launch)
 }
@@ -101,11 +109,11 @@ mod tests {
         assert!(plain.contains("q4_route"));
         let faulted = source("qwen4-native moe bad_sums route").unwrap();
         assert!(faulted.starts_with("#define Q4_MOE_FAULT 4\n"));
+        assert_eq!(source("qwen4-native hc norm").err(), Some(Error::Unported));
         assert_eq!(
-            source("qwen4-native hc norm").err(),
-            Some(Error::Unported)
+            source("qwen4-native wat").err(),
+            Some(Error::UnknownQwen4Launch)
         );
-        assert_eq!(source("qwen4-native wat").err(), Some(Error::Unported));
         assert_eq!(source("other").err(), Some(Error::UnknownQwen4Launch));
     }
 }
