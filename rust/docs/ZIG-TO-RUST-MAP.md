@@ -4441,3 +4441,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/kimi_k3/shard_header.zig` | 45 | `crates/kimik3/src/shard_header.rs` | The host admission of a shard's tensors before any device buffer: **`Entry`** (absolute offset, bytes, dtype, a three-dim shape and the rank) and **`Entries`** (by short name), **`short_name`** (the model's two prefixes), and **`parse`** (the header length checked, the data region eight-aligned, the header parsed under the `language_model.` prefix, each tensor's rank bounded, its dtype one of bf16/f32/u8, its dims into u32, its offset aligned and its short name unique), with **`Error`** for the refusals. A hand-built image walk pins the admission and every refusal (rank, dtype, duplicate, unaligned tensor, unaligned shard, short header). Kimi 7/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-ninety-third tranche of the synced census — the K3.1 config gate)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/kimi_k3/dsa_config.zig` | 111 | `crates/kimik3/src/dsa_config.rs` | The supported K3.1 release geometry, never falling back to dense K3: the prefix limit and its line, the indexer's geometry, **`parse`** (a K3.1 root without the DSA block refused; a text tower on another identity refused; the eight-key DSA block and every release constant checked -- integers, floats, strings and booleans -- with the layer sets required to be the every-fourth-from-4-plus-92 set and the KDA set its complement), and **`check_end`** (the prefix and reply against the limit). **`Error`** is the release's own set. Two walks over a generated valid config: the admission and each named refusal (identity, missing block, wrong shape, bad layers), and the context limit's boundary. Kimi 9/0, strict clippy clean. |
