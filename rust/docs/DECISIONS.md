@@ -738,3 +738,27 @@ qwen35 family config, then the weights chain.
 
 **Consequences:** No tranche is claimed for them yet. Everything landed stays green
 (core 336/0 on macOS and 288/0 on Linux, workspace 1541/0, strict all-target clippy clean).
+
+## ADR-040: The EXL8 scratch is a Vec; swiglu joins the kernel surface
+
+**Context:** Upstream's `exlr8_runtime.zig:22` declares `scratch: [sizes.len]B.Buffer = undefined`
+with a separate `made` count, because Zig partially initializes the array and
+`deinit` releases `scratch[0..made]`. The Rust port first mirrored that as
+`[Option<B::Buffer>; 10]` plus `made`. `Experts::forward` must hand the kernels
+upstream's contiguous `s.scratch` slice; with the `Option` table that means either
+cloning the handles (fine for a refcounted Metal buffer, but the test fake's buffer is
+an owning `Vec<u8>`, so a clone would copy the data and hide every kernel write) or
+changing the kernel signatures to see load state. Upstream's `forward` also calls
+`g.swiglu` (`exlr8_runtime.zig:84`), the one GPU op that lives on the graphics context
+rather than on `K`; the port has no graphics context, only `B` (backend) and `K`
+(kernels).
+
+**Decision:** Store the opened scratch buffers as `Vec<B::Buffer>`; its length is
+`made`, and a failed load releases every completed layer word and scratch buffer
+(upstream's `errdefer out.deinit()`). Put `swiglu` on the `Kernels` trait beside
+`route`, `jobs`, `rotate`, `project`, `combine` and `mix`, since it is one more kernel
+the runtime encodes.
+
+**Consequences:** Kernels receive the real buffer handles with no per-forward copy,
+and the load's error path matches upstream's release walk. The Zig-only `made` field
+and the `Option` table disappear; tests count `scratch.len()` instead.
