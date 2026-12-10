@@ -313,4 +313,113 @@ mod tests {
             Some(Error::Qwen4Exlr8Expert)
         );
     }
+
+    /// The layer's templates take the source's halves in order: the signs first,
+    /// then each expert's gu and down descriptors over its packed tiles
+    /// (exlr8_pack.zig:17).
+    #[test]
+    fn the_layer_templates_follow_the_source() {
+        use crate::exlr8_experts::{Owner, Source, Unit};
+        use tensorfold_core::exlr8_codebooks::Codebook;
+        use tensorfold_core::exlr8_experts::Half;
+        use tensorfold_core::exlr8_fixture::view;
+        use tensorfold_core::exlr8_metadata::Geometry;
+        use tensorfold_core::xxhash64;
+
+        let dims = 128usize;
+        let trellis = vec![0u8; 2048];
+        let chan = vec![0x3C00u16; 128];
+        let block = vec![0x3C00u16; 1];
+        let signs = vec![1i8; dims];
+        let mut hasher = xxhash64::Hasher::init(0);
+        hasher.update(&trellis);
+        hasher.update(
+            &chan
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>(),
+        );
+        hasher.update(
+            &block
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>(),
+        );
+        let checksum = hasher.final_();
+        // the owner keeps the halves for the process, so their slices are too
+        let trellis: &'static [u8] = Box::leak(trellis.into_boxed_slice());
+        let chan: &'static [u16] = Box::leak(chan.into_boxed_slice());
+        let block: &'static [u16] = Box::leak(block.into_boxed_slice());
+        let signs: &'static [i8] = Box::leak(signs.into_boxed_slice());
+        let half = Half {
+            k: 1,
+            half_width: 2,
+            book: Codebook::Mcg,
+            dims,
+            codebook_id: None,
+            proj: Proj::Gate,
+            trellis,
+            chan,
+            block,
+            signs,
+            checksum,
+            base_verified: true,
+        };
+        let metadata = serde_json::json!({"format": "exlr8-v2", "model": "GlmMoeDsaForCausalLM"});
+        let v = view(&metadata, &[]).unwrap();
+        let layer = Box::leak(Box::new(tensorfold_core::exlr8_layer::Layer {
+            number: 0,
+            index: v.clone(),
+            view: v,
+            shape: Geometry::default(),
+            shared_units: 16,
+            projections: 3,
+            files: std::array::from_fn(|_| None),
+            views: std::array::from_fn(|_| None),
+            selections: std::array::from_fn(|_| {
+                std::array::from_fn(|_| std::array::from_fn(|_| None))
+            }),
+            widths: [false; 15],
+            shared_widths: [false; 15],
+            signs_in: signs.to_vec(),
+            signs_out: signs.to_vec(),
+        }));
+        let owner = Owner {
+            profile: None,
+            layers: vec![layer],
+            halves: vec![half; 12],
+            table: vec![
+                Unit {
+                    twice_k: 2,
+                    codebook: "mcg"
+                };
+                12
+            ],
+        };
+        let source = Source {
+            manifest: "m".to_owned(),
+            bytes: 0,
+            experts: 1,
+            units: 4,
+            table: owner.table.clone(),
+            owner: Some(Box::new(owner)),
+            identity: [0; 32],
+        };
+        let packed = Layer::init(&source, 0).unwrap();
+        // the layer's signs go in once, then both directions
+        assert_eq!(packed.signs, 0);
+        assert_eq!(packed.pack.signs.len(), 2 * dims);
+        let d = packed.descriptors[0];
+        // four gate and four up descriptors at their columns
+        for u in 0..UNITS {
+            assert_eq!(d.gu[u].y_col, (u * 128) as u32);
+            assert_eq!(d.gu[UNITS + u].y_col, (u * 128) as u32);
+        }
+        // a down descriptor a block, raw, one job a unit
+        assert_eq!(d.down[0].raw, 1);
+        assert_eq!(d.down[0].blocks, UNITS as u32);
+        // every half's trellis is packed and its channel scales copied
+        assert_eq!(packed.pack.bytes.len(), 12 * 2048);
+        assert!(packed.bytes() > 12 * 2048);
+    }
 }
