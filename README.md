@@ -11,6 +11,14 @@ Now porting to the latest TensorFold code base 20261208
 <p align="left"><a href="https://github.com/morganlinton/BeautifulRust">BeautifulRust</a></p>
 </p>
 <p align="left"></p>
+## Rust Compiler info:
+<p align="left">Rust 1.100.1 installed:</p>
+<p align="left">rustc 1.100.1 (20ddd0171 2026-11-25)</p>
+<p align="left">cargo 1.100.1 (3acc79c0c 2026-11-05)</p>
+<p align="left">Toolchain: stable-aarch64-apple-darwin (managed by rustup, and it's the default)</p>
+
+
+
 
 <p align="center">
   <a href="https://ko-fi.com/ashxhart">Help Support TensorFold</a> ·
