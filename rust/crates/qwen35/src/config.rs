@@ -86,11 +86,6 @@ fn expect_bool(
     Ok(())
 }
 
-fn flag(o: &serde_json::Map<String, Value>, key: &str) -> Result<bool, crate::Error> {
-    field(o, key)?
-        .as_bool()
-        .ok_or(crate::Error::BadQwenConfig)
-}
 
 fn quantization(v: &Value) -> Result<(), crate::Error> {
     let o = object(v)?;
@@ -119,13 +114,17 @@ pub fn parse(bytes: &[u8]) -> Result<Config, crate::Error> {
     let text = object(field(root, "text_config")?)?;
     expect_string(text, "model_type", "qwen3_5_text")?;
     // The head's tiedness: the language config decides; a root-level copy must agree.
-    let tied = flag(text, "tie_word_embeddings")?;
-    if let Some(v) = root.get("tie_word_embeddings") {
-        let root_tied = v.as_bool().ok_or(crate::Error::BadQwenConfig)?;
-        if root_tied != tied {
-            return Err(crate::Error::BadQwenConfig);
-        }
-    }
+    let tied = tensorfold_core::qwen35_rules::tied(
+        root,
+        text,
+        tensorfold_core::qwen35_rules::Backend::Metal2b,
+    )
+    .map_err(|_| crate::Error::BadQwenConfig)?;
+    tensorfold_core::qwen35_rules::check(
+        text,
+        tensorfold_core::qwen35_rules::Backend::Metal2b,
+    )
+    .map_err(|_| crate::Error::UnsupportedQwenConfig)?;
     expect_bool(text, "attention_bias", false)?;
     expect_bool(text, "attn_output_gate", true)?;
     expect_string(text, "hidden_act", "silu")?;
@@ -144,7 +143,6 @@ pub fn parse(bytes: &[u8]) -> Result<Config, crate::Error> {
         ("num_attention_heads", QUERY_HEADS),
         ("num_key_value_heads", KV_HEADS),
         ("head_dim", HEAD_DIM),
-        ("full_attention_interval", 4),
     ] {
         if integer(text, key)? != value {
             return Err(crate::Error::UnsupportedQwenGeometry);
@@ -153,21 +151,19 @@ pub fn parse(bytes: &[u8]) -> Result<Config, crate::Error> {
     if number(field(text, "rms_norm_eps")?)? != 1e-6 {
         return Err(crate::Error::UnsupportedQwenConfig);
     }
-    let types = field(text, "layer_types")?;
-    let kinds = types
-        .as_array()
-        .ok_or(crate::Error::UnsupportedQwenGeometry)?;
-    if kinds.len() != LAYERS {
-        return Err(crate::Error::UnsupportedQwenGeometry);
-    }
-    for (i, kind) in kinds.iter().enumerate() {
-        let expected = if linear(i) { "linear_attention" } else { "full_attention" };
-        if kind.as_str() != Some(expected) {
+    let mut full = [false; LAYERS];
+    tensorfold_core::qwen35_layers::read(&mut full, text)
+        .map_err(|_| crate::Error::UnsupportedQwenGeometry)?;
+    for (i, f) in full.iter().enumerate() {
+        // the 2B's schedule only
+        if *f == linear(i) {
             return Err(crate::Error::UnsupportedQwenGeometry);
         }
     }
     let rope = object(field(text, "rope_parameters")?)?;
     expect_string(rope, "rope_type", "default")?;
+    crate::config_checks::default_rope(text, rope)
+        .map_err(|_| crate::Error::UnsupportedQwenRotary)?;
     expect_bool(rope, "mrope_interleaved", true)?;
     if number(field(rope, "rope_theta")?)? != THETA as f64
         || number(field(rope, "partial_rotary_factor")?)? != 0.25
