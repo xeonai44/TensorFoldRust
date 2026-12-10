@@ -5109,3 +5109,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/exlr8_release.zig` | 73 | `crates/core/src/exlr8_release.rs` | The published EXLR8 SHA256 and size sidecars: the sidecar path of a release file (experts, dense, manifests and index slices nested, a flat `exlr8-*.safetensors` at its stem; a `..` or absolute path refused), the parsed sidecar (64 hex digits and a decimal size, whitespace apart, anything else refused), and the whole-file check (the size compared first, an empty file against the empty digest, else the mapped file hashed and compared). Upstream's walk passes plus a file walk (a good sidecar, a wrong size and digest as false, the empty file, a missing sidecar as an error). Core 378/0 on macOS and the walks pass on the Ubuntu box, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-fourth tranche of the synced census -- the EXLR8 kernel arguments)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/exlr8_job.zig` | 139 | `crates/core/src/exlr8_job.rs` | The EXLR8 projection kernels' arguments, one layout for Metal and CUDA: the row maximum, the no-entry word, the row capacities and the split-kernel table with the capacity, set-count and split choices; the ABI records (`Job`, `Rows`, `Rotate`, `Combine`, `DenseJob`) with the Zig field defaults kept (the no-entry words, manual defaults) and the dense int4 format number; and `denseGroups` (a job's 32-row blocks in order). Upstream's walk passes: every record's byte size matches the kernels (48/16/48/32, the dense job 64) and every capacity, set and split value. Core 379/0 on macOS and the walk passes on the Ubuntu box, strict all-target clippy clean. |
