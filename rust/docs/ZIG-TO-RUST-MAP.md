@@ -4941,3 +4941,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `cli/pull_progress.zig` | 71 | `crates/cli/src/pull_progress.rs` | Byte-only pull progress, no repository, cache path or credential reaching the writer: the status (its writer, terminal flag and shown flag) and its update -- a twenty-cell bar, the percent over a u128 product (a nearly complete maximum-size transfer stays below 100), the GiB done and total, the rate in MiB/s and the ETA (or `--`), one line on a terminal (carriage return and erase) and a newline otherwise -- and its finish. Both upstream walks pass (the ETA and one terminal line, the maximum-size percent, the empty total at 100). Tensorfold-native 32/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-seventy-sixth tranche of the synced census -- the directional slope)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `cli/qwen35_slope.zig` | 90 | `crates/cli/src/qwen35_slope.rs` | The directional-check diagnostics: a least-squares **`Fit`** (the running sums and their slope), **`richardson`** (the cubic term removed from two step slopes, reported apart from the acceptance test), and the **`Residual`** of a bf16 perturbation row -- the bit pattern read as the high half of an f32, non-finite refused, magnitudes sorted, the largest `ceil(width/100)` trimmed for the RMS, with the reported norm and accepted step. Both upstream walks pass (a cubic's 25 h squared bias removed by Richardson; a sink changing the norm but not the trimmed step, with a NaN and an all-zero row refused). Tensorfold-native 34/0, strict all-target clippy clean. |
