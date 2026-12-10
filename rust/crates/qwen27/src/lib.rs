@@ -93,3 +93,4 @@ pub mod tied_head;
 pub mod quant_schedule;
 pub mod prompt_rows;
 pub mod round_fingerprint;
+pub mod kv_grow;

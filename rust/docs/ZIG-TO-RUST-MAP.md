@@ -4839,3 +4839,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/chat_delta.zig` + `reply_text.zig:584` (`deltaOf`) | 12 | `crates/server/src/chat_delta.rs`, `crates/server/src/reply_text.rs` | The deltas the reply and wire endpoints share: `deltaOf` (one object with a key set to a text) and the role delta that opens a reply. A walk pins the role delta and a content one. `thinking_reserve` still waits on an engine request with `max_tokens`/`answer_max` (the port's `StreamStart` has only `think_end`), recorded. Server 254/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fifty-ninth tranche of the synced census -- the grow-as-used KV)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/kv_grow.zig` | 46 | `crates/qwen27/src/kv_grow.rs` | Grow-as-used K/V: the growth step (a multiple of sixteen, unset or zero keeping slots full, a bad value refused), a slot's first rows, the rows for a need (rounded up by the step or a quarter more than held, capped at the context), an empty slot's admitted rows for a prompt, the per-head widening moves into a larger bf16 buffer, and a slot's K/V bytes across layers. Three walks pin the step's parsing, the row arithmetic inside the context, the head moves and the byte count. Qwen27 140/0, strict all-target clippy clean. |
