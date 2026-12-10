@@ -695,3 +695,27 @@ dispatch keeps one lifetime per format. `experts.zig` follows it.
 Metal width application stay open until that redesign lands; the format
 readers and the aggregator's read/detect half are ported, walked, tagged and
 pushed.
+
+## ADR-038: The qwen27 attention block re-syncs as one atomic unit
+
+**Context:** The synced upstream has moved past the port in `families/qwen27`'s
+attention block. Measured: upstream `attention_plan.zig` is 573 lines against the
+port's 432 (missing `chunk`/`fine_chunk`/`fine_until`, `chunkFor`, `rowChunks`, `Share`,
+`Geometry.fuse_chain`, `Window.chain`, the fused/chain row limits, and the four node
+words -- depth, stream, chunk key, merge base); `attention_mpp.metal` differs by 349
+diff lines (masked variants, `NW = 4` node reads, non-finite checks, new meta offsets
+and threadgroup layout); `attention_prepare.zig` binds the same `meta`/`nodes`
+scratch; and `attention_plan_masks.zig` (43) reads the node's chunk key. The port is
+internally consistent at the older revision: the plan writes two node words and the
+kernel reads two.
+
+**Decision:** Do not port any member alone. The sync is one change: copy
+`attention_mpp.metal` from upstream byte-identically, re-port `attention_plan.zig`
+whole (constants, helpers, fields, init and keep-rows), update `attention_prepare`'s
+and `attention.rs`'s bindings, run the qwen27 GPU walks, and only then port
+`attention_plan_masks` with its walk. If it cannot go green, revert rather than
+leave it half-done.
+
+**Consequences:** No tranche is claimed for it yet. Everything else in the workspace
+stays green (1479/0, strict all-target clippy clean); the qwen27 attention path stays
+at the older revision until the atomic sync lands.

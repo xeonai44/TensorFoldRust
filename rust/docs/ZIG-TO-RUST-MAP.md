@@ -4460,3 +4460,7 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/glm_dsa/config.zig` | 161 | `crates/glm/src/dsa_config.rs` | GLM-5.3's shape from config.json and one Mac's share of it under TP: **`Config`** (the released defaults, the full-indexer layer bitset, the rank) with its shape and share arithmetic (`isMoe`, `qHead`, `localHeads`/`head0`, `localHalves`/`half0`, `localDense`, `vocabPart`, `indexFrom`), **`parse`** (the model type, the fields, the default rope, the indexer types exactly one a layer and within the cap, layer 0 full, the MTP layer full, the optional eos list, the plain/sigmoid/shaped gates), **`split`** (the TP divisibility) and **`Error`**. Upstream's walk passes (the indexer pattern and one Mac's share), plus a parse walk over a generated config pinning the shape, the MTP bit, the eos count and the foreign-model, rope and shape refusals. GLM 46/0, strict clippy clean. |
+
+## Recorded (Phase 3, the qwen27 attention sync)
+
+The qwen27 attention block is at an older upstream revision and re-syncs as one atomic change (ADR-038): the plan (573 upstream lines against the port's 432, missing the fine-chunk constants, `chunkFor`, `rowChunks`, `Share`, `fuse_chain`, `chain` and the four node words), the `attention_mpp.metal` copy (349 diff lines), the `attention_prepare`/`attention.rs` bindings, then `attention_plan_masks`. The port is internally consistent today (two node words in both plan and kernel); nothing is half-ported.
