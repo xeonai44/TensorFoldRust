@@ -201,6 +201,150 @@ impl<'a> Layer<'a> {
         Ok(en)
     }
 
+    /// A half of a width k (1 to 6) (exlr8_layer.zig:126 half).
+    ///
+    /// # Errors
+    /// [`Error::UnsupportedExlr8Width`] outside one to six, or the unit's.
+    pub fn half(&self, expert: usize, proj: Proj, h: usize, k: u8) -> Result<Half<'_>, Error> {
+        if k == 0 || k > 6 {
+            return Err(Error::UnsupportedExlr8Width);
+        }
+        match self.unit(expert, proj, h, Store::Trellis(2 * k))? {
+            Unit::Trellis(half) => Ok(half),
+            Unit::Native(_) => Err(Error::BadExlr8Shape),
+        }
+    }
+
+    /// One expert half from its width file: the entry's bytes at their offset,
+    /// checked against the selected tensor, and the half's checksum (or the
+    /// native unit's) verified (exlr8_layer.zig:178 unit).
+    ///
+    /// # Errors
+    /// A missing width file, codebook or tensor, a bad offset, or a failed
+    /// checksum.
+    pub fn unit(
+        &self,
+        expert: usize,
+        proj: Proj,
+        h: usize,
+        store: Store,
+    ) -> Result<Unit<'_>, Error> {
+        let en = self.store_entry(expert, proj, h, store)?;
+        let slot = Self::slot_of(store)?;
+        let file = self.files[slot].as_ref().ok_or(Error::WidthFileMissing)?;
+        if en.off < file.data || en.off > file.memory.len() || en.len > file.memory.len() - en.off {
+            return Err(Error::BadExlr8Offset);
+        }
+        let data = &file.memory[en.off..][..en.len];
+        let shared = expert == self.shape.experts;
+        let e = if shared { 0 } else { expert };
+        if let Store::Trellis(_) = store {
+            let s = self.selections[slot][usize::from(shared)][proj as usize]
+                .as_ref()
+                .ok_or(Error::MissingExlr8Codebook)?;
+            let start = s.tensor.data.as_ptr() as usize - file.memory.as_ptr() as usize;
+            if en.off < start
+                || en.off - start > s.tensor.data.len()
+                || en.len > s.tensor.data.len() - (en.off - start)
+            {
+                return Err(Error::BadExlr8Offset);
+            }
+            let t = s.trellis(e).map_err(|_| Error::MissingExlr8Codebook)?;
+            let half = Half {
+                k: t.halves / 2,
+                half_width: t.halves,
+                book: t.book,
+                dims: self.shape.hidden,
+                codebook_id: en.codebook_id,
+                proj,
+                trellis: data,
+                chan: f16_slice(en.chan),
+                block: f16_slice(en.block),
+                signs: if proj == Proj::Down {
+                    &self.signs_out
+                } else {
+                    &self.signs_in
+                },
+                checksum: en.checksum,
+                base_verified: false,
+            };
+            if !half.verify() {
+                return Err(Error::Exlr8ChecksumMismatch);
+            }
+            return Ok(Unit::Trellis(half));
+        }
+        let tensor = self.views[slot]
+            .as_ref()
+            .ok_or(Error::WidthFileMissing)?
+            .get(&format!(
+                "{}{}.{}",
+                if shared { "shared." } else { "" },
+                store.name(),
+                proj.name()
+            ))
+            .ok_or(Error::MissingExlr8Tensor)?;
+        let start = tensor.data.as_ptr() as usize - file.memory.as_ptr() as usize;
+        if en.off < start
+            || en.off - start > tensor.data.len()
+            || en.len > tensor.data.len() - (en.off - start)
+        {
+            return Err(Error::BadExlr8Offset);
+        }
+        let native = crate::exlr8_native::Native {
+            store,
+            hidden: self.shape.hidden,
+            down: proj == Proj::Down,
+            bytes: data,
+            checksum: en.checksum,
+        };
+        if !native.verify() {
+            return Err(Error::Exlr8ChecksumMismatch);
+        }
+        Ok(Unit::Native(native))
+    }
+
+    /// The unit the manifest selects for an expert, healed when the document has a payload
+    /// (exlr8_layer.zig:169 selected).
+    ///
+    /// # Errors
+    /// The document's, the unit's or the overlay's.
+    pub fn selected(
+        &self,
+        document: &crate::exlr8_profiles::Document<'_>,
+        expert: usize,
+        proj: Proj,
+        h: usize,
+    ) -> Result<Unit<'_>, Error> {
+        let shared = if expert == self.shape.experts {
+            None
+        } else {
+            Some(expert)
+        };
+        let p = match proj {
+            Proj::Gate => crate::exlr8_profiles::Proj::Gate,
+            Proj::Up => crate::exlr8_profiles::Proj::Up,
+            Proj::Down => crate::exlr8_profiles::Proj::Down,
+        };
+        let store = document
+            .selected(self.number as usize, shared, p, h)
+            .map_err(|_| Error::BadExlr8Shape)?;
+        let mut result = self.unit(expert, proj, h, store)?;
+        if let Some(payload) = &document.payload
+            && let Unit::Trellis(half) = &mut result
+        {
+            let overlay = crate::exlr8_qheal::Overlay::init(payload.clone())?;
+            *half = overlay.half(
+                &self.view,
+                self.number as usize,
+                expert,
+                h,
+                store,
+                half.clone(),
+            )?;
+        }
+        Ok(result)
+    }
+
     /// The layer's index opened and read, its widths and signs loaded
     /// (exlr8_layer.zig:92 openIndex).
     ///
@@ -475,6 +619,7 @@ pub enum Error {
     MissingExlr8Tensor,
     MissingExlr8Codebook,
     Exlr8ChecksumMismatch,
+    Qheal,
 }
 
 impl std::fmt::Display for Error {
@@ -496,6 +641,7 @@ impl std::fmt::Display for Error {
             Error::MissingExlr8Tensor => "MissingExlr8Tensor",
             Error::MissingExlr8Codebook => "MissingExlr8Codebook",
             Error::Exlr8ChecksumMismatch => "Exlr8ChecksumMismatch",
+            Error::Qheal => "Qheal",
         })
     }
 }
@@ -508,10 +654,26 @@ impl From<meta::Error> for Error {
     }
 }
 
+impl From<crate::exlr8_qheal::Error> for Error {
+    fn from(_: crate::exlr8_qheal::Error) -> Self {
+        Error::Qheal
+    }
+}
+
 impl From<crate::exlr8_profiles::Error> for Error {
     fn from(_: crate::exlr8_profiles::Error) -> Self {
         Error::BadExlr8Geometry
     }
+}
+
+/// The fp16 bits of a byte slice, in an owning slice (the port's arena
+/// stand-in).
+fn f16_slice(bytes: &[u8]) -> &[u16] {
+    let values: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes(c.try_into().expect("2 bytes")))
+        .collect();
+    Box::leak(values.into_boxed_slice())
 }
 
 /// The signs tensor's values, each 1 or -1
