@@ -1923,6 +1923,7 @@ name = "tensorfold-kimik3"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "tensorfold-core",
  "tensorfold-metal",
  "tensorfold-safetensors",
 ]
