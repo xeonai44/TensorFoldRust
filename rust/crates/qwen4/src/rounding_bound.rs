@@ -83,7 +83,10 @@ pub struct Value {
 impl Value {
     /// An exactly-known value.
     pub fn exact<V: Into<f64>>(x: V) -> Value {
-        Value { v: x.into(), e: 0.0 }
+        Value {
+            v: x.into(),
+            e: 0.0,
+        }
     }
 
     /// The value with the error before the rounding plus the rounding's
@@ -103,6 +106,7 @@ impl Value {
         Value::envelope(v, self.e + b.e, 1.0)
     }
 
+
     pub fn exp(self) -> Value {
         let v = self.v.exp();
         Value::envelope(
@@ -117,7 +121,11 @@ impl Value {
         let bottom = 1.0 + self.v - self.e;
         Value::envelope(
             v,
-            if bottom > 0.0 { self.e / bottom } else { f64::INFINITY },
+            if bottom > 0.0 {
+                self.e / bottom
+            } else {
+                f64::INFINITY
+            },
             8.0,
         )
     }
@@ -139,7 +147,9 @@ impl Value {
         }
         Value {
             v,
-            e: (bf64(self.v - self.e) - v).abs().max((bf64(self.v + self.e) - v).abs()),
+            e: (bf64(self.v - self.e) - v)
+                .abs()
+                .max((bf64(self.v + self.e) - v).abs()),
         }
     }
 
@@ -157,7 +167,10 @@ impl Value {
 impl std::ops::Neg for Value {
     type Output = Value;
     fn neg(self) -> Value {
-        Value { v: -self.v, e: self.e }
+        Value {
+            v: -self.v,
+            e: self.e,
+        }
     }
 }
 
@@ -197,7 +210,10 @@ mod tests {
     fn direct_binary64_bf16_ties_and_explicit_nonlinear_envelopes() {
         // upstream rounding_bound.zig:66's test
         assert_eq!(bf64(1.0 + 2f64.powi(-8)), 1.0);
-        assert_eq!(bf64(1.0 + 2f64.powi(-8) + 2f64.powi(-40)), 1.0 + 2f64.powi(-7));
+        assert_eq!(
+            bf64(1.0 + 2f64.powi(-8) + 2f64.powi(-40)),
+            1.0 + 2f64.powi(-7)
+        );
         assert_eq!(bf64(2f64.powi(-134)), 0.0);
         assert_eq!(bf64(2f64.powi(-134) + 2f64.powi(-150)), 2f64.powi(-133));
         let v = Value::exact(0.352294921875).bf().silu().bf();
@@ -218,13 +234,15 @@ mod tests {
         // f32-family roundings but not f16's coarser 2^-11 lattice
         for acc in [Accum::None, Accum::F32] {
             let a = Value::exact(0.1).add(Value::exact(0.2), acc);
-            assert!((a.v - 0.3).abs() <= a.e + 1e-12, "{acc:?}: {} vs {}", a.v, a.e);
+            assert!(
+                (a.v - 0.3).abs() <= a.e + 1e-12,
+                "{acc:?}: {} vs {}",
+                a.v,
+                a.e
+            );
         }
         assert_eq!(reduced(Accum::Bf16, 0.3), bf64(0.3));
-        assert_eq!(
-            reduced(Accum::F16, 0.3),
-            half_to_f64(f64_to_half_bits(0.3))
-        );
+        assert_eq!(reduced(Accum::F16, 0.3), half_to_f64(f64_to_half_bits(0.3)));
         // log1p and rsqrt widen too
         assert!(Value::exact(0.25).log1p().e > 0.0);
         assert!(Value::exact(4.0).rsqrt().e > 0.0);
@@ -232,5 +250,27 @@ mod tests {
         assert_eq!(reduced(Accum::F16, 1.0), 1.0);
         assert_eq!(reduced(Accum::F16, 65504.0), 65504.0);
         assert!(reduced(Accum::F16, 65520.0).is_infinite()); // the overflow boundary rounds to Inf
+    }
+
+    /// The product's error is each factor's scaled by the other plus their
+    /// product; the quotient's is the numerator's over the denominator's lower
+    /// bound; a negation keeps it.
+    #[test]
+    fn the_product_quotient_and_negation_envelopes() {
+        let a = Value { v: 2.0, e: 0.5 };
+        let b = Value { v: 3.0, e: 0.25 };
+        // |2|*0.25 + |3|*0.5 + 0.5*0.25 = 0.5 + 1.5 + 0.125
+        assert_eq!((a * b).v, 6.0);
+        // the error term alone, before the rounding envelope adds its unit terms
+        assert!((a * b).e >= 0.5 + 1.5 + 0.125);
+        // (0.5 + 2.0*0.25) / (3 - 0.25)
+        let d = a / b;
+        assert!((d.v - 2.0 / 3.0).abs() < 1e-12);
+        assert!(d.e >= (0.5 + (2.0f64 / 3.0).abs() * 0.25) / (3.0 - 0.25));
+        // a denominator that may be zero has an infinite error
+        assert!((a / Value { v: 0.1, e: 0.5 }).e.is_infinite());
+        // a negation keeps the error
+        let n = -a;
+        assert_eq!((n.v, n.e), (-2.0, 0.5));
     }
 }

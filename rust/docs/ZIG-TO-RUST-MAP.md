@@ -4496,3 +4496,9 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/serve_context.zig` | 24 | `crates/qwen4/src/serve_context.rs` | The explicit context request kept over a backend's smaller default: the CUDA default (8192) and **`choose`** (no request: the smaller of the trained count and the default; zero: the trained count; a positive count itself; a negative or unrepresentable one refused through the fields' problem). A walk pins every branch. Qwen4 106/0, strict clippy clean. |
+
+## Ported (Phase 3, five-hundred-second tranche of the synced census -- the rounding envelopes' walk)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/rounding_bound.zig:32-42` (the walks of `neg`, `mul`, `div`) | -- | `crates/qwen4/src/rounding_bound.rs` (tests) | The rounding-bound arithmetic was already ported as the `Neg`, `Mul` and `Div` trait impls; this adds their walk: the product's error covers each factor's scaled by the other plus their product, the quotient's the numerator's over the denominator's lower bound, a denominator that may be zero gives an infinite error, and a negation keeps it. Qwen4 106/0, strict clippy clean. |
