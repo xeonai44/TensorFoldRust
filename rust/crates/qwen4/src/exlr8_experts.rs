@@ -80,6 +80,60 @@ pub fn profile(
     found.ok_or_else(|| p.reject("EXLR8 manifests: no documented profile file"))
 }
 
+/// The manifest must describe exactly this release's routed units
+/// (exlr8_experts.zig:199 validateProfile).
+///
+/// # Errors
+/// A payload or dense table, another layer count, a declared size of another
+/// value, a missing projection, or a ragged expert table.
+pub fn validate_profile(
+    doc: &Document<'_>,
+    c: &crate::config::Config,
+) -> Result<(), tensorfold_core::exlr8_profiles::Error> {
+    use tensorfold_core::exlr8_metadata::Error as MetaError;
+    use tensorfold_core::exlr8_profiles::Error as ProfileError;
+    let to_profile = |_: MetaError| ProfileError::Metadata;
+    if doc.payload.is_some() || doc.dense.is_some() || doc.layers.len() != c.layers {
+        return Err(ProfileError::BadExlr8Layer);
+    }
+    for (key, want) in [
+        ("hidden_size", c.hidden),
+        ("moe_intermediate_size", c.intermediate),
+        ("nh", 4),
+        ("num_experts", c.experts),
+    ] {
+        if let Some(v) = doc.root.get(key) {
+            if v.as_i64() != Some(want as i64) {
+                return Err(ProfileError::BadExlr8Geometry);
+            }
+        }
+    }
+    for l in 0..c.layers {
+        let row = tensorfold_core::exlr8_metadata::object(doc.layers.get(&l.to_string()))
+            .map_err(to_profile)?;
+        for proj in ["gate", "up", "down"] {
+            let v = row.get(proj).ok_or(ProfileError::MissingExlr8Projection)?;
+            let Some(items) = v.as_array() else {
+                continue;
+            };
+            if items.len() != c.experts {
+                return Err(ProfileError::BadExlr8Expert);
+            }
+            if proj != "down" {
+                for units in items {
+                    let Some(units) = units.as_array() else {
+                        return Err(ProfileError::BadExlr8Unit);
+                    };
+                    if units.len() != 4 {
+                        return Err(ProfileError::BadExlr8Unit);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The stores a layer's experts select, a per-unit width resolved
 /// (exlr8_experts.zig:169 selectedStores): every one must be a trellis the
 /// manifest documents.
@@ -306,6 +360,79 @@ mod tests {
         assert_eq!(
             selected_stores(&doc, 0, 2, 2).err(),
             Some(Error::UndocumentedQwen4ExpertStore)
+        );
+    }
+
+    /// The manifest must match the release: its layer count, declared sizes,
+    /// and per-layer expert tables, with a payload or dense table refused
+    /// (exlr8_experts.zig:199).
+    #[test]
+    fn the_profile_must_describe_the_release() {
+        use tensorfold_core::exlr8_profiles::Document;
+        use tensorfold_core::exlr8_profiles::Error as ProfileError;
+        let mut p = crate::fields::Problem::new();
+        let bytes = include_bytes!("../tests/fixtures/tiny-dense.json");
+        let mut c = crate::config::parse(bytes, &mut p).unwrap();
+        c.experts = 2; // the tiny fixture is dense
+        let row = "[4,4,4,4]";
+        let gate_rows = vec![row; c.experts].join(",");
+        let down_rows = vec!["4"; c.experts].join(",");
+        let routed_gate = format!("\"gate\":[{gate_rows}]");
+        let routed_up = format!("\"up\":[{gate_rows}]");
+        let routed_down = format!("\"down\":[{down_rows}]");
+        let layer = format!(
+            r#""gate":[{gate_rows}],"up":[{gate_rows}],"down":[{down_rows}],"shared":{{"gate":{row},"up":{row},"down":4}}"#
+        );
+        let wrap = |layer: &str| {
+            format!(r#"{{"format":"exlr8-v2-manifest","name":"t","layers":{{"0":{{{layer}}}}}}}"#)
+        };
+        let good = wrap(&layer);
+        // a manifest that describes the release, one layer a time
+        let sized = |text: &str, layers: usize| {
+            let mut doc = Document::parse(text).unwrap_or_else(|e| panic!("{text}\n{e:?}"));
+            let first = doc.layers.get("0").unwrap().clone();
+            for l in 1..layers {
+                doc.layers.insert(l.to_string(), first.clone());
+            }
+            doc
+        };
+        assert_eq!(validate_profile(&sized(&good, c.layers), &c), Ok(()));
+        // one layer short
+        if c.layers > 1 {
+            assert_eq!(
+                validate_profile(&sized(&good, c.layers - 1), &c).err(),
+                Some(ProfileError::BadExlr8Layer)
+            );
+        }
+        // a payload or dense table
+        let mut doc = sized(&good, c.layers);
+        doc.dense = Some(serde_json::Map::new());
+        assert_eq!(
+            validate_profile(&doc, &c).err(),
+            Some(ProfileError::BadExlr8Layer)
+        );
+        // a declared size of another value
+        let mut doc = sized(&good, c.layers);
+        doc.root.insert("nh".into(), serde_json::json!(8));
+        assert_eq!(
+            validate_profile(&doc, &c).err(),
+            Some(ProfileError::BadExlr8Geometry)
+        );
+        // a short expert table, a ragged unit row and a missing projection
+        let short = r#"{"format":"exlr8-v2-manifest","name":"t","layers":{"0":{"gate":[[4]],"up":[[4]],"down":[4],"shared":{"gate":[4,4,4,4],"up":[4,4,4,4],"down":4}}}}"#;
+        assert_eq!(
+            validate_profile(&sized(short, c.layers), &c).err(),
+            Some(ProfileError::BadExlr8Expert)
+        );
+        let ragged = r#"{"format":"exlr8-v2-manifest","name":"t","layers":{"0":{"gate":[[4,4,4],[4,4,4]],"up":[[4,4,4],[4,4,4]],"down":[4,4],"shared":{"gate":[4,4,4,4],"up":[4,4,4,4],"down":4}}}}"#;
+        assert_eq!(
+            validate_profile(&sized(ragged, c.layers), &c).err(),
+            Some(ProfileError::BadExlr8Unit)
+        );
+        let missing = r#"{"format":"exlr8-v2-manifest","name":"t","layers":{"0":{"up":[[4,4,4,4],[4,4,4,4]],"down":[4,4],"shared":{"gate":[4,4,4,4],"up":[4,4,4,4],"down":4}}}}"#;
+        assert_eq!(
+            validate_profile(&sized(missing, c.layers), &c).err(),
+            Some(ProfileError::MissingExlr8Projection)
         );
     }
 }
