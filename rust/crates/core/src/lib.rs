@@ -73,6 +73,7 @@ pub mod kv_groups;
 pub mod kv_ledger;
 pub mod kv_reclaim;
 pub mod kv_pool;
+pub mod kv_pool_retire;
 #[cfg(target_os = "macos")]
 pub mod lane_projection;
 pub mod learned_plan;

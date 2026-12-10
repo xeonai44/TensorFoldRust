@@ -10,6 +10,14 @@ use crate::kv_groups::{self as groups, Group};
 /// (kv_pool.zig:76).
 pub const MOST_SNAPS: usize = 64;
 
+/// A stream's reservation: pages promised but not yet taken, and the pages
+/// it holds in token order (kv_pool.zig:190 Lease).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lease {
+    pub promised: usize,
+    pub ids: Vec<u32>,
+}
+
 /// The bytes of a stream's caches and pages (kv_pool.zig:13).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Layout {
