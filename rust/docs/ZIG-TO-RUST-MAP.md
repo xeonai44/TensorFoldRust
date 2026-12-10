@@ -4755,3 +4755,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/cached_tokens.zig`, `gguf_refusal.zig`, `clock.zig` | 22 | `crates/server/src/{cached_tokens,gguf_refusal,clock}.rs` | The engine's cached-token count clamped to its prompt (one value for the reply, its done line and the counter); the GGUF serving refusal by a path's extension in any case; and the monotonic clock in nanoseconds (a process base) and seconds. Three walks pin the clamp, the extension match and the monotonic seconds. `chat_delta` and `thinking_reserve` wait on the reply-text delta and the engine request the port does not have yet. Server 225/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-forty-fifth tranche of the synced census -- the server's wait reasons)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/wait_reason.zig` | 39 | `crates/server/src/wait_reason.rs` | One reason for every wait, the fixed code a client keys on and the words it reads: the wait record with the restarting, loading and failed-reload waits, the still-unloading problem text, the capacity codes (busy, unavailable, memory pressure), the bounded sets, the OpenAI-shaped body (message, server_error type, null param, code) and the Anthropic-shaped one (overloaded type, no code), and the reload reason from a problem. Two walks: both bodies parse as JSON with the code and message (the Anthropic one without a code) and the reason mapping. Server 227/0, strict all-target clippy clean. |

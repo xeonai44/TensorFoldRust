@@ -167,3 +167,4 @@ pub async fn serve(
 pub mod cached_tokens;
 pub mod gguf_refusal;
 pub mod clock;
+pub mod wait_reason;
