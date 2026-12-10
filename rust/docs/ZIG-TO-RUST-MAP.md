@@ -4472,3 +4472,9 @@ The qwen27 attention block is synced to upstream as one atomic change (ADR-038):
 | `families/qwen27/attention_plan_masks.zig` | 43 | `crates/qwen27/src/attention_plan_masks.rs` | The test check: whether the prefix kernel has a key in its range some live row of the tile must not see, over the tiles' streams, chunks and node chunk keys, both the narrowest and widest chunk. A walk pins a chain masking and a single row not. |
 
 Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry::check` still admits only the 24/4 target (upstream also admits the one-Mac shapes, which need the host's `Q27_G` prepend); that is the recorded remainder.
+
+## Ported (Phase 3, four-hundred-ninety-eighth tranche of the synced census -- the qwen27 group defines)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/attention_plan.zig:55-60` (`check`) + `simd_attention.zig:98-103` (`grouped`) | ~12 | `crates/qwen27/src/attention_plan.rs`, `crates/qwen27/src/simd_attention.rs`, `crates/qwen27/src/decode_round.rs` | The geometry check now admits upstream's shapes -- the GQA group 6 or, on one Mac, 32/2, 16/4 or 16/2 -- and the attention library is compiled behind the KV-group defines the kernel reads (`Q27_G` the group, `Q27_KVH` the KV heads), taken from the model config at the one build site. A walk pins the defines before the body. The qwen27 walks pass (127/0), the workspace is 1501/0, and strict all-target clippy is clean. |

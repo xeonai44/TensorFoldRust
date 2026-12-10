@@ -111,7 +111,20 @@ impl Default for Geometry {
 
 impl Geometry {
     pub fn check(&self) -> Result<(), Error> {
-        if self.heads != 24 || self.kv_heads != 4 || self.dim != 256 || self.rotary != 64 {
+        // The GQA group is a shader constant: 6 (24/4, 12/2 on a rank), or on
+        // one Mac 16 (32/2), 4 (16/4) or 8 (16/2) (attention_plan.zig:55 check).
+        if self.dim != 256
+            || self.rotary != 64
+            || self.heads == 0
+            || self.kv_heads == 0
+            || self.heads % self.kv_heads != 0
+        {
+            return Err(Error::TargetAttentionShape);
+        }
+        let one_mac = (self.heads == 32 && self.kv_heads == 2)
+            || (self.heads == 16 && self.kv_heads == 4)
+            || (self.heads == 16 && self.kv_heads == 2);
+        if self.heads / self.kv_heads != 6 && !one_mac {
             return Err(Error::TargetAttentionShape);
         }
         Ok(())

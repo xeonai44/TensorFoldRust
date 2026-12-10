@@ -160,6 +160,10 @@ impl Runner {
             ))
             .map_err(|_| Error::BadKernelSource)?
         };
+        // the KV-group defines the kernel reads (simd_attention.zig:98)
+        let group = u32::try_from(m.config.heads / m.config.kv_heads).map_err(|_| Error::BadPlan)?;
+        let kv_heads = u32::try_from(m.config.kv_heads).map_err(|_| Error::BadPlan)?;
+        let text = simd_attention::grouped(&text, group, kv_heads);
         let library = Library::from_source(&m.device, &text, CompileOptions::mlx())
             .map_err(|_| Error::BadKernelSource)?;
         let attention = attn::Attention::init(&m.device, &library, units)

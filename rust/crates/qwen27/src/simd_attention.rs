@@ -172,6 +172,13 @@ pub fn check(device: &Device, queue: &Queue) -> Result<(), Error> {
     })
 }
 
+/// The attention body behind the KV-group defines the kernel reads
+/// (simd_attention.zig:98 grouped): the query heads a KV head and the KV
+/// heads themselves.
+pub fn grouped(body: &str, group: u32, kv_heads: u32) -> String {
+    format!("#define Q27_G {group}\n#define Q27_KVH {kv_heads}\n{body}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,4 +201,12 @@ mod tests {
             &text[end..]
         );
     }
+
+    /// The KV-group defines precede the body, the geometry's own numbers.
+    #[test]
+    fn the_group_defines_precede_the_body() {
+        let text = grouped("kernel void x() {}", 6, 4);
+        assert!(text.starts_with("#define Q27_G 6\n#define Q27_KVH 4\nkernel void x"));
+    }
+
 }
