@@ -199,6 +199,54 @@ pub fn checked_unit<'a>(
     Ok(half)
 }
 
+/// One layer's index opened, every stored width file hashed, and its
+/// geometry checked against the release (exlr8_experts.zig:185 openLayer).
+///
+/// # Errors
+/// A digest failure, a non-UTF-8 root, a layer number the index disagrees
+/// with, or a geometry the release does not have.
+pub fn open_layer(
+    dir: &Path,
+    layer: usize,
+    c: &crate::config::Config,
+    p: &mut Problem,
+    mask: [bool; 15],
+) -> Result<tensorfold_core::exlr8_layer::Layer<'static>, UnsupportedQwen4> {
+    let index = format!("experts/exlr8-layer-{layer:03}.index.safetensors");
+    hash(dir, &index, p)?;
+    let root = dir
+        .to_str()
+        .ok_or_else(|| p.reject("EXLR8 path is not UTF-8"))?;
+    let l = tensorfold_core::exlr8_layer::Layer::open_selected(root, layer as u16, mask)
+        .map_err(|_| fail(p, &index, "LayerOpenFailed"))?;
+    if let Some(value) = l.view.meta.get("layer") {
+        let got = tensorfold_core::exlr8_metadata::string(Some(value))
+            .ok()
+            .and_then(|text| text.parse::<usize>().ok());
+        if got != Some(layer) {
+            return Err(fail(p, &index, "BadExlr8Layer"));
+        }
+    }
+    if l.shape.hidden != c.hidden
+        || l.shape.intermediate != c.intermediate
+        || l.shape.experts != c.experts
+        || l.shape.units() != 4
+        || l.projections != 3
+    {
+        return Err(fail(p, &index, "BadExlr8Geometry"));
+    }
+    for (slot, stored) in mask.iter().enumerate().skip(1) {
+        if *stored {
+            let rel = format!(
+                "experts/exlr8-layer-{layer:03}.{}.safetensors",
+                Store::Trellis(slot as u8).name()
+            );
+            hash(dir, &rel, p)?;
+        }
+    }
+    Ok(l)
+}
+
 /// The manifest must describe exactly this release's routed units
 /// (exlr8_experts.zig:199 validateProfile).
 ///
@@ -705,10 +753,44 @@ mod tests {
             &width_meta,
             &width_items,
         );
+        // the published digests the layer's open checks
+        use sha2::{Digest, Sha256};
+        std::fs::create_dir_all(d.join("hashes/expert")).unwrap();
+        for rel in [
+            "experts/exlr8-layer-000.index.safetensors",
+            "experts/exlr8-layer-000.k1.safetensors",
+        ] {
+            let bytes = std::fs::read(d.join(rel)).unwrap();
+            let digest: [u8; 32] = Sha256::digest(&bytes).into();
+            let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+            let base = rel.rsplit('/').next().unwrap();
+            std::fs::create_dir_all(d.join("hashes").join(rel.rsplit_once('/').unwrap().0))
+                .unwrap();
+            std::fs::write(
+                d.join("hashes")
+                    .join(format!("{}.sha256", rel.trim_start_matches("experts/"))),
+                format!("{hex} {}\n", bytes.len()),
+            )
+            .unwrap();
+            let _ = base;
+        }
         let root = d.to_str().unwrap();
         let mut wanted = [false; 15];
         wanted[2] = true;
         let layer = Layer::open_selected(root, 0, wanted).unwrap();
+        // the geometry is the release's, which this fixture's is not
+        let mut cfg_problem = Problem::new();
+        let c = crate::config::parse(
+            include_bytes!("../tests/fixtures/tiny-dense.json"),
+            &mut cfg_problem,
+        )
+        .unwrap();
+        let mut p2 = Problem::new();
+        assert!(open_layer(&d, 0, &c, &mut p2, wanted).is_err());
+        // a missing digest refuses too
+        std::fs::remove_file(d.join("hashes/exlr8-layer-000.k1.safetensors.sha256")).unwrap();
+        let mut p2 = Problem::new();
+        assert!(open_layer(&d, 0, &c, &mut p2, wanted).is_err());
         let layer_body = |requires: &str| {
             format!(
                 r#"{{"format":"exlr8-v2-manifest","name":"t","layers":{{"0":{{"gate":[[1,1],[1,1]],"up":[[1,1],[1,1]],"down":[1,1],"shared":{{"gate":[1,1],"up":[1,1],"down":1}}}}}}{requires}}}"#
