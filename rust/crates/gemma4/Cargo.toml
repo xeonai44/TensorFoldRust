@@ -1,0 +1,9 @@
+[package]
+name = "tensorfold-gemma4"
+description = "Gemma 4: admission and the host side (port of zig/src/families/gemma4)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
