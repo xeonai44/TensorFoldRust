@@ -176,3 +176,4 @@ pub mod tool_closers;
 pub mod query;
 pub mod video_budget;
 pub mod slide_metrics_types;
+pub mod benchmark_form_factor;

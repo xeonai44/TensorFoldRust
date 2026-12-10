@@ -4797,3 +4797,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/slide_metrics_types.zig` | 65 | `crates/server/src/slide_metrics_types.rs` | The fixed-panel receipt schema and the audit's hard targets: the output digest, a row's kind and judged classes, the running counts (checked, byte-equal, alike, judged same, meaning changed, invented, leaks, recall and earlier asked/passed), the recorded baseline, and the report (version, status, panel digest, lessons, gate, completeness, untaught mismatches, the plain and thinking panels of three modes, the rows and a refusal). **`refusal`** rules an incomplete panel, an untaught mismatch, a plain invention or leak, the cumulative meaning-change limit (2, or 5 from ten lessons), a thinking invention or leak, the median 90% recall, and the median earlier-fact retention at ten lessons. Two walks pin the refusal order with every hard target and the lesson-dependent limits and medians. Server 242/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fifty-second tranche of the synced census -- the Apple form factors)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/benchmark_form_factor.zig` | 74 | `crates/server/src/benchmark_form_factor.rs` | The coarse Apple product families for a benchmark receipt: the six families with their labels and a label lookup, the documented Apple-silicon product ids grouped by family (58 ids, converted exactly from the source), and the exact lookup that leaves an unlisted product unknown. Three walks: every label round-trips, the documented products map to their families, and the table's comptime invariant (a product maps to exactly one family, every family non-empty). Server 245/0, strict all-target clippy clean. |
