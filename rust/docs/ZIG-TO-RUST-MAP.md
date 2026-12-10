@@ -4809,3 +4809,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/hf_hy4.zig` (the table, lookup and decode), `server/tool_grammar_deepseek.zig` | 101 | `crates/server/src/hf_hy4.rs`, `crates/server/src/tool_grammar_deepseek.rs` | The Hy4-flash markers mapped to their GLM spellings (the ten-pair table, the reverse lookup ignoring the empty GLM ones, and a decode that borrows unchanged text or replaces each marker), and the DSML probe-call detection (a mark's tag head trimmed of whitespace, calls/tool_calls/function_calls opening, invoke naming the probe, parameter naming the key, the quoted attribute found with a space before its name and spaces around the `=`). Upstream's Hy4 walk passes plus a DSML walk over spaced, glued and unterminated forms. `active`/`mapped` wait on the tokenizer interface. Server 247/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fifty-fourth tranche of the synced census -- the linear-time helper)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/linear_time.zig` | 60 | `crates/server/src/linear_time.rs` | The timing helper for linear-time tests: the fastest record (nanoseconds for time limits, work to compare the two sizes), the clock (awake; the thread-CPU clock is not ported), and `fastest` running both sizes in turn each round and keeping the minimum of each. A walk pins three rounds of both sizes with the fastest kept. The thread-CPU clock (Windows cycles, a platform cpu clock) is the recorded gap, read as the awake clock. Server 248/0, strict all-target clippy clean. |
