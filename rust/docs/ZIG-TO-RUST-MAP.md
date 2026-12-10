@@ -4917,3 +4917,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/glm/prompt_input.zig` | 8 | `crates/glm/src/prompt_input.rs` | A prompt chunk staged on the shared input buffer: the range checked first (an empty or out-of-range chunk refused), the pending decode windows settled and the io flushed, then the rows staged with one MTP lookahead row except after the prompt's last. The io is the `Input` trait (upstream's `anytype`), and the refusals are `Error`. A walk records the settle/flush/stage order, the lookahead and its absence at the end, the three range refusals and a flush failure before any staging. GLM 48/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-seventy-second tranche of the synced census -- the LoRA zero skip)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/nemotron/lora_zero_skip.zig` | 11 | `crates/nemotron/src/lora_zero_skip.rs` | The opt-in output kernel that skips zero xa ranks: the dense and sparse kernel names, the switch's name, the boolean read factored into a testable `parse` (exactly 0 or 1, unset off, anything else refused) and `on` reading it from the environment. A walk pins every accepted and refused value and the two kernel names. Nemotron 70/0, strict all-target clippy clean. |
