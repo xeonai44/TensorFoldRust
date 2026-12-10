@@ -64,6 +64,8 @@ pub enum Field {
 }
 
 pub const FIELD_COUNT: usize = 33;
+/// The most rows a frame takes (upstream gpu_frame.zig:10 max_rows).
+pub const MAX_ROWS: usize = 2048;
 
 /// The frame (upstream gpu_frame.zig:9  Frame).
 pub struct Frame {
