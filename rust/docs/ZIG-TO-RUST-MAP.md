@@ -4743,3 +4743,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/quant_schedule.zig`, `prompt_rows.zig` | 56 | `crates/qwen27/src/quant_schedule.rs`, `crates/qwen27/src/prompt_rows.rs` | The projection schedule (`longPrompt`: one dispatch a projection only on an Ultra with tensor units; `longKey`: prompt rows past the register rows on such a chip) and the prompt frame's capacity (`requested`/`requestedModel`: 2,048 on gen 17 or a looped M3, 512 elsewhere, 1,024 routed; `frameRequested`: an override or routed chunk as is, else raised to the plan's rows; `override`: only 16 to the frame's rows in steps of 16). Upstream's two schedule walks pass plus a sizing walk for each. Qwen27 136/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-forty-third tranche of the synced census -- the round fingerprint)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/round_fingerprint.zig` | 21 | `crates/qwen27/src/round_fingerprint.rs` | The identity of the exact row plan held between verify and keep: a SHA-256 over the rows' ids, slots, feed and draw positions and firsts, then each window's start, taps, parents and conv lookups, in their native bytes. A walk pins determinism and sensitivity to a changed id. Qwen27 137/0, strict all-target clippy clean. |
