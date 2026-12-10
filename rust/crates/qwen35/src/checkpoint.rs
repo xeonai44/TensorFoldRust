@@ -1,9 +1,9 @@
 //! A Qwen3.5 / Qwen3.6 checkpoint on the host: the Python ROCm loader's
 //! tensor names, fallbacks and conversions.
 //!
-//! Port of `families/qwen3_5/weights/checkpoint.zig:10-34, 36-40, 216-361`
-//! (the names and the tensor reads). The `Checkpoint` struct itself is the
-//! next unit.
+//! Port of `families/qwen3_5/weights/checkpoint.zig:10-40, 42-221, 226-290`
+//! (the names, the tensor reads and the checkpoint over them). The MTP head
+//! waits on `host::Mtp`.
 
 use tensorfold_core::quant::experts::{self, Routed};
 use tensorfold_core::quant::{aggregate, mlx_widths};
@@ -79,6 +79,7 @@ pub fn model_opt_experts_why(cfg: &crate::weights_config::Config) -> Option<&'st
 #[derive(Debug)]
 pub enum Error {
     Config(crate::Error),
+    Loader(crate::weights_config::Error),
     Table(TableError),
     ModelOpt(crate::weights_modelopt::Error),
     Projection(crate::projection::Error),
@@ -94,6 +95,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Config(e) => e.fmt(f),
+            Error::Loader(e) => e.fmt(f),
             Error::Table(e) => e.fmt(f),
             Error::ModelOpt(e) => e.fmt(f),
             Error::Projection(e) => e.fmt(f),
@@ -112,6 +114,12 @@ impl std::error::Error for Error {}
 impl From<crate::Error> for Error {
     fn from(e: crate::Error) -> Self {
         Error::Config(e)
+    }
+}
+
+impl From<crate::weights_config::Error> for Error {
+    fn from(e: crate::weights_config::Error) -> Self {
+        Error::Loader(e)
     }
 }
 
@@ -220,6 +228,201 @@ pub fn read_mlp<'a>(t: &'a Table, mlp: &str, s: &Spec) -> Result<Mlp<'a>, Error>
     }))
 }
 
+/// The loaded checkpoint: its configuration, the mapped shards and the names
+/// (checkpoint.zig:42 Checkpoint).
+pub struct Checkpoint {
+    pub config: crate::weights_config::Config,
+    pub files: crate::table::Files,
+    pub main: Table,
+    pub names: Names,
+    /// The single MTP source selection; none when there is no head.
+    pub mtp_source: Option<crate::table::MtpSource>,
+}
+
+impl Checkpoint {
+    /// Reads config.json and maps the model's own safetensors files
+    /// (checkpoint.zig:53 open).
+    ///
+    /// # Errors
+    /// The config's, the table's, a ModelOpt expert stack, or a name/mixed
+    /// format disagreement.
+    pub fn open(dir: &std::path::Path) -> Result<Checkpoint, Error> {
+        let config = crate::weights_config::Config::read(dir)?;
+        if let Some(why) = model_opt_experts_why(&config) {
+            eprintln!("{why}");
+            return Err(Error::UnsupportedQuantization);
+        }
+        let dir = dir.to_str().ok_or(Error::InvalidModel)?;
+        let bf16 = matches!(config.quant, aggregate::Config::Bf16(_));
+        // a bf16 checkpoint's own shards are the index's: side files (a
+        // joint head) stay out of the table
+        let files = if bf16 {
+            crate::table::Files::indexed(dir, config.modelopt)?
+        } else {
+            crate::table::Files::list(dir)?
+        };
+        if files.model.is_empty() {
+            return Err(Error::NoSafetensors);
+        }
+        let mut main = Table::open(&files.model, "", config.quant.clone())?;
+        main.modelopt = config.modelopt;
+        let names = Names::of(&main);
+        if let Some(why) = names.refusal(bf16) {
+            eprintln!("{why}");
+            return Err(Error::UnexpectedTensor);
+        }
+        // ModelOpt stores FP8 and NVFP4 tensors beside bf16 ones; the loader
+        // reads both as stored
+        if bf16
+            && !config.modelopt
+            && let Some(key) = mixed(&main, names)
+        {
+            eprintln!(
+                "{key}: {:?} in a bf16 checkpoint, whose text tensors are all BF16",
+                main.peek(&key).map(|w| w.dtype)
+            );
+            return Err(Error::UnexpectedTensor);
+        }
+        // one selection, from one presence test
+        let mtp_source = files.mtp_source()?;
+        Ok(Checkpoint {
+            config,
+            files,
+            main,
+            names,
+            mtp_source,
+        })
+    }
+
+    /// The model's Spec (checkpoint.zig:90 spec).
+    pub fn spec(&self) -> &Spec {
+        &self.config.spec
+    }
+
+    /// The text tower's tensor `name` under the checkpoint's own prefix
+    /// (checkpoint.zig:95 text).
+    fn text(&self, name: &str) -> String {
+        format!("{}{name}", self.names.text)
+    }
+
+    /// The embedding, MLX affine words or a float table the row gather reads
+    /// (checkpoint.zig:100 embed).
+    ///
+    /// # Errors
+    /// The projection's, or a row count off the vocabulary.
+    pub fn embed(&self) -> Result<Projection<'_>, Error> {
+        let p = crate::weights_modelopt::projection(&self.main, &self.text("embed_tokens"))?;
+        if p.rows() != self.spec().vocab {
+            return Err(Error::UnexpectedTensor);
+        }
+        Ok(p)
+    }
+
+    /// The final norm (checkpoint.zig:107 finalNorm).
+    ///
+    /// # Errors
+    /// The read's.
+    pub fn final_norm(&self) -> Result<Tensor<'_>, Error> {
+        norm(&self.main, &self.text("norm.weight"))
+    }
+
+    /// The output head, or none when it is the embedding
+    /// (checkpoint.zig:113 head).
+    ///
+    /// # Errors
+    /// The projection's, or a row count off the vocabulary.
+    pub fn head(&self) -> Result<Option<Projection<'_>>, Error> {
+        if self.config.tied {
+            return Ok(None);
+        }
+        let p = crate::weights_modelopt::projection(&self.main, self.names.head)?;
+        if p.rows() != self.spec().vocab {
+            return Err(Error::UnexpectedTensor);
+        }
+        Ok(Some(p))
+    }
+
+    /// Drops the mapped pages of layer `index` once it is uploaded (none: the
+    /// embedding, norm and head) (checkpoint.zig:121 release).
+    pub fn release(&self, index: Option<usize>) {
+        match index {
+            Some(i) => self
+                .main
+                .release(&format!("{}layers.{i}.", self.names.text)),
+            None => {
+                self.main.release(&self.text("embed_tokens"));
+                self.main.release(&self.text("norm."));
+                self.main.release(self.names.head);
+            }
+        }
+        // Windows has no per-range advice: one trim of the process's set
+        // after the step, not one per tensor
+        tensorfold_core::platform::working_set::release();
+    }
+
+    /// Layer `index`, read and converted (checkpoint.zig:136 layer).
+    ///
+    /// # Errors
+    /// An index past the layers, or a tensor read's refusal.
+    pub fn layer(&self, index: usize) -> Result<crate::host::Layer<'_>, Error> {
+        use crate::host::{Body, Full, Layer, Linear};
+        let s = self.spec();
+        if index >= s.n_layers {
+            return Err(Error::InvalidModel);
+        }
+        let t = &self.main;
+        let base = format!("{}layers.{index}.", self.names.text);
+        let input_norm = norm(t, &format!("{base}input_layernorm.weight"))?;
+        let post_norm = norm(t, &format!("{base}post_attention_layernorm.weight"))?;
+        let mlp = read_mlp(t, &format!("{base}mlp."), s)?;
+        if s.full(index) {
+            let attn = format!("{base}self_attn.");
+            return Ok(Layer {
+                body: Body::Full(Full {
+                    input_norm,
+                    post_norm,
+                    q: sub(t, &attn, "q_proj")?,
+                    k: sub(t, &attn, "k_proj")?,
+                    v: sub(t, &attn, "v_proj")?,
+                    o: sub(t, &attn, "o_proj")?,
+                    q_norm: sub_norm(t, &attn, "q_norm.weight")?,
+                    k_norm: sub_norm(t, &attn, "k_norm.weight")?,
+                    mlp,
+                }),
+            });
+        }
+        let lin = format!("{base}linear_attn.");
+        Ok(Layer {
+            body: Body::Linear(Linear {
+                input_norm,
+                post_norm,
+                qkv: sub(t, &lin, "in_proj_qkv")?,
+                z: sub(t, &lin, "in_proj_z")?,
+                a: sub(t, &lin, "in_proj_a")?,
+                b: sub(t, &lin, "in_proj_b")?,
+                conv: sub_conv(t, &lin)?,
+                a_log: sub_float(t, &lin, "A_log")?,
+                dt_bias: sub_float(t, &lin, "dt_bias")?,
+                gnorm: sub_float(t, &lin, "norm.weight")?,
+                out: sub(t, &lin, "out_proj")?,
+                mlp,
+            }),
+        })
+    }
+
+    /// Leftover main-table tensors once the vision tower, a tied head and a
+    /// side-file MTP are scoped out (checkpoint.zig:216 unused).
+    pub fn unused(&self) -> usize {
+        if self.config.tied {
+            self.main.skip(self.names.head);
+        }
+        // the image tower's own reader takes these
+        self.main.skip("model.visual.");
+        self.main.skip("vision_tower.");
+        self.main.unused()
+    }
+}
+
 /// The width the table names for a projection, for the callers that slice it.
 pub fn width(t: &Table, key: &str) -> Result<mlx_widths::Width, crate::Error> {
     t.width(key)
@@ -310,6 +513,88 @@ mod tests {
             1.5
         );
         assert_eq!(mixed(&t, Names::MLX), None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The checkpoint reads its linear layer, embedding and head over the
+    /// table, and refuses an index past its layers (checkpoint.zig:100-221).
+    #[test]
+    fn the_checkpoint_reads_its_layer_embedding_and_head() {
+        use crate::host::Body;
+        let d = temp_dir("struct");
+        let small = [0u8; 8];
+        let conv = [0u8; 8];
+        let big = vec![0u8; 1000 * 8 * 2];
+        let base = "language_model.model.layers.0.";
+        let lin = "language_model.model.layers.0.linear_attn.";
+        let text = "language_model.model.";
+        let names: Vec<String> = [
+            format!("{base}input_layernorm.weight"),
+            format!("{base}post_attention_layernorm.weight"),
+            format!("{base}mlp.gate_proj.weight"),
+            format!("{base}mlp.up_proj.weight"),
+            format!("{base}mlp.down_proj.weight"),
+            format!("{lin}in_proj_qkv.weight"),
+            format!("{lin}in_proj_z.weight"),
+            format!("{lin}in_proj_a.weight"),
+            format!("{lin}in_proj_b.weight"),
+            format!("{lin}conv1d.weight"),
+            format!("{lin}A_log"),
+            format!("{lin}dt_bias"),
+            format!("{lin}norm.weight"),
+            format!("{lin}out_proj.weight"),
+            format!("{text}embed_tokens.weight"),
+            "language_model.lm_head.weight".to_owned(),
+        ]
+        .into_iter()
+        .collect();
+        let entries: Vec<FixtureEntry> = names
+            .iter()
+            .map(|n| {
+                if n.ends_with("conv1d.weight") {
+                    FixtureEntry {
+                        name: n,
+                        dtype: "BF16",
+                        shape: &[2, 1, 2],
+                        bytes: &conv,
+                    }
+                } else if n.ends_with("embed_tokens.weight") || n.ends_with("lm_head.weight") {
+                    FixtureEntry {
+                        name: n,
+                        dtype: "BF16",
+                        shape: &[1000, 8],
+                        bytes: &big,
+                    }
+                } else {
+                    FixtureEntry {
+                        name: n,
+                        dtype: "BF16",
+                        shape: &[2, 2],
+                        bytes: &small,
+                    }
+                }
+            })
+            .collect();
+        let main = table(&d, &entries, aggregate::Config::Bf16(()));
+        let c = Checkpoint {
+            config: crate::weights_config::Config {
+                spec: Spec::sample(),
+                quant: aggregate::Config::Bf16(()),
+                modelopt: false,
+                tied: false,
+                eos: vec![],
+            },
+            files: crate::table::Files::default(),
+            main,
+            names: Names::MLX,
+            mtp_source: None,
+        };
+        let layer = c.layer(0).unwrap();
+        assert!(matches!(layer.body, Body::Linear(_)));
+        assert_eq!(c.embed().unwrap().rows(), 1000);
+        assert!(c.head().unwrap().is_some());
+        assert!(c.layer(24).is_err());
+        assert_eq!(c.unused(), 0);
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

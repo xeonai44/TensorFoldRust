@@ -183,7 +183,7 @@ impl Table {
 
     /// Marks every key starting `prefix` as used: a part another loader owns
     /// (table.zig:105).
-    pub fn skip(&mut self, prefix: &str) {
+    pub fn skip(&self, prefix: &str) {
         for (key, w) in &self.where_ {
             if key.starts_with(prefix) {
                 self.used.borrow_mut()[w.idx] = true;

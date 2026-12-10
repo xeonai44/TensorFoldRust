@@ -4689,3 +4689,9 @@ The first Linux build (on the Ubuntu machine, Rust 1.98) found the port's gating
 | `core/quant/aggregate.zig` | -- | `crates/core/src/quant/aggregate.rs` | The Config is now `Clone` (the loader keeps it beside the table it opens). |
 
 The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `release`, `unused`) and the MTP head follow. Qwen35 39/0, strict all-target clippy clean.
+
+## Ported (Phase 3, five-hundred-thirty-fourth tranche of the synced census -- the checkpoint struct)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen3_5/weights/checkpoint.zig:42-221` (the `Checkpoint` methods, the MTP head aside) | ~110 | `crates/qwen35/src/checkpoint.rs` | The loaded checkpoint over the table, host, projection and loader config: **`open`** (the config, the ModelOpt expert refusal, the shards by index for bf16 or by listing otherwise, the main table with its ModelOpt flag, the names chosen and refused, the mixed-dtype scan, the MTP source), **`spec`**, **`text`**, **`embed`** and **`head`** (the vocabulary checked), **`finalNorm`**, **`release`** (the layer's or the embedding/norm/head pages, then one working-set trim), **`layer`** (a full or linear body from its named tensors) and **`unused`** (the vision tower and a tied head scoped out). A walk builds a checkpoint over a synthetic shard, reads its linear layer, embedding and head, refuses an index past the layers, and finds nothing unused. The MTP head waits on `host::Mtp`. Qwen35 40/0, strict all-target clippy clean. |
