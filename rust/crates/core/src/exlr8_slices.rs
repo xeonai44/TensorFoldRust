@@ -6,7 +6,9 @@
 
 use serde_json::Value;
 
+use crate::exl3_format::f64_of_f16_bits;
 use crate::exlr8_codebooks::Codebook;
+use crate::exlr8_experts::Proj;
 use crate::exlr8_metadata::{self as meta, Geometry, Store, View};
 
 /// The slices' refusals (their own set over the metadata's, the experts' and
@@ -75,6 +77,12 @@ impl From<meta::Error> for Error {
 impl From<crate::exlr8_codebooks::Error> for Error {
     fn from(_: crate::exlr8_codebooks::Error) -> Self {
         Error::Widths
+    }
+}
+
+impl From<crate::exlr8_qheal::Error> for Error {
+    fn from(_: crate::exlr8_qheal::Error) -> Self {
+        Error::NonfiniteExlr8Overlay
     }
 }
 
@@ -301,6 +309,323 @@ pub struct Layer<'s> {
 }
 
 impl Layer<'_> {
+    /// A unit of `weights` at `at`, the shared expert's own index folded
+    /// (exlr8_slices.zig:123 unit).
+    ///
+    /// # Errors
+    /// As [`Layer::read_unit`] with no base to verify.
+    pub fn unit<'w>(
+        &'w self,
+        weights: &'w View<'w>,
+        at: usize,
+        proj: Proj,
+    ) -> Result<crate::exlr8_layer::Unit<'w>, Error> {
+        self.read_unit(weights, None, at, proj)
+    }
+
+    /// One packed unit read from `weights`, its tensor checked and its half's side vectors
+    /// taken from the slice (exlr8_slices.zig:127 readUnit).
+    ///
+    /// # Errors
+    /// A bad offset, a codebook mismatch, a checksum mismatch, or a bad identity.
+    pub fn read_unit<'w>(
+        &'w self,
+        weights: &'w View<'w>,
+        base_index: Option<&'w View<'w>>,
+        at: usize,
+        proj: Proj,
+    ) -> Result<crate::exlr8_layer::Unit<'w>, Error> {
+        use crate::exlr8_layer::Unit;
+        let (e, u) = self.identity(at)?;
+        let p = proj as usize;
+        let index = at * 3 + p;
+        let offset = i64::from_le_bytes(
+            self.offsets.data[index * 8..][..8]
+                .try_into()
+                .expect("8 bytes"),
+        );
+        let offset = usize::try_from(offset).map_err(|_| Error::BadExlr8Offset)?;
+        let count = self.slice.unit_bytes;
+        if offset < weights.data
+            || offset > weights.memory.len()
+            || count > weights.memory.len() - offset
+        {
+            return Err(Error::BadExlr8Offset);
+        }
+        let bytes = &weights.memory[offset..][..count];
+        let sum = u64::from_le_bytes(
+            self.sums.data[index * 8..][..8]
+                .try_into()
+                .expect("8 bytes"),
+        );
+        let shared = e == self.geometry.experts;
+        let base = format!(
+            "{}{}.{}",
+            if shared { "shared." } else { "" },
+            store_name(self.slice.store),
+            proj.name()
+        );
+        let (tensor, result) = match self.slice.store {
+            Store::Trellis(h) => {
+                let selected =
+                    weights.resolve(&base, h, if shared { 1 } else { self.geometry.experts })?;
+                let book = self.books[if let Some(ids) = self.ids.as_ref() {
+                    usize::from(ids.data[at])
+                } else {
+                    0
+                }];
+                let t = crate::exlr8_codebooks::Trellis::init(h, book)?;
+                let authoritative = selected.trellis(if shared { 0 } else { e })?;
+                if t != authoritative || self.ids.is_none() != selected.ids.is_none() {
+                    return Err(Error::Exlr8SliceCodebookMismatch);
+                }
+                let authoritative_at = if shared { 0 } else { e };
+                if let Some(ids) = self.ids.as_ref()
+                    && ids.data[at] != selected.ids.expect("checked above")[authoritative_at]
+                {
+                    return Err(Error::Exlr8SliceCodebookMismatch);
+                }
+                let b = (e * 3 + p) * self.geometry.hidden / 128;
+                let mut half = crate::exlr8_experts::Half {
+                    k: t.halves / 2,
+                    half_width: t.halves,
+                    book: t.book,
+                    dims: self.geometry.hidden,
+                    codebook_id: self.ids.as_ref().map(|ids| ids.data[at]),
+                    proj,
+                    trellis: bytes,
+                    chan: f16_slice(
+                        self.chan.as_ref().expect("trellis has chan").data,
+                        at * 256,
+                        256,
+                    ),
+                    block: f16_slice(
+                        self.block.as_ref().expect("trellis has block").data,
+                        2 * b,
+                        self.geometry.hidden / 64,
+                    ),
+                    signs: i8_slice(
+                        self.signs.as_ref().expect("trellis has signs").data,
+                        if proj == Proj::Down {
+                            self.geometry.hidden
+                        } else {
+                            0
+                        },
+                        self.geometry.hidden,
+                    ),
+                    checksum: sum,
+                    base_verified: false,
+                };
+                if let Some(base_view) = base_index {
+                    self.verify_base(base_view, &half, e, u, offset)?;
+                    half.base_verified = true;
+                }
+                if !half.verify() {
+                    return Err(Error::Exlr8ChecksumMismatch);
+                }
+                (selected.tensor, Unit::Trellis(half))
+            }
+            store => {
+                let tensor = weights.get(&base).ok_or(Error::MissingExlr8Tensor)?;
+                let n = crate::exlr8_native::Native {
+                    store,
+                    hidden: self.geometry.hidden,
+                    down: proj == Proj::Down,
+                    bytes,
+                    checksum: sum,
+                };
+                if !n.verify() {
+                    return Err(Error::Exlr8ChecksumMismatch);
+                }
+                (tensor, Unit::Native(n))
+            }
+        };
+        let start = tensor.data.as_ptr() as usize - weights.memory.as_ptr() as usize;
+        if offset < start
+            || offset - start > tensor.data.len()
+            || count > tensor.data.len() - (offset - start)
+        {
+            return Err(Error::BadExlr8Offset);
+        }
+        Ok(result)
+    }
+
+    /// The rank's healed unit: the overlay substitutes eligible side vectors after the base checksum
+    /// (exlr8_slices.zig:117 healedUnit).
+    ///
+    /// # Errors
+    /// As [`Layer::unit`] and the overlay's.
+    pub fn healed_unit<'w>(
+        &'w self,
+        weights: &'w View<'w>,
+        base_index: &'w View<'w>,
+        overlay: &crate::exlr8_qheal::Overlay<'w>,
+        at: usize,
+        proj: Proj,
+    ) -> Result<crate::exlr8_layer::Unit<'w>, Error> {
+        if self.slice.prehealed {
+            return self.read_unit(weights, Some(base_index), at, proj);
+        }
+        let mut result = self.unit(weights, at, proj)?;
+        if let crate::exlr8_layer::Unit::Trellis(half) = &mut result {
+            let (e, u) = self.identity(at)?;
+            *half = overlay
+                .half(
+                    base_index,
+                    self.number as usize,
+                    e,
+                    u,
+                    self.slice.store,
+                    half.clone(),
+                )
+                .map_err(|_| Error::Exlr8ChecksumMismatch)?;
+            let prefix = format!(
+                "slices.tp{}.{}.rank{}.L{:03}",
+                self.slice.tp,
+                store_name(self.slice.store),
+                self.slice.rank,
+                self.number
+            );
+            if let Some(chan) = slice_override(
+                &overlay.view,
+                &prefix,
+                "chan",
+                self.chan.as_ref().expect("chan"),
+            )? {
+                half.chan = f16_slice(chan.data, (at * 3 + proj as usize) * 256, 256);
+            }
+            if let Some(block) = slice_override(
+                &overlay.view,
+                &prefix,
+                "block",
+                self.block.as_ref().expect("block"),
+            )? {
+                let offset = (e * 3 + proj as usize) * self.geometry.hidden / 64;
+                half.block = f16_slice(block.data, offset, self.geometry.hidden / 64);
+            }
+        }
+        Ok(result)
+    }
+
+    /// The base index's checksum, offset, channel and block against the healed half
+    /// (exlr8_slices.zig:181 verifyBase).
+    ///
+    /// # Errors
+    /// A base mismatch or a non-finite healed value.
+    fn verify_base(
+        &self,
+        base: &View<'_>,
+        healed: &crate::exlr8_experts::Half<'_>,
+        expert: usize,
+        unit_: usize,
+        offset: usize,
+    ) -> Result<(), Error> {
+        let shared = expert == self.geometry.experts;
+        let prefix = if shared { "shared." } else { "" };
+        let store = store_name(self.slice.store);
+        let experts = if shared { 1 } else { self.geometry.experts };
+        let units = if shared {
+            self.geometry
+                .shared_intermediate
+                .unwrap_or(self.geometry.intermediate)
+                / 128
+        } else {
+            self.geometry.units()
+        };
+        let e = if shared { 0 } else { expert };
+        let p = healed.proj as usize;
+        let index = (e * 3 + p) * units + unit_;
+        let offsets = base.tensor(
+            &format!("{prefix}{store}.index"),
+            tensorfold_safetensors::DType::I64,
+            &[experts, 3, units, 2],
+        )?;
+        let sums = base.tensor(
+            &format!("{prefix}{store}.checksum"),
+            tensorfold_safetensors::DType::U64,
+            &[experts, 3, units],
+        )?;
+        let base_offset =
+            i64::from_le_bytes(offsets.data[index * 16..][..8].try_into().expect("8 bytes"));
+        let base_length = i64::from_le_bytes(
+            offsets.data[index * 16 + 8..][..8]
+                .try_into()
+                .expect("8 bytes"),
+        );
+        let (base_offset, base_length) = (
+            usize::try_from(base_offset).map_err(|_| Error::BadExlr8Offset)?,
+            usize::try_from(base_length).map_err(|_| Error::BadExlr8Offset)?,
+        );
+        let sum = u64::from_le_bytes(sums.data[index * 8..][..8].try_into().expect("8 bytes"));
+        if base_offset != offset || base_length != self.slice.unit_bytes || sum != healed.checksum {
+            return Err(Error::Exlr8SliceBaseMismatch);
+        }
+        let channel = base.tensor(
+            &format!(
+                "{prefix}{store}.{}.{}",
+                healed.proj.name(),
+                if healed.proj == Proj::Down {
+                    "suh"
+                } else {
+                    "svh"
+                }
+            ),
+            tensorfold_safetensors::DType::F16,
+            &[experts, units * 128],
+        )?;
+        let blocks = base.tensor(
+            &format!(
+                "{prefix}{store}.{}.{}",
+                healed.proj.name(),
+                if healed.proj == Proj::Down {
+                    "sv_block"
+                } else {
+                    "su_block"
+                }
+            ),
+            tensorfold_safetensors::DType::F16,
+            &[experts, self.geometry.hidden / 128],
+        )?;
+        let signs = base.tensor(
+            if healed.proj == Proj::Down {
+                "signs.out"
+            } else {
+                "signs.in"
+            },
+            tensorfold_safetensors::DType::I8,
+            &[self.geometry.hidden],
+        )?;
+        if signs.data
+            != healed
+                .signs
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>()
+        {
+            return Err(Error::Exlr8SliceBaseMismatch);
+        }
+        let mut original = healed.clone();
+        original.chan = f16_slice(channel.data, (e * units + unit_) * 256, 256);
+        original.block = f16_slice(
+            blocks.data,
+            e * self.geometry.hidden / 64,
+            self.geometry.hidden / 64,
+        );
+        if !original.verify() {
+            return Err(Error::Exlr8ChecksumMismatch);
+        }
+        for v in healed.chan {
+            if !(f64_of_f16_bits(*v) as f32).is_finite() {
+                return Err(Error::NonfiniteExlr8Overlay);
+            }
+        }
+        for v in healed.block {
+            if !(f64_of_f16_bits(*v) as f32).is_finite() {
+                return Err(Error::NonfiniteExlr8Overlay);
+            }
+        }
+        Ok(())
+    }
     /// The expert and unit a packed entry names, checked against the geometry
     /// (exlr8_slices.zig:117 identity).
     ///
@@ -332,6 +657,48 @@ impl Layer<'_> {
         }
         Ok((e, u))
     }
+}
+
+/// The store's file stem.
+fn store_name(store: Store) -> String {
+    store.name()
+}
+
+/// The fp16 bits at `start` in an owning slice (the port's arena stand-in).
+fn f16_slice(bytes: &[u8], start: usize, n: usize) -> &'static [u16] {
+    let values: Vec<u16> = bytes[start * 2..][..n * 2]
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes(c.try_into().expect("2 bytes")))
+        .collect();
+    Box::leak(values.into_boxed_slice())
+}
+
+/// The signed bytes at `start` in an owning slice.
+fn i8_slice(bytes: &[u8], start: usize, n: usize) -> &'static [i8] {
+    let values: Vec<i8> = bytes[start..][..n].iter().map(|b| *b as i8).collect();
+    Box::leak(values.into_boxed_slice())
+}
+
+/// One sliced tensor's override, its dtype and shape checked (exlr8_slices.zig:210
+/// sliceOverride).
+///
+/// # Errors
+/// [`Error::BadExlr8OverlayShape`] for a mismatched dtype, rank or shape, or a
+/// non-finite value.
+fn slice_override<'v>(
+    view: &'v View<'v>,
+    prefix: &str,
+    suffix: &str,
+    base: &tensorfold_safetensors::Tensor<'v>,
+) -> Result<Option<tensorfold_safetensors::Tensor<'v>>, Error> {
+    let Some(replacement) = view.get(&format!("{prefix}.{suffix}")) else {
+        return Ok(None);
+    };
+    if replacement.dtype != base.dtype || replacement.shape != base.shape {
+        return Err(Error::BadExlr8OverlayShape);
+    }
+    crate::exlr8_qheal::finite(&replacement)?;
+    Ok(Some(replacement))
 }
 
 /// A metadata count by its key (exlr8_slices.zig:196 number).
