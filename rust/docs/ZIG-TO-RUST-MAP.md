@@ -4495,4 +4495,4 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
-| `families/qwen4/serve_context.zig` | 24 | `crates/qwen4/src/serve_context.rs` | The explicit context request kept over a backend's smaller default: the CUDA default (8192) and **`choose`** (no request: the smaller of the trained count and the default; zero: the trained count; a positive count itself; a negative or unrepresentable one refused through the fields' problem). A walk pins every branch. Qwen4 107/0, strict clippy clean. |
+| `families/qwen4/serve_context.zig` | 24 | `crates/qwen4/src/serve_context.rs` | The explicit context request kept over a backend's smaller default: the CUDA default (8192) and **`choose`** (no request: the smaller of the trained count and the default; zero: the trained count; a positive count itself; a negative or unrepresentable one refused through the fields' problem). A walk pins every branch. Qwen4 106/0, strict clippy clean. |
