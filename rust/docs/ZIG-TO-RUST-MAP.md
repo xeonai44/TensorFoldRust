@@ -4713,3 +4713,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/loader.zig` | 24 | `crates/qwen35/src/loader.rs` | The weights chain's module index: the configuration (the weights loader's), the projection helpers, the Spec, the checkpoint, host, shard, slicing and table modules, and the central `Config`, `Spec`, `Checkpoint` and `Table` types. A walk resolves each re-export (the ModelOpt check, the checkpoint prefix, the shard and slicing types). Qwen35 42/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-thirty-eighth tranche of the synced census -- the attention scratch layout)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/attention_memory.zig` | 23 | `crates/qwen27/src/attention_memory.rs` | The allocation geometry prompt admission and the attention scratch owner share: **`Limits`** (the geometry and the round's rows, streams, keys and shared-prefix flag -- upstream's `anytype`, named) and **`Layout`** with **`init`**: the tiles from rows and the GQA group, the chunks from the keys or the fine-chunk floor, the prefix scratch only when shared, the tail chunks and tree rows, and the seventeen buffer sizes (meta, nodes, paths, caches, the indirect grids). A walk sizes a shared-prefix round and a tree round. Qwen27 128/0, strict all-target clippy clean. |
