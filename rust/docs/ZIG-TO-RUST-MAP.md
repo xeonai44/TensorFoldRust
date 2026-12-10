@@ -4791,3 +4791,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/video_budget.zig` | 59 | `crates/server/src/video_budget.rs` | The byte budget for one in-progress clip: the limit, the used bytes and the exceeded flag, with the child allocator's checks kept -- a take only within the room (marking exceeded), a resize checked only when growing (a shrink always passes), and a free given back. Rust's allocator trait is nightly-only, so the child allocation itself is Rust's own (recorded). Two walks pin the take/refuse/free and the growth check with the no-underflow room. Server 240/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fifty-first tranche of the synced census -- the slide metrics receipt)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/slide_metrics_types.zig` | 65 | `crates/server/src/slide_metrics_types.rs` | The fixed-panel receipt schema and the audit's hard targets: the output digest, a row's kind and judged classes, the running counts (checked, byte-equal, alike, judged same, meaning changed, invented, leaks, recall and earlier asked/passed), the recorded baseline, and the report (version, status, panel digest, lessons, gate, completeness, untaught mismatches, the plain and thinking panels of three modes, the rows and a refusal). **`refusal`** rules an incomplete panel, an untaught mismatch, a plain invention or leak, the cumulative meaning-change limit (2, or 5 from ten lessons), a thinking invention or leak, the median 90% recall, and the median earlier-fact retention at ten lessons. Two walks pin the refusal order with every hard target and the lesson-dependent limits and medians. Server 242/0, strict all-target clippy clean. |
