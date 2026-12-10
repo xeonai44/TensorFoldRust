@@ -379,6 +379,64 @@ fn masked<E: ReadEnvironment>(r: &Rule, environment: &E) -> bool {
     }
 }
 
+/// The first malformed value among the scopes `flags` checks, described, or
+/// none (environment.zig:517 refusal).
+pub fn refusal<E: ReadEnvironment>(
+    environment: &E,
+    flags: crate::environment_flags::Flags,
+) -> Option<String> {
+    let carve_on = flags.carveout
+        || environment
+            .get("TF_CUDA_CARVEOUT")
+            .unwrap_or_else(|| "0".into())
+            == "1";
+    let lend = environment
+        .get("TF_CUDA_CARVEOUT_SOURCE")
+        .unwrap_or_else(|| "drm".into())
+        == "daemon";
+    for r in rules() {
+        if !flags.includes_rule(r) || masked(r, environment) {
+            continue;
+        }
+        if r.name == "TF_CUDA_DEVICE" && flags.device.is_some() {
+            continue;
+        }
+        if r.name == "TF_CUDA_SEGMENTS" && flags.segments.is_some() {
+            continue;
+        }
+        if r.name == "TENSORFOLD_PARALLEL" && flags.parallel_named {
+            continue;
+        }
+        if r.name == "TF_CUDA_CARVEOUT" && flags.carveout {
+            continue;
+        }
+        if !carve_on && r.name.starts_with("TF_CUDA_CARVEOUT_") {
+            continue;
+        }
+        if !lend
+            && matches!(
+                r.name,
+                "TF_CUDA_CARVEOUT_SOCKET" | "TF_CUDA_CARVEOUT_KEY" | "TF_CUDA_CARVEOUT_KEY_FILE"
+            )
+        {
+            continue;
+        }
+        if r.name == "TF_DRM_CARD" && (!carve_on || lend) {
+            continue;
+        }
+        if r.name == "TF_DRAFT_NODES" && environment.get("TF_NO_TREES").is_some() {
+            continue;
+        }
+        let Some(raw) = environment.get(r.name) else {
+            continue;
+        };
+        if parse(r.name, Some(&raw)).is_err() {
+            return Some(describe(r.name, &raw));
+        }
+    }
+    None
+}
+
 /// The CUDA device: the flag wins, else the setting, else 0
 /// (environment.zig:501 device).
 ///
@@ -505,5 +563,73 @@ mod tests {
         // the device flag wins over a malformed setting
         assert_eq!(device(Some(3), Some("x")), Ok(3));
         assert_eq!(parallel(Some("auto"), None), Ok(Some("auto")));
+    }
+
+    /// The startup refusal names the first malformed value of a checked
+    /// scope only, honors the flags that silence a row, and masks aliases
+    /// (environment.zig:517).
+    #[test]
+    fn the_startup_refusal_reads_the_checked_scopes() {
+        use crate::environment_flags::Flags;
+        struct Map(std::collections::HashMap<String, String>);
+        impl ReadEnvironment for Map {
+            fn get(&self, name: &str) -> Option<String> {
+                self.0.get(name).cloned()
+            }
+        }
+        let bad = || {
+            let mut m = Map(Default::default());
+            m.0.insert("TF_Q27_QK".into(), "2".into());
+            m
+        };
+        // the metal scope is not checked unless its switch is on
+        assert_eq!(refusal(&bad(), Flags::default()), None);
+        let metal = Flags {
+            metal: true,
+            ..Flags::default()
+        };
+        let text = refusal(&bad(), metal).unwrap();
+        assert!(text.contains("TF_Q27_QK"), "{text}");
+        let cuda = Flags {
+            cuda: true,
+            ..Flags::default()
+        };
+        // a carveout turns its sub-rows on within the CUDA scope
+        let mut m = Map(Default::default());
+        m.0.insert("TF_CUDA_CARVEOUT_MIB".into(), "x".into());
+        assert_eq!(refusal(&m, cuda), None);
+        m.0.insert("TF_CUDA_CARVEOUT".into(), "1".into());
+        assert!(refusal(&m, cuda).is_some());
+        // the device flag silences the device row
+        let mut m = Map(Default::default());
+        m.0.insert("TF_CUDA_DEVICE".into(), "x".into());
+        assert!(refusal(&m, cuda).is_some());
+        assert_eq!(
+            refusal(
+                &m,
+                Flags {
+                    device: Some(1),
+                    ..cuda
+                }
+            ),
+            None
+        );
+        // a trees-off switch masks the draft-nodes row
+        let mut m = Map(Default::default());
+        m.0.insert("TF_DRAFT_NODES".into(), "x".into());
+        assert!(refusal(&m, cuda).is_some());
+        m.0.insert("TF_NO_TREES".into(), "1".into());
+        assert_eq!(refusal(&m, cuda), None);
+        // an alias is masked by its canonical name
+        let alias = rules().find(|r| r.alias_of.is_some()).unwrap();
+        let mut m = Map(Default::default());
+        m.0.insert(alias.name.into(), "x".into());
+        let scope = Flags {
+            dsv41: true,
+            ..Flags::default()
+        };
+        assert!(refusal(&m, scope).is_some());
+        m.0.insert(alias.alias_of.unwrap().into(), "1".into());
+        assert_eq!(refusal(&m, scope), None);
     }
 }
