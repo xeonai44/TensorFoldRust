@@ -41,6 +41,7 @@ pub fn half_bytes(k: u8) -> usize {
 
 /// One half's trellis bytes and side data, decoded on its own with its
 /// width's vectors (exlr8_experts.zig:29 Half).
+#[derive(Clone)]
 pub struct Half<'a> {
     pub k: u8,
     pub half_width: u8,
