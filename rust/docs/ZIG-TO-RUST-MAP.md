@@ -4851,3 +4851,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/tap_gather.zig` | 67 | `crates/qwen27/src/tap_gather.rs` | Completed shared-memory tap planes gathered on the host: at most eight planes of each kept row packed row by row as the ring stores them, the source and output sizes checked (a size overflow reading as a short buffer), the written count and kept path bounded and every row live, then each plane's bytes copied to its place. All three upstream walks pass (a 32-row noncontiguous path over five planes with its sentinel tail and the stale-row and short-output refusals; stale rows and oversized paths leaving the output untouched; eight planes at their stride with the ninth, none and short-output refusals). Qwen27 143/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-sixty-first tranche of the synced census -- the control vector's plan)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/steer.zig` (the host half) | ~45 | `crates/qwen27/src/steer.rs` | A control vector's directions on the host: the per-layer direction and the source it is built from, the plan with the strength, the layers' ids, the directions and the per-layer lookup -- with the init that refuses an empty hidden, layer total or layer list, layer 0 or one past the total, and a direction of another width. The device buffers and the steered norm's pipeline are the Metal half. Two walks pin the lookup (covered, uncovered and past the cover) and every named refusal. Qwen27 145/0, strict all-target clippy clean. |
