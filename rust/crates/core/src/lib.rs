@@ -187,6 +187,8 @@ pub mod test_rng;
 pub mod tfq3_format;
 pub mod tfq5_format;
 pub mod tfq5_mixed;
+#[cfg(target_os = "macos")]
+pub mod tfq5_metal;
 pub mod tfq5_tables;
 pub mod tfq3_row_signs;
 pub mod tokenizer;

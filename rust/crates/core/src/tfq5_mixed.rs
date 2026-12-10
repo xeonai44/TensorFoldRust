@@ -4,8 +4,27 @@
 //! the row-block metadata table and the shard-level table accounting. The
 //! dequantize and matvec references follow.
 
-use crate::tfq5_format::{self, Error, Tfp5Header, Tfp5TensorMeta};
 use crate::tfq_ranges::{self, Range};
+use crate::tfq5_format::{self, Error, Tfp5Header, Tfp5TensorMeta};
+
+/// The MoE activation mode (tfq5_mixed.zig:15 MoeActMode).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoeActMode {
+    SwigluClamp,
+    SwigluPlain,
+    SwigluSoftcap,
+}
+
+impl MoeActMode {
+    /// The kernel's integer for the mode (upstream's `@backingInt`).
+    pub fn backing(self) -> u32 {
+        match self {
+            MoeActMode::SwigluClamp => 0,
+            MoeActMode::SwigluPlain => 1,
+            MoeActMode::SwigluSoftcap => 2,
+        }
+    }
+}
 
 /// A validated `FLAG_PER_ROWBLK_RATE` table (tfq5_mixed.zig:8 RowblkMeta).
 #[derive(Clone, Debug, PartialEq, Eq)]
