@@ -36,6 +36,7 @@ pub mod exlr8_native_vectors;
 pub mod exlr8_release;
 pub mod exlr8_codebooks;
 pub mod exlr8_codec;
+pub mod exlr8_experts;
 pub mod exlr8_fixture;
 pub mod exlr8_job;
 pub mod exlr8_dense;
