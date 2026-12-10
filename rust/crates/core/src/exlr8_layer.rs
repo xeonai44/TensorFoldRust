@@ -79,6 +79,200 @@ impl<'a> Layer<'a> {
         }
     }
 
+    /// The layer's index opened and read, its widths and signs loaded
+    /// (exlr8_layer.zig:92 openIndex).
+    ///
+    /// # Errors
+    /// A missing or malformed index, a tensor shape disagreement, or a bad width list.
+    pub fn open_index(root: &str, number: u16) -> Result<Layer<'static>, Error> {
+        let path = format!("{root}/experts/exlr8-layer-{number:03}.index.safetensors");
+        let bytes = std::fs::read(&path).map_err(|_| Error::MissingExlr8Index)?;
+        let memory: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+        let v = View::parse(memory)?;
+        let shape = Layer::infer_geometry(&v)?;
+        let mut l: Layer<'static> = Layer {
+            number,
+            index: v.clone(),
+            view: v,
+            shape,
+            shared_units: shape.units(),
+            projections: 3,
+            files: std::array::from_fn(|_| None),
+            views: std::array::from_fn(|_| None),
+            selections: std::array::from_fn(|_| {
+                std::array::from_fn(|_| std::array::from_fn(|_| None))
+            }),
+            widths: [false; 15],
+            shared_widths: [false; 15],
+            signs_in: Vec::new(),
+            signs_out: Vec::new(),
+        };
+        let mut has_index = false;
+        for (name, tensor_entry) in &l.view.names {
+            if !name.ends_with(".index") {
+                continue;
+            }
+            if tensor_entry.dtype != tensorfold_safetensors::DType::I64
+                || tensor_entry.shape.len() != 4
+                || (tensor_entry.shape[1] != 3 && tensor_entry.shape[1] != 2)
+                || tensor_entry.shape[3] != 2
+            {
+                return Err(Error::BadExlr8Shape);
+            }
+            if has_index && tensor_entry.shape[1] != l.projections {
+                return Err(Error::BadExlr8Shape);
+            }
+            l.projections = tensor_entry.shape[1];
+            if name.starts_with("shared.") {
+                if tensor_entry.shape[0] != 1 || tensor_entry.shape[2] == 0 {
+                    return Err(Error::BadExlr8Shape);
+                }
+                l.shared_units = tensor_entry.shape[2];
+            } else {
+                if tensor_entry.shape[0] != shape.experts || tensor_entry.shape[2] != shape.units() {
+                    return Err(Error::BadExlr8Geometry);
+                }
+                has_index = true;
+            }
+        }
+        if !has_index {
+            return Err(Error::MissingExlr8Index);
+        }
+        l.shape.shared_intermediate = Some(
+            l.shared_units
+                .checked_mul(128)
+                .ok_or(Error::BadExlr8Geometry)?,
+        );
+        let view = l.view.clone();
+        parse_list(&view, "widths", &mut l.widths, true)?;
+        parse_list(&view, "shared_widths", &mut l.shared_widths, true)?;
+        parse_list(&view, "stores", &mut l.widths, false)?;
+        parse_list(&view, "shared_stores", &mut l.shared_widths, false)?;
+        for slot in 1..13 {
+            if l.widths[slot] || l.shared_widths[slot] {
+                l.signs_in = signs(&view, "signs.in", shape.hidden)?;
+                l.signs_out = signs(&view, "signs.out", shape.hidden)?;
+                break;
+            }
+        }
+        Ok(l)
+    }
+
+    /// Every stored width opened (exlr8_layer.zig:31 open).
+    ///
+    /// # Errors
+    /// As [`Layer::open_selected`].
+    pub fn open(root: &str, number: u16) -> Result<Layer<'static>, Error> {
+        Layer::open_selected(root, number, [true; 15])
+    }
+
+    /// The requested width and native slots opened, each checked against the
+    /// index's selections (exlr8_layer.zig:35 openSelected).
+    ///
+    /// # Errors
+    /// A file read, a mismatched layer number or width, a geometry or shape disagreement.
+    pub fn open_selected(
+        root: &str,
+        number: u16,
+        wanted: [bool; 15],
+    ) -> Result<Layer<'static>, Error> {
+        let mut l = Layer::open_index(root, number)?;
+        for slot in 1..15usize {
+            if !(wanted[slot] && (l.widths[slot] || l.shared_widths[slot])) {
+                continue;
+            }
+            let store = Layer::store_at(slot);
+            let path = format!(
+                "{root}/experts/exlr8-layer-{number:03}.{}.safetensors",
+                store.name()
+            );
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    l.files[slot] = None;
+                    continue;
+                }
+                Err(_) => return Err(Error::WidthFileMissing),
+            };
+            let memory: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+            // the selections borrow the view's header, so it lives as long as
+            // the mapping (the port's arena stand-in)
+            let v: &'static View<'static> = Box::leak(Box::new(View::parse(memory)?));
+            if let Some(value) = v.meta.get("layer") {
+                if meta::string(Some(value))?
+                    .parse::<u16>()
+                    .map_err(|_| Error::BadExlr8Layer)?
+                    != number
+                {
+                    return Err(Error::BadExlr8Layer);
+                }
+            }
+            if let Store::Trellis(h) = store
+                && let Some(value) = v.meta.get("k")
+            {
+                let w = meta::width(&serde_json::Value::from(
+                    meta::string(Some(value))?
+                        .parse::<f64>()
+                        .map_err(|_| Error::BadExlr8Widths)?,
+                ))?;
+                if w != h {
+                    return Err(Error::BadExlr8Widths);
+                }
+            }
+            l.views[slot] = Some((*v).clone());
+            for group in 0..2 {
+                if !(if group == 0 { l.widths[slot] } else { l.shared_widths[slot] }) {
+                    continue;
+                }
+                for (i, p) in [Proj::Gate, Proj::Up, Proj::Down].into_iter().enumerate() {
+                    if l.projections == 2 && p == Proj::Gate {
+                        continue;
+                    }
+                    let name = format!(
+                        "{}{}.{}",
+                        if group == 0 { "" } else { "shared." },
+                        if matches!(store, Store::Trellis(_)) {
+                            "trellis".to_owned()
+                        } else {
+                            store.name()
+                        },
+                        p.name()
+                    );
+                    let units = if group == 0 { l.shape.units() } else { l.shared_units };
+                    let experts = if group == 0 { l.shape.experts } else { 1 };
+                    let bytes = store.unit_bytes(l.shape.hidden)?;
+                    let mut stride = bytes;
+                    if matches!(store, Store::Trellis(_))
+                        && let Some(value) = v.meta.get("pad_halves")
+                        && meta::string(Some(value))? == "true"
+                    {
+                        stride = bytes
+                            .checked_add(65535)
+                            .ok_or(Error::BadExlr8Geometry)?
+                            & !0xFFFFusize;
+                    }
+                    let expected = experts
+                        .checked_mul(units)
+                        .and_then(|n| n.checked_mul(stride))
+                        .ok_or(Error::BadExlr8Geometry)?;
+                    if let Store::Trellis(h) = store {
+                        let s = v
+                            .resolve(&name, h, experts)
+                            .map_err(|_| Error::MissingExlr8Codebook)?;
+                        if !s.tensor.is(tensorfold_safetensors::DType::U8, &[expected]) {
+                            return Err(Error::BadExlr8Shape);
+                        }
+                        l.selections[slot][group][i] = Some(s);
+                    } else {
+                        let _ = v.tensor(name.as_str(), tensorfold_safetensors::DType::U8, &[expected])?;
+                    }
+                }
+            }
+            l.files[slot] = Some((*v).clone());
+        }
+        Ok(l)
+    }
+
     /// The geometry the index declares, its signs tensor the hidden width
     /// (exlr8_layer.zig:246 inferGeometry).
     ///
@@ -186,6 +380,7 @@ impl From<crate::exlr8_profiles::Error> for Error {
         Error::BadExlr8Geometry
     }
 }
+
 
 /// The signs tensor's values, each 1 or -1
 /// (exlr8_layer.zig:237 signs).

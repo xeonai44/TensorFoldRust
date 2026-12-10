@@ -6,7 +6,7 @@
 use tensorfold_safetensors::Tensor;
 
 use crate::exlr8_codebooks::Trellis;
-use crate::exlr8_codec;
+use crate::exlr8_codec as codec;
 use crate::exl3_format::f64_of_f16_bits;
 use crate::exlr8_metadata::View;
 use crate::exlr8_native::Native;
