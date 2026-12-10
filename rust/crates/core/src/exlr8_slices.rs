@@ -352,3 +352,125 @@ fn layer_value(value: &Value, layer: u16) -> Result<Option<Value>, Error> {
     }
     Ok(None)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exlr8_fixture::{Item, view};
+
+    /// One rank's slice admits its store, ranks and unit size, reads its
+    /// layer's packed tensors and identity, and refuses a wrong set or rank
+    /// (exlr8_slices.zig:16-120).
+    #[test]
+    fn a_slice_reads_its_layer_identity() {
+        let units: Vec<u8> = [0i16, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let offsets = vec![0u8; 3 * 8];
+        let sums = vec![0u8; 3 * 8];
+        let chan = vec![0u8; 3 * 128 * 2];
+        // block rows: experts + 1 = 257, three projections, one hidden group
+        let block = vec![0u8; 257 * 3 * 2];
+        let signs = vec![1u8; 2 * 128];
+        let codebook = [0u8];
+        let metadata = serde_json::json!({
+            "format": "exlr8-v2-index-slice",
+            "model": "GlmMoeDsaForCausalLM",
+            "hidden_size": "128",
+            "tp": "1",
+            "rank": "0",
+            "k": "2",
+            "half_bytes": "4096",
+            "set_id": "set-a",
+            "codebooks": "{\"0\": \"mcg 0xCBAC1FED\"}",
+        });
+        let items = [
+            Item {
+                name: "L000.units",
+                dtype: "I16",
+                shape: &[1, 2],
+                bytes: &units,
+            },
+            Item {
+                name: "L000.offset",
+                dtype: "I64",
+                shape: &[1, 3],
+                bytes: &offsets,
+            },
+            Item {
+                name: "L000.checksum",
+                dtype: "U64",
+                shape: &[1, 3],
+                bytes: &sums,
+            },
+            Item {
+                name: "L000.chan",
+                dtype: "F16",
+                shape: &[1, 3, 128],
+                bytes: &chan,
+            },
+            Item {
+                name: "L000.block",
+                dtype: "F16",
+                shape: &[257, 3, 1],
+                bytes: &block,
+            },
+            Item {
+                name: "L000.signs",
+                dtype: "I8",
+                shape: &[2, 128],
+                bytes: &signs,
+            },
+            Item {
+                name: "L000.codebook",
+                dtype: "U8",
+                shape: &[1],
+                bytes: &codebook,
+            },
+        ];
+        let v = view(&metadata, &items).unwrap();
+        v.tensor("L000.offset", tensorfold_safetensors::DType::I64, &[1, 3])
+            .unwrap();
+        v.tensor("L000.checksum", tensorfold_safetensors::DType::U64, &[1, 3])
+            .unwrap();
+        v.tensor(
+            "L000.chan",
+            tensorfold_safetensors::DType::F16,
+            &[1, 3, 128],
+        )
+        .unwrap();
+        v.tensor(
+            "L000.block",
+            tensorfold_safetensors::DType::F16,
+            &[257, 3, 1],
+        )
+        .unwrap();
+        v.tensor("L000.signs", tensorfold_safetensors::DType::I8, &[2, 128])
+            .unwrap();
+        v.tensor("L000.codebook", tensorfold_safetensors::DType::U8, &[1])
+            .unwrap();
+        let slice = Slice::init(v, Some("set-a")).unwrap();
+        assert_eq!((slice.tp, slice.rank), (1, 0));
+        assert_eq!(slice.unit_bytes, 4096);
+        let layer = slice.layer(0).unwrap();
+        assert_eq!(layer.identity(0).unwrap(), (0, 0));
+        assert_eq!(layer.identity(1).err(), Some(Error::BadExlr8Unit));
+        assert_eq!(layer.books.len(), 1);
+        // a wrong set identity refuses
+        let v = view(&metadata, &items).unwrap();
+        assert_eq!(
+            Slice::init(v, Some("set-b")).err(),
+            Some(Error::Exlr8SliceIdentity)
+        );
+        // a rank past its TP count refuses
+        let bad = serde_json::json!({
+            "format": "exlr8-v2-index-slice",
+            "model": "GlmMoeDsaForCausalLM",
+            "hidden_size": "128",
+            "tp": "1",
+            "rank": "1",
+            "k": "2",
+            "half_bytes": "4096",
+        });
+        let v = view(&bad, &items).unwrap();
+        assert_eq!(Slice::init(v, None).err(), Some(Error::BadExlr8Shard));
+    }
+}
