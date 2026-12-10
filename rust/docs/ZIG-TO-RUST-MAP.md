@@ -5175,3 +5175,11 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/exlr8_slices.zig:123-193` (`unit`, `readUnit`, `healedUnit`, `verifyBase`) | ~70 | `crates/core/src/exlr8_slices.rs` | A packed unit read at its offset: the tensor bounds checked, the trellis book matched against the selected one (and the ids where a table selects them), the half's channel, block and signs taken from the slice, the base index's offset, length, checksum, channel and block verified against it (its own checksum too), and the heal through the overlay with its `slices.tpX....chan`/`block` overrides. Core 403/0 on macOS and 28 EXLR8 walks on the Ubuntu box, strict clippy clean. `bundled` (the pre-healed manifest slice) remains.
+
+## Ported (Phase 3, six-hundred-fifteenth tranche of the synced census -- the EXL8 core whole)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/exlr8_slices.zig:216-233` (`bundled`) | ~17 | `crates/core/src/exlr8_slices.rs` | The manifest's pre-healed slice for one rank: its `slices` metadata entry as the view's metadata (the format forced to the v4 index slice), the geometry re-parsed, the prefixed names taken, the slice admitted and marked pre-healed, and its identity checked against the rank and store asked. A missing entry is no bundle. The walk covers it over the slice fixture. |
+| -- | -- | -- | **With this the EXL8 core is whole**: every `core/exlr8*.zig` module the component needs is ported (`release`, `job`, `codec`, `codebooks`, `metadata`, `native`, `dense`, `descriptions`, `dense_files`, `dense_decode`, `profiles`, `qheal`, `profile_file`, `fixture`, `experts`, `layer`, `unit_decode`, `slices`). Core 403/0 on macOS and 28 EXLR8 walks on the Ubuntu box, strict all-target clippy clean. |
+
