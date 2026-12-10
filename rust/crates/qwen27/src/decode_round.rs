@@ -32,7 +32,6 @@ use crate::gpu_frame::{Field, Frame};
 use crate::gpu_weights::{self, Gdn};
 use crate::model::Model;
 use crate::round_plan::Round;
-use crate::runtime_sources as sources;
 use crate::simd_attention;
 use crate::taps::Taps;
 
