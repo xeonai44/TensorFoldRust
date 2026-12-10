@@ -37,30 +37,29 @@ pub enum Error {
     UnsupportedGemmaGeometry,
     UnsupportedGemmaRotary,
     UnsupportedGemmaQuantization,
-    Widths(crate::widths::Error),
+    GemmaWidthNotRead,
+    GemmaModuleUnquantized,
     Json,
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::Widths(e) => e.fmt(f),
-            other => f.write_str(match other {
-                Error::BadGemmaConfig => "BadGemmaConfig",
-                Error::BadGemmaContext => "BadGemmaContext",
-                Error::BadGemmaEos => "BadGemmaEos",
-                Error::GemmaMoeNotServed => "GemmaMoeNotServed",
-                Error::GemmaUnifiedNotServed => "GemmaUnifiedNotServed",
-                Error::GemmaPerLayerInputsNotServed => "GemmaPerLayerInputsNotServed",
-                Error::GemmaSharedKvNotServed => "GemmaSharedKvNotServed",
-                Error::GemmaKeysNotValues => "GemmaKeysNotValues",
-                Error::UnsupportedGemmaGeometry => "UnsupportedGemmaGeometry",
-                Error::UnsupportedGemmaRotary => "UnsupportedGemmaRotary",
-                Error::UnsupportedGemmaQuantization => "UnsupportedGemmaQuantization",
-                Error::Json => "Json",
-                Error::Widths(_) => unreachable!(),
-            }),
-        }
+        f.write_str(match self {
+            Error::BadGemmaConfig => "BadGemmaConfig",
+            Error::BadGemmaContext => "BadGemmaContext",
+            Error::BadGemmaEos => "BadGemmaEos",
+            Error::GemmaMoeNotServed => "GemmaMoeNotServed",
+            Error::GemmaUnifiedNotServed => "GemmaUnifiedNotServed",
+            Error::GemmaPerLayerInputsNotServed => "GemmaPerLayerInputsNotServed",
+            Error::GemmaSharedKvNotServed => "GemmaSharedKvNotServed",
+            Error::GemmaKeysNotValues => "GemmaKeysNotValues",
+            Error::UnsupportedGemmaGeometry => "UnsupportedGemmaGeometry",
+            Error::UnsupportedGemmaRotary => "UnsupportedGemmaRotary",
+            Error::UnsupportedGemmaQuantization => "UnsupportedGemmaQuantization",
+            Error::GemmaWidthNotRead => "GemmaWidthNotRead",
+            Error::GemmaModuleUnquantized => "GemmaModuleUnquantized",
+            Error::Json => "Json",
+        })
     }
 }
 
@@ -68,7 +67,13 @@ impl std::error::Error for Error {}
 
 impl From<crate::widths::Error> for Error {
     fn from(e: crate::widths::Error) -> Self {
-        Error::Widths(e)
+        match e {
+            crate::widths::Error::UnsupportedGemmaQuantization => {
+                Error::UnsupportedGemmaQuantization
+            }
+            crate::widths::Error::GemmaWidthNotRead => Error::GemmaWidthNotRead,
+            crate::widths::Error::GemmaModuleUnquantized => Error::GemmaModuleUnquantized,
+        }
     }
 }
 
@@ -733,5 +738,253 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn edited(from: &str, to: &str) -> Vec<u8> {
+        FIXTURE.replace(from, to).into_bytes()
+    }
+
+    fn edited_12b(edits: &[(&str, &str)]) -> Vec<u8> {
+        let mut bytes = FIXTURE_12B.to_owned();
+        for (from, to) in edits {
+            bytes = bytes.replace(from, to);
+        }
+        bytes.into_bytes()
+    }
+
+    fn edited_e4b(from: &str, to: &str) -> Vec<u8> {
+        FIXTURE_E4B.replace(from, to).into_bytes()
+    }
+
+    /// Malformed E-series geometries are refused, and well-formed other sizes
+    /// are not the E4B (config.zig:391).
+    #[test]
+    fn malformed_e_series_geometries_are_refused() {
+        let cases: [(&str, &str, Error); 13] = [
+            (
+                "\"num_kv_shared_layers\": 18",
+                "\"num_kv_shared_layers\": 42",
+                Error::BadGemmaConfig,
+            ),
+            (
+                "\"num_kv_shared_layers\": 18",
+                "\"num_kv_shared_layers\": -1",
+                Error::BadGemmaConfig,
+            ),
+            (
+                "\"num_kv_shared_layers\": 18",
+                "\"num_kv_shared_layers\": 41",
+                Error::BadGemmaConfig,
+            ),
+            (
+                "\"num_kv_shared_layers\": 18",
+                "\"num_kv_shared_layers\": 37",
+                Error::BadGemmaConfig,
+            ),
+            (
+                "\"hidden_size_per_layer_input\": 256",
+                "\"hidden_size_per_layer_input\": 0",
+                Error::BadGemmaConfig,
+            ),
+            (
+                "\"vocab_size_per_layer_input\": 262144",
+                "\"vocab_size_per_layer_input\": 0",
+                Error::BadGemmaConfig,
+            ),
+            (
+                "\"num_kv_shared_layers\": 18",
+                "\"num_kv_shared_layers\": 12",
+                Error::UnsupportedGemmaGeometry,
+            ),
+            (
+                "\"hidden_size_per_layer_input\": 256",
+                "\"hidden_size_per_layer_input\": 128",
+                Error::UnsupportedGemmaGeometry,
+            ),
+            (
+                "\"vocab_size_per_layer_input\": 262144",
+                "\"vocab_size_per_layer_input\": 1024",
+                Error::UnsupportedGemmaGeometry,
+            ),
+            (
+                "\"attention_k_eq_v\": false",
+                "\"attention_k_eq_v\": true",
+                Error::UnsupportedGemmaGeometry,
+            ),
+            (
+                "\"num_global_key_value_heads\": null",
+                "\"num_global_key_value_heads\": 4",
+                Error::UnsupportedGemmaGeometry,
+            ),
+            (
+                "\"sliding_window\": 512",
+                "\"sliding_window\": 1024",
+                Error::UnsupportedGemmaGeometry,
+            ),
+            (
+                "\"num_hidden_layers\": 42",
+                "\"num_hidden_layers\": 48",
+                Error::UnsupportedGemmaGeometry,
+            ),
+        ];
+        for (from, to, want) in cases {
+            let bytes = edited_e4b(from, to);
+            assert_ne!(bytes, FIXTURE_E4B.as_bytes());
+            assert_eq!(parse(&bytes).err(), Some(want), "{from} -> {to}");
+        }
+    }
+
+    /// A model type with the other geometry's sizes is refused
+    /// (config.zig:434).
+    #[test]
+    fn a_model_type_with_the_other_geometry_is_refused() {
+        let dense12b = edited_12b(&[(
+            "\"model_type\": \"gemma4_unified\",",
+            "\"model_type\": \"gemma4\",",
+        )]);
+        assert_eq!(
+            parse(&dense12b).err(),
+            Some(Error::UnsupportedGemmaGeometry)
+        );
+        let unified31b = edited(
+            "\"model_type\": \"gemma4\"",
+            "\"model_type\": \"gemma4_unified\"",
+        );
+        let unified31b_text = String::from_utf8(unified31b)
+            .unwrap()
+            .replace("\"gemma4_text\"", "\"gemma4_unified_text\"");
+        assert_eq!(
+            parse(unified31b_text.as_bytes()).err(),
+            Some(Error::UnsupportedGemmaGeometry)
+        );
+        assert_eq!(
+            parse(&edited_12b(&[(
+                "\"num_hidden_layers\": 48",
+                "\"num_hidden_layers\": 60"
+            )]))
+            .err(),
+            Some(Error::UnsupportedGemmaGeometry)
+        );
+        assert_eq!(
+            parse(&edited_12b(&[(
+                "\"num_key_value_heads\": 8",
+                "\"num_key_value_heads\": 16"
+            )]))
+            .err(),
+            Some(Error::UnsupportedGemmaGeometry)
+        );
+    }
+
+    /// Each other unified layout is refused by name (config.zig:451).
+    #[test]
+    fn each_other_unified_layout_is_refused() {
+        let cases: [(&str, &str, Error); 5] = [
+            (
+                "\"model_type\": \"gemma4_unified_text\"",
+                "\"model_type\": \"gemma4_text\"",
+                Error::GemmaUnifiedNotServed,
+            ),
+            (
+                "\"hidden_size_per_layer_input\": 0",
+                "\"hidden_size_per_layer_input\": 256",
+                Error::UnsupportedGemmaGeometry,
+            ),
+            (
+                "\"num_kv_shared_layers\": 0",
+                "\"num_kv_shared_layers\": 18",
+                Error::UnsupportedGemmaGeometry,
+            ),
+            (
+                "\"enable_moe_block\": false",
+                "\"enable_moe_block\": true",
+                Error::GemmaMoeNotServed,
+            ),
+            (
+                "\"bits\": 4",
+                "\"bits\": 7",
+                Error::UnsupportedGemmaQuantization,
+            ),
+        ];
+        for (from, to, want) in cases {
+            let bytes = edited_12b(&[(from, to)]);
+            assert_ne!(bytes, FIXTURE_12B.as_bytes());
+            assert_eq!(parse(&bytes).err(), Some(want), "{from} -> {to}");
+        }
+    }
+
+    /// Each other Gemma 4 layout is refused by name (config.zig:468).
+    #[test]
+    fn each_other_gemma4_layout_is_refused() {
+        let cases: [(&str, &str, Error); 6] = [
+            (
+                "\"enable_moe_block\": false",
+                "\"enable_moe_block\": true",
+                Error::GemmaMoeNotServed,
+            ),
+            (
+                "\"model_type\": \"gemma4\"",
+                "\"model_type\": \"gemma4_unified\"",
+                Error::GemmaUnifiedNotServed,
+            ),
+            (
+                "\"attention_k_eq_v\": true",
+                "\"attention_k_eq_v\": false",
+                Error::BadGemmaConfig,
+            ),
+            (
+                "\"num_kv_shared_layers\": 0",
+                "\"num_kv_shared_layers\": 18",
+                Error::BadGemmaConfig,
+            ),
+            (
+                "\"hidden_size_per_layer_input\": 0",
+                "\"hidden_size_per_layer_input\": 256",
+                Error::UnsupportedGemmaGeometry,
+            ),
+            (
+                "\"sliding_window\": 1024",
+                "\"sliding_window\": 512",
+                Error::UnsupportedGemmaGeometry,
+            ),
+        ];
+        for (from, to, want) in cases {
+            let bytes = edited(from, to);
+            assert_ne!(bytes, FIXTURE.as_bytes());
+            assert_eq!(parse(&bytes).err(), Some(want), "{from} -> {to}");
+        }
+    }
+
+    /// Other widths are admitted per module, and quantization_config must
+    /// agree (config.zig:486).
+    #[test]
+    fn other_widths_are_admitted_and_the_second_table_must_agree() {
+        let eight = edited_12b(&[("\"bits\": 4", "\"bits\": 8")]); // both tables
+        let c8 = parse(&eight).unwrap();
+        assert_eq!(c8.widths.of(47, crate::widths::Module::Down).bits, 8);
+        assert!(!c8.widths.all_fast(c8.geo.layers));
+        assert!(parse(FIXTURE_12B.as_bytes()).unwrap().widths.all_fast(48));
+        let entry = "\"group_size\": 64, \"language_model.model.layers.0.mlp.down_proj\": {\"bits\": 8, \"group_size\": 64},";
+        let one = edited(
+            "\"quantization\": {\n        \"group_size\": 64,",
+            &format!("\"quantization\": {{{entry}"),
+        );
+        assert_ne!(one, FIXTURE.as_bytes());
+        // quantization_config disagrees
+        assert_eq!(parse(&one).err(), Some(Error::UnsupportedGemmaQuantization));
+        let both = edited("\"group_size\": 64,", entry);
+        let c = parse(&both).unwrap();
+        assert_eq!(c.widths.of(0, crate::widths::Module::Down).bits, 8);
+        assert_eq!(c.widths.of(1, crate::widths::Module::Down).bits, 4);
+    }
+
+    /// The E4B's global layers store a v_proj, so an entry for it is read
+    /// (config.zig:506).
+    #[test]
+    fn the_e4b_global_v_proj_entry_is_read() {
+        let entry = "\"group_size\": 64, \"language_model.model.layers.5.self_attn.v_proj\": {\"bits\": 8, \"group_size\": 64},";
+        let bytes = edited_e4b("\"group_size\": 64,", entry);
+        let c = parse(&bytes).unwrap();
+        assert_eq!(c.widths.of(5, crate::widths::Module::V).bits, 8);
+        assert_eq!(c.widths.of(4, crate::widths::Module::V).bits, 4);
     }
 }
