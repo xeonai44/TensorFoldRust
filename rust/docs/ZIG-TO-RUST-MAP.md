@@ -5139,3 +5139,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/exlr8_native.zig` | 46 | `crates/core/src/exlr8_native.rs` | A native expert unit keeping the source FP4/FP8 bytes (no trellis rotation or side vector): the store, hidden width, down flag, bytes and checksum, with the checksum verify, the rows and columns by direction, and the decode -- mxfp4 codes at their block scales or E4M3 values at theirs, a trellis store, a byte count that is not the unit's or a wrong output length refused by name. A walk pins the verify, the direction's shape, a zero decode, the three refusals and an fp8 decode. Core 391/0 on macOS and the walk on the Ubuntu box, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-ninth tranche of the synced census -- the EXLR8 fixture)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/exlr8_fixture.zig` | 31 | `crates/core/src/exlr8_fixture.rs` | The specification-built in-memory containers the reader and corruption-control walks use: an image over a metadata document and named tensors (each with its dtype, shape and bytes, the offsets laid end to end) parsed as a metadata view, and the 64-byte `i64[8]` record. The image is leaked so the view may borrow it, as upstream's arena owns it for the test's life. A walk pins the view's tensor reads and the record's words. Core 392/0 on macOS and the walk on the Ubuntu box, strict all-target clippy clean. |
