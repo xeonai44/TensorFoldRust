@@ -154,6 +154,7 @@ pub mod speech_guard;
 pub mod stagger;
 pub mod startup_receipt;
 pub mod tfq_ranges;
+pub mod tfq_tp;
 
 pub mod affine4;
 pub mod affine4_host;
@@ -186,9 +187,13 @@ pub mod template;
 pub mod test_rng;
 pub mod tfq3_format;
 pub mod tfq5_format;
+#[cfg(test)]
+pub mod tfq5_fixtures;
 pub mod tfq5_mixed;
 #[cfg(target_os = "macos")]
 pub mod tfq5_metal;
+#[cfg(target_os = "macos")]
+pub mod tfq5_metal_store;
 pub mod tfq5_tables;
 pub mod tfq3_row_signs;
 pub mod tokenizer;
