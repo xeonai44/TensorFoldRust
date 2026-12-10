@@ -4637,3 +4637,9 @@ The first Linux build (on the Ubuntu machine, Rust 1.98) found the port's gating
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/weights/slicing.zig` | 124 | `crates/qwen35/src/slicing.rs` (+ `host`'s `Mlp`/`Layer`) | The tensor-parallel cuts of a loaded layer: **`localSpec`** (the rank's heads, key and value heads, the vocabulary checked whole, at least one KV head), **`segments`** (each segment of a concatenated output split evenly), **`kvSpan`** (whole KV heads, or one head kept by its query ranks when there are fewer heads than ranks), **`vocabRows`**, **`mlp`** (the dense gate/up rows and down groups, or the routed experts' rank slice) and **`layer`** (a full layer's q/k/v rows, KV spans and o columns; a linear layer's qkv segments with its conv, z, a/b and their tables, out columns). **`Error`** joins the uneven split, the KV-head refusal and the MLX cut's geometry. The host gains the `Mlp` union and `Layer` shape. Both upstream walks pass (a KV head kept by its query ranks, the non-whole refusal), plus a segments/local-spec walk. The `layer` walk needs a whole-layer fixture and is the next unit. Qwen35 31/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-twenty-sixth tranche of the synced census -- the whole-layer slice walk)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen3_5/weights/slicing.zig:61-87` (`layer`, walked) | -- | `crates/qwen35/src/slicing.rs` (tests) + `spec`'s test sample | The whole full layer cut on a rank: q's rows halved from the doubled projection width, k and v's KV spans, o's column groups, and the dense MLP's gate/up rows and down groups -- every projection's shape checked after the cut. The shared `Spec::sample()` test spec rides it. Qwen35 32/0, strict all-target clippy clean. |

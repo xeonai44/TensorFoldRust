@@ -212,6 +212,66 @@ mod tests {
         ));
     }
 
+    /// A whole full layer cuts its q/k/v rows, its KV spans and o columns,
+    /// and its dense MLP's rows and groups (slicing.zig:61).
+    #[test]
+    fn a_full_layer_slices_its_projections() {
+        use crate::host::{Body, DenseMlp, Full, Mlp};
+        use tensorfold_core::quant::dense;
+        use tensorfold_safetensors::{DType, Tensor};
+
+        static NORM_SHAPE: [usize; 1] = [8];
+        static NORM: [u8; 32] = [0; 32];
+        fn tensor() -> Tensor<'static> {
+            Tensor {
+                dtype: DType::F32,
+                shape: &NORM_SHAPE,
+                data: &NORM,
+            }
+        }
+        fn projection(rows: usize, cols: usize) -> Projection<'static> {
+            Projection::Dense(dense::Host {
+                weight: dense::Weight {
+                    dtype: DType::F32,
+                    shape: vec![rows, cols],
+                    data: std::borrow::Cow::Owned(vec![0; rows * cols * 4]),
+                },
+            })
+        }
+        let spec = Spec::sample();
+        let mut l = Layer {
+            body: Body::Full(Full {
+                input_norm: tensor(),
+                post_norm: tensor(),
+                q: projection(spec.heads * spec.head_dim * 2, 128),
+                k: projection(spec.kv_heads * spec.head_dim, 128),
+                v: projection(spec.kv_heads * spec.head_dim, 128),
+                o: projection(512, 128),
+                q_norm: tensor(),
+                k_norm: tensor(),
+                mlp: Mlp::Dense(DenseMlp {
+                    gate: projection(256, 128),
+                    up: projection(256, 128),
+                    down: projection(512, 128),
+                }),
+            }),
+        };
+        layer(&mut l, &spec, Rank { rank: 0, world: 2 }).unwrap();
+        let Body::Full(f) = &l.body else {
+            unreachable!()
+        };
+        assert_eq!(f.q.rows(), spec.heads * spec.head_dim);
+        assert_eq!(f.k.rows(), spec.kv_heads * spec.head_dim / 2);
+        assert_eq!(f.v.rows(), spec.kv_heads * spec.head_dim / 2);
+        assert_eq!(f.o.bytes(), 512 * 64 * 4);
+        let Mlp::Dense(d) = &f.mlp else {
+            unreachable!()
+        };
+        assert_eq!(d.gate.rows(), 128);
+        assert_eq!(d.up.rows(), 128);
+        assert_eq!(d.down.bytes(), 512 * 64 * 4);
+    }
+
     /// Segments concatenate their splits end to end, and the local spec keeps
     /// the vocabulary whole while halving the heads.
     #[test]
@@ -233,33 +293,7 @@ mod tests {
             Err(Error::UnevenSplit)
         ));
 
-        let spec = Spec {
-            hidden: 2048,
-            intermediate: 6144,
-            n_layers: 24,
-            heads: 16,
-            kv_heads: 4,
-            head_dim: 256,
-            key_heads: 16,
-            value_heads: 32,
-            key_dim: 128,
-            value_dim: 128,
-            conv: 4,
-            vocab: 1000,
-            eps: 1e-6,
-            rope_theta: 1e7,
-            rotary_dim: 64,
-            bits: 4,
-            group: 64,
-            experts: 0,
-            top_k: 0,
-            moe_width: 0,
-            shared_width: 0,
-            mtp_layers: 0,
-            full_layers: [false; crate::config_checks::MAX_LAYERS],
-            mrope: crate::config_checks::Mrope::default(),
-            max_position: 262144,
-        };
+        let spec = Spec::sample();
         let local = local_spec(&spec, Rank { rank: 0, world: 2 }).unwrap();
         assert_eq!(local.heads, 8);
         assert_eq!(local.key_heads, 8);

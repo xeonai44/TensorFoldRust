@@ -325,6 +325,40 @@ pub fn geometry(tower: &Map<String, Value>, bits: u8, group_size: u16) -> Result
 }
 
 #[cfg(test)]
+impl Spec {
+    /// A small served spec for the cuts' walks.
+    pub fn sample() -> Spec {
+        Spec {
+            hidden: 2048,
+            intermediate: 6144,
+            n_layers: 24,
+            heads: 16,
+            kv_heads: 4,
+            head_dim: 256,
+            key_heads: 16,
+            value_heads: 32,
+            key_dim: 128,
+            value_dim: 128,
+            conv: 4,
+            vocab: 1000,
+            eps: 1e-6,
+            rope_theta: 1e7,
+            rotary_dim: 64,
+            bits: 4,
+            group: 64,
+            experts: 0,
+            top_k: 0,
+            moe_width: 0,
+            shared_width: 0,
+            mtp_layers: 0,
+            full_layers: [false; MAX_LAYERS],
+            mrope: checks::Mrope::default(),
+            max_position: 262144,
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
