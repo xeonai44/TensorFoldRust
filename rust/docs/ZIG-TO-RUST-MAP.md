@@ -4749,3 +4749,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/round_fingerprint.zig` | 21 | `crates/qwen27/src/round_fingerprint.rs` | The identity of the exact row plan held between verify and keep: a SHA-256 over the rows' ids, slots, feed and draw positions and firsts, then each window's start, taps, parents and conv lookups, in their native bytes. A walk pins determinism and sensitivity to a changed id. Qwen27 137/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-forty-fourth tranche of the synced census -- the server's small leaves)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/cached_tokens.zig`, `gguf_refusal.zig`, `clock.zig` | 22 | `crates/server/src/{cached_tokens,gguf_refusal,clock}.rs` | The engine's cached-token count clamped to its prompt (one value for the reply, its done line and the counter); the GGUF serving refusal by a path's extension in any case; and the monotonic clock in nanoseconds (a process base) and seconds. Three walks pin the clamp, the extension match and the monotonic seconds. `chat_delta` and `thinking_reserve` wait on the reply-text delta and the engine request the port does not have yet. Server 227/0, strict all-target clippy clean. |
