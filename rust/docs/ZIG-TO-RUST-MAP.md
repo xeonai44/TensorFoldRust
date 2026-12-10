@@ -4429,3 +4429,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/qsa_control_source.zig` | 94 | `crates/qwen4/src/qsa_control_source.rs` | The QSA kernels' planted faults: **`Control`**, **`frontend`** (the normalization/rotary/pooling stores nan-guarded, repeat-added or dead-tailed, the repeat arguments on the prep and pool functions, the helper prepended, the pack; sums halving the two `simd_sum(x*x)`), **`scores`** (the dot halved, or the scaled score nan-guarded, repeat-added or dead-tailed, with the scores function's repeat argument and pack), **`selection`** (no sums; the nan guard, the dead tail, the three repeat-added key writes, the select function's repeat argument and pack), **`attention`** (the merge sum halved, or the output nan-guarded, repeat-added or tail-gated, with the merge function's repeat argument and pack) and **`Error`** (the geometry edit's, the pack's, or the selection's no-sums). A synthetic production text with every marker, function and reduction exercises every fault (upstream has no test file; the real generator's text source is not ported). Qwen4 106/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-ninety-first tranche of the synced census — the Nemotron config types)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/nemotron/config_types.zig` | 35 | `crates/nemotron/src/config_types.rs` | The config refusal text (the port shares `core::modelopt::Why`, the same 320-byte cut) and the affine matrix **`Width`** (bits and group, the 4-bit kernels' 4/64 default) with **`four`** (the 4-bit kernels' width) and **`readable`** (2 to 8 bits but 7, groups of 32, 64 or 128). Two walks pin the default and the readable table. Nemotron 66/0, strict clippy clean. |
