@@ -675,3 +675,23 @@ integration it belongs to.
 Everything before it is ported with upstream walks, tagged and pushed; the port is
 explicitly unfinished there, and `engine_warm::all` and `engine_widths::apply`'s Metal half
 remain open until the runtime model lands.
+
+## ADR-037: The aggregator's host union needs one ownership shape
+
+**Context:** `quant.zig`'s `Host` union dispatches `read`, `halves` and the
+slice functions per format. The port's formats disagree in shape: the MLX read
+owns a possible table conversion (`Packed`) while its slices return leaked
+`Host<'static>` views; the dense read borrows the checkpoint and its slices stay
+borrowed from the source. `experts.zig::sliceRank` calls `quant.sliceStack` on
+the union, so the disagreement blocks it.
+
+**Decision:** Do not resolve it by leaking the dense cuts or by making the MLX
+read leak its tables. The next unit is a small ownership redesign of the
+aggregator: one host type per format that both reads and slices return (an
+owning `Cow`-based view for MLX, the borrowed view for dense), so the union's
+dispatch keeps one lifetime per format. `experts.zig` follows it.
+
+**Consequences:** `experts.zig`, the warm path's run-bound half and the engine's
+Metal width application stay open until that redesign lands; the format
+readers and the aggregator's read/detect half are ported, walked, tagged and
+pushed.
