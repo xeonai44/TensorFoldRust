@@ -6,6 +6,9 @@
 
 use std::path::Path;
 
+use tensorfold_core::exlr8_metadata::Store;
+use tensorfold_core::exlr8_profiles::Document;
+
 use crate::fields::{Problem, UnsupportedQwen4};
 
 /// A profile's name is one path component of at most a hundred bytes
@@ -75,6 +78,62 @@ pub fn profile(
         found = Some(stem.trim_end_matches(".json").to_owned());
     }
     found.ok_or_else(|| p.reject("EXLR8 manifests: no documented profile file"))
+}
+
+/// The stores a layer's experts select, a per-unit width resolved
+/// (exlr8_experts.zig:169 selectedStores): every one must be a trellis the
+/// manifest documents.
+///
+/// # Errors
+/// [`Error::UndocumentedQwen4ExpertStore`] for another store, or the
+/// document's refusal.
+pub fn selected_stores(
+    doc: &Document<'_>,
+    layer: usize,
+    experts: usize,
+    units: usize,
+) -> Result<[bool; 15], Error> {
+    let mut out = [false; 15];
+    for e in 0..experts {
+        for proj in [
+            tensorfold_core::exlr8_profiles::Proj::Gate,
+            tensorfold_core::exlr8_profiles::Proj::Up,
+            tensorfold_core::exlr8_profiles::Proj::Down,
+        ] {
+            for u in 0..units {
+                let s = doc.selected(layer, Some(e), proj, u)?;
+                let Store::Trellis(h) = s else {
+                    return Err(Error::UndocumentedQwen4ExpertStore);
+                };
+                out[usize::from(h)] = true;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The qwen4 EXLR8 reader's refusals (its own set over the manifest's).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    UndocumentedQwen4ExpertStore,
+    Manifest(tensorfold_core::exlr8_profiles::Error),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::UndocumentedQwen4ExpertStore => f.write_str("UndocumentedQwen4ExpertStore"),
+            Error::Manifest(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<tensorfold_core::exlr8_profiles::Error> for Error {
+    fn from(e: tensorfold_core::exlr8_profiles::Error) -> Self {
+        Error::Manifest(e)
+    }
 }
 
 /// FORMAT.md's Manifest safetensors permits vectors and matrix side data,
@@ -219,5 +278,34 @@ mod tests {
         std::fs::write(d.join("exlr8-x.safetensors"), b"changed").unwrap();
         assert!(hash(&d, "exlr8-x.safetensors", &mut p).is_err());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Every expert unit's store is marked (the shared expert's included),
+    /// and a store outside the trellis widths refuses
+    /// (exlr8_experts.zig:169).
+    #[test]
+    fn the_selected_stores_mark_each_width() {
+        use tensorfold_core::exlr8_profiles::Document;
+        let doc = Document::parse(
+            r#"{"format":"exlr8-v2-manifest","name":"t","layers":{"0":{
+                "gate":[[4,6],[4,6]],"up":[[4,6],[4,6]],"down":[4,6],
+                "shared":{"gate":[4,4],"up":[4,4],"down":4}}}}"#,
+        )
+        .unwrap();
+        let stores = selected_stores(&doc, 0, 2, 2).unwrap();
+        assert!(stores[8] && stores[12]); // bits 4 and 6 are halves 8 and 12
+        assert_eq!(stores.iter().filter(|s| **s).count(), 2);
+        // a store outside the trellis widths
+        let doc = Document::parse(
+            r#"{"format":"exlr8-v2-manifest","name":"t","layers":{"0":{
+                "gate":[["mxfp4","mxfp4"],["mxfp4","mxfp4"]],
+                "up":[[4,4],[4,4]],"down":[4,4],
+                "shared":{"gate":[4,4],"up":[4,4],"down":4}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            selected_stores(&doc, 0, 2, 2).err(),
+            Some(Error::UndocumentedQwen4ExpertStore)
+        );
     }
 }
