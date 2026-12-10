@@ -13,6 +13,7 @@ use tensorfold_safetensors::Tensor;
 #[derive(Clone, Debug)]
 pub enum Projection<'a> {
     Mlx(mlx_dequant::Packed<'a>),
+    Nvfp4(tensorfold_core::quant::nvfp4::Host<'a>),
     Dense(dense::Host<'a>),
     Bf16(bf16::Host<'a>),
     Fp8(StoredFp8<'a>),
@@ -23,6 +24,7 @@ impl Projection<'_> {
     pub fn rows(&self) -> usize {
         match self {
             Projection::Mlx(h) => mlx_dequant::rows(&h.host()),
+            Projection::Nvfp4(h) => tensorfold_core::quant::nvfp4::rows(h),
             Projection::Dense(h) => dense::rows(h),
             Projection::Bf16(h) => bf16::rows(h),
             Projection::Fp8(h) => h.rows(),
@@ -33,6 +35,7 @@ impl Projection<'_> {
     pub fn bytes(&self) -> usize {
         match self {
             Projection::Mlx(h) => mlx_dequant::bytes(&h.host()),
+            Projection::Nvfp4(h) => tensorfold_core::quant::nvfp4::bytes(h),
             Projection::Dense(h) => dense::bytes(h),
             Projection::Bf16(h) => bf16::bytes(h),
             Projection::Fp8(h) => h.bytes(),
@@ -61,6 +64,7 @@ pub fn read<'a, R: aggregate::Registry>(
 pub enum SliceError {
     UnevenSplit,
     Mlx(mlx_dequant::Error),
+    Nvfp4(tensorfold_core::quant::nvfp4::Error),
 }
 
 impl std::fmt::Display for SliceError {
@@ -68,6 +72,7 @@ impl std::fmt::Display for SliceError {
         match self {
             SliceError::UnevenSplit => f.write_str("UnevenSplit"),
             SliceError::Mlx(e) => e.fmt(f),
+            SliceError::Nvfp4(e) => e.fmt(f),
         }
     }
 }
@@ -83,6 +88,32 @@ impl From<slice::UnevenSplit> for SliceError {
 impl From<mlx_dequant::Error> for SliceError {
     fn from(e: mlx_dequant::Error) -> Self {
         SliceError::Mlx(e)
+    }
+}
+
+impl From<tensorfold_core::quant::nvfp4::Error> for SliceError {
+    fn from(e: tensorfold_core::quant::nvfp4::Error) -> Self {
+        SliceError::Nvfp4(e)
+    }
+}
+
+/// A tensor owning its bytes (the port's arena stand-in).
+fn tensor_static(t: Tensor<'_>) -> Tensor<'static> {
+    Tensor {
+        dtype: t.dtype,
+        shape: Box::leak(t.shape.to_vec().into_boxed_slice()),
+        data: Box::leak(t.data.to_vec().into_boxed_slice()),
+    }
+}
+
+/// The NVFP4 host owning its bytes.
+fn nvfp4_static(
+    h: tensorfold_core::quant::nvfp4::Host<'_>,
+) -> tensorfold_core::quant::nvfp4::Host<'static> {
+    tensorfold_core::quant::nvfp4::Host {
+        weight: tensor_static(h.weight),
+        scale: tensor_static(h.scale),
+        global: Box::leak(h.global.to_vec().into_boxed_slice()),
     }
 }
 
@@ -112,6 +143,13 @@ pub fn halves(p: Projection<'_>) -> Result<[Projection<'static>; 2], SliceError>
         Projection::Bf16(x) => {
             let [a, b] = bf16::halves(&x)?;
             [Projection::Bf16(a), Projection::Bf16(b)]
+        }
+        Projection::Nvfp4(x) => {
+            let [a, b] = tensorfold_core::quant::nvfp4::halves(&x)?;
+            [
+                Projection::Nvfp4(nvfp4_static(a)),
+                Projection::Nvfp4(nvfp4_static(b)),
+            ]
         }
         Projection::Fp8(x) => {
             let [a, b] = fp8_halves(x)?;
@@ -165,6 +203,9 @@ pub fn slice_rows(
         )),
         Projection::Dense(x) => Projection::Dense(dense::slice_rows(&x, spans).into_owned()),
         Projection::Bf16(x) => Projection::Bf16(bf16::slice_rows(&x, spans)),
+        Projection::Nvfp4(x) => Projection::Nvfp4(nvfp4_static(
+            tensorfold_core::quant::nvfp4::slice_rows(&x, spans)?,
+        )),
         Projection::Fp8(_) => return Err(SliceError::UnevenSplit),
     })
 }
@@ -185,6 +226,9 @@ pub fn slice_cols(
         )),
         Projection::Dense(x) => Projection::Dense(dense::slice_cols(&x, r, what)?.into_owned()),
         Projection::Bf16(x) => Projection::Bf16(bf16::slice_cols(&x, r, what)?),
+        Projection::Nvfp4(x) => Projection::Nvfp4(nvfp4_static(
+            tensorfold_core::quant::nvfp4::slice_cols(&x, r, what)?,
+        )),
         Projection::Fp8(_) => return Err(SliceError::UnevenSplit),
     })
 }

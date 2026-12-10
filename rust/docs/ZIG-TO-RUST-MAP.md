@@ -4667,3 +4667,9 @@ The first Linux build (on the Ubuntu machine, Rust 1.98) found the port's gating
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/weights/modelopt.zig:14-36, 55-76` (the algorithm detection and the stored FP8 read) | ~35 | `crates/qwen35/src/weights_modelopt.rs` | The family's ModelOpt face over the core admission: the NVFP4 group, the **`Algo`** pair, **`algo`** (the tensors beside a weight: a second scale is NVFP4, one scale FP8, none neither -- the 320-byte name bound kept), and **`fp8`** (E4M3 `[N, K]` weights with one finite f32 scale, a zero/infinite/NaN scale or an E4M3 NaN code refused by name, the codes kept as stored for the product kernel). **`Error`** joins the table's and the refusal word. Two walks: the algorithm table, and the stored read with its scale and code refusals. The NVFP4 read waits on a table-as-store bridge (the core reader asks by shared reference, the table marks used through `&mut`). Qwen35 35/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-thirty-first tranche of the synced census -- the table-as-store bridge)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen3_5/weights/{table,host,modelopt}.zig` (the store shape and the NVFP4 read) | ~25 | `crates/qwen35/src/{table,host,weights_modelopt}.rs` | The table's used flags move behind a `RefCell`, so `Table::get`/`skip`/`unused` are shared reads -- upstream's `*const Table` shape -- and `Table` implements core's `Store`. The family **`read`** is then whole: a ModelOpt NVFP4 projection through the core reader, or the stored FP8. **`Projection`** gains the NVFP4 host (rows/bytes dispatched) and the slice dispatches cut it, owning their bytes like the others. A walk reads a tensor through the store by shared reference and sees it marked used. Qwen35 36/0, strict all-target clippy clean. |

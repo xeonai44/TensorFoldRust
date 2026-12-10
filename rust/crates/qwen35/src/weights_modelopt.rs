@@ -10,7 +10,7 @@ use tensorfold_core::modelopt::Why;
 use tensorfold_core::quant::convert;
 use tensorfold_safetensors::DType;
 
-use crate::host::StoredFp8;
+use crate::host::{Projection, StoredFp8};
 use crate::table::Table;
 
 /// Inputs sharing one NVFP4 scale (modelopt.zig:15).
@@ -69,7 +69,7 @@ pub fn algo(t: &Table, key: &str) -> Option<Algo> {
 /// # Errors
 /// [`Error::Table`] for a missing tensor, or [`Error::UnexpectedTensor`] for a
 /// bad dtype, rank, scale or a NaN code.
-pub fn fp8<'a>(t: &'a mut Table, key: &str, why: &mut Why) -> Result<StoredFp8<'a>, Error> {
+pub fn fp8<'a>(t: &'a Table, key: &str, why: &mut Why) -> Result<StoredFp8<'a>, Error> {
     let wname = format!("{key}.weight");
     let sname = format!("{key}.weight_scale");
     // mark both used (a mutable borrow each), then hold shared views
@@ -103,6 +103,25 @@ pub fn fp8<'a>(t: &'a mut Table, key: &str, why: &mut Why) -> Result<StoredFp8<'
         weight: w,
         scale: s,
     })
+}
+
+/// `key`'s projection: ModelOpt's NVFP4 and FP8 stay as stored, their kernels
+/// decoding in flight (modelopt.zig:39 read).
+///
+/// # Errors
+/// The core reader's or the FP8 checks' refusal.
+pub fn read<'a>(
+    t: &'a Table,
+    key: &str,
+    what: Algo,
+    why: &mut Why,
+) -> Result<Projection<'a>, Error> {
+    match what {
+        Algo::Nvfp4 => Ok(Projection::Nvfp4(
+            tensorfold_core::quant::nvfp4::read(t, key).map_err(|_| Error::UnexpectedTensor)?,
+        )),
+        Algo::Fp8 => Ok(Projection::Fp8(fp8(t, key, why)?)),
+    }
 }
 
 fn refuse<T>(why: &mut Why, key: &str, what: &str) -> Result<T, Error> {
@@ -222,20 +241,20 @@ mod tests {
                 },
             ],
         );
-        let mut t = t;
+        let t = t;
         let mut why = Why::default();
-        let p = fp8(&mut t, "x", &mut why).unwrap();
+        let p = fp8(&t, "x", &mut why).unwrap();
         assert_eq!(p.weight.data, codes);
         assert_eq!(convert::load(DType::F32, p.scale.data, 0), 2.0);
         let mut why = Why::default();
         assert!(matches!(
-            fp8(&mut t, "zero", &mut why),
+            fp8(&t, "zero", &mut why),
             Err(Error::UnexpectedTensor)
         ));
         assert!(why.text().contains("zero, infinite or nan"));
         let mut why = Why::default();
         assert!(matches!(
-            fp8(&mut t, "nan", &mut why),
+            fp8(&t, "nan", &mut why),
             Err(Error::UnexpectedTensor)
         ));
         assert!(why.text().contains("E4M3 nan code"));

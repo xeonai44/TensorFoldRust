@@ -15,6 +15,7 @@ pub enum Error {
     UnevenSplit,
     KvHeads,
     Mlx(tensorfold_core::quant::mlx_dequant::Error),
+    Nvfp4(tensorfold_core::quant::nvfp4::Error),
 }
 
 impl std::fmt::Display for Error {
@@ -23,6 +24,7 @@ impl std::fmt::Display for Error {
             Error::UnevenSplit => f.write_str("UnevenSplit"),
             Error::KvHeads => f.write_str("KvHeads"),
             Error::Mlx(e) => e.fmt(f),
+            Error::Nvfp4(e) => e.fmt(f),
         }
     }
 }
@@ -40,6 +42,7 @@ impl From<host::SliceError> for Error {
         match e {
             host::SliceError::UnevenSplit => Error::UnevenSplit,
             host::SliceError::Mlx(e) => Error::Mlx(e),
+            host::SliceError::Nvfp4(e) => Error::Nvfp4(e),
         }
     }
 }

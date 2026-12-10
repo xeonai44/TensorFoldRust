@@ -72,8 +72,9 @@ pub struct Table {
     pub files: Vec<Shard>,
     where_: HashMap<String, Where>,
     /// One flag a key, set when `get` hands its tensor out: what a full read
-    /// leaves is a leftover.
-    used: Vec<bool>,
+    /// leaves is a leftover. Interior mutability keeps `get` a shared read,
+    /// as upstream's `*const Table` is.
+    used: std::cell::RefCell<Vec<bool>>,
     /// A key prefix the table drops (`language_model.`).
     strip: String,
     pub quant: aggregate::Config,
@@ -125,7 +126,7 @@ impl Table {
         Ok(Table {
             files,
             where_,
-            used: vec![false; n],
+            used: std::cell::RefCell::new(vec![false; n]),
             strip: strip.to_owned(),
             quant,
             widen: false,
@@ -162,12 +163,12 @@ impl Table {
     ///
     /// # Errors
     /// [`Error::MissingTensor`] for a key the checkpoint does not hold.
-    pub fn get(&mut self, key: &str) -> Result<Tensor<'_>, Error> {
+    pub fn get(&self, key: &str) -> Result<Tensor<'_>, Error> {
         let Some(w) = self.where_.get(key) else {
             eprintln!("checkpoint has no tensor {key}");
             return Err(Error::MissingTensor);
         };
-        self.used[w.idx] = true;
+        self.used.borrow_mut()[w.idx] = true;
         Ok(self.files[w.file]
             .get(&w.stored)
             .expect("the table's names are the shard's"))
@@ -185,7 +186,7 @@ impl Table {
     pub fn skip(&mut self, prefix: &str) {
         for (key, w) in &self.where_ {
             if key.starts_with(prefix) {
-                self.used[w.idx] = true;
+                self.used.borrow_mut()[w.idx] = true;
             }
         }
     }
@@ -193,9 +194,10 @@ impl Table {
     /// The count of tensors no [`Table::get`] read, naming the first five
     /// outside tests (table.zig:113).
     pub fn unused(&self) -> usize {
+        let used = self.used.borrow();
         let mut n = 0;
         for (key, w) in &self.where_ {
-            if self.used[w.idx] {
+            if used[w.idx] {
                 continue;
             }
             n += 1;
@@ -231,6 +233,14 @@ impl Table {
             }
         }
         Ok(q.global)
+    }
+}
+
+impl tensorfold_core::quant::fp8::Store for Table {
+    /// The reader's shared tensor lookup (the used flag marks through the
+    /// interior mutability).
+    fn get(&self, name: &str) -> Result<Tensor<'_>, tensorfold_core::quant::types::Error> {
+        Table::get(self, name).map_err(|_| tensorfold_core::quant::types::Error::UnexpectedTensor)
     }
 }
 
@@ -660,6 +670,27 @@ mod tests {
         // the side file holds the head's first norm
         let source = mtp.mtp_source().unwrap().unwrap();
         assert!(source.side && !source.main);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The table is a shared `Store`: a reader asks by reference and the used
+    /// flag still marks.
+    #[test]
+    fn the_table_reads_as_a_shared_store() {
+        use tensorfold_core::quant::fp8::Store;
+        let d = dir("store");
+        let path = d.join("model.safetensors");
+        write_shard(&path, &["a.weight"]);
+        let t = Table::open(
+            &[path.to_str().unwrap().to_owned()],
+            "",
+            aggregate::Config::Bf16(()),
+        )
+        .unwrap();
+        let e = Store::get(&t, "a.weight").unwrap();
+        assert_eq!(e.data.len(), 8);
+        assert_eq!(t.unused(), 0);
+        assert!(Store::get(&t, "missing").is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
