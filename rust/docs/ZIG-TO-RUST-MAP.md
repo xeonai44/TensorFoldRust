@@ -4863,3 +4863,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/glm/dflash_candidates.zig` | 10 | `crates/glm/src/dflash_candidates.rs` | The candidate storage boundaries allocation, gather and host readback share: the device, host and read-back spans of a rank-rows block, each the same product. A walk pins the equal spans and the empty shape. This closes the last self-contained host leaf the global census scan found in a crate the workspace has (the rest sit in families with no crate yet, the qualification queue). GLM 47/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-sixty-third tranche of the synced census -- the KV page groups)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/kv_groups.zig` | 112 | `crates/core/src/kv_groups.rs` | A pool's groups sized by bytes: the four kinds, a group's bytes and its even split, the page fit of rows and of states, and the load report -- the shape with one layer's share of a page and the page bytes, and its line naming each group's row bytes, rows a page and padding (a window's ratio to a full row, a state run and a snapshot with their page counts and percentages). Three walks pin the split, the padding arithmetic and the report line. The first Linux check also caught a misplaced `#[cfg(target_os = "macos")]` from an earlier insertion (now restored to its own module), so the module runs on both platforms. Core 348/0 on macOS and 300/0 on the Ubuntu box, strict all-target clippy clean. |

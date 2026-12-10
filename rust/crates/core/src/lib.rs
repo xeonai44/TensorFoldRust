@@ -68,6 +68,7 @@ pub mod hc_pointwise;
 pub mod hc_pointwise_metal_impl;
 pub mod image_rows;
 pub mod json_depth;
+pub mod kv_groups;
 #[cfg(target_os = "macos")]
 pub mod kv_ledger;
 pub mod kv_reclaim;
