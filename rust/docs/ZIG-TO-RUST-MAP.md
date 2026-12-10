@@ -4959,3 +4959,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `platform/environment.zig:7-60` (the record) + `platform/environment_words.zig` | ~110 | `crates/core/src/environment.rs`, `crates/core/src/environment_words.rs` | The environment registry's base: the one refusal, the fifteen scopes, the twenty-three read kinds, the **`Rule`** record with every field and its default (the alias retirement release), its scope match, and whether a kind is a real; then the word shapes a row checks -- **`equal`** under the row's case rules, **`word_set`** (a bit a word, the all-ones switch, the exact entry count), **`name_count`** (a comma list's nonblank entries, control characters refused, one to max) and **`pair_count`** (each entry one colon between nonblank sides). The rule tables and the parse/check/read logic follow on this branch. Four walks pin the word set, the name and pair lists. Core 368/0 on macOS and the four walks on the Ubuntu box, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-seventy-ninth tranche of the synced census -- the environment rule tables)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `platform/environment.zig`'s stock rules + `environment_safe_rules.zig`, `environment_dsv41_rules.zig`, `environment_inkling2_rules.zig` | ~260 | `crates/core/src/environment_rules.rs` | The reviewed rule tables converted exactly from the source texts: the stock rows, the safe ones, the DeepSeek-V4.1 ones and Inkling 2 Mini's twenty-two (as a slice where upstream returns a fixed array). Each row's fields map to the ported `Rule` (the aliases' retirement release, the optional scopes and flags), 425 rows in all. A walk pins every name unique and every row carrying its help text. The parse/check/read logic follows. Core 369/0 on macOS and the environment walks on the Ubuntu box, strict all-target clippy clean. |
