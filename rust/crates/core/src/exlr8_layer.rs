@@ -6,7 +6,7 @@
 
 use tensorfold_safetensors::Tensor;
 
-use crate::exlr8_experts::{Half, Proj};
+use crate::exlr8_experts::{Entry, Half, Proj};
 use crate::exlr8_metadata::{self as meta, Geometry, Store, View};
 use crate::exlr8_native::Native;
 
@@ -79,6 +79,132 @@ impl<'a> Layer<'a> {
         }
     }
 
+    /// One expert half's read entry at width k (1 to 6) (exlr8_layer.zig:130 entry).
+    ///
+    /// # Errors
+    /// [`Error::UnsupportedExlr8Width`] for a width outside one to six.
+    pub fn entry(&self, expert: usize, proj: Proj, h: usize, k: u8) -> Result<Entry<'_>, Error> {
+        if k == 0 || k > 6 {
+            return Err(Error::UnsupportedExlr8Width);
+        }
+        self.store_entry(expert, proj, h, Store::Trellis(2 * k))
+    }
+
+    /// One expert half's read entry for a store: its offset and bytes from the
+    /// index, its checksum, and the channel, block and codebook of a trellis
+    /// (exlr8_layer.zig:134 storeEntry).
+    ///
+    /// # Errors
+    /// A bad expert, half, store or offset.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "mirrors upstream exlr8_layer.zig:134 storeEntry"
+    )]
+    pub fn store_entry(
+        &self,
+        expert: usize,
+        proj: Proj,
+        h: usize,
+        store: Store,
+    ) -> Result<Entry<'_>, Error> {
+        let slot = Self::slot_of(store)?;
+        if expert > self.shape.experts {
+            return Err(Error::BadExlr8Expert);
+        }
+        let shared = expert == self.shape.experts;
+        let units = if shared {
+            self.shared_units
+        } else {
+            self.shape.units()
+        };
+        let experts = if shared { 1 } else { self.shape.experts };
+        if h >= units {
+            return Err(Error::BadExlr8Half);
+        }
+        if !(if shared {
+            self.shared_widths[slot]
+        } else {
+            self.widths[slot]
+        }) {
+            return Err(Error::WidthNotStored);
+        }
+        let prefix = format!("{}{}", if shared { "shared." } else { "" }, store.name());
+        let index = self.view.tensor(
+            &format!("{prefix}.index"),
+            tensorfold_safetensors::DType::I64,
+            &[experts, self.projections, units, 2],
+        )?;
+        let e = if shared { 0 } else { expert };
+        let p = proj as usize;
+        let table_proj = if self.projections == 2 {
+            if proj == Proj::Gate {
+                return Err(Error::UnsupportedExlr8Gate);
+            }
+            p - 1
+        } else {
+            p
+        };
+        let at = (e * self.projections + table_proj) * units + h;
+        let word = |start: usize| {
+            i64::from_le_bytes(index.data[start..][..8].try_into().expect("8 bytes"))
+        };
+        let off = usize::try_from(word(at * 16)).map_err(|_| Error::BadExlr8Offset)?;
+        let bytes = usize::try_from(word(at * 16 + 8)).map_err(|_| Error::BadExlr8Offset)?;
+        if bytes
+            != store
+                .unit_bytes(self.shape.hidden)
+                .map_err(|_| Error::BadExlr8Offset)?
+        {
+            return Err(Error::BadExlr8Offset);
+        }
+        let sums = self.view.tensor(
+            &format!("{prefix}.checksum"),
+            tensorfold_safetensors::DType::U64,
+            &[experts, self.projections, units],
+        )?;
+        let checksum = u64::from_le_bytes(sums.data[at * 8..][..8].try_into().expect("8 bytes"));
+        let mut en = Entry {
+            off,
+            len: bytes,
+            chan: &[],
+            block: &[],
+            checksum,
+            codebook_id: None,
+        };
+        if let Store::Trellis(_) = store {
+            let channel = self.view.tensor(
+                &format!(
+                    "{prefix}.{}.{}",
+                    proj.name(),
+                    if proj == Proj::Down { "suh" } else { "svh" }
+                ),
+                tensorfold_safetensors::DType::F16,
+                &[experts, units * 128],
+            )?;
+            let blocks = self.view.tensor(
+                &format!(
+                    "{prefix}.{}.{}",
+                    proj.name(),
+                    if proj == Proj::Down {
+                        "sv_block"
+                    } else {
+                        "su_block"
+                    }
+                ),
+                tensorfold_safetensors::DType::F16,
+                &[experts, self.shape.hidden / 128],
+            )?;
+            en.chan = &channel.data[(e * units + h) * 256..][..256];
+            en.block = &blocks.data[e * self.shape.hidden / 64..][..self.shape.hidden / 64];
+            if let Some(s) = self.selections[slot][usize::from(shared)][p].as_ref()
+                && let Some(ids) = s.ids
+            {
+                en.codebook_id = Some(ids[e]);
+            }
+        }
+        Ok(en)
+    }
+
     /// The layer's index opened and read, its widths and signs loaded
     /// (exlr8_layer.zig:92 openIndex).
     ///
@@ -129,7 +255,8 @@ impl<'a> Layer<'a> {
                 }
                 l.shared_units = tensor_entry.shape[2];
             } else {
-                if tensor_entry.shape[0] != shape.experts || tensor_entry.shape[2] != shape.units() {
+                if tensor_entry.shape[0] != shape.experts || tensor_entry.shape[2] != shape.units()
+                {
                     return Err(Error::BadExlr8Geometry);
                 }
                 has_index = true;
@@ -221,7 +348,11 @@ impl<'a> Layer<'a> {
             }
             l.views[slot] = Some((*v).clone());
             for group in 0..2 {
-                if !(if group == 0 { l.widths[slot] } else { l.shared_widths[slot] }) {
+                if !(if group == 0 {
+                    l.widths[slot]
+                } else {
+                    l.shared_widths[slot]
+                }) {
                     continue;
                 }
                 for (i, p) in [Proj::Gate, Proj::Up, Proj::Down].into_iter().enumerate() {
@@ -238,7 +369,11 @@ impl<'a> Layer<'a> {
                         },
                         p.name()
                     );
-                    let units = if group == 0 { l.shape.units() } else { l.shared_units };
+                    let units = if group == 0 {
+                        l.shape.units()
+                    } else {
+                        l.shared_units
+                    };
                     let experts = if group == 0 { l.shape.experts } else { 1 };
                     let bytes = store.unit_bytes(l.shape.hidden)?;
                     let mut stride = bytes;
@@ -246,10 +381,8 @@ impl<'a> Layer<'a> {
                         && let Some(value) = v.meta.get("pad_halves")
                         && meta::string(Some(value))? == "true"
                     {
-                        stride = bytes
-                            .checked_add(65535)
-                            .ok_or(Error::BadExlr8Geometry)?
-                            & !0xFFFFusize;
+                        stride =
+                            bytes.checked_add(65535).ok_or(Error::BadExlr8Geometry)? & !0xFFFFusize;
                     }
                     let expected = experts
                         .checked_mul(units)
@@ -264,7 +397,11 @@ impl<'a> Layer<'a> {
                         }
                         l.selections[slot][group][i] = Some(s);
                     } else {
-                        let _ = v.tensor(name.as_str(), tensorfold_safetensors::DType::U8, &[expected])?;
+                        let _ = v.tensor(
+                            name.as_str(),
+                            tensorfold_safetensors::DType::U8,
+                            &[expected],
+                        )?;
                     }
                 }
             }
@@ -381,7 +518,6 @@ impl From<crate::exlr8_profiles::Error> for Error {
     }
 }
 
-
 /// The signs tensor's values, each 1 or -1
 /// (exlr8_layer.zig:237 signs).
 ///
@@ -403,7 +539,12 @@ pub fn signs(v: &View<'_>, name: &str, hidden: usize) -> Result<Vec<i8>, Error> 
 ///
 /// # Errors
 /// A non-number width or an unknown store.
-pub fn parse_list(v: &View<'_>, name: &str, out: &mut [bool; 15], widths: bool) -> Result<(), Error> {
+pub fn parse_list(
+    v: &View<'_>,
+    name: &str,
+    out: &mut [bool; 15],
+    widths: bool,
+) -> Result<(), Error> {
     let Some(value) = v.meta.get(name) else {
         return Ok(());
     };
@@ -423,7 +564,7 @@ pub fn parse_list(v: &View<'_>, name: &str, out: &mut [bool; 15], widths: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::exlr8_fixture::{view, Item};
+    use crate::exlr8_fixture::{Item, view};
     use serde_json::json;
 
     /// The slots round-trip the stores, the trellis ones only to twelve
@@ -464,8 +605,18 @@ mod tests {
         let v = view(
             &metadata,
             &[
-                Item { name: "signs.in", dtype: "I8", shape: &[128], bytes: &signs_bytes },
-                Item { name: "trellis.index", dtype: "I64", shape: &[2, 3, 1, 2], bytes: &index },
+                Item {
+                    name: "signs.in",
+                    dtype: "I8",
+                    shape: &[128],
+                    bytes: &signs_bytes,
+                },
+                Item {
+                    name: "trellis.index",
+                    dtype: "I64",
+                    shape: &[2, 3, 1, 2],
+                    bytes: &index,
+                },
             ],
         )
         .unwrap();
@@ -480,7 +631,12 @@ mod tests {
         let metadata = json!({"format": "exlr8-v2", "model": "GlmMoeDsaForCausalLM"});
         let v = view(
             &metadata,
-            &[Item { name: "signs.in", dtype: "I8", shape: &[128], bytes: &bad }],
+            &[Item {
+                name: "signs.in",
+                dtype: "I8",
+                shape: &[128],
+                bytes: &bad,
+            }],
         )
         .unwrap();
         assert_eq!(signs(&v, "signs.in", 128), Err(Error::BadExlr8Signs));
