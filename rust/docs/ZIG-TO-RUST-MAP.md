@@ -4899,3 +4899,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/slot_pages.zig` | 53 | `crates/qwen27/src/slot_pages.rs` | A paged slot's KV pages over its stream's life: the runner trait the helpers read (its pages, capacity, committed rows, settle and state clearing -- upstream's `anytype`), and the pool-side walks -- an opening lane promised its rows' pages, a pass growing to cover its rows (promising the rest first), a stream leaving with or without its committed rows standing, a slot starting over, and the runner-facing cover, promise, release and reset. A walk drives a test runner through a promise, a growth, a standing and a plain release (the settle seen) and a reset. Qwen27 146/0, strict all-target clippy clean (the crate is Metal-bound, so no Linux check). |
+
+## Ported (Phase 3, five-hundred-sixty-ninth tranche of the synced census -- the ANE share policy)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/ane_policy.zig` | 39 | `crates/qwen27/src/ane_policy.rs` | The fp16 Neural Engine prompt share's policy: the off default, the not-qualified-exact note, the 32 MiB private-overhead price, the column count parsed from an override (a non-digit refused, an overflow or negative one as Zig reads it), and whether the share is asked for (a count on a tensor-unit chip). All four upstream walks pass (the default and opt-in, the chip gate, the malformed and overflowing overrides, the overhead). Qwen27 150/0, strict all-target clippy clean. |
