@@ -4367,3 +4367,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/experts.zig:87-120` (`stack`) | ~33 | `crates/core/src/quant/experts.rs` | The fused tensor assembly: one expert's rows per source along N, the shared expert appended as expert E when asked, each source's bytes copied at its dtype or widened into fp32, the checked expert/row/byte counts, and the `[count, rows, rest]` shape (the port leaks the bytes into the caller's lifetime as its slice cuts do). A walk pins a two-source stack's shape, expert 0's rows (source 0 then 1) and the shared last row (each source's shared tensor), and a routed-only stack's shape. `part`, `side`, `separate`, `colsStack` and `experts`/`routed` follow. Core 320/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-eightieth tranche of the synced census — the projection part and its fused side)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/experts.zig:131-143, 150-153, 214-233` (`Part`, `part`, `colsStack`, `side`) | ~35 | `crates/core/src/quant/experts.rs` | **`Part`** (one projection's words, scales and biases as pairs), **`part`** (the three pairs read and checked against the width's affine geometry, a mismatch refused by name), **`cols_stack`** (the stack's input columns from its gate/up table columns and group) and **`side`** (the parts stacked per expert along N, the shared expert last when asked, tables at their shared dtype, into the aggregator's owning MLX host). A walk over a dedicated registry pins the checked part, its columns, a two-part fused side's expert count, and a width the stack cannot describe refused. `separate`, `experts` and `routed` follow. Core 321/0, strict clippy clean. |

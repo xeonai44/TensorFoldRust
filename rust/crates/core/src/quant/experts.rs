@@ -174,6 +174,83 @@ pub fn stack(
     Ok(Tensor { dtype, shape, data })
 }
 
+/// One projection's tensors, checked against (bits, group)
+/// (experts.zig:132 Part).
+#[derive(Clone, Debug)]
+pub struct Part<'a> {
+    pub words: Pair<'a>,
+    pub scales: Pair<'a>,
+    pub biases: Pair<'a>,
+}
+
+/// The routed stack's input columns: its gate/up tables' columns times the
+/// stack's group (experts.zig:151 colsStack).
+pub fn cols_stack(p: &Part<'_>, w: mlx_widths::Width) -> usize {
+    p.scales.mine.shape[2] * usize::from(w.group)
+}
+
+/// One projection's tensors, checked as the affine side checks them
+/// (experts.zig:134 part).
+///
+/// # Errors
+/// The registry's refusal, a shared expert that does not stack, or a packed
+/// stack whose geometry the width cannot describe.
+pub fn part<'a, R: Registry>(
+    t: &'a R,
+    stack_key: &str,
+    shared: &str,
+    w: mlx_widths::Width,
+    same: bool,
+) -> Result<Part<'a>, types::Error> {
+    let p = Part {
+        words: pair(t, stack_key, shared, ".weight", same)?,
+        scales: pair(t, stack_key, shared, ".scales", same)?,
+        biases: pair(t, stack_key, shared, ".biases", same)?,
+    };
+    if mlx_geometry::shape(
+        &p.words.mine,
+        &p.scales.mine,
+        &p.biases.mine,
+        usize::from(w.bits),
+        usize::from(w.group),
+        true,
+    )
+    .is_err()
+    {
+        types::refuse(
+            stack_key,
+            "packed stack has incompatible or unrepresentable geometry",
+        )?;
+    }
+    Ok(p)
+}
+
+/// The stacked host tensors of `parts`: the routed experts, and the shared one
+/// last when `with_shared` is set (experts.zig:215 side).
+///
+/// # Errors
+/// The stack's own refusal.
+pub fn side(
+    parts: &[Part<'_>],
+    w: mlx_widths::Width,
+    with_shared: bool,
+) -> Result<aggregate::Host<'static>, types::Error> {
+    let words: Vec<Pair<'_>> = parts.iter().map(|p| p.words.clone()).collect();
+    let scales: Vec<Pair<'_>> = parts.iter().map(|p| p.scales.clone()).collect();
+    let biases: Vec<Pair<'_>> = parts.iter().map(|p| p.biases.clone()).collect();
+    let n = parts.len();
+    let dtype = table_dtype(&scales[..n], &biases[..n]);
+    Ok(aggregate::Host::Mlx(mlx_dequant::Packed::from_host(
+        mlx_dequant::Host {
+            words: stack(&words, DType::I32, with_shared)?,
+            scales: stack(&scales, dtype, with_shared)?,
+            biases: stack(&biases, dtype, with_shared)?,
+            bits: w.bits,
+            group: w.group,
+        },
+    )))
+}
+
 /// The dtype the group tables of `srcs` share, or fp32 when they differ or
 /// the kernels do not read them as stored (experts.zig:123 tableDtype).
 pub fn table_dtype(srcs: &[Pair<'_>], other: &[Pair<'_>]) -> DType {
@@ -636,5 +713,88 @@ mod tests {
         // routed only: two experts, no shared row
         let routed = stack(&[pair(&mine0, &one0)], DType::F32, false).unwrap();
         assert_eq!(routed.shape, [2, 2, 2]);
+    }
+
+    struct Stacked;
+
+    static E_W: [usize; 3] = [2, 2, 8];
+    static E_T: [usize; 3] = [2, 2, 2];
+    static EO_W: [usize; 3] = [1, 2, 8];
+    static EO_T: [usize; 3] = [1, 2, 2];
+    static E_BYTES: [u8; 2 * 2 * 8 * 4] = [0; 2 * 2 * 8 * 4];
+    static EO_BYTES: [u8; 2 * 8 * 4] = [0; 2 * 8 * 4];
+    static E_TABLE: [u8; 2 * 2 * 2 * 2] = [0; 2 * 2 * 2 * 2];
+    static EO_TABLE: [u8; 2 * 2 * 2] = [0; 2 * 2 * 2];
+
+    impl Registry for Stacked {
+        fn get(&self, key: &str) -> Result<Tensor<'_>, types::Error> {
+            match key {
+                "e.weight" => Ok(Tensor {
+                    dtype: DType::U32,
+                    shape: &E_W,
+                    data: &E_BYTES,
+                }),
+                "e.scales" | "e.biases" => Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &E_T,
+                    data: &E_TABLE,
+                }),
+                "eo.weight" => Ok(Tensor {
+                    dtype: DType::U32,
+                    shape: &EO_W,
+                    data: &EO_BYTES,
+                }),
+                "eo.scales" | "eo.biases" => Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &EO_T,
+                    data: &EO_TABLE,
+                }),
+                _ => Err(types::Error::UnexpectedTensor),
+            }
+        }
+        fn has(&self, key: &str) -> bool {
+            key.starts_with("e.")
+        }
+        fn width(&self, _key: &str) -> Result<mlx_widths::Width, types::Error> {
+            Err(types::Error::UnexpectedTensor)
+        }
+    }
+
+    /// One projection's three pairs are checked against its width, its stack
+    /// columns counted, and its fused side stacked with the shared expert last
+    /// (experts.zig:134, 151, 215).
+    #[test]
+    fn a_part_is_checked_counted_and_stacked() {
+        let t = Stacked;
+        let w = mlx_widths::Width { bits: 4, group: 32 };
+        let p = part(&t, "e", "eo", w, true).unwrap();
+        assert_eq!(p.words.mine.shape, [2, 2, 8]);
+        assert_eq!(p.scales.one.shape, [2, 2]);
+        assert_eq!(cols_stack(&p, w), 64);
+        let fused = side(
+            &[
+                p.clone(),
+                Part {
+                    words: p.words.clone(),
+                    scales: p.scales.clone(),
+                    biases: p.biases.clone(),
+                },
+            ],
+            w,
+            true,
+        )
+        .unwrap();
+        assert_eq!(fused.rows(), 3);
+        // a width the packed stack cannot describe refuses by name
+        assert!(
+            part(
+                &t,
+                "e",
+                "eo",
+                mlx_widths::Width { bits: 8, group: 32 },
+                true
+            )
+            .is_err()
+        );
     }
 }
