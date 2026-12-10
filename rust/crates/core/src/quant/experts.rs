@@ -467,6 +467,90 @@ pub fn router_rows<R: Registry>(t: &R, key: &str) -> Result<RouterRows, RouterEr
     })
 }
 
+/// Why a routed read refused: the router's, the experts' or the source's.
+#[derive(Debug)]
+pub enum RoutedError {
+    Router(RouterError),
+    Experts(ExpertsError),
+}
+
+impl std::fmt::Display for RoutedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RoutedError::Router(e) => e.fmt(f),
+            RoutedError::Experts(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for RoutedError {}
+
+impl From<RouterError> for RoutedError {
+    fn from(e: RouterError) -> Self {
+        RoutedError::Router(e)
+    }
+}
+
+impl From<ExpertsError> for RoutedError {
+    fn from(e: ExpertsError) -> Self {
+        RoutedError::Experts(e)
+    }
+}
+
+impl From<types::Error> for RoutedError {
+    fn from(e: types::Error) -> Self {
+        RoutedError::Experts(ExpertsError::Tensor(e))
+    }
+}
+
+/// `_routed`: router rows [E + 1, D] in bf16 (the shared expert's gate row
+/// last), widened once, and the experts (experts.zig:291 routed).
+///
+/// # Errors
+/// The router's or the experts' refusal, or rows that do not fit E + 1 by
+/// hidden (refused by name).
+pub fn routed<'a, R: Registry>(t: &'a R, prefix: &str, spec: Shape) -> Result<Routed<'a>, RoutedError> {
+    let gate = router_rows(t, &format!("{prefix}gate"))?;
+    let shared_gate = router_rows(t, &format!("{prefix}shared_expert_gate"))?;
+    let rows = gate.rows + shared_gate.rows;
+    if gate.cols != shared_gate.cols || rows != spec.experts + 1 || gate.cols != spec.hidden {
+        types::refuse(prefix, "router rows do not fit E + 1 by hidden")?;
+    }
+    let mut router = vec![0u8; rows * gate.cols * 2];
+    let mut rows32 = vec![0u8; rows * gate.cols * 4];
+    let mut at = 0;
+    for part_rows in [&gate.data, &shared_gate.data] {
+        for v in part_rows {
+            let half = convert::bf16(*v);
+            router[2 * at..][..2].copy_from_slice(&half.to_le_bytes());
+            rows32[4 * at..][..4].copy_from_slice(&(u32::from(half) << 16).to_le_bytes());
+            at += 1;
+        }
+    }
+    let ex = experts(t, prefix)?;
+    // a shared expert beside the stack has no router row of its own to count
+    // against E + 1: the gate row is its own
+    if ex.count != rows && !(ex.count + 1 == rows && ex.separate.is_some()) {
+        types::refuse(prefix, "router and experts disagree on E + 1")?;
+    }
+    let shape: &'static [usize] = Box::leak(vec![rows, gate.cols].into_boxed_slice());
+    Ok(Routed {
+        router: Tensor {
+            dtype: DType::BF16,
+            shape,
+            data: Box::leak(router.into_boxed_slice()),
+        },
+        rows32: Tensor {
+            dtype: DType::F32,
+            shape,
+            data: Box::leak(rows32.into_boxed_slice()),
+        },
+        experts: ex,
+        top_k: spec.top_k,
+        remap: None,
+    })
+}
+
 /// Why a layer's experts refused (the source's set and the dialect's).
 #[derive(Debug)]
 pub enum ExpertsError {
@@ -1090,6 +1174,20 @@ mod tests {
                     data: &ROUTED_TABLE,
                 });
             }
+            if key == "L0.gate.weight" {
+                return Ok(Tensor {
+                    dtype: DType::F32,
+                    shape: &[2, 2],
+                    data: &GATE_BYTES,
+                });
+            }
+            if key == "L0.shared_expert_gate.weight" {
+                return Ok(Tensor {
+                    dtype: DType::F32,
+                    shape: &[1, 2],
+                    data: &SHARED_GATE_BYTES,
+                });
+            }
             if key.starts_with("L0.shared_expert.") {
                 if key.ends_with(".weight") {
                     return Ok(Tensor {
@@ -1167,5 +1265,51 @@ mod tests {
             Err(ExpertsError::UnsupportedQuantization)
         ));
         assert!(experts(&Mismatch, "L0.").is_err());
+    }
+
+    static GATE: [f32; 4] = [1.0, 2.0, 3.0, 4.0];
+    static SHARED_GATE: [f32; 2] = [5.0, 6.0];
+    static GATE_BYTES: [u8; 16] = [0; 16];
+    static SHARED_GATE_BYTES: [u8; 8] = [0; 8];
+
+    /// The router rows: bf16 stored and the widened f32 (the half's bits high),
+    /// the shared gate last, and a row count off E + 1 refused (experts.zig:291).
+    #[test]
+    fn the_routed_rows_are_widened_and_checked() {
+        let _ = (GATE, SHARED_GATE);
+        let r = super::routed(
+            &Moe,
+            "L0.",
+            Shape {
+                experts: 2,
+                hidden: 2,
+                top_k: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(r.router.shape, [3, 2]);
+        assert_eq!(r.top_k, 1);
+        let wide: Vec<u32> = r
+            .rows32
+            .data
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        // the first row's first value: 0.0 in the fixture, so its half is 0
+        assert_eq!(wide.len(), 6);
+        assert_eq!(wide[0], u32::from(convert::bf16(0.0)) << 16);
+        // rows that do not fit E + 1 by hidden refuse
+        assert!(
+            super::routed(
+                &Moe,
+                "L0.",
+                Shape {
+                    experts: 3,
+                    hidden: 2,
+                    top_k: 1
+                }
+            )
+            .is_err()
+        );
     }
 }
