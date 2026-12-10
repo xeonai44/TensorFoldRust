@@ -4995,3 +4995,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/glm/pool_move.zig` | 18 | `crates/glm/src/pool_move.rs` | The shared MLA prefixes moved after GPU completion: the geometry named (KV latent, index width, pool rows) and a block's four views, with the move of `at` rows from one pool region to another at each buffer's stride (the pool's rows a kpool and one more), the overlapping case in memmove order -- Rust's `copy_within` where the Zig picks forwards or backwards by the addresses. A walk pins each stride's destination and an overlapping move that keeps its source. GLM 49/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-eighty-fifth tranche of the synced census -- Gemma 4's geometry)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/gemma4/config.zig:4-63, 111-113` (the constants, the geometry record, the three models) | ~60 | `crates/gemma4/src/config.rs` (a new crate) | Gemma 4's admission begins: the shared vocabulary, the sliding and global head dims, the window, the eps and softcap, the two rope thetas and the global rotated pairs; the per-sixth-layer global rule; the **`Geometry`** record (hidden, layers, intermediate, query and KV heads, the E-series' per-layer input and shared layers, keys-as-values) with its unified check, cache owners, per-layer KV heads and widest q/kv widths; and the 31B, 12B and E4B geometries, with the per-layer array bound as a walk. A second walk pins the derivations. Gemma4 2/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. The quantization table (`widths.zig`) and the config parse follow.
