@@ -5067,3 +5067,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/gemma4/image.zig:4-53` (the geometry and budget half) | ~50 | `crates/gemma4/src/image.rs` | The image processor's host side: the patch and pooling constants, the accepted soft-token budgets and the checkpoint's cap, the special ids, the merged patch width and the two layouts, the prepared-image fields, the aspect-preserving target size (the largest 48-multiple sides fitting the patch budget, one side kept at 48 with the other's whole ratio capped, too small or too large refused) and the largest budget within a share. Both upstream walks pass (the five fixture grids and the single-side cases; the budget table). The `For(picture)` preparation waits on the picture decoder. Gemma4 25/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
+
+## Ported (Phase 3, five-hundred-ninety-seventh tranche of the synced census -- DeepSeek-V4.1's greedy pick)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/deepseek_v41/greedy.zig` | 69 | `crates/deepseekv41/src/greedy.rs` | Greedy's host step: the row's largest logit by a strict `x > best`, so a tie keeps the lowest column, a NaN first row is column 0 and a later NaN never wins -- the same pick as upstream's vector pass, which the port documents as its optimization. A walk compares the pick against the contract's own scalar loop over empty, single, tied, negative, NaN-leading, NaN-inside and all-minus-infinity rows, and pins the tie rule. Deepseekv41 3/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
