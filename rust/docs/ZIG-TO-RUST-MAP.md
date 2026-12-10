@@ -4737,3 +4737,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/tied_head.zig` | 18 | `crates/qwen27/src/tied_head.rs` | The tied head's rule: the switch's name, the embedding and stored-head module names, **`module`** (the stored head when untied, the embedding when tied, a stored one beside a tied config refused as `TiedHeadInCheckpoint`) and **`bytes`** (the load-time repack: codes plus a scale and bias a group). Two walks pin every branch and a 1000-word 4-bit repack. Qwen27 132/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-forty-second tranche of the synced census -- the prompt sizing and projection schedule)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/quant_schedule.zig`, `prompt_rows.zig` | 56 | `crates/qwen27/src/quant_schedule.rs`, `crates/qwen27/src/prompt_rows.rs` | The projection schedule (`longPrompt`: one dispatch a projection only on an Ultra with tensor units; `longKey`: prompt rows past the register rows on such a chip) and the prompt frame's capacity (`requested`/`requestedModel`: 2,048 on gen 17 or a looped M3, 512 elsewhere, 1,024 routed; `frameRequested`: an override or routed chunk as is, else raised to the plan's rows; `override`: only 16 to the frame's rows in steps of 16). Upstream's two schedule walks pass plus a sizing walk for each. Qwen27 136/0, strict all-target clippy clean. |

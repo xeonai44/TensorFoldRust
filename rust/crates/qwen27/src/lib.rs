@@ -90,3 +90,5 @@ mod family_root {
 }
 
 pub mod tied_head;
+pub mod quant_schedule;
+pub mod prompt_rows;
