@@ -557,6 +557,124 @@ mod tests {
         experts.deinit();
         // five words of the one layer, and every opened scratch buffer
         assert_eq!(releases.get(), 5 + made);
+
+        // a load packs forty layers, opens the scratch and checks the budget
+        let releases = std::rc::Rc::new(std::cell::Cell::new(0));
+        let runtime: Experts<Fake, FakeKernels> = Experts::load(
+            Fake {
+                made: 0,
+                uploaded: Vec::new(),
+                releases: releases.clone(),
+            },
+            &synthetic_source(1 << 30),
+        )
+        .unwrap();
+        assert_eq!(runtime.layers.len(), 40);
+        assert_eq!(runtime.made, SIZES.len());
+        assert_eq!(
+            runtime.scratch.iter().filter(|b| b.is_some()).count(),
+            SIZES.len()
+        );
+        runtime.deinit();
+        // a budget the pack does not fit refuses
+        let releases = std::rc::Rc::new(std::cell::Cell::new(0));
+        assert!(matches!(
+            Experts::<Fake, FakeKernels>::load(
+                Fake {
+                    made: 0,
+                    uploaded: Vec::new(),
+                    releases,
+                },
+                &synthetic_source(0),
+            ),
+            Err(LoadError::Budget)
+        ));
+    }
+
+    /// A source of forty layers over one shared layer view, its expert halves
+    /// all the same checksummed zero half (the owner repeats the layer, which
+    /// the signs read the same).
+    fn synthetic_source(bytes: usize) -> crate::exlr8_experts::Source {
+        use crate::exlr8_experts::{Owner, Source, Unit};
+        use tensorfold_core::exlr8_codebooks::Codebook;
+        use tensorfold_core::exlr8_experts::Half;
+        use tensorfold_core::exlr8_fixture::view;
+        use tensorfold_core::exlr8_metadata::Geometry;
+        use tensorfold_core::xxhash64;
+        let trellis: &'static [u8] = Box::leak(vec![0u8; 2048].into_boxed_slice());
+        let chan: &'static [u16] = Box::leak(vec![0x3C00u16; 128].into_boxed_slice());
+        let block: &'static [u16] = Box::leak(vec![0x3C00u16; 1].into_boxed_slice());
+        let signs: &'static [i8] = Box::leak(vec![1i8; 128].into_boxed_slice());
+        let mut hasher = xxhash64::Hasher::init(0);
+        hasher.update(trellis);
+        hasher.update(
+            &chan
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>(),
+        );
+        hasher.update(
+            &block
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>(),
+        );
+        let checksum = hasher.final_();
+        let half = Half {
+            k: 1,
+            half_width: 2,
+            book: Codebook::Mcg,
+            dims: 128,
+            codebook_id: None,
+            proj: tensorfold_core::exlr8_experts::Proj::Gate,
+            trellis,
+            chan,
+            block,
+            signs,
+            checksum,
+            base_verified: true,
+        };
+        let metadata = serde_json::json!({"format": "exlr8-v2", "model": "GlmMoeDsaForCausalLM"});
+        let v = view(&metadata, &[]).unwrap();
+        let layer: &'static tensorfold_core::exlr8_layer::Layer =
+            Box::leak(Box::new(tensorfold_core::exlr8_layer::Layer {
+                number: 0,
+                index: v.clone(),
+                view: v,
+                shape: Geometry::default(),
+                shared_units: 16,
+                projections: 3,
+                files: std::array::from_fn(|_| None),
+                views: std::array::from_fn(|_| None),
+                selections: std::array::from_fn(|_| {
+                    std::array::from_fn(|_| std::array::from_fn(|_| None))
+                }),
+                widths: [false; 15],
+                shared_widths: [false; 15],
+                signs_in: vec![1i8; 128],
+                signs_out: vec![1i8; 128],
+            }));
+        let table = vec![
+            Unit {
+                twice_k: 2,
+                codebook: "mcg",
+            };
+            40 * 12
+        ];
+        Source {
+            manifest: "m".to_owned(),
+            bytes,
+            experts: 1,
+            units: 4,
+            table: table.clone(),
+            owner: Some(Box::new(Owner {
+                profile: None,
+                layers: vec![layer; 40],
+                halves: vec![half; 40 * 12],
+                table,
+            })),
+            identity: [0; 32],
+        }
     }
 
     /// A tensor re-views at another rows by width with the same extent, and
