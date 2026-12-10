@@ -5091,3 +5091,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/deepseek_v41/engram_discovery.zig` | 88 | `crates/deepseekv41/src/engram_discovery.rs` | Index-only Engram shard discovery, no config, payload, device or network opened: the safe repo-relative path rule (no root, backslash, control or colon, no empty/dot/dot-dot component), and `list` -- the weight map's Engram weight and scale entries, their paths checked, a bare name resolved under an explicit prefix (never an already nested path), duplicates dropped and the result sorted, with a bad prefix, malformed index, bad path or no Engram tensors refused by name. `run` writes each path a line from the index file, a missing one naming the download first. Upstream's walk passes whole (the flat and prefixed lists, all five refusals, and the file run). Deepseekv41 5/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
+
+## Ported (Phase 3, six-hundred-first tranche of the synced census -- DeepSeek-V4.1's lockstep)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/deepseek_v41/lockstep.zig` | 108 | `crates/deepseekv41/src/lockstep.rs` | A session operation every rank runs in the leader's order then agrees: the fatal error names (transport, device, memory), the `is_fatal` check, the `Agree` callback (each rank's verdict AND-ed, upstream's function pointer and ctx as a trait), and `agreed` -- a soft rank failure votes not-done and the request goes on, a pass votes done, and a fatal error comes back as it is with no vote. **`AgreedError`** keeps the fatal error or the agreement's own failure. A walk pins the fatal names, the no-vote fatal path, the soft failure agreed false and a pass agreed false when another rank failed. Deepseekv41 7/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |

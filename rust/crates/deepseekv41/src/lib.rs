@@ -8,3 +8,4 @@ pub mod config_number;
 pub mod target_masks;
 pub mod engram_discovery;
 pub mod greedy;
+pub mod lockstep;
