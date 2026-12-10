@@ -316,6 +316,7 @@ impl Geometry {
 
 /// One EXLR8 safetensors file: its memory, data start, header, metadata and
 /// geometry (exlr8_metadata.zig:114).
+#[derive(Clone, Debug)]
 pub struct View<'a> {
     pub memory: &'a [u8],
     pub data: usize,
@@ -386,6 +387,85 @@ impl<'a> View<'a> {
             return Err(Error::BadExlr8Shape);
         }
         Ok(t)
+    }
+
+    /// The trellis (and, for a mixed table, the expert book ids) of `base`:
+    /// the tensor itself, its `.{book}` variants (each declared), or its
+    /// `.mix` with the table (exlr8_metadata.zig:145 resolve).
+    ///
+    /// # Errors
+    /// A missing tensor or codebook, a table that disagrees, or a book id past
+    /// the table.
+    pub fn resolve(
+        &'a self,
+        base: &str,
+        halves: u8,
+        experts: usize,
+    ) -> Result<Selection<'a>, Error> {
+        if let Some(tensor) = self.get(base) {
+            return Ok(Selection {
+                tensor,
+                single: Trellis::init(halves, Codebook::Mcg)?,
+                ids: None,
+                books: Vec::new(),
+            });
+        }
+        for book in Codebook::ALL {
+            if book == Codebook::Mcg {
+                continue;
+            }
+            if let Some(tensor) = self.get(&format!("{base}.{}", book.name())) {
+                let definitions = match self.meta.get("codebooks") {
+                    Some(defs) => string(Some(defs))?.to_owned(),
+                    None => string(self.meta.get("codebook"))?.to_owned(),
+                };
+                if !declares(&definitions, book)? {
+                    return Err(Error::MissingExlr8Codebook);
+                }
+                return Ok(Selection {
+                    tensor,
+                    single: Trellis::init(halves, book)?,
+                    ids: None,
+                    books: Vec::new(),
+                });
+            }
+        }
+        let tensor = self
+            .get(&format!("{base}.mix"))
+            .ok_or(Error::MissingExlr8Codebook)?;
+        if string(self.meta.get("codebook"))? != "mix" {
+            return Err(Error::BadExlr8CodebookTable);
+        }
+        let shared = base.starts_with("shared.");
+        let ids = self.tensor(
+            if shared {
+                "shared.trellis.codebook"
+            } else {
+                "trellis.codebook"
+            },
+            DType::U8,
+            &[experts],
+        )?;
+        let mut books: Vec<Codebook> = Vec::new();
+        for definition in string(self.meta.get("codebooks"))?.split(';') {
+            let book = definition_book(definition)?;
+            let _ = Trellis::init(halves, book)?;
+            books.push(book);
+        }
+        if books.is_empty() || books.len() > 256 {
+            return Err(Error::BadExlr8CodebookTable);
+        }
+        for id in ids.data {
+            if usize::from(*id) >= books.len() {
+                return Err(Error::BadExlr8CodebookId);
+            }
+        }
+        Ok(Selection {
+            tensor,
+            single: Trellis::init(halves, books[0])?,
+            ids: Some(ids.data),
+            books,
+        })
     }
 
     /// A metadata JSON document by its key.
