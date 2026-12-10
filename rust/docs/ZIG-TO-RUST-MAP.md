@@ -4673,3 +4673,9 @@ The first Linux build (on the Ubuntu machine, Rust 1.98) found the port's gating
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/weights/{table,host,modelopt}.zig` (the store shape and the NVFP4 read) | ~25 | `crates/qwen35/src/{table,host,weights_modelopt}.rs` | The table's used flags move behind a `RefCell`, so `Table::get`/`skip`/`unused` are shared reads -- upstream's `*const Table` shape -- and `Table` implements core's `Store`. The family **`read`** is then whole: a ModelOpt NVFP4 projection through the core reader, or the stored FP8. **`Projection`** gains the NVFP4 host (rows/bytes dispatched) and the slice dispatches cut it, owning their bytes like the others. A walk reads a tensor through the store by shared reference and sees it marked used. Qwen35 36/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-thirty-second tranche of the synced census -- the whole projection)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen3_5/weights/projection.zig:60-71` (`projection`) | ~12 | `crates/qwen35/src/weights_modelopt.rs` (+ the table's registry impls) | The whole projection: ModelOpt's own algorithm when the tensors name one (the NVFP4 or stored FP8 read), else the shared readers -- a bf16 chat checkpoint's projections read as fp32 dense, a ModelOpt checkpoint's text layers dense while its vision tower keeps rocBLAS, a plain bf16 as stored, and the aggregator otherwise. The table now implements the aggregator's `Registry` and bf16's `Source` too, all shared reads over the interior used flags. `Error` joins the table's, dense's, the aggregator's and bf16's. A walk reads a bf16, an MLX affine and a ModelOpt FP8 projection from three tables. Qwen35 37/0, strict all-target clippy clean. |

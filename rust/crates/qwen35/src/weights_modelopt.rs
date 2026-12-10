@@ -27,6 +27,9 @@ pub enum Algo {
 #[derive(Debug)]
 pub enum Error {
     Table(crate::table::Error),
+    Dense(tensorfold_core::quant::dense::DenseError),
+    Aggregate(tensorfold_core::quant::aggregate::ReadError),
+    Bf16(tensorfold_core::quant::types::Error),
     UnexpectedTensor,
 }
 
@@ -34,6 +37,9 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Table(e) => e.fmt(f),
+            Error::Dense(e) => e.fmt(f),
+            Error::Aggregate(e) => e.fmt(f),
+            Error::Bf16(e) => e.fmt(f),
             Error::UnexpectedTensor => f.write_str("UnexpectedTensor"),
         }
     }
@@ -105,6 +111,43 @@ pub fn fp8<'a>(t: &'a Table, key: &str, why: &mut Why) -> Result<StoredFp8<'a>, 
     })
 }
 
+/// `key`'s projection in whichever format its tensors are in: ModelOpt's own
+/// (NVFP4 or FP8) when `algo` names one, else the shared readers -- a bf16
+/// chat checkpoint's projections read as fp32 dense, and a ModelOpt
+/// checkpoint's text layers read dense while its vision tower keeps rocBLAS
+/// (projection.zig:60 projection).
+///
+/// # Errors
+/// The ModelOpt read's, the table's, or a format reader's.
+pub fn projection<'a>(t: &'a Table, key: &str) -> Result<Projection<'a>, Error> {
+    if let Some(what) = algo(t, key) {
+        let mut why = Why::default();
+        return read(t, key, what, &mut why);
+    }
+    // a ModelOpt checkpoint's text layers read dense; its vision tower keeps
+    // rocBLAS (1,152 x 4,304 is no tile)
+    let tower = key.starts_with("model.visual.") || key.starts_with("vision_tower.");
+    let bf16 = matches!(t.quant, tensorfold_core::quant::aggregate::Config::Bf16(_));
+    if bf16 && t.modelopt && !tower {
+        return Ok(Projection::Dense(
+            tensorfold_core::quant::dense::read_stored(t, key).map_err(Error::Dense)?,
+        ));
+    }
+    if bf16 && t.widen {
+        // the same dtype and rank checks
+        let _ = tensorfold_core::quant::bf16::read(t, key).map_err(Error::Bf16)?;
+        return Ok(Projection::Dense(
+            tensorfold_core::quant::dense::read(t, key).map_err(Error::Dense)?,
+        ));
+    }
+    if bf16 {
+        return Ok(Projection::Bf16(
+            tensorfold_core::quant::bf16::read(t, key).map_err(Error::Bf16)?,
+        ));
+    }
+    crate::host::read(t, key).map_err(Error::Aggregate)
+}
+
 /// `key`'s projection: ModelOpt's NVFP4 and FP8 stay as stored, their kernels
 /// decoding in flight (modelopt.zig:39 read).
 ///
@@ -141,15 +184,14 @@ mod tests {
         d
     }
 
-    fn table(d: &std::path::Path, entries: &[FixtureEntry<'_>]) -> Table {
+    fn table(
+        d: &std::path::Path,
+        entries: &[FixtureEntry<'_>],
+        quant: tensorfold_core::quant::aggregate::Config,
+    ) -> Table {
         let path = d.join("model.safetensors");
         checkpoint_fixture::write(&path, entries).unwrap();
-        Table::open(
-            &[path.to_str().unwrap().to_owned()],
-            "",
-            tensorfold_core::quant::aggregate::Config::Bf16(()),
-        )
-        .unwrap()
+        Table::open(&[path.to_str().unwrap().to_owned()], "", quant).unwrap()
     }
 
     /// The algorithm comes from the tensors beside the weight: a second scale
@@ -186,6 +228,7 @@ mod tests {
                     bytes: &[0; 4],
                 },
             ],
+            tensorfold_core::quant::aggregate::Config::Bf16(()),
         );
         assert_eq!(algo(&t, "a"), Some(Algo::Fp8));
         assert_eq!(algo(&t, "b"), Some(Algo::Nvfp4));
@@ -240,6 +283,7 @@ mod tests {
                     bytes: &one,
                 },
             ],
+            tensorfold_core::quant::aggregate::Config::Bf16(()),
         );
         let t = t;
         let mut why = Why::default();
@@ -258,6 +302,88 @@ mod tests {
             Err(Error::UnexpectedTensor)
         ));
         assert!(why.text().contains("E4M3 nan code"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The whole projection picks each format: bf16, MLX affine, or ModelOpt's
+    /// stored FP8 (projection.zig:60).
+    #[test]
+    fn the_projection_reads_each_format() {
+        use crate::host::Projection;
+        use tensorfold_core::quant::aggregate;
+
+        // bf16
+        let d = temp_dir("proj-bf16");
+        let bytes = [0u8; 8];
+        let t = table(
+            &d,
+            &[FixtureEntry {
+                name: "x.weight",
+                dtype: "BF16",
+                shape: &[2, 2],
+                bytes: &bytes,
+            }],
+            aggregate::Config::Bf16(()),
+        );
+        assert!(matches!(projection(&t, "x"), Ok(Projection::Bf16(_))));
+        std::fs::remove_dir_all(&d).unwrap();
+
+        // MLX affine: 4/32 means four words a scale column
+        let d = temp_dir("proj-mlx");
+        let words = [0u8; 32];
+        let table_bytes = [0u8; 4];
+        let t = table(
+            &d,
+            &[
+                FixtureEntry {
+                    name: "q.weight",
+                    dtype: "U32",
+                    shape: &[2, 4],
+                    bytes: &words,
+                },
+                FixtureEntry {
+                    name: "q.scales",
+                    dtype: "BF16",
+                    shape: &[2, 1],
+                    bytes: &table_bytes,
+                },
+                FixtureEntry {
+                    name: "q.biases",
+                    dtype: "BF16",
+                    shape: &[2, 1],
+                    bytes: &table_bytes,
+                },
+            ],
+            aggregate::Config::Mlx(tensorfold_core::quant::mlx_widths::Config {
+                global: tensorfold_core::quant::mlx_widths::Width { bits: 4, group: 32 },
+                overrides: std::collections::HashMap::new(),
+                modules: std::collections::HashMap::new(),
+            }),
+        );
+        assert!(matches!(projection(&t, "q"), Ok(Projection::Mlx(_))));
+        std::fs::remove_dir_all(&d).unwrap();
+
+        // ModelOpt's stored FP8
+        let d = temp_dir("proj-fp8");
+        let t = table(
+            &d,
+            &[
+                FixtureEntry {
+                    name: "f.weight",
+                    dtype: "F8_E4M3",
+                    shape: &[2, 2],
+                    bytes: &[0x01, 0x02, 0x03, 0x04],
+                },
+                FixtureEntry {
+                    name: "f.weight_scale",
+                    dtype: "F32",
+                    shape: &[1],
+                    bytes: &2.0f32.to_le_bytes(),
+                },
+            ],
+            aggregate::Config::Bf16(()),
+        );
+        assert!(matches!(projection(&t, "f"), Ok(Projection::Fp8(_))));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

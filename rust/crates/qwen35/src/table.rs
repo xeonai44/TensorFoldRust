@@ -236,6 +236,31 @@ impl Table {
     }
 }
 
+impl tensorfold_core::quant::aggregate::Registry for Table {
+    fn get(&self, key: &str) -> Result<Tensor<'_>, tensorfold_core::quant::types::Error> {
+        Table::get(self, key).map_err(|_| tensorfold_core::quant::types::Error::UnexpectedTensor)
+    }
+    fn has(&self, key: &str) -> bool {
+        Table::has(self, key)
+    }
+    fn width(
+        &self,
+        key: &str,
+    ) -> Result<tensorfold_core::quant::mlx_widths::Width, tensorfold_core::quant::types::Error>
+    {
+        Table::width(self, key).map_err(|_| tensorfold_core::quant::types::Error::UnexpectedTensor)
+    }
+}
+
+impl tensorfold_core::quant::bf16::Source for Table {
+    fn get(&self, key: &str) -> Result<Tensor<'_>, tensorfold_core::quant::types::Error> {
+        Table::get(self, key).map_err(|_| tensorfold_core::quant::types::Error::UnexpectedTensor)
+    }
+    fn has(&self, key: &str) -> bool {
+        Table::has(self, key)
+    }
+}
+
 impl tensorfold_core::quant::fp8::Store for Table {
     /// The reader's shared tensor lookup (the used flag marks through the
     /// interior mutability).
