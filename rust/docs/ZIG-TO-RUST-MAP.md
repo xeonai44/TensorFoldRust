@@ -4803,3 +4803,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/benchmark_form_factor.zig` | 74 | `crates/server/src/benchmark_form_factor.rs` | The coarse Apple product families for a benchmark receipt: the six families with their labels and a label lookup, the documented Apple-silicon product ids grouped by family (58 ids, converted exactly from the source), and the exact lookup that leaves an unlisted product unknown. Three walks: every label round-trips, the documented products map to their families, and the table's comptime invariant (a product maps to exactly one family, every family non-empty). Server 245/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fifty-third tranche of the synced census -- the Hy4 spellings and the DSML probe)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/hf_hy4.zig` (the table, lookup and decode), `server/tool_grammar_deepseek.zig` | 101 | `crates/server/src/hf_hy4.rs`, `crates/server/src/tool_grammar_deepseek.rs` | The Hy4-flash markers mapped to their GLM spellings (the ten-pair table, the reverse lookup ignoring the empty GLM ones, and a decode that borrows unchanged text or replaces each marker), and the DSML probe-call detection (a mark's tag head trimmed of whitespace, calls/tool_calls/function_calls opening, invoke naming the probe, parameter naming the key, the quoted attribute found with a space before its name and spaces around the `=`). Upstream's Hy4 walk passes plus a DSML walk over spaced, glued and unterminated forms. `active`/`mapped` wait on the tokenizer interface. Server 247/0, strict all-target clippy clean. |

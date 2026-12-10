@@ -177,3 +177,5 @@ pub mod query;
 pub mod video_budget;
 pub mod slide_metrics_types;
 pub mod benchmark_form_factor;
+pub mod hf_hy4;
+pub mod tool_grammar_deepseek;
