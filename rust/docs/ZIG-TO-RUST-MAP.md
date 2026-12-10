@@ -5145,3 +5145,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/exlr8_fixture.zig` | 31 | `crates/core/src/exlr8_fixture.rs` | The specification-built in-memory containers the reader and corruption-control walks use: an image over a metadata document and named tensors (each with its dtype, shape and bytes, the offsets laid end to end) parsed as a metadata view, and the 64-byte `i64[8]` record. The image is leaked so the view may borrow it, as upstream's arena owns it for the test's life. A walk pins the view's tensor reads and the record's words. Core 392/0 on macOS and the walk on the Ubuntu box, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-tenth tranche of the synced census -- the EXL8 dense cluster and profiles)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/exlr8_{dense,dense_files,dense_decode,descriptions,profiles,qheal,profile_file}.zig` (+ metadata `resolve`) | ~880 | `crates/core/src/exlr8_{dense,dense_files,dense_decode,descriptions,profiles,qheal,profile_file}.rs` | The written half of the EXL8 core: the matrix record and its per-format shape checks, row reads, trellis codes and block verification; the strict v4 descriptions reconciled with the legacy words; the split matrix; the reference decode with its two ordered Hadamard products; the manifest document with its selection and requirements; the qheal overlay, address grammar and eligibility; and the unambiguous profile file. The experts cluster and qheal's half remain. Core 398/0 on macOS and the twenty-three EXLR8 walks on the Ubuntu box, strict all-target clippy clean. |
