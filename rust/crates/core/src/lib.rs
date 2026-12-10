@@ -37,6 +37,7 @@ pub mod exlr8_v4_vectors;
 #[cfg(target_os = "macos")]
 pub mod fence;
 pub mod environment;
+pub mod environment_flags;
 pub mod environment_read;
 pub mod environment_rules;
 pub mod environment_words;
