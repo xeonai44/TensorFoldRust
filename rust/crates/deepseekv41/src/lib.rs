@@ -1,0 +1,7 @@
+//! tensorfold-deepseekv41: DeepSeek-V4.1's host side.
+//!
+//! Port of `zig/src/families/deepseek_v41`, module by module; see
+//! docs/ZIG-TO-RUST-MAP.md for status.
+
+pub mod checkpoint_metadata;
+pub mod target_masks;

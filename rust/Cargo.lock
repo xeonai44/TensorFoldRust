@@ -1869,6 +1869,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-deepseekv41"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "tensorfold-engine"
 version = "0.1.0-phase0"
 dependencies = [

@@ -21,6 +21,7 @@ members = [
     "crates/gemma4",
     "crates/hy4flash",
     "crates/inkling2",
+    "crates/deepseekv41",
 ]
 
 [workspace.package]

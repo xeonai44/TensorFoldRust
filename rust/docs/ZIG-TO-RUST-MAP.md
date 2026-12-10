@@ -5055,3 +5055,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/inkling2/prefill_warm.zig` | 26 | `crates/inkling2/src/prefill_warm.rs` (a new crate) | The prefill tail-window tap gating and full-prompt DFlash2 warm absorb: the tail start (the prompt less the window and block, saturating), whether a chunk ending there overlaps the active window and needs taps, the rows a drafter absorbs from a start (up to the last prompt row when warming it), and whether the final row was reached. Two walks pin the saturating tail, the chunk overlap, the row limit with and without the warm, and the reached check. Inkling2 2/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
+
+## Ported (Phase 3, five-hundred-ninety-fifth tranche of the synced census -- DeepSeek-V4.1's metadata and target masks)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/deepseek_v41/checkpoint_metadata.zig`, `target_masks.zig` | 41 | `crates/deepseekv41/src/{checkpoint_metadata,target_masks}.rs` (a new crate) | The EXL3 metadata dialect admission (a non-object block refused, a missing named field, legacy 1.x admitted as is, dsq-1 with a parenthesized producer annotation and its inst3/mcg/mul1 codebook under an always output scale, every other dialect refused by name) and the grammar masks remapped to the resolver's selected chain rows (a zero tree or a ragged table refused, an empty table no work). Walks pin the dialect table and the row selection. Deepseekv41 2/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
