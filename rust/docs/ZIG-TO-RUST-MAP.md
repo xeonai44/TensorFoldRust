@@ -5031,3 +5031,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/gemma4/fused_lane.zig:15-32` (the layout's host side) | ~18 | `crates/gemma4/src/fused_lane.rs` | The fused lane extension's launch shape over the shared lane layout: the record with its defaults, the threadgroups a dispatch's group holds, the threadgroup memory it takes (softmax partials, the inputs, the tables), and the validation -- the lane's own shape first, then the fused ones (the reg layout required, the thread count a group multiple within 1,024, whole tiles a group, at most 16 x rows, no ranges) and the 32 KiB limit. **`Error`** joins the lane's to the two fused refusals. The device availability, source text and compiled projection are the Metal half. Two walks pin a whole-group layout's bytes and validation, and the ragged, off-group and oversized refusals. Gemma4 23/0, strict all-target clippy clean; the module is gated with the macOS-only lane projection it reads, so the Ubuntu check covers the rest of the crate. |
+
+## Ported (Phase 3, five-hundred-ninety-first tranche of the synced census -- the purgeable weight states)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `metal/purgeable.zig` | 21 | `crates/metal/src/purgeable.rs` | MTLPurgeableState's ABI values (keep current, non-volatile, volatile, empty) and the two transitions an idle weight release asks for: the release (volatile: the OS may discard the contents while no GPU work reads them) and the restore (non-volatile), with the read of a previous state as discarded when it is empty. Upstream's walk passes (the two transitions and the discarded read over every state). Metal is macOS-only, so no Linux check applies. Metal 21/0, strict all-target clippy clean. |

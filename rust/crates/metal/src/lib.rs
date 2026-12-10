@@ -25,6 +25,7 @@ pub mod objc;
 pub mod owned_pass;
 pub mod pass_metrics;
 pub mod phase_trace;
+pub mod purgeable;
 pub mod pipeline;
 pub mod residency;
 pub mod sync;
