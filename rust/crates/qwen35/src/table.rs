@@ -741,7 +741,7 @@ mod tests {
             )]),
             modules: HashMap::new(),
         });
-        let mut t = Table::open(&paths, "language_model.", quant).unwrap();
+        let t = Table::open(&paths, "language_model.", quant).unwrap();
         assert!(t.has("model.layers.0.mlp.gate.weight"));
         assert!(!t.has("language_model.model.layers.0.mlp.gate.weight"));
         assert_eq!(
