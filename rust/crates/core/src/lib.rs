@@ -33,6 +33,7 @@ pub mod engine_decision;
 pub mod engine_slide;
 pub mod engine_witness;
 pub mod exlr8_native_vectors;
+pub mod exlr8_release;
 pub mod exlr8_v4_vectors;
 #[cfg(target_os = "macos")]
 pub mod fence;

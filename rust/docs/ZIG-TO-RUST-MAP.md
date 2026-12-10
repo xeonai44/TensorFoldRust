@@ -5103,3 +5103,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/deepseek_v41/serve_line.zig` | 116 | `crates/deepseekv41/src/serve_line.rs` | The startup settings each rank reports after its model loads: the source of a setting (default or set), the transport, a resolved value, and the settings a repeated-prompt A/B compares -- resolved from the engine's state with only the provenance from the environment (the getter as a closure), the line naming each value with its source, and the print that adds the ignored-TF_ROCE notice. All three upstream walks pass (the source mapping and identical rank lines, TF_ROCE alone never marking the transport, the notice printed once). Deepseekv41 10/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
+
+## Ported (Phase 3, six-hundred-third tranche of the synced census -- the EXLR8 release sidecars)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/exlr8_release.zig` | 73 | `crates/core/src/exlr8_release.rs` | The published EXLR8 SHA256 and size sidecars: the sidecar path of a release file (experts, dense, manifests and index slices nested, a flat `exlr8-*.safetensors` at its stem; a `..` or absolute path refused), the parsed sidecar (64 hex digits and a decimal size, whitespace apart, anything else refused), and the whole-file check (the size compared first, an empty file against the empty digest, else the mapped file hashed and compared). Upstream's walk passes plus a file walk (a good sidecar, a wrong size and digest as false, the empty file, a missing sidecar as an error). Core 378/0 on macOS and the walks pass on the Ubuntu box, strict all-target clippy clean. |
