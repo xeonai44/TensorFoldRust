@@ -4,8 +4,9 @@
 //! Port of `families/qwen4/exlr8_runtime.zig` (104 lines), the shape and
 //! scratch table. The backend buffers and the schedule are the device half.
 
-use crate::arena::{Backend, Tensor};
+use crate::arena::{Backend, Kind, Tensor};
 use crate::exlr8_pack::{HIDDEN as H, INTERMEDIATE as I, TOP as T, WINDOW as W};
+use tensorfold_core::exlr8_job::{Combine, Job, Rotate};
 
 /// The slots a window's picks fill.
 pub const N: usize = W * T;
@@ -17,8 +18,8 @@ pub const SIZES: [usize; 10] = [
     N * I * 4,
     N * I * 4,
     N * H * 4,
-    N * 8 * std::mem::size_of::<tensorfold_core::exlr8_job::Job>(),
-    N * 16 * std::mem::size_of::<tensorfold_core::exlr8_job::Job>(),
+    N * 8 * std::mem::size_of::<Job>(),
+    N * 16 * std::mem::size_of::<Job>(),
     N * 8,
     N * 4,
     N * 4,
@@ -33,6 +34,7 @@ pub trait Upload: Backend {
 }
 
 /// One layer's uploaded EXLR8 operands (exlr8_runtime.zig:17 Layer).
+#[derive(Clone)]
 pub struct Layer<Buf> {
     pub weights: Buf,
     pub halves: Buf,
@@ -109,7 +111,7 @@ pub trait Kernels<B: Backend> {
         x: Tensor<B::Buffer>,
         l: &Layer<B::Buffer>,
         r: Tensor<B::Buffer>,
-        p: tensorfold_core::exlr8_job::Rotate,
+        p: Rotate,
         threads: u32,
         count: u32,
         extra: Option<&B::Buffer>,
@@ -129,6 +131,19 @@ pub trait Kernels<B: Backend> {
         projection: Projection,
         p: Project,
     ) -> Result<(), B::Error>;
+    /// The gated activation `out = silu(gate) * up` (exlr8_runtime.zig:84,
+    /// upstream's `g.swiglu`; the one GPU op the schedule takes from the
+    /// graphics context rather than `K`).
+    ///
+    /// # Errors
+    /// The backend's refusal.
+    fn swiglu(
+        &mut self,
+        g: &mut B,
+        gate: Tensor<B::Buffer>,
+        up: Tensor<B::Buffer>,
+        out: Tensor<B::Buffer>,
+    ) -> Result<(), B::Error>;
     /// The experts' outputs combined into `z`.
     ///
     /// # Errors
@@ -139,7 +154,7 @@ pub trait Kernels<B: Backend> {
         l: &Layer<B::Buffer>,
         scratch: &[B::Buffer],
         z: Tensor<B::Buffer>,
-        p: tensorfold_core::exlr8_job::Combine,
+        p: Combine,
     ) -> Result<(), B::Error>;
     /// The shared and routed mixture written to `out` for `rows` rows.
     ///
@@ -192,8 +207,10 @@ pub struct Experts<B: Backend, K: Kernels<B>> {
     pub b: B,
     pub k: K,
     pub layers: Vec<Layer<B::Buffer>>,
-    pub scratch: [Option<B::Buffer>; SIZES.len()],
-    pub made: usize,
+    /// The opened scratch buffers in the table's order; its length is
+    /// upstream's `made` (the load's partial count the Zig array needs and a
+    /// `Vec` carries).
+    pub scratch: Vec<B::Buffer>,
 }
 
 impl<B: Backend, K: Kernels<B>> Experts<B, K> {
@@ -207,10 +224,10 @@ impl<B: Backend, K: Kernels<B>> Experts<B, K> {
         offset: usize,
         rows: usize,
         width: usize,
-        kind: crate::arena::Kind,
+        kind: Kind,
     ) -> Tensor<B::Buffer> {
         Tensor {
-            buffer: self.scratch[index].clone().expect("opened before use"),
+            buffer: self.scratch[index].clone(),
             offset,
             rows,
             width,
@@ -220,20 +237,173 @@ impl<B: Backend, K: Kernels<B>> Experts<B, K> {
     }
 
     /// The layers' and scratch buffers released, then the kernels
-    /// (exlr8_runtime.zig:56 deinit).
+    /// (exlr8_runtime.zig:48 deinit).
     pub fn deinit(mut self) {
-        for l in self.layers {
+        for l in std::mem::take(&mut self.layers) {
             for buffer in [l.weights, l.halves, l.signs, l.bases, l.descriptors] {
                 self.b.release(buffer);
             }
         }
-        for buffer in self.scratch[..self.made]
-            .iter_mut()
-            .filter_map(Option::take)
-        {
+        for buffer in std::mem::take(&mut self.scratch) {
             self.b.release(buffer);
         }
         self.k.deinit();
+    }
+
+    /// One layer's bounded schedule over `x`'s rows in windows of [`W`]
+    /// (exlr8_runtime.zig:64 forward).
+    ///
+    /// # Errors
+    /// [`ForwardError::Shape`] for a layer past the loaded ones or a row count
+    /// outside `1..=128`; an arena slice's refusal; or the kernels' or the
+    /// backend's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn forward(
+        &mut self,
+        layer: usize,
+        x: Tensor<B::Buffer>,
+        logits: Tensor<B::Buffer>,
+        shared_gate: Tensor<B::Buffer>,
+        shared: Tensor<B::Buffer>,
+        picks: Tensor<B::Buffer>,
+        weights: Tensor<B::Buffer>,
+        acts: Tensor<B::Buffer>,
+        expert_out: Tensor<B::Buffer>,
+        y: Tensor<B::Buffer>,
+    ) -> Result<(), ForwardError<B::Error>> {
+        if layer >= self.layers.len() || x.rows == 0 || x.rows > 128 {
+            return Err(ForwardError::Shape(Qwen4RouterShape));
+        }
+        // upstream copies the layer's buffer handles out of the list
+        let l = self.layers[layer].clone();
+        let mut start = 0;
+        while start < x.rows {
+            let rows = W.min(x.rows - start);
+            let slots = rows * T;
+            let input = x.sub_rows(start, rows)?;
+            let ids = picks.sub_rows(start, rows)?;
+            let w = weights.sub_rows(start, rows)?;
+            let gate = shared_gate.sub_rows(start, rows)?;
+            let residual = shared.sub_rows(start, rows)?;
+            let out = y.sub_rows(start, rows)?;
+            let act = acts.sub_rows(start, rows)?;
+            let experts = expert_out.sub_rows(start, rows)?;
+            let window_logits = logits.sub_rows(start, rows)?;
+            // exlr8_runtime.zig:79
+            self.k
+                .route(&mut self.b, window_logits, ids.clone(), w.clone(), rows)
+                .map_err(ForwardError::Backend)?;
+            // exlr8_runtime.zig:80
+            self.k
+                .jobs(&mut self.b, &l, &self.scratch, ids, slots)
+                .map_err(ForwardError::Backend)?;
+            // exlr8_runtime.zig:81
+            let rotated = self.tensor(0, 0, rows, H, Kind::F32);
+            self.k.rotate(
+                &mut self.b,
+                input,
+                &l,
+                rotated,
+                Rotate {
+                    rows: rows as u32,
+                    x_stride: H as u32,
+                    r_stride: H as u32,
+                    sign: l.sign,
+                    ..Rotate::default()
+                },
+                16,
+                1,
+                None,
+            )
+            .map_err(ForwardError::Backend)?;
+            // exlr8_runtime.zig:83
+            let projected = self.tensor(0, 0, rows, H, Kind::F32);
+            let gate_up = self.tensor(1, 0, slots, I, Kind::Bf16);
+            self.k.project(
+                &mut self.b,
+                &l,
+                &self.scratch,
+                projected,
+                gate_up,
+                Projection::GateUp,
+                Project {
+                    rows: slots * 8,
+                    k: H,
+                    n: I,
+                },
+            )
+            .map_err(ForwardError::Backend)?;
+            // exlr8_runtime.zig:84
+            let gu_gate = self.tensor(1, 0, slots, I, Kind::Bf16);
+            let gu_up = self.tensor(1, slots * I * 2, slots, I, Kind::Bf16);
+            let act_flat = flat(act.clone(), slots, I)?;
+            self.k
+                .swiglu(&mut self.b, gu_gate, gu_up, act_flat)
+                .map_err(ForwardError::Backend)?;
+            // exlr8_runtime.zig:85
+            let rotated = self.tensor(2, 0, rows, T * I, Kind::F32);
+            self.k.rotate(
+                &mut self.b,
+                act,
+                &l,
+                rotated,
+                Rotate {
+                    rows: rows as u32,
+                    x_stride: (T * I) as u32,
+                    r_stride: (T * I) as u32,
+                    slot_cols: I as u32,
+                    scales: 1,
+                    row_slots: T as u32,
+                    ..Rotate::default()
+                },
+                4,
+                T as u32,
+                Some(&self.scratch[7]),
+            )
+            .map_err(ForwardError::Backend)?;
+            // exlr8_runtime.zig:86
+            let down_in = self.tensor(2, 0, slots, I, Kind::F32);
+            let down_out = self.tensor(3, 0, slots, H, Kind::F32);
+            self.k.project(
+                &mut self.b,
+                &l,
+                &self.scratch,
+                down_in,
+                down_out,
+                Projection::Down,
+                Project {
+                    rows: slots * 16,
+                    k: I,
+                    n: H,
+                },
+            )
+            .map_err(ForwardError::Backend)?;
+            // exlr8_runtime.zig:87
+            let combined = flat(experts.clone(), slots, H)?;
+            self.k.combine(
+                &mut self.b,
+                &l,
+                &self.scratch,
+                combined,
+                Combine {
+                    rows: slots as u32,
+                    slots: 1,
+                    z_stride: H as u32,
+                    y_stride: H as u32,
+                    z_slot: H as u32,
+                    sign: l.sign + H as u32,
+                    per_row: 1,
+                    ..Combine::default()
+                },
+            )
+            .map_err(ForwardError::Backend)?;
+            // exlr8_runtime.zig:88
+            self.k
+                .mix(&mut self.b, experts, w, residual, gate, out, rows)
+                .map_err(ForwardError::Backend)?;
+            start += rows;
+        }
+        Ok(())
     }
 }
 
@@ -258,6 +428,39 @@ impl<E: std::fmt::Display> std::fmt::Display for LoadError<E> {
 
 impl<E: std::fmt::Debug + std::fmt::Display> std::error::Error for LoadError<E> {}
 
+/// Why a forward fails: the backend's, an arena slice's, or the schedule's
+/// shape gate.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ForwardError<E> {
+    Backend(E),
+    Arena(crate::arena::ArenaError),
+    Shape(Qwen4RouterShape),
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for ForwardError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ForwardError::Backend(e) => e.fmt(f),
+            ForwardError::Arena(e) => e.fmt(f),
+            ForwardError::Shape(e) => e.fmt(f),
+        }
+    }
+}
+
+impl<E: std::fmt::Debug + std::fmt::Display> std::error::Error for ForwardError<E> {}
+
+impl<E> From<crate::arena::ArenaError> for ForwardError<E> {
+    fn from(e: crate::arena::ArenaError) -> Self {
+        ForwardError::Arena(e)
+    }
+}
+
+impl<E> From<Qwen4RouterShape> for ForwardError<E> {
+    fn from(e: Qwen4RouterShape) -> Self {
+        ForwardError::Shape(e)
+    }
+}
+
 impl<B: Backend + Upload, K: Kernels<B>> Experts<B, K> {
     /// The runtime loaded from a source: the kernels, the forty layers'
     /// operands and the scratch buffers, the whole within the source's byte
@@ -272,57 +475,82 @@ impl<B: Backend + Upload, K: Kernels<B>> Experts<B, K> {
     ) -> Result<Experts<B, K>, LoadError<B::Error>> {
         let k = K::init(&mut b).map_err(LoadError::Backend)?;
         let mut layers = Vec::with_capacity(40);
-        let mut scratch: [Option<B::Buffer>; SIZES.len()] = std::array::from_fn(|_| None);
-        let mut made = 0;
-        let mut uploaded: usize = 0;
-        for l in 0..40 {
-            let p = crate::exlr8_pack::Layer::init(s, l).map_err(LoadError::Pack)?;
-            let weights = b.upload(&p.pack.bytes);
-            let halves = b.upload(
-                &p.pack
-                    .halves
-                    .iter()
-                    .flat_map(|v| v.to_ne_bytes())
-                    .collect::<Vec<u8>>(),
-            );
-            let signs = b.upload(&p.pack.signs.iter().map(|v| *v as u8).collect::<Vec<u8>>());
-            let bases = b.upload(
-                &p.pack
-                    .bases
-                    .iter()
-                    .flat_map(|v| v.to_ne_bytes())
-                    .collect::<Vec<u8>>(),
-            );
-            let descriptors = b.upload(
-                &p.descriptors
-                    .iter()
-                    .flat_map(|d| d.as_bytes())
-                    .collect::<Vec<u8>>(),
-            );
-            layers.push(Layer {
-                weights,
-                halves,
-                signs,
-                bases,
-                descriptors,
-                sign: p.signs,
-            });
-            uploaded += p.bytes();
+        let mut scratch = Vec::with_capacity(SIZES.len());
+        match upload_layers(&mut b, s, &mut layers, &mut scratch) {
+            Ok(()) => Ok(Experts {
+                b,
+                k,
+                layers,
+                scratch,
+            }),
+            // upstream's errdefer out.deinit(): every completed buffer is
+            // released and the kernels torn down (exlr8_runtime.zig:26)
+            Err(e) => {
+                for l in layers {
+                    for buffer in [l.weights, l.halves, l.signs, l.bases, l.descriptors] {
+                        b.release(buffer);
+                    }
+                }
+                for buffer in scratch {
+                    b.release(buffer);
+                }
+                k.deinit();
+                Err(e)
+            }
         }
-        uploaded = uploaded
-            .checked_add(open_scratch(&mut b, &mut scratch, &mut made))
-            .expect("the scratch table fits a usize");
-        if uploaded > s.bytes {
-            return Err(LoadError::Budget);
-        }
-        Ok(Experts {
-            b,
-            k,
-            layers,
-            scratch,
-            made,
-        })
     }
+}
+
+/// The forty layers' operands and the scratch table uploaded, the source's
+/// byte budget checked (exlr8_runtime.zig:29-45, the load's fallible middle).
+fn upload_layers<B: Backend + Upload>(
+    b: &mut B,
+    s: &crate::exlr8_experts::Source,
+    layers: &mut Vec<Layer<B::Buffer>>,
+    scratch: &mut Vec<B::Buffer>,
+) -> Result<(), LoadError<B::Error>> {
+    let mut uploaded: usize = 0;
+    for l in 0..40 {
+        let p = crate::exlr8_pack::Layer::init(s, l).map_err(LoadError::Pack)?;
+        let weights = b.upload(&p.pack.bytes);
+        let halves = b.upload(
+            &p.pack
+                .halves
+                .iter()
+                .flat_map(|v| v.to_ne_bytes())
+                .collect::<Vec<u8>>(),
+        );
+        let signs = b.upload(&p.pack.signs.iter().map(|v| *v as u8).collect::<Vec<u8>>());
+        let bases = b.upload(
+            &p.pack
+                .bases
+                .iter()
+                .flat_map(|v| v.to_ne_bytes())
+                .collect::<Vec<u8>>(),
+        );
+        let descriptors = b.upload(
+            &p.descriptors
+                .iter()
+                .flat_map(|d| d.as_bytes())
+                .collect::<Vec<u8>>(),
+        );
+        layers.push(Layer {
+            weights,
+            halves,
+            signs,
+            bases,
+            descriptors,
+            sign: p.signs,
+        });
+        uploaded += p.bytes();
+    }
+    uploaded = uploaded
+        .checked_add(open_scratch(b, scratch))
+        .expect("the scratch table fits a usize");
+    if uploaded > s.bytes {
+        return Err(LoadError::Budget);
+    }
+    Ok(())
 }
 
 /// The scratch buffers opened (the ninth the all-ones vector), their total
@@ -331,21 +559,17 @@ impl<B: Backend + Upload, K: Kernels<B>> Experts<B, K> {
 /// # Panics
 /// When the constant table's sum passes a `usize` (it cannot: it is under two
 /// megabytes).
-pub fn open_scratch<B: Backend + Upload>(
-    b: &mut B,
-    buffers: &mut [Option<B::Buffer>; SIZES.len()],
-    made: &mut usize,
-) -> usize {
+pub fn open_scratch<B: Backend + Upload>(b: &mut B, buffers: &mut Vec<B::Buffer>) -> usize {
     let ones = [1f32; N];
     let raw: Vec<u8> = ones.iter().flat_map(|v| v.to_ne_bytes()).collect();
+    buffers.reserve(SIZES.len());
     let mut bytes: usize = 0;
     for (j, n) in SIZES.iter().enumerate() {
-        buffers[j] = Some(if j == 9 {
+        buffers.push(if j == 9 {
             b.upload(&raw)
         } else {
             b.allocate(*n)
         });
-        *made += 1;
         bytes = bytes
             .checked_add(*n)
             .expect("the scratch table fits a usize");
@@ -415,22 +639,210 @@ mod tests {
         }
     }
 
+    /// One kernel call as the walk saw it.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Event {
+        Route {
+            rows: usize,
+            logits: (usize, usize),
+            ids: (usize, usize),
+            w: (usize, usize),
+        },
+        Jobs {
+            slots: usize,
+            ids: (usize, usize),
+        },
+        Rotate {
+            p: Rotate,
+            threads: u32,
+            count: u32,
+            extra: bool,
+            x: (usize, usize),
+            r: (usize, usize),
+        },
+        Project {
+            projection: Projection,
+            p: Project,
+            x: (usize, usize),
+            y: (usize, usize),
+        },
+        Swiglu {
+            gate: (usize, usize, usize),
+            up: (usize, usize, usize),
+            out: (usize, usize),
+        },
+        Combine {
+            p: Combine,
+            z: (usize, usize),
+        },
+        Mix {
+            rows: usize,
+        },
+    }
+
+    /// The kernels over [`Fake`]: every call recorded, the `fail_at`th
+    /// (zero-based) refused with a planted backend error.
+    #[derive(Default)]
+    struct FakeKernels {
+        events: std::rc::Rc<std::cell::RefCell<Vec<Event>>>,
+        fail_at: Option<usize>,
+        calls: std::cell::Cell<usize>,
+    }
+
+    impl FakeKernels {
+        fn step(&self) -> Result<(), std::io::Error> {
+            let n = self.calls.get();
+            self.calls.set(n + 1);
+            if self.fail_at == Some(n) {
+                return Err(std::io::Error::other("planted kernel failure"));
+            }
+            Ok(())
+        }
+
+        fn record(&self, event: Event) {
+            self.events.borrow_mut().push(event);
+        }
+    }
+
+    impl Kernels<Fake> for FakeKernels {
+        fn init(_: &mut Fake) -> Result<Self, std::io::Error> {
+            Ok(FakeKernels::default())
+        }
+        fn deinit(self) {}
+        fn route(
+            &mut self,
+            _: &mut Fake,
+            logits: Tensor<Vec<u8>>,
+            ids: Tensor<Vec<u8>>,
+            w: Tensor<Vec<u8>>,
+            rows: usize,
+        ) -> Result<(), std::io::Error> {
+            self.step()?;
+            self.record(Event::Route {
+                rows,
+                logits: (logits.rows, logits.width),
+                ids: (ids.rows, ids.width),
+                w: (w.rows, w.width),
+            });
+            Ok(())
+        }
+        fn jobs(
+            &mut self,
+            _: &mut Fake,
+            _: &Layer<Vec<u8>>,
+            _: &[Vec<u8>],
+            ids: Tensor<Vec<u8>>,
+            slots: usize,
+        ) -> Result<(), std::io::Error> {
+            self.step()?;
+            self.record(Event::Jobs {
+                slots,
+                ids: (ids.rows, ids.width),
+            });
+            Ok(())
+        }
+        fn rotate(
+            &mut self,
+            _: &mut Fake,
+            x: Tensor<Vec<u8>>,
+            _: &Layer<Vec<u8>>,
+            r: Tensor<Vec<u8>>,
+            p: Rotate,
+            threads: u32,
+            count: u32,
+            extra: Option<&Vec<u8>>,
+        ) -> Result<(), std::io::Error> {
+            self.step()?;
+            self.record(Event::Rotate {
+                p,
+                threads,
+                count,
+                extra: extra.is_some(),
+                x: (x.rows, x.width),
+                r: (r.rows, r.width),
+            });
+            Ok(())
+        }
+        fn project(
+            &mut self,
+            _: &mut Fake,
+            _: &Layer<Vec<u8>>,
+            _: &[Vec<u8>],
+            x: Tensor<Vec<u8>>,
+            y: Tensor<Vec<u8>>,
+            projection: Projection,
+            p: Project,
+        ) -> Result<(), std::io::Error> {
+            self.step()?;
+            self.record(Event::Project {
+                projection,
+                p,
+                x: (x.rows, x.width),
+                y: (y.rows, y.width),
+            });
+            Ok(())
+        }
+        fn swiglu(
+            &mut self,
+            _: &mut Fake,
+            gate: Tensor<Vec<u8>>,
+            up: Tensor<Vec<u8>>,
+            out: Tensor<Vec<u8>>,
+        ) -> Result<(), std::io::Error> {
+            self.step()?;
+            self.record(Event::Swiglu {
+                gate: (gate.rows, gate.width, gate.offset),
+                up: (up.rows, up.width, up.offset),
+                out: (out.rows, out.width),
+            });
+            Ok(())
+        }
+        fn combine(
+            &mut self,
+            _: &mut Fake,
+            _: &Layer<Vec<u8>>,
+            _: &[Vec<u8>],
+            z: Tensor<Vec<u8>>,
+            p: Combine,
+        ) -> Result<(), std::io::Error> {
+            self.step()?;
+            self.record(Event::Combine {
+                p,
+                z: (z.rows, z.width),
+            });
+            Ok(())
+        }
+        fn mix(
+            &mut self,
+            _: &mut Fake,
+            _: Tensor<Vec<u8>>,
+            _: Tensor<Vec<u8>>,
+            _: Tensor<Vec<u8>>,
+            _: Tensor<Vec<u8>>,
+            _: Tensor<Vec<u8>>,
+            rows: usize,
+        ) -> Result<(), std::io::Error> {
+            self.step()?;
+            self.record(Event::Mix { rows });
+            Ok(())
+        }
+    }
+
     /// Every scratch buffer is made once, the all-ones vector is uploaded as
     /// the ninth, and the total is the table's sum
-    /// (exlr8_runtime.zig:96).
+    /// (exlr8_runtime.zig:95).
     #[test]
     fn the_scratch_buffers_open_once_each() {
         let releases = std::rc::Rc::new(std::cell::Cell::new(0));
         let mut b = Fake {
             made: 0,
             uploaded: Vec::new(),
-            releases: releases.clone(),
+            releases,
         };
-        let mut buffers: [Option<Vec<u8>>; SIZES.len()] = std::array::from_fn(|_| None);
-        let mut made = 0;
-        let bytes = open_scratch(&mut b, &mut buffers, &mut made);
+        let mut buffers = Vec::new();
+        let bytes = open_scratch(&mut b, &mut buffers);
         assert_eq!(bytes, SIZES.iter().sum::<usize>());
-        assert_eq!(made, SIZES.len());
+        assert_eq!(buffers.len(), SIZES.len());
         assert_eq!(b.made, SIZES.len());
         // only the ninth is uploaded, the all-ones vector in native bytes
         assert_eq!(b.uploaded.len(), 1);
@@ -444,98 +856,23 @@ mod tests {
         );
         // every buffer is the table's size, the ninth the ones'
         for (j, buffer) in buffers.iter().enumerate() {
-            assert_eq!(buffer.as_ref().unwrap().len(), SIZES[j]);
+            assert_eq!(buffer.len(), SIZES[j]);
         }
     }
 
     /// A runtime's scratch tensors view the opened buffers, and its teardown
     /// releases every layer word and opened buffer once
-    /// (exlr8_runtime.zig:21-56).
+    /// (exlr8_runtime.zig:21-53).
     #[test]
     fn the_experts_view_scratch_and_release_it() {
-        struct FakeKernels;
-        impl Kernels<Fake> for FakeKernels {
-            fn init(_: &mut Fake) -> Result<Self, std::io::Error> {
-                Ok(FakeKernels)
-            }
-            fn deinit(self) {}
-            fn route(
-                &mut self,
-                _: &mut Fake,
-                _: Tensor<Vec<u8>>,
-                _: Tensor<Vec<u8>>,
-                _: Tensor<Vec<u8>>,
-                _: usize,
-            ) -> Result<(), std::io::Error> {
-                Ok(())
-            }
-            fn jobs(
-                &mut self,
-                _: &mut Fake,
-                _: &Layer<Vec<u8>>,
-                _: &[Vec<u8>],
-                _: Tensor<Vec<u8>>,
-                _: usize,
-            ) -> Result<(), std::io::Error> {
-                Ok(())
-            }
-            fn rotate(
-                &mut self,
-                _: &mut Fake,
-                _: Tensor<Vec<u8>>,
-                _: &Layer<Vec<u8>>,
-                _: Tensor<Vec<u8>>,
-                _: tensorfold_core::exlr8_job::Rotate,
-                _: u32,
-                _: u32,
-                _: Option<&Vec<u8>>,
-            ) -> Result<(), std::io::Error> {
-                Ok(())
-            }
-            fn project(
-                &mut self,
-                _: &mut Fake,
-                _: &Layer<Vec<u8>>,
-                _: &[Vec<u8>],
-                _: Tensor<Vec<u8>>,
-                _: Tensor<Vec<u8>>,
-                _: Projection,
-                _: Project,
-            ) -> Result<(), std::io::Error> {
-                Ok(())
-            }
-            fn combine(
-                &mut self,
-                _: &mut Fake,
-                _: &Layer<Vec<u8>>,
-                _: &[Vec<u8>],
-                _: Tensor<Vec<u8>>,
-                _: tensorfold_core::exlr8_job::Combine,
-            ) -> Result<(), std::io::Error> {
-                Ok(())
-            }
-            fn mix(
-                &mut self,
-                _: &mut Fake,
-                _: Tensor<Vec<u8>>,
-                _: Tensor<Vec<u8>>,
-                _: Tensor<Vec<u8>>,
-                _: Tensor<Vec<u8>>,
-                _: Tensor<Vec<u8>>,
-                _: usize,
-            ) -> Result<(), std::io::Error> {
-                Ok(())
-            }
-        }
         let releases = std::rc::Rc::new(std::cell::Cell::new(0));
         let mut b = Fake {
             made: 0,
             uploaded: Vec::new(),
             releases: releases.clone(),
         };
-        let mut buffers: [Option<Vec<u8>>; SIZES.len()] = std::array::from_fn(|_| None);
-        let mut made = 0;
-        let _ = open_scratch(&mut b, &mut buffers, &mut made);
+        let mut buffers = Vec::new();
+        let _ = open_scratch(&mut b, &mut buffers);
         let layer = Layer {
             weights: vec![1],
             halves: vec![2],
@@ -546,12 +883,12 @@ mod tests {
         };
         let experts: Experts<Fake, FakeKernels> = Experts {
             b,
-            k: FakeKernels,
+            k: FakeKernels::default(),
             layers: vec![layer],
             scratch: buffers,
-            made,
         };
-        let t = experts.tensor(0, 16, 4, 8, crate::arena::Kind::F32);
+        let made = experts.scratch.len();
+        let t = experts.tensor(0, 16, 4, 8, Kind::F32);
         assert_eq!((t.rows, t.width, t.offset), (4, 8, 16));
         assert_eq!(t.allocation_bytes, 4 * 8 * 4);
         experts.deinit();
@@ -570,24 +907,256 @@ mod tests {
         )
         .unwrap();
         assert_eq!(runtime.layers.len(), 40);
-        assert_eq!(runtime.made, SIZES.len());
-        assert_eq!(
-            runtime.scratch.iter().filter(|b| b.is_some()).count(),
-            SIZES.len()
-        );
+        assert_eq!(runtime.scratch.len(), SIZES.len());
         runtime.deinit();
-        // a budget the pack does not fit refuses
+        // a budget the pack does not fit refuses, releasing every completed
+        // buffer (upstream's errdefer, exlr8_runtime.zig:26)
         let releases = std::rc::Rc::new(std::cell::Cell::new(0));
         assert!(matches!(
             Experts::<Fake, FakeKernels>::load(
                 Fake {
                     made: 0,
                     uploaded: Vec::new(),
-                    releases,
+                    releases: releases.clone(),
                 },
                 &synthetic_source(0),
             ),
             Err(LoadError::Budget)
+        ));
+        assert_eq!(releases.get(), 40 * 5 + SIZES.len());
+    }
+
+    /// A tensor of zeroed bytes at `rows` by `width`.
+    fn tensor(rows: usize, width: usize, kind: Kind) -> Tensor<Vec<u8>> {
+        Tensor {
+            buffer: vec![0; rows * width * kind.bytes()],
+            offset: 0,
+            rows,
+            width,
+            kind,
+            allocation_bytes: rows * width * kind.bytes(),
+        }
+    }
+
+    /// One runtime over a single layer whose scratch is opened.
+    fn walkable() -> (Experts<Fake, FakeKernels>, std::rc::Rc<std::cell::RefCell<Vec<Event>>>) {
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut b = Fake {
+            made: 0,
+            uploaded: Vec::new(),
+            releases: std::rc::Rc::new(std::cell::Cell::new(0)),
+        };
+        let mut scratch = Vec::new();
+        let _ = open_scratch(&mut b, &mut scratch);
+        let layer = Layer {
+            weights: vec![1],
+            halves: vec![2],
+            signs: vec![3],
+            bases: vec![4],
+            descriptors: vec![5],
+            sign: 7,
+        };
+        let experts = Experts {
+            b,
+            k: FakeKernels {
+                events: events.clone(),
+                ..FakeKernels::default()
+            },
+            layers: vec![layer],
+            scratch,
+        };
+        (experts, events)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        e: &mut Experts<Fake, FakeKernels>,
+        layer: usize,
+        rows: usize,
+        logits_rows: usize,
+    ) -> Result<(), ForwardError<std::io::Error>> {
+        e.forward(
+            layer,
+            tensor(rows, H, Kind::Bf16),
+            tensor(logits_rows, 256, Kind::Bf16),
+            tensor(rows, 1, Kind::Bf16),
+            tensor(rows, H, Kind::Bf16),
+            tensor(rows, T, Kind::I32),
+            tensor(rows, T, Kind::Bf16),
+            tensor(rows, T * I, Kind::Bf16),
+            tensor(rows, T * H, Kind::Bf16),
+            tensor(rows, H, Kind::Bf16),
+        )
+    }
+
+    /// A forward windows the rows into the schedule of `exlr8_runtime.zig:64`:
+    /// upstream has no walk of it, so this one pins every call's arguments for
+    /// a full window and its counts for the tail.
+    #[test]
+    fn the_forward_walks_the_bounded_schedule() {
+        let (mut experts, events) = walkable();
+        run(&mut experts, 0, 20, 20).unwrap();
+        let events = events.borrow();
+        assert_eq!(events.len(), 2 * 9);
+        let rotate = |p: Rotate, threads, count, extra, x, r| Event::Rotate {
+            p,
+            threads,
+            count,
+            extra,
+            x,
+            r,
+        };
+        assert_eq!(
+            events[0],
+            Event::Route {
+                rows: 16,
+                logits: (16, 256),
+                ids: (16, T),
+                w: (16, T)
+            }
+        );
+        assert_eq!(
+            events[1],
+            Event::Jobs {
+                slots: W * T,
+                ids: (16, T)
+            }
+        );
+        assert_eq!(
+            events[2],
+            rotate(
+                Rotate {
+                    rows: 16,
+                    x_stride: H as u32,
+                    r_stride: H as u32,
+                    sign: 7,
+                    ..Rotate::default()
+                },
+                16,
+                1,
+                false,
+                (16, H),
+                (16, H)
+            )
+        );
+        assert_eq!(
+            events[3],
+            Event::Project {
+                projection: Projection::GateUp,
+                p: Project {
+                    rows: W * T * 8,
+                    k: H,
+                    n: I
+                },
+                x: (16, H),
+                y: (W * T, I)
+            }
+        );
+        assert_eq!(
+            events[4],
+            Event::Swiglu {
+                gate: (W * T, I, 0),
+                up: (W * T, I, W * T * I * 2),
+                out: (W * T, I)
+            }
+        );
+        assert_eq!(
+            events[5],
+            rotate(
+                Rotate {
+                    rows: 16,
+                    x_stride: (T * I) as u32,
+                    r_stride: (T * I) as u32,
+                    slot_cols: I as u32,
+                    scales: 1,
+                    row_slots: T as u32,
+                    ..Rotate::default()
+                },
+                4,
+                T as u32,
+                true,
+                (16, T * I),
+                (16, T * I)
+            )
+        );
+        assert_eq!(
+            events[6],
+            Event::Project {
+                projection: Projection::Down,
+                p: Project {
+                    rows: W * T * 16,
+                    k: I,
+                    n: H
+                },
+                x: (W * T, I),
+                y: (W * T, H)
+            }
+        );
+        assert_eq!(
+            events[7],
+            Event::Combine {
+                p: Combine {
+                    rows: (W * T) as u32,
+                    slots: 1,
+                    z_stride: H as u32,
+                    y_stride: H as u32,
+                    z_slot: H as u32,
+                    sign: 7 + H as u32,
+                    per_row: 1,
+                    ..Combine::default()
+                },
+                z: (W * T, H)
+            }
+        );
+        assert_eq!(events[8], Event::Mix { rows: 16 });
+        // the four-row tail runs the same schedule at a quarter of the slots
+        let tail = &events[9..];
+        assert!(matches!(&tail[0], Event::Route { rows: 4, .. }));
+        assert_eq!(
+            tail[1],
+            Event::Jobs {
+                slots: 4 * T,
+                ids: (4, T)
+            }
+        );
+        assert!(matches!(&tail[2], Event::Rotate { p, .. } if p.rows == 4));
+        assert!(matches!(&tail[3], Event::Project { p, .. } if p.rows == 4 * T * 8));
+        assert!(matches!(&tail[4], Event::Swiglu { out, .. } if *out == (4 * T, I)));
+        assert!(matches!(&tail[5], Event::Rotate { p, .. } if p.rows == 4));
+        assert!(matches!(&tail[6], Event::Project { p, .. } if p.rows == 4 * T * 16));
+        assert!(matches!(&tail[7], Event::Combine { p, .. } if p.rows == (4 * T) as u32));
+        assert_eq!(tail[8], Event::Mix { rows: 4 });
+    }
+
+    /// The forward's shape gate refuses before any call, an arena slice's
+    /// refusal surfaces, and a kernel's error is the forward's.
+    #[test]
+    fn the_forward_refuses_bad_shapes_and_propagates_failures() {
+        let (mut experts, events) = walkable();
+        assert!(matches!(
+            run(&mut experts, 1, 4, 4),
+            Err(ForwardError::Shape(Qwen4RouterShape))
+        ));
+        assert!(matches!(
+            run(&mut experts, 0, 0, 0),
+            Err(ForwardError::Shape(Qwen4RouterShape))
+        ));
+        assert!(matches!(
+            run(&mut experts, 0, 129, 129),
+            Err(ForwardError::Shape(Qwen4RouterShape))
+        ));
+        assert!(events.borrow().is_empty());
+        // the second window cannot slice a logits tensor shorter than x
+        assert!(matches!(
+            run(&mut experts, 0, 20, 19),
+            Err(ForwardError::Arena(crate::arena::ArenaError::Qwen4TensorRow))
+        ));
+        // the ninth kernel call is the first window's mix
+        experts.k.fail_at = Some(8);
+        experts.k.calls.set(0);
+        assert!(matches!(
+            run(&mut experts, 0, 4, 4),
+            Err(ForwardError::Backend(e)) if e.to_string() == "planted kernel failure"
         ));
     }
 
