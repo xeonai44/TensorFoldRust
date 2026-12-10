@@ -50,6 +50,7 @@ pub mod rounding_bound;
 pub mod serve_context;
 pub mod state_layout;
 pub mod qsa_norm_reference;
+pub mod qsa_norm_contract;
 pub mod quant;
 pub mod reader;
 pub mod weight_only_cuda_impl;

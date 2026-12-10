@@ -4508,3 +4508,9 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/qsa_norm_reference.zig` | 130 | `crates/qwen4/src/qsa_norm_reference.rs` | The independent binary64 RMS and rotary node: **`Part`** (query, key, index, pool) over the fixed geometry, **`Fixture`** with **`make`** (the projected inputs sized per part, bf16 values from a stress pattern or a deterministic generator, unit scale tables, the rope frequency table, the position words, the planted non-finite sentinels) and **`compute`** (the per-row RMS norm with the reciprocal square root's error, the scale multiply, the interleaved rotary pair with the sine/cosine envelope, and the bf16 store), with **`trig`** and **`sum`** (the error envelope at the accumulator and order). Three walks: every part's finite rows with non-negative errors, a reordered sum inside the combined error, and the non-finite sentinels reaching the output. The random values use the port's SplitMix64 (recorded). Qwen4 109/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fourth tranche of the synced census -- the QSA norm contract's host half)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/qsa_norm_contract.zig` (the host half) | ~20 | `crates/qwen4/src/qsa_norm_contract.rs` | The case's host side over the norm reference: its depth (256), the shape admission (one to 128 rows of the served 24/4 heads), and the values it hands the contract -- the reference values and their magnitudes, the error bounds, and a simulation at another accumulator and order. The `Case`'s kernel, gates and backend rig are the device half (a `ct.gates.Kernel` over a backend's `Rig`/`bind`/`launch`). Two walks: the admission table, and the handed-over values with a simulation reproducing the fixture. Qwen4 111/0, strict all-target clippy clean. |
