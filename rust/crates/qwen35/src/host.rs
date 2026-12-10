@@ -106,6 +106,36 @@ fn tensor_static(t: Tensor<'_>) -> Tensor<'static> {
     }
 }
 
+/// A projection owning its bytes: every borrowed format is copied into the
+/// caller's lifetime (the port's stand-in for upstream's arena).
+pub fn projection_static(p: Projection<'_>) -> Projection<'static> {
+    match p {
+        Projection::Mlx(x) => {
+            Projection::Mlx(mlx_dequant::Packed::from_host(host_static(x.host())))
+        }
+        Projection::Dense(x) => Projection::Dense(x.into_owned()),
+        Projection::Bf16(x) => Projection::Bf16(bf16::Host {
+            weight: tensor_static(x.weight),
+        }),
+        Projection::Nvfp4(x) => Projection::Nvfp4(nvfp4_static(x)),
+        Projection::Fp8(x) => Projection::Fp8(StoredFp8 {
+            weight: tensor_static(x.weight),
+            scale: tensor_static(x.scale),
+        }),
+    }
+}
+
+/// A host owning its bytes.
+fn host_static(h: mlx_dequant::Host<'_>) -> mlx_dequant::Host<'static> {
+    mlx_dequant::Host {
+        words: tensor_static(h.words),
+        scales: tensor_static(h.scales),
+        biases: tensor_static(h.biases),
+        bits: h.bits,
+        group: h.group,
+    }
+}
+
 /// The NVFP4 host owning its bytes.
 fn nvfp4_static(
     h: tensorfold_core::quant::nvfp4::Host<'_>,
@@ -302,6 +332,29 @@ pub struct Full<'a> {
 pub enum Mlp<'a> {
     Dense(DenseMlp<'a>),
     Routed(tensorfold_core::quant::experts::Routed<'a>),
+}
+
+/// The MTP head (host.zig:165 Mtp; the arena and io are Rust's own, and the
+/// side table is not kept: the head's tensors own their bytes).
+#[derive(Clone, Debug)]
+pub struct Mtp<'a> {
+    pub fc_e_norm: Tensor<'a>,
+    pub fc_h_norm: Tensor<'a>,
+    pub fc_e: Projection<'a>,
+    pub fc_h: Projection<'a>,
+    pub q_norm: Tensor<'a>,
+    pub k_norm: Tensor<'a>,
+    pub q: Projection<'a>,
+    pub k: Projection<'a>,
+    pub v: Projection<'a>,
+    pub o: Projection<'a>,
+    pub final_norm: Tensor<'a>,
+    /// None ties with the main model's output head.
+    pub head: Option<Projection<'a>>,
+    pub input_norm: Option<Tensor<'a>>,
+    pub post_norm: Option<Tensor<'a>>,
+    pub mlp: Option<Mlp<'a>>,
+    pub gated: bool,
 }
 
 /// One layer's tensors (host.zig:154 Layer; the port owns its bytes).

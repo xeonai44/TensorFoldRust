@@ -4695,3 +4695,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/weights/checkpoint.zig:42-221` (the `Checkpoint` methods, the MTP head aside) | ~110 | `crates/qwen35/src/checkpoint.rs` | The loaded checkpoint over the table, host, projection and loader config: **`open`** (the config, the ModelOpt expert refusal, the shards by index for bf16 or by listing otherwise, the main table with its ModelOpt flag, the names chosen and refused, the mixed-dtype scan, the MTP source), **`spec`**, **`text`**, **`embed`** and **`head`** (the vocabulary checked), **`finalNorm`**, **`release`** (the layer's or the embedding/norm/head pages, then one working-set trim), **`layer`** (a full or linear body from its named tensors) and **`unused`** (the vision tower and a tied head scoped out). A walk builds a checkpoint over a synthetic shard, reads its linear layer, embedding and head, refuses an index past the layers, and finds nothing unused. The MTP head waits on `host::Mtp`. Qwen35 40/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-thirty-fifth tranche of the synced census -- the MTP head's shape)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen3_5/weights/host.zig:164-193` (`Mtp`) + the owning conversion | ~30 | `crates/qwen35/src/host.rs` | The MTP head's tensors (the two fc norms and projections, q/k norms and four projections, the final norm, an optional head, input/post norms, an optional MLP and the gated flag) with the arena and io Rust's own; the side table is not kept because the head's tensors own their bytes. **`projection_static`** gives every projection format an owning form (MLX rebuilt, dense converted, bf16 and NVFP4 copied, FP8's weight and scale copied), and `host_static` does the same for an MLX host. Qwen35 40/0, strict all-target clippy clean. |
