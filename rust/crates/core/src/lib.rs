@@ -37,6 +37,7 @@ pub mod exlr8_release;
 pub mod exlr8_codebooks;
 pub mod exlr8_codec;
 pub mod exlr8_job;
+pub mod exlr8_metadata;
 pub mod exlr8_v4_vectors;
 #[cfg(target_os = "macos")]
 pub mod fence;

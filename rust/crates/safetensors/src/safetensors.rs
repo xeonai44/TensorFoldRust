@@ -119,6 +119,21 @@ pub fn header_size(header_len: u64, file_size: u64) -> Result<usize, Error> {
     usize::try_from(header_len).map_err(|_| Error::BadSafetensors)
 }
 
+/// The header's entries by name, as the readers index them
+/// (safetensors.zig:65 Header).
+pub type Header = std::collections::HashMap<String, Entry>;
+
+/// The header's entries, each checked against the data region
+/// (safetensors.zig:73 parseHeader).
+///
+/// # Errors
+/// As [`parse_header_options`].
+pub fn parse_header(header: &str, data_len: usize) -> Result<Header, Error> {
+    Ok(parse_header_options(header, data_len, ParseOptions::default())?
+        .into_iter()
+        .collect())
+}
+
 /// Whether an unsupported dtype or rank is refused or left out
 /// (safetensors.zig:82).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
