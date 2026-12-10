@@ -180,3 +180,4 @@ pub mod benchmark_form_factor;
 pub mod hf_hy4;
 pub mod tool_grammar_deepseek;
 pub mod linear_time;
+pub mod responses_background_request;

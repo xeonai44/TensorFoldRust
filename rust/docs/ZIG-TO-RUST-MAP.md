@@ -4815,3 +4815,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/linear_time.zig` | 60 | `crates/server/src/linear_time.rs` | The timing helper for linear-time tests: the fastest record (nanoseconds for time limits, work to compare the two sizes), the clock (awake; the thread-CPU clock is not ported), and `fastest` running both sizes in turn each round and keeping the minimum of each. A walk pins three rounds of both sizes with the fastest kept. The thread-CPU clock (Windows cycles, a platform cpu clock) is the recorded gap, read as the awake clock. Server 248/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fifty-fifth tranche of the synced census -- the background request)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/responses_background_request.zig` | 11 | `crates/server/src/responses_background_request.rs` | A background Responses request's admission: `background` must be a JSON boolean (absent refused rather than unwrapped, the port's safe shape), `store` must be on for the response to be polled, and the POST must not stream -- each refusal the exact upstream words. A walk pins the admitted form and the three named refusals. Server 249/0, strict all-target clippy clean. |
