@@ -5085,3 +5085,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/inkling2/q8_pack.zig` | 129 | `crates/inkling2/src/q8_pack.rs` | Host-side MLX affine 8-bit quantization and NAX reg_layout tile packing for the DFlash2 drafter: the BF16 helpers and Metal-matching half-to-even rounding, a `[n, k]` group-of-64 quantization (min/max, the signed scale from the larger-magnitude edge, the bias when the edge's code is nonzero, BF16-rounded metadata, and four low-byte-first codes a word), the in-place tile-to-reg permutation with its shape refusal, and the two tile packers writing reg-ordered words and metadata with the padded live rows. Walks pin the rounding, a group dequantizing within a step, and the permutation's refusal and bijection. Inkling2 5/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
+
+## Ported (Phase 3, six-hundredth tranche of the synced census -- DeepSeek-V4.1's Engram discovery)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/deepseek_v41/engram_discovery.zig` | 88 | `crates/deepseekv41/src/engram_discovery.rs` | Index-only Engram shard discovery, no config, payload, device or network opened: the safe repo-relative path rule (no root, backslash, control or colon, no empty/dot/dot-dot component), and `list` -- the weight map's Engram weight and scale entries, their paths checked, a bare name resolved under an explicit prefix (never an already nested path), duplicates dropped and the result sorted, with a bad prefix, malformed index, bad path or no Engram tensors refused by name. `run` writes each path a line from the index file, a missing one naming the download first. Upstream's walk passes whole (the flat and prefixed lists, all five refusals, and the file run). Deepseekv41 5/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
