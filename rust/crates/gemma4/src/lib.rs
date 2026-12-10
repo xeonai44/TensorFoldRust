@@ -4,3 +4,4 @@
 //! docs/ZIG-TO-RUST-MAP.md for status.
 
 pub mod config;
+pub mod widths;
