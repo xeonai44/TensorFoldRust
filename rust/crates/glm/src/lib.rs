@@ -6,6 +6,7 @@ pub mod cuda_mtp_chance;
 pub mod config;
 pub mod dsa_config;
 pub mod dflash_candidates;
+pub mod prompt_input;
 pub mod ep_control;
 pub mod learned_pair;
 pub mod load_plan;

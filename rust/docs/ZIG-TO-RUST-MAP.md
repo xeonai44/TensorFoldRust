@@ -4911,3 +4911,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/myelin_open.zig` | 32 | `crates/qwen27/src/myelin_open.rs` | The Open-Kernel dispatch hook: the **`Dispatch`** record (a pipeline and its declarative launch geometry) with the default constructor and **`tg`** (the override, each dimension at least one, or the default), the **`Hook`** trait (upstream's function pointer and ctx), and **`resolve`** (the base pipeline with defaults, or the hook's dispatch). A GPU-gated walk pins the default geometry, the clamped override and the hook's decision. Qwen27 151/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-seventy-first tranche of the synced census -- the prompt input)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/glm/prompt_input.zig` | 8 | `crates/glm/src/prompt_input.rs` | A prompt chunk staged on the shared input buffer: the range checked first (an empty or out-of-range chunk refused), the pending decode windows settled and the io flushed, then the rows staged with one MTP lookahead row except after the prompt's last. The io is the `Input` trait (upstream's `anytype`), and the refusals are `Error`. A walk records the settle/flush/stage order, the lookahead and its absence at the end, the three range refusals and a flush failure before any staging. GLM 48/0, strict all-target clippy clean. |
