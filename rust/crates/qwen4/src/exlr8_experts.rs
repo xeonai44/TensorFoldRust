@@ -103,6 +103,56 @@ pub fn selection_identity(table: &[Unit]) -> [u8; 32] {
     h.finalize().into()
 }
 
+/// One loaded EXLR8 expert source: the manifest's name, the bytes it holds,
+/// the expert and unit counts, the resolved unit table, the owner of the open
+/// files and the selection identity (exlr8_experts.zig:14 Source).
+pub struct Source {
+    pub manifest: String,
+    pub bytes: usize,
+    pub experts: usize,
+    pub units: usize,
+    pub table: Vec<Unit>,
+    pub owner: Option<Box<Owner>>,
+    pub identity: [u8; 32],
+}
+
+impl Source {
+    /// The unit at a layer, expert, projection and unit index
+    /// (exlr8_experts.zig:21 unit).
+    pub fn unit(&self, layer: usize, expert: usize, proj: Proj, u: usize) -> Unit {
+        self.table[((layer * self.experts + expert) * 3 + proj as usize) * self.units + u]
+    }
+
+    /// The half behind that unit, from the owner
+    /// (exlr8_experts.zig:24 half).
+    pub fn half(
+        &self,
+        layer: usize,
+        expert: usize,
+        proj: Proj,
+        u: usize,
+    ) -> tensorfold_core::exlr8_experts::Half<'_> {
+        self.owner.as_ref().expect("an open source").halves
+            [((layer * self.experts + expert) * 3 + proj as usize) * self.units + u]
+            .clone()
+    }
+
+    /// A layer's input and output signs (exlr8_experts.zig:27 signs).
+    pub fn signs(&self, layer: usize) -> (&[i8], &[i8]) {
+        let l = &self.owner.as_ref().expect("an open source").layers[layer];
+        (&l.signs_in, &l.signs_out)
+    }
+}
+
+/// The opened files and resolved halves behind a [`Source`]
+/// (exlr8_experts.zig:37 Owner; the arena and allocator are Rust's own).
+pub struct Owner {
+    pub profile: Option<tensorfold_core::exlr8_profile_file::File>,
+    pub layers: Vec<tensorfold_core::exlr8_layer::Layer<'static>>,
+    pub halves: Vec<tensorfold_core::exlr8_experts::Half<'static>>,
+    pub table: Vec<Unit>,
+}
+
 /// One unit read and checked against the manifest's required trellis widths
 /// (exlr8_experts.zig:227 checkedUnit).
 ///
@@ -679,5 +729,33 @@ mod tests {
         .unwrap();
         assert!(checked_unit(&layer, &doc, 0, 1, Proj::Gate, 1, &mut p).is_err());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The unit lookup indexes the resolved table by layer, expert,
+    /// projection and unit (exlr8_experts.zig:21).
+    #[test]
+    fn the_unit_lookup_indexes_the_table() {
+        let table: Vec<Unit> = (0..(2 * 2 * 3 * 4))
+            .map(|i| Unit {
+                twice_k: (i % 12) as u8,
+                codebook: "mcg",
+            })
+            .collect();
+        let source = Source {
+            manifest: "m".to_owned(),
+            bytes: 0,
+            experts: 2,
+            units: 4,
+            table,
+            owner: None,
+            identity: [0; 32],
+        };
+        let want = (3 * 3 + Proj::Up as usize) * 4 + 2;
+        assert_eq!(source.unit(1, 1, Proj::Up, 2).twice_k, (want % 12) as u8);
+        // the last place indexes the last unit
+        assert_eq!(
+            source.unit(1, 1, Proj::Down, 3).twice_k,
+            ((3 * 3 + 2) * 4 + 3) as u8 % 12
+        );
     }
 }
