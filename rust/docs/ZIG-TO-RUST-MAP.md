@@ -4349,3 +4349,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/experts.zig:40-57` (`routerRows`) | ~17 | `crates/core/src/quant/experts.rs` | One router's rows `[R, D]` as fp32: a float tensor as stored (widened and loaded element by element), or an affine group table unpacked through the ported MLX dequant with its config width; the columns from the scale table times the group. **`RouterRows`** carries the data and shape, **`RouterError`** the registry's, convert's and dequant's refusals. A walk reads a float router exactly and an affine one at its unpacked width. `experts`/`routed` still wait on the helper chain (`sameWidth`, `part`, `side`, `separate`, `colsStack`). Core 317/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-seventy-seventh tranche of the synced census — the width helpers)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/experts.zig:82-85, 146-148` (`sameWidth`, `cols`) | ~6 | `crates/core/src/quant/experts.rs` | The two smallest helpers of the experts chain: **`same_width`** (the shared expert packs at the stack's width only when bits and group agree, the registry's width refusal kept) and **`cols`** (an MLX host's input columns: its group tables' columns times the group). A walk pins the agreeing and differing widths, the width refusal, and the column count. The tensor-layout helpers (`pair`, `stack`, `tableDtype`, `part`, `side`, `separate`, `colsStack`) and `experts`/`routed` follow. Core 318/0, strict clippy clean. |

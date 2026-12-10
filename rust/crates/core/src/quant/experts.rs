@@ -7,6 +7,7 @@
 
 use crate::quant::aggregate::{self, Registry};
 use crate::quant::mlx_dequant;
+use crate::quant::mlx_widths;
 use crate::quant::slice;
 use crate::quant::{convert, types};
 use tensorfold_safetensors::Tensor;
@@ -63,6 +64,26 @@ pub struct RouterRows {
     pub data: Vec<f32>,
     pub rows: usize,
     pub cols: usize,
+}
+
+/// Whether the shared expert of `key` packs at the stack's width `w`, so its
+/// tensors stack into it (experts.zig:82 sameWidth).
+///
+/// # Errors
+/// The registry's width refusal.
+pub fn same_width<R: Registry>(
+    t: &R,
+    key: &str,
+    w: mlx_widths::Width,
+) -> Result<bool, types::Error> {
+    let one = t.width(key)?;
+    Ok(one.bits == w.bits && one.group == w.group)
+}
+
+/// Input columns of an MLX host: its group tables' columns times the group
+/// (experts.zig:146 cols).
+pub fn cols(h: &mlx_dequant::Host<'_>) -> usize {
+    h.scales.shape[1] * usize::from(h.group)
 }
 
 /// Why a router read refused (the source's, the convert's or the dequant's).
@@ -321,5 +342,39 @@ mod tests {
         assert_eq!((q.rows, q.cols), (2, 64));
         assert_eq!(q.data.len(), 2 * 64);
         assert!(q.data.iter().all(|v| *v == 0.0));
+    }
+
+    /// The width helpers: a shared expert packs at the stack's width only when
+    /// both halves agree, and a host's input columns are its table columns by
+    /// its group (experts.zig:82, 146).
+    #[test]
+    fn the_width_helpers_compare_and_count() {
+        let map = Map {
+            router: vec![0; 24],
+        };
+        let at4 = mlx_widths::Width { bits: 4, group: 32 };
+        assert!(same_width(&map, "q", at4).unwrap());
+        assert!(!same_width(&map, "q", mlx_widths::Width { bits: 8, group: 32 }).unwrap());
+        assert!(same_width(&map, "unknown", at4).is_err());
+        let host = mlx_dequant::Host {
+            words: Tensor {
+                dtype: DType::U32,
+                shape: &[2, 8],
+                data: &WORDS,
+            },
+            scales: Tensor {
+                dtype: DType::BF16,
+                shape: &[2, 5],
+                data: &ROUTER_TABLE,
+            },
+            biases: Tensor {
+                dtype: DType::BF16,
+                shape: &[2, 5],
+                data: &ROUTER_TABLE,
+            },
+            bits: 4,
+            group: 32,
+        };
+        assert_eq!(cols(&host), 160);
     }
 }
