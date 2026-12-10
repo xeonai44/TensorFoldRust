@@ -7,6 +7,7 @@
 
 use crate::quant::aggregate::{self, Registry};
 use crate::quant::mlx_dequant;
+use crate::quant::mlx_geometry;
 use crate::quant::mlx_widths;
 use crate::quant::slice;
 use crate::quant::{convert, types};
@@ -106,6 +107,71 @@ pub fn pair<'a, R: Registry>(
         types::refuse(stack_key, "does not stack with the shared expert")?;
     }
     Ok(Pair { mine, one })
+}
+
+/// `srcs` stacked per expert along N; `with_shared` appends the shared expert
+/// as expert E, else routed experts only (experts.zig:88 stack). The port's
+/// bytes are leaked into the caller's lifetime, as its slice cuts are.
+///
+/// # Errors
+/// An overflowing expert, row or byte count.
+pub fn stack(
+    srcs: &[Pair<'_>],
+    dtype: DType,
+    with_shared: bool,
+) -> Result<Tensor<'static>, types::Error> {
+    let fail = || types::Error::UnexpectedTensor;
+    let count = if with_shared {
+        srcs[0].mine.shape[0].checked_add(1).ok_or_else(fail)?
+    } else {
+        srcs[0].mine.shape[0]
+    };
+    let rest = srcs[0].mine.shape[2];
+    let mut rows: usize = 0;
+    for s in srcs {
+        rows = rows.checked_add(s.mine.shape[1]).ok_or_else(fail)?;
+    }
+    if u32::try_from(rows).is_err() {
+        return Err(fail());
+    }
+    let size = dtype.size();
+    let values = mlx_geometry::product(
+        mlx_geometry::product(count, rows).map_err(|_| fail())?,
+        rest,
+    )
+    .map_err(|_| fail())?;
+    let mut out = vec![0u8; mlx_geometry::product(values, size).map_err(|_| fail())?];
+    let mut at: usize = 0;
+    for e in 0..count {
+        for s in srcs {
+            let n = s.mine.shape[1] * rest;
+            let shared_row = with_shared && e + 1 == count;
+            let tensor = if shared_row { &s.one } else { &s.mine };
+            let bytes = tensor.dtype.size();
+            let src = if shared_row {
+                tensor.data
+            } else {
+                &tensor.data[e * n * bytes..][..n * bytes]
+            };
+            if tensor.dtype == dtype {
+                out[at..][..src.len()].copy_from_slice(src);
+            } else {
+                convert::widen_into(
+                    &mut out[at..][..n * size],
+                    &Tensor {
+                        dtype: tensor.dtype,
+                        shape: &[n],
+                        data: src,
+                    },
+                )
+                .map_err(|_| fail())?;
+            }
+            at += n * size;
+        }
+    }
+    let shape: &'static [usize] = Box::leak(vec![count, rows, rest].into_boxed_slice());
+    let data: &'static [u8] = Box::leak(out.into_boxed_slice());
+    Ok(Tensor { dtype, shape, data })
 }
 
 /// The dtype the group tables of `srcs` share, or fp32 when they differ or
@@ -519,10 +585,56 @@ mod tests {
         assert_eq!(scales.one.shape, [2, 2]);
         assert_eq!(table_dtype(std::slice::from_ref(&scales), &[]), DType::BF16);
         let wide = pair(&t, "wide", "wideone", ".scales", true).unwrap();
-        assert_eq!(table_dtype(std::slice::from_ref(&wide), std::slice::from_ref(&wide)), DType::F16);
+        assert_eq!(
+            table_dtype(std::slice::from_ref(&wide), std::slice::from_ref(&wide)),
+            DType::F16
+        );
         // a mixed table pair falls back to fp32
         assert_eq!(table_dtype(&[scales], &[wide]), DType::F32);
         // a stack that does not line up is refused by name
         assert!(pair(&t, "s", "one", ".missing", true).is_err());
+    }
+
+    /// The fused tensor: one expert's rows per source, the shared expert last,
+    /// and the shape [count, rows, rest] (experts.zig:88).
+    #[test]
+    fn the_stack_lays_each_experts_rows_and_the_shared_one_last() {
+        static MINE_SHAPE: [usize; 3] = [2, 2, 2];
+        static ONE_SHAPE: [usize; 2] = [2, 2];
+        let mine0: Vec<u8> = (0..32).collect();
+        let mine1: Vec<u8> = (100..132).collect();
+        let one0: Vec<u8> = (200..216).collect();
+        let one1: Vec<u8> = (220..236).collect();
+        fn pair<'a>(mine: &'a [u8], one: &'a [u8]) -> Pair<'a> {
+            Pair {
+                mine: Tensor {
+                    dtype: DType::F32,
+                    shape: &MINE_SHAPE,
+                    data: mine,
+                },
+                one: Tensor {
+                    dtype: DType::F32,
+                    shape: &ONE_SHAPE,
+                    data: one,
+                },
+            }
+        }
+        let fused = stack(
+            &[pair(&mine0, &one0), pair(&mine1, &one1)],
+            DType::F32,
+            true,
+        )
+        .unwrap();
+        assert_eq!(fused.shape, [3, 4, 2]);
+        // expert 0: source 0's first row then source 1's
+        assert_eq!(&fused.data[..16], &mine0[..16]);
+        assert_eq!(&fused.data[16..32], &mine1[..16]);
+        // the shared expert is the last row: each source's shared tensor
+        let shared = 2 * 32;
+        assert_eq!(&fused.data[shared..shared + 16], &one0[..]);
+        assert_eq!(&fused.data[shared + 16..shared + 32], &one1[..]);
+        // routed only: two experts, no shared row
+        let routed = stack(&[pair(&mine0, &one0)], DType::F32, false).unwrap();
+        assert_eq!(routed.shape, [2, 2, 2]);
     }
 }

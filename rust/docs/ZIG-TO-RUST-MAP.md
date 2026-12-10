@@ -4361,3 +4361,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/experts.zig:59-79, 122-129` (`Pair`, `pair`, `tableDtype`) | ~30 | `crates/core/src/quant/experts.rs` | The stacking preconditions: **`Pair`** (the routed stack's and the shared expert's tensor for one suffix), **`pair`** (the shared expert's leading unit row dropped, u32 words seen as i32, and the ranks/leading dims checked, the last dim too when the widths must agree, a mismatch refused by name) and **`table_dtype`** (the shared table dtype or fp32 when the pair disagrees or the kernels do not read it as stored). A walk pins the unit-row drop, the signed words, the shared bf16 and f16 tables, a mixed pair's fp32 fallback, and the named refusal. `stack`, `part`, `side`, `separate`, `colsStack` and `experts`/`routed` follow. Core 319/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-seventy-ninth tranche of the synced census — the fused expert stack)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/experts.zig:87-120` (`stack`) | ~33 | `crates/core/src/quant/experts.rs` | The fused tensor assembly: one expert's rows per source along N, the shared expert appended as expert E when asked, each source's bytes copied at its dtype or widened into fp32, the checked expert/row/byte counts, and the `[count, rows, rest]` shape (the port leaks the bytes into the caller's lifetime as its slice cuts do). A walk pins a two-source stack's shape, expert 0's rows (source 0 then 1) and the shared last row (each source's shared tensor), and a routed-only stack's shape. `part`, `side`, `separate`, `colsStack` and `experts`/`routed` follow. Core 320/0, strict clippy clean. |
