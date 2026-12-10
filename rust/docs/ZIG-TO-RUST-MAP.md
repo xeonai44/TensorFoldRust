@@ -4947,3 +4947,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `cli/qwen35_slope.zig` | 90 | `crates/cli/src/qwen35_slope.rs` | The directional-check diagnostics: a least-squares **`Fit`** (the running sums and their slope), **`richardson`** (the cubic term removed from two step slopes, reported apart from the acceptance test), and the **`Residual`** of a bf16 perturbation row -- the bit pattern read as the high half of an f32, non-finite refused, magnitudes sorted, the largest `ceil(width/100)` trimmed for the RMS, with the reported norm and accepted step. Both upstream walks pass (a cubic's 25 h squared bias removed by Richardson; a sink changing the norm but not the trimmed step, with a NaN and an all-zero row refused). Tensorfold-native 34/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-seventy-seventh tranche of the synced census -- the request starts)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen3_5/cuda_request_starts.zig` | 11 | `crates/qwen35/src/cuda_request_starts.rs` | The message-start resume decision: the switch's name, the default off, and the read -- exactly "1" on, unset the default, anything else off -- over the now-ported profile registry. A walk pins every value, that the switch is registered, and leaves the live read unasserted. Qwen35 43/0, strict all-target clippy clean. |
