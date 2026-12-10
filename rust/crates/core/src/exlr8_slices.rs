@@ -701,6 +701,51 @@ fn slice_override<'v>(
     Ok(Some(replacement))
 }
 
+/// A manifest's pre-healed bundle for one rank, when it has one
+/// (exlr8_slices.zig:216 bundled): the slice's metadata is the manifest's
+/// `slices` entry, its names the prefixed ones, and it is marked pre-healed.
+///
+/// # Errors
+/// The slice's refusal, or an identity mismatch.
+pub fn bundled<'a>(
+    manifest: &'a View<'a>,
+    tp: usize,
+    store: Store,
+    rank: usize,
+    set: Option<&str>,
+) -> Result<Option<Slice<'a>>, Error> {
+    let identity = format!("tp{tp}/{}/rank{rank}", store.name());
+    if !manifest.meta.contains_key("slices") {
+        return Ok(None);
+    }
+    let document = manifest.metadata_json("slices")?;
+    let metadata = meta::object(Some(&document))?;
+    let Some(entry) = metadata.get(&identity) else {
+        return Ok(None);
+    };
+    let mut view = manifest.clone();
+    view.names.clear();
+    view.meta = meta::object(Some(entry))?.clone();
+    view.meta.insert(
+        "format".to_owned(),
+        Value::String("exlr8-v4-index-slice".to_owned()),
+    );
+    view.geometry = Geometry::parse(&view.meta)?;
+    let prefix = format!("slices.tp{tp}/{}.rank{rank}.", store.name());
+    for (name, tensor) in &manifest.names {
+        if name.starts_with(&prefix) {
+            view.names
+                .insert(name[prefix.len()..].to_owned(), tensor.clone());
+        }
+    }
+    let mut slice = Slice::init(view, set)?;
+    slice.prehealed = true;
+    if slice.tp != tp || slice.rank != rank || slice.store != store {
+        return Err(Error::Exlr8SliceIdentity);
+    }
+    Ok(Some(slice))
+}
+
 /// A metadata count by its key (exlr8_slices.zig:196 number).
 fn number(view: &View<'_>, key: &str) -> Result<usize, Error> {
     let text = meta::string(view.meta.get(key))?;
@@ -825,6 +870,37 @@ mod tests {
         let v = view(&metadata, &items).unwrap();
         assert_eq!(
             Slice::init(v, Some("set-b")).err(),
+            Some(Error::Exlr8SliceIdentity)
+        );
+        // a manifest bundles the same slice pre-healed under its prefix
+        let manifest_meta = serde_json::json!({
+            "format": "exlr8-v4-manifest",
+            "slices": format!("{{\"tp1/k2/rank0\": {metadata}}}"),
+        });
+        let mut bundled_items: Vec<Item> = Vec::new();
+        for item in &items {
+            let prefixed = format!("slices.tp1/k2.rank0.{}", item.name);
+            bundled_items.push(Item {
+                name: Box::leak(prefixed.into_boxed_str()),
+                dtype: item.dtype,
+                shape: item.shape,
+                bytes: item.bytes,
+            });
+        }
+        let v = view(&manifest_meta, &bundled_items).unwrap();
+        let bundled_slice = bundled(&v, 1, Store::Trellis(4), 0, Some("set-a"))
+            .unwrap()
+            .unwrap();
+        assert!(bundled_slice.prehealed);
+        assert_eq!(bundled_slice.layer(0).unwrap().identity(0).unwrap(), (0, 0));
+        // a missing identity is no bundle, a mismatched one refuses
+        assert!(
+            bundled(&v, 2, Store::Trellis(4), 0, None)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            bundled(&v, 1, Store::Trellis(4), 0, Some("set-b")).err(),
             Some(Error::Exlr8SliceIdentity)
         );
         // a rank past its TP count refuses
