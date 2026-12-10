@@ -102,7 +102,7 @@ pub fn detect(src: &types::Sources) -> Result<Config, DetectError> {
 
 /// A projection read from the checkpoint, still on the host (quant.zig:89
 /// Host).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Host<'a> {
     /// The MLX read owns its table pair (the port's `Packed`), so the union does.
     Mlx(mlx_dequant::Packed<'a>),
@@ -127,6 +127,52 @@ impl Host<'_> {
             Host::Dense(h) => dense::bytes(h),
             Host::Bf16(h) => bf16::bytes(h),
         }
+    }
+}
+
+/// Why a union cut refused: the slice's own split, or a format whose cut is
+/// not ported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SliceError {
+    UnevenSplit,
+    Unsupported,
+}
+
+impl std::fmt::Display for SliceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            SliceError::UnevenSplit => "UnevenSplit",
+            SliceError::Unsupported => "Unsupported",
+        })
+    }
+}
+
+impl std::error::Error for SliceError {}
+
+impl From<super::slice::UnevenSplit> for SliceError {
+    fn from(_: super::slice::UnevenSplit) -> Self {
+        SliceError::UnevenSplit
+    }
+}
+
+/// A rank's share of a stacked projection, the format's own cut (quant.zig:146
+/// sliceStack). The MLX cut is rebuilt as an owning packed view; the dense cut
+/// is converted to owned bytes so it can replace its source.
+///
+/// # Errors
+/// [`SliceError::UnevenSplit`] for a shape the cut refuses,
+/// [`SliceError::Unsupported`] for a format whose cut is not ported.
+pub fn slice_stack(
+    h: Host<'_>,
+    r: super::slice::Rank,
+    part: usize,
+) -> Result<Host<'static>, SliceError> {
+    match h {
+        Host::Mlx(p) => Ok(Host::Mlx(mlx_dequant::Packed::from_host(
+            mlx_dequant::slice_stack(&p.host(), r, part)?,
+        ))),
+        Host::Dense(d) => Ok(Host::Dense(dense::slice_stack(&d, r, part).into_owned())),
+        Host::Bf16(_) => Err(SliceError::Unsupported),
     }
 }
 

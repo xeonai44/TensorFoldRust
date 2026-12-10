@@ -152,6 +152,20 @@ impl From<convert::Error> for DenseError {
     }
 }
 
+impl Host<'_> {
+    /// The host with owned bytes, so a cut can replace its source
+    /// (the port's stand-in for upstream's arena copy).
+    pub fn into_owned(self) -> Host<'static> {
+        Host {
+            weight: Weight {
+                dtype: self.weight.dtype,
+                shape: self.weight.shape,
+                data: std::borrow::Cow::Owned(self.weight.data.into_owned()),
+            },
+        }
+    }
+}
+
 /// Output rows N of a projection (dense.zig:46 rows).
 pub fn rows(h: &Host<'_>) -> usize {
     h.weight.shape[0]

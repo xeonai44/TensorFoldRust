@@ -6,6 +6,7 @@ pub mod aggregate;
 pub mod bf16;
 pub mod convert;
 pub mod dense;
+pub mod experts;
 pub mod fp8;
 pub mod gptq;
 pub mod keys;

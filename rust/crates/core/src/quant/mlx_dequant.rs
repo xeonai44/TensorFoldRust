@@ -157,6 +157,26 @@ pub struct Packed<'a> {
 }
 
 impl Packed<'_> {
+    /// The packed view of a host whose bytes are already `'static` (a leaked
+    /// cut): the tables borrow them.
+    pub fn from_host(h: Host<'static>) -> Packed<'static> {
+        Packed {
+            words: h.words,
+            scales: Table {
+                dtype: h.scales.dtype,
+                shape: h.scales.shape.to_vec(),
+                data: std::borrow::Cow::Borrowed(h.scales.data),
+            },
+            biases: Table {
+                dtype: h.biases.dtype,
+                shape: h.biases.shape.to_vec(),
+                data: std::borrow::Cow::Borrowed(h.biases.data),
+            },
+            bits: h.bits,
+            group: h.group,
+        }
+    }
+
     /// The borrowed host view the dequant and reference take.
     pub fn host(&self) -> Host<'_> {
         Host {
