@@ -4568,3 +4568,9 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/config_checks.zig` | 229 | `crates/qwen35/src/config_checks.rs` | What a Qwen3.5 config must declare for the HIP engine: **`layers`** (each layer's kind from the shared rule, bounded by 128), **`Mrope`** and **`mrope`** (three sections filling half the rotary width, interleaved), **`defaultRope`** (any scaled rope refused), **`maxPosition`** (positive, else 262,144), **`computes`** (the rules at HIP), **`Sizes`** with **`heads`** (zero refused by name) and **`products`** (even groups and every host product fitting 32 bits), and **`eos`** (the Qwen 3.5 policy into a fixed buffer, root then tower then generation), all with **`Error`** joining its own words to the rules' and layer pattern's. All six upstream walks pass (the computed parts and their refusals, the end ids, the size products, the layer kinds, mrope and max position, the rope scaling). Qwen35 17/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fourteenth tranche of the synced census -- the drafter's acceptance prior)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen3_5/draft_prior.zig` | 4 | `crates/qwen35/src/draft_prior.rs` | The DFlash2 drafter's acceptance before a stream has its own, one table for the CUDA and HIP engines: fifteen probabilities by depth (a block of sixteen but its pending row). A walk pins the length, the unit range and the strict fall with depth. Qwen35 18/0, strict all-target clippy clean. |
