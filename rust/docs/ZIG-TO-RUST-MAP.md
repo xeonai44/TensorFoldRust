@@ -5073,3 +5073,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/deepseek_v41/greedy.zig` | 69 | `crates/deepseekv41/src/greedy.rs` | Greedy's host step: the row's largest logit by a strict `x > best`, so a tie keeps the lowest column, a NaN first row is column 0 and a later NaN never wins -- the same pick as upstream's vector pass, which the port documents as its optimization. A walk compares the pick against the contract's own scalar loop over empty, single, tied, negative, NaN-leading, NaN-inside and all-minus-infinity rows, and pins the tie rule. Deepseekv41 3/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
+
+## Ported (Phase 3, five-hundred-ninety-eighth tranche of the synced census -- DeepSeek-V4.1's numeric text)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/deepseek_v41/config_number.zig` | 62 | `crates/deepseekv41/src/config_number.rs` | The config's numeric text read as Python's int would: a JSON number (its text rendered, since serde_json keeps no spelling) or a string, the whole text first tried as a plain integer of the type, else its sign, exponent and dot walked -- digits counted, a nonzero discarded fraction refused, a negative nonzero value an unsigned overflow, zeros kept, the kept digits accumulated with overflow checks, and the exponent's shift applied at most twenty times -- so `1.5e3` is 1500, `2.0` is 2 and `1e30` overflows a u32. A walk pins every shape over u32 and the u64 maximum. Deepseekv41 4/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
