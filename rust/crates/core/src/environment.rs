@@ -165,7 +165,9 @@ pub const ALIAS_RETIRE: &str = "1.4.0";
 
 pub use crate::environment_words as words;
 
-use crate::environment_rules::{DSV41_RULES, SAFE_RULES, STOCK_RULES, inkling2_rules};
+use crate::environment_rules::{
+    DSV41_RULES, SAFE_RULES, STOCK_RULES, deepseek_rules, inkling2_rules,
+};
 
 /// Every rule in table order: the stock, safe, DeepSeek-V4.1 and Inkling 2
 /// rows (environment.zig:303 rules).
@@ -175,6 +177,7 @@ pub fn rules() -> impl Iterator<Item = &'static Rule> {
         .chain(SAFE_RULES.iter())
         .chain(DSV41_RULES.iter())
         .chain(inkling2_rules().iter())
+        .chain(deepseek_rules().iter())
 }
 
 /// A dotted version's numeric triple, or none for text this reader does not

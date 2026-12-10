@@ -29,7 +29,19 @@ pub fn raw_text(name: &str) -> Option<String> {
 /// `std.fmt.parseInt`).
 fn parse_int(text: &str, base: u32) -> Option<u64> {
     let cleaned: String = text.chars().filter(|c| *c != '_').collect();
-    u64::from_str_radix(&cleaned, base).ok()
+    // base 0 is Zig's auto-detect from the prefix (else decimal)
+    let (radix, digits) = if base != 0 {
+        (base, cleaned.as_str())
+    } else if let Some(rest) = cleaned.strip_prefix("0x").or_else(|| cleaned.strip_prefix("0X")) {
+        (16, rest)
+    } else if let Some(rest) = cleaned.strip_prefix("0o").or_else(|| cleaned.strip_prefix("0O")) {
+        (8, rest)
+    } else if let Some(rest) = cleaned.strip_prefix("0b").or_else(|| cleaned.strip_prefix("0B")) {
+        (2, rest)
+    } else {
+        (10, cleaned.as_str())
+    };
+    u64::from_str_radix(digits, radix).ok()
 }
 
 /// Null means unset, or blank when the row preserves a legacy blank default,

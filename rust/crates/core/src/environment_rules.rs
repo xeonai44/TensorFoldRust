@@ -3206,6 +3206,1072 @@ pub fn inkling2_rules() -> &'static [Rule] {
     ]
 }
 
+/// DeepSeek runtime settings, validated in the family scope (environment_deepseek.zig:2).
+#[allow(clippy::needless_update)]
+pub fn deepseek_rules() -> &'static [Rule] {
+    &[
+        Rule {
+            name: "TF_DSV41_AOT_TRACE",
+            scope: Scope::Dsv41,
+            kind: Kind::Path,
+            forms: "a path without control characters",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_GRAMMAR_TOKENIZER",
+            scope: Scope::Dsv41,
+            kind: Kind::Path,
+            forms: "a path without control characters",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_ACCEPT_LOG",
+            scope: Scope::Dsv41,
+            kind: Kind::Path,
+            forms: "a path without control characters",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PHASES_OUT",
+            scope: Scope::Dsv41,
+            kind: Kind::Path,
+            forms: "a path without control characters",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PREPARED",
+            scope: Scope::Dsv41,
+            kind: Kind::Path,
+            forms: "a path without control characters",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PROFILE",
+            scope: Scope::Dsv41,
+            kind: Kind::Path,
+            forms: "a path without control characters",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_TRACE_TOKENS",
+            scope: Scope::Dsv41,
+            kind: Kind::Path,
+            forms: "a path without control characters",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_CALIB_DIR",
+            scope: Scope::Dsv41,
+            kind: Kind::Path,
+            forms: "a directory path without control characters holding stored cost tables",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_CALIB_FILE",
+            scope: Scope::Dsv41,
+            kind: Kind::Path,
+            forms: "a path without control characters to one stored cost table",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SESSION_DISK",
+            scope: Scope::Dsv41,
+            kind: Kind::Path,
+            trim: " ",
+            forms: "a path without control characters",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PF_DENSE_TABLE",
+            scope: Scope::Dsv41,
+            kind: Kind::Path,
+            forms: "a path without control characters",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_TP_KERNEL_IMAGE",
+            scope: Scope::Dsv41,
+            kind: Kind::Path,
+            forms: "a transport kernel image path without control characters",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_BRANCHES",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["0", "off", "serial", "e4", "1", "on", "streams"],
+            word_values: &[0u64, 0u64, 0u64, 0u64, 1u64, 1u64, 1u64],
+            fold: true,
+            trim: " \t",
+            forms: "0 or off or serial or e4 or 1 or on or streams",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_BRANCHES_ROWS",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            min: 1u64,
+            max: 4096u64,
+            trim: " \t",
+            forms: "a whole count 1..4096 (default 64)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_BRANCHES_PRIO",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["main", "side", "equal"],
+            fold: false,
+            trim: " \t",
+            forms: "main or side or equal",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DRAFT_GRAPHS",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["0", "device", "1"],
+            word_values: &[0u64, 2u64, 1u64],
+            fold: false,
+            forms: "0 (host), 1 (device candidates and CUDA graphs), or device (eager device candidates); unset or blank: host",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DRAFT_GRAPHS_MAX",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            blank_default: false,
+            forms: "a whole maximum draft graph count from 0 to 4294967295 (unset: 32)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_GRAPH_FLOOR",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["shed", "hold"],
+            fold: false,
+            forms: "shed or hold (unset or blank: shed)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DRAFT_CHAIN",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            forms: "0 or 1 (1 runs the draft chain on the device; unset or blank: host chain)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DRAFT_OVERLAP",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            forms: "0 or 1 (1 overlaps device-started ingests with the window tail; unset or blank: serial)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DRAFT_CAPTURE",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            forms: "0 or 1 (1 captures each new draft pass key; unset or blank: no captures)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SAMP_BATCH",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            forms: "0 or 1 (1 batches keyed sampling segments; unset or blank: 0)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DRAFT_BATCH_PROJ",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["0", "1", "check"],
+            fold: false,
+            forms: "0 (per slot), 1 (one batched projection), or check (batched plus per-slot comparison); unset or blank: 0",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SLOT_DRAFT_GROUP",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            min: 1u64,
+            blank_default: false,
+            forms: "a positive whole slot group no larger than the runtime group maximum (unset: that maximum)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_ENGRAM_GATE",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " \t",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_ENGRAM_GATE_ROWS",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            min: 1u64,
+            trim: " \t",
+            forms: "a whole count 1..4294967295 (default 128)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_ENGRAM_GATE_TIMEOUT_S",
+            scope: Scope::Dsv41,
+            kind: Kind::Real,
+            max: 9223372036u64,
+            trim: " \t",
+            forms: "a finite number from 0 to 9223372036 (default 30)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_ENGRAM_WAIT_S",
+            scope: Scope::Dsv41,
+            kind: Kind::Real,
+            max: 18446744073u64,
+            trim: " \t",
+            forms: "a finite number from 0 to 18446744073 (default 300)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_GRAPHS_MAX",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            max: 2147483647u64,
+            blank_default: false,
+            forms: "a whole graph-cache maximum from 0 to 2147483647 (unset: 48)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_GRAPH_BUCKET",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            min: 1u64,
+            trim: " \tr\n",
+            forms: "a whole count 1..4294967295 (default 2048)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_GRAPH_BUCKET_GROW",
+            scope: Scope::Dsv41,
+            kind: Kind::PositiveReal,
+            min: 1u64,
+            max: 16u64,
+            blank_default: false,
+            forms: "a finite graph bucket growth factor from 1 to 16 (unset: 1.25)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_GRAPH_ROWS_MAX",
+            scope: Scope::Dsv41,
+            kind: Kind::U64,
+            trim: " \tr\n",
+            forms: "a whole count 0..18446744073709551615 (default 64)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_LIN2",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["0", "off", "1", "on", "lanes", "linear"],
+            word_values: &[0u64, 0u64, 1u64, 1u64, 2u64, 3u64],
+            fold: true,
+            trim: " \tr\n",
+            forms: "0 or off or 1 or on or lanes or linear",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_LIN2_PF",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " \tr\n",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_LIN2_CLUSTER",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " \tr\n",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_LIN2_WK",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            only: &[4u64, 8u64],
+            trim: " \tr\n",
+            forms: "a whole count 4 / 8 (default both)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_L2PF",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["0", "off", "none", "false", "1", "on", "true", "bulk"],
+            word_values: &[0u64, 0u64, 0u64, 0u64, 1u64, 1u64, 1u64, 1u64],
+            fold: true,
+            trim: " \t",
+            forms: "0 or off or none or false or 1 or on or true or bulk",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_L2PF_ROWS",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            trim: " \t",
+            forms: "a whole count 0..4294967295 (default 16)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_L2PF_MB",
+            scope: Scope::Dsv41,
+            kind: Kind::SignedReal,
+            trim: " \t",
+            forms: "any finite number (default emitter value)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_L2PF_CHUNK_KB",
+            scope: Scope::Dsv41,
+            kind: Kind::SignedReal,
+            trim: " \t",
+            forms: "any finite number (default emitter value)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_L2PF_PACE_GBPS",
+            scope: Scope::Dsv41,
+            kind: Kind::SignedReal,
+            trim: " \t",
+            forms: "any finite number (default emitter value)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_L2PF_PACE_CTAS",
+            scope: Scope::Dsv41,
+            kind: Kind::SignedReal,
+            trim: " \t",
+            forms: "any finite number (default emitter value)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_L2PF_DELAY_US",
+            scope: Scope::Dsv41,
+            kind: Kind::SignedReal,
+            trim: " \t",
+            forms: "any finite number (default emitter value)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_L2PF_SITES",
+            scope: Scope::Dsv41,
+            kind: Kind::WordSet,
+            words: &["x", "o", "f"],
+            fold: true,
+            split: ",",
+            items: 3usize,
+            trim: " \t",
+            forms: "comma-separated x, o or f, three entries",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_L2PF_PACE_SITES",
+            scope: Scope::Dsv41,
+            kind: Kind::WordSet,
+            words: &["x", "f"],
+            fold: true,
+            split: ",",
+            items: 2usize,
+            trim: " \t",
+            forms: "comma-separated x or f, two entries",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_L2PF_AT",
+            scope: Scope::Dsv41,
+            kind: Kind::WordSet,
+            words: &["before"],
+            fold: true,
+            split: ",",
+            items: 1usize,
+            trim: " \t",
+            forms: "one comma-separated before entry (any case)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PROMPT_PROF",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PHASES",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["0", "1", "sync"],
+            fold: false,
+            forms: "0 (off), 1 (wall phases), or sync (synchronized phases); unset or blank: off",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PREPARED_WRITE",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PREPARED_VERIFY",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_ROUND_GRAPH",
+            scope: Scope::Dsv41,
+            kind: Kind::WordSet,
+            words: &["split", "gate"],
+            set_switch: true,
+            split: ", ",
+            trim: " \t",
+            forms: "0, 1 or split and gate separated by comma or space",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_ROUND_GRAPH_HEAD",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            min: 1u64,
+            trim: " \t",
+            forms: "a whole count 1..4294967295 (default existing head)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SAMP_STATS",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["split", "row"],
+            fold: false,
+            forms: "split (statistics over every SM) or row (one CTA a row); unset or blank: split",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PIECES_FLOOR",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SESSION_DISK_MIN",
+            scope: Scope::Dsv41,
+            kind: Kind::U64,
+            empty_default_only: true,
+            forms: "a whole count 0..18446744073709551615 (default existing minimum)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SESSION_RESIDENT",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            blank_default: false,
+            forms: "a whole idle-chat residency count from 0 to 4294967295 (unset: unlimited; 0: none idle)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SESSION_RAM_MIB",
+            scope: Scope::Dsv41,
+            kind: Kind::U64,
+            empty_default_only: true,
+            forms: "a whole count 0..18446744073709551615 (default existing budget)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SESSION_STAGING_MIB",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            blank_default: false,
+            forms: "a whole session staging MiB count from 0 to 4294967295 (unset: 128)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SESSION_DISK_GIB",
+            scope: Scope::Dsv41,
+            kind: Kind::Real,
+            max: 17179869183u64,
+            empty_default_only: true,
+            forms: "a finite number from 0 to 17179869183 (default existing budget)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SESSION_RESIDENT_GIB",
+            scope: Scope::Dsv41,
+            kind: Kind::Real,
+            max: 17179869183u64,
+            blank_default: false,
+            forms: "a finite nonnegative idle-resident byte budget in GiB (unset: unlimited; 0: none idle)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_ENGRAM_WARM",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_STALL_EXIT_S",
+            scope: Scope::Dsv41,
+            kind: Kind::U64,
+            max: 18446744073u64,
+            blank_default: false,
+            forms: "whole watchdog seconds from 0 to 18446744073 (unset: no stall watchdog)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_GM_GU2",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PF_4K",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PF_4K_MEMORY_OK",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PF_OVERLAP_SITE",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PF_TBO",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_INDEX_BOUND",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_X3LD_EPI",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PF_DENSE",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["off", "0", "no", "false", "fused"],
+            word_values: &[0u64, 0u64, 0u64, 0u64, 1u64],
+            fold: true,
+            trim: " ",
+            forms: "off or 0 or no or false or fused",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_GM_V2",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["0", "1", "split"],
+            fold: false,
+            trim: " \t",
+            forms: "0 or 1 or split",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PF_DENSE_CFG",
+            scope: Scope::Dsv41,
+            kind: Kind::Pair,
+            max: 7u64,
+            trim: " ",
+            pair_default: 8u32,
+            forms: "configuration id 0-7, optionally followed by group 1-1024 (default 8)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PF_OVERLAP",
+            scope: Scope::Dsv41,
+            kind: Kind::U64,
+            max: 8u64,
+            trim: " ",
+            forms: "a whole count 0..8 (default 0)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_MHC_SITE_ROWS",
+            scope: Scope::Dsv41,
+            kind: Kind::U64,
+            min: 256u64,
+            max: 4096u64,
+            step: 16u64,
+            zero_ok: true,
+            trim: " ",
+            forms: "a whole count 0 or 256..4096, a multiple of 16 (default 0)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PF_TBO_GM_SMS",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            min: 8u64,
+            max: 48u64,
+            zero_ok: true,
+            trim: " ",
+            forms: "a whole count 0 or 8..48 (default 0)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_STREAM_RB",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            only: &[0u64, 1u64, 2u64, 4u64],
+            trim: " ",
+            forms: "a whole count 0 / 1 / 2 / 4 (default 0)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_MHC_PFDEC",
+            scope: Scope::Dsv41,
+            kind: Kind::U64,
+            max: 64u64,
+            trim: " \t",
+            forms: "a whole count 0..64 (default 0)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PREFILL",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["full", "replay"],
+            fold: false,
+            trim: " ",
+            forms: "full or replay",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PROMPT_TAIL",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["verify", "prefill"],
+            fold: false,
+            trim: " ",
+            forms: "verify or prefill",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_MHC_DEFER_AT",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["0", "off", "exchange"],
+            word_values: &[0u64, 0u64, 1u64],
+            fold: true,
+            trim: " \tr\n",
+            forms: "0 or off or exchange",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_MHC_DEFER_AT_ROWS",
+            scope: Scope::Dsv41,
+            kind: Kind::U64,
+            max: 64u64,
+            trim: " \tr\n",
+            forms: "a whole count 0..64 (default 0)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_ATTN_SPLIT",
+            scope: Scope::Dsv41,
+            kind: Kind::U64,
+            trim: " ",
+            forms: "a whole count 0..18446744073709551615 (default 0)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_ATTN_ROPE",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_MHC_TAIL",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_MOE_BF16",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PRUNE_KIT",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_RG_PRUNE",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_RMS_FOLD",
+            scope: Scope::Dsv41,
+            kind: Kind::Flag,
+            trim: " ",
+            forms: "0 or 1",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_CALIB",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            trim: " \tr\n",
+            ignore_case: true,
+            words: &["cached", "default", "real", "measure", "zig"],
+            forms: "cached, default, real, measure or zig, in any case (unset or blank: default on Metal)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_CALIB_SHAPE",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            trim: " \tr\n",
+            ignore_case: true,
+            words: &["raw", "fit"],
+            forms: "raw or fit, in any case (naming it times every row 1 to 16)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_CALIB_STAT",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            trim: " \tr\n",
+            ignore_case: true,
+            words: &["median", "min"],
+            forms: "median or min, in any case",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_CALIB_REPS",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            trim: " \tr\n",
+            min: 1u64,
+            max: 50u64,
+            forms: "a whole number of timed runs from 1 to 50",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_CALIB_WARM",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            trim: " \tr\n",
+            max: 20u64,
+            forms: "a whole number of untimed runs from 0 to 20",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_CALIB_RECHECK",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            trim: " \tr\n",
+            max: 8u64,
+            forms: "a whole row count from 0 to 8",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_CALIB_CYCLE",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            trim: " \tr\n",
+            max: 8u64,
+            forms: "a whole row count from 0 to 8",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_CALIB_DEEP_REPS",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            trim: " \tr\n",
+            min: 1u64,
+            max: 50u64,
+            forms: "a whole number of timed runs from 1 to 50",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_CODE_ACCEPT",
+            scope: Scope::Dsv41,
+            kind: Kind::Toggle,
+            trim: " \tr\n",
+            no_word: false,
+            yes_word: false,
+            forms: "0, 1, on, off, true or false (any case)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DRAFT_SKIP",
+            scope: Scope::Dsv41,
+            kind: Kind::Toggle,
+            trim: " \tr\n",
+            no_word: false,
+            yes_word: false,
+            forms: "0, 1, on, off, true or false (any case)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SPEC_DRAFT",
+            scope: Scope::Dsv41,
+            kind: Kind::Toggle,
+            trim: " \tr\n",
+            no_word: false,
+            yes_word: false,
+            forms: "0, 1, on, off, true or false (any case)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SPEC_NUCLEUS",
+            scope: Scope::Dsv41,
+            kind: Kind::Toggle,
+            trim: " \tr\n",
+            no_word: false,
+            yes_word: false,
+            forms: "0, 1, on, off, true or false (any case)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DEPTH",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["cost", "static"],
+            fold: true,
+            trim: " \tr\n",
+            forms: "cost or static",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DRAFT_DEPTH",
+            scope: Scope::Dsv41,
+            kind: Kind::Size,
+            max: 15u64,
+            trim: " \tr\n",
+            forms: "a whole count 0..15 (default 5 cost / 3 static)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DEPTH_JOINT",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["0", "off", "false", "1", "on", "true", "2"],
+            word_values: &[0u64, 0u64, 0u64, 1u64, 1u64, 1u64, 2u64],
+            fold: true,
+            trim: " \tr\n",
+            forms: "0 or off or false or 1 or on or true or 2",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DEPTH_FAIR",
+            scope: Scope::Dsv41,
+            kind: Kind::Real,
+            max: 4u64,
+            trim: " \tr\n",
+            forms: "a finite number from 0 to 4 (default existing fair term)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DEPTH_HOST_MS",
+            scope: Scope::Dsv41,
+            kind: Kind::Real,
+            max: 100u64,
+            trim: " \tr\n",
+            forms: "a finite number from 0 to 100 (default existing host term)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_DRAFT_PLAIN_STREAMS",
+            scope: Scope::Dsv41,
+            kind: Kind::Size,
+            max: 16u64,
+            trim: " \tr\n",
+            forms: "a whole count 0..16 (default 0)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_LOOKUP_MIN",
+            scope: Scope::Dsv41,
+            kind: Kind::U64,
+            min: 1u64,
+            max: 64u64,
+            trim: " ",
+            empty_default_only: true,
+            forms: "a whole count 1..64 (default 4)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_MAX_ROWS",
+            scope: Scope::Dsv41,
+            kind: Kind::U64,
+            min: 2u64,
+            max: 16u64,
+            trim: " ",
+            empty_default_only: true,
+            forms: "a whole count 2..16 (default 16)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_TREE",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            only: &[0u64, 2u64, 3u64, 4u64],
+            trim: " \t",
+            forms: "a whole count 0 / 2 / 3 / 4 (default 0)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_TREE_DUP_MS",
+            scope: Scope::Dsv41,
+            kind: Kind::Real,
+            trim: " \t",
+            forms: "a finite number from 0 (default 0.4)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_TREE_ROWS",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            min: 1u64,
+            max: 15u64,
+            trim: " \t",
+            forms: "a whole count 1..15 (default 4)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_TREE_PC",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["0", "off", "false"],
+            word_values: &[0u64, 0u64, 0u64],
+            fold: false,
+            trim: " \t",
+            forms: "0 or off or false",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_POST_BOOT_GIB",
+            scope: Scope::Dsv41,
+            kind: Kind::Real,
+            trim: " \tr\n",
+            forms: "a finite number from 0 (default existing budget)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_BOOT_GROWTH_GIB",
+            scope: Scope::Dsv41,
+            kind: Kind::Real,
+            trim: " \tr\n",
+            forms: "a finite number from 0 (default existing budget)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_SERVE_DIP_GIB",
+            scope: Scope::Dsv41,
+            kind: Kind::Real,
+            trim: " \tr\n",
+            forms: "a finite number from 0 (default existing budget)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_BOOT_MEASURED",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["auto", "1", "on", "yes", "true", "0", "off", "no", "false"],
+            word_values: &[0u64, 1u64, 1u64, 1u64, 1u64, 2u64, 2u64, 2u64, 2u64],
+            fold: true,
+            trim: " \tr\n",
+            word_fallback: Some(0u64),
+            forms: "auto or 1 or on or yes or true or 0 or off or no or false",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_KV_SPLIT_COMPACT",
+            scope: Scope::Dsv41,
+            kind: Kind::Word,
+            words: &["0", "off", "no", "false", "1", "on", "yes", "true", "force"],
+            word_values: &[0u64, 0u64, 0u64, 0u64, 1u64, 1u64, 1u64, 1u64, 2u64],
+            fold: true,
+            trim: " \t",
+            forms: "0 or off or no or false or 1 or on or yes or true or force",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_PREFILL_CHUNK",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            min: 32u64,
+            max: 4096u64,
+            step: 16u64,
+            trim: " ",
+            forms: "a whole count 32..4096, a multiple of 16 (default automatic)",
+            ..Rule::DEFAULT
+        },
+        Rule {
+            name: "TF_DSV41_CALIB_BUDGET_MS",
+            scope: Scope::Dsv41,
+            kind: Kind::U32,
+            trim: " \tr\n",
+            max: 600000u64,
+            forms: "whole milliseconds from 0 to 600000 (0: no limit)",
+            ..Rule::DEFAULT
+        },
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
