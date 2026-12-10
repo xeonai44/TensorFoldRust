@@ -5151,3 +5151,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/exlr8_{dense,dense_files,dense_decode,descriptions,profiles,qheal,profile_file}.zig` (+ metadata `resolve`) | ~880 | `crates/core/src/exlr8_{dense,dense_files,dense_decode,descriptions,profiles,qheal,profile_file}.rs` | The written half of the EXL8 core: the matrix record and its per-format shape checks, row reads, trellis codes and block verification; the strict v4 descriptions reconciled with the legacy words; the split matrix; the reference decode with its two ordered Hadamard products; the manifest document with its selection and requirements; the qheal overlay, address grammar and eligibility; and the unambiguous profile file. The experts cluster and qheal's half remain. Core 398/0 on macOS and the twenty-three EXLR8 walks on the Ubuntu box, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-eleventh tranche of the synced census -- the EXL8 experts halves and layer)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/exlr8_experts.zig` (131), `core/exlr8_layer.zig` (263, the host side) | ~390 | `crates/core/src/exlr8_experts.rs`, `crates/core/src/exlr8_layer.rs` | The MoE layer's index and halves: the layer constants and projection, a half's shape, order, width spec, checksum verification and `suh`/`svh` scale vectors (a down half's channels in, the hidden side out), the width entry and path, the metadata strings; and the layer over its index and width views -- the store slot mapping, the stored check, the geometry inferred from the index, the signs and width lists, the opening of the index and each requested width with its selections, over leaked views (the port's arena stand-in). 26 EXLR8 walks pass, core 401/0 on macOS and the same walks on the Ubuntu box, strict all-target clippy clean. `unit_decode`, `slices` and qheal's `half` remain. |
