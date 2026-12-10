@@ -317,11 +317,13 @@ fn check_cmd(
 unsafe fn src_of<'a>(src: *mut cli_model::Source<'a>) -> cli_model::Source<'a> {
     // Safety: the caller holds the source alive; the runner's raw
     // pointer rides the same erased pattern
-    cli_model::Source {
-        runner: unsafe { &mut *(*src).runner },
-        live: (*src).live,
-        shape_path: (*src).shape_path,
-        files_path: (*src).files_path,
+    unsafe {
+        cli_model::Source {
+            runner: &mut *(*src).runner,
+            live: (*src).live,
+            shape_path: (*src).shape_path,
+            files_path: (*src).files_path,
+        }
     }
 }
 

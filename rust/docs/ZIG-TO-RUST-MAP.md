@@ -4395,3 +4395,7 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 ## Fixed (Phase 3, the aggregator's bf16 stack cut)
 
 `aggregate::slice_stack`'s bf16 arm now dispatches to `bf16::slice_stack` (which the bf16 module already ported, returning its leaked owning host) instead of refusing `Unsupported`. A walk cuts a three-expert bf16 stack on rank 0 and finds the shared expert kept (two rows). Core 325/0, strict clippy clean.
+
+## Fixed (Phase 3, the workspace's strict all-target clippy gate)
+
+`cargo clippy --workspace --all-targets -- -D warnings` is now clean. The last two crates' edition-2024 unsafe-op lints are fixed with behavior-neutral edits: `cluster`'s `src_of` reborrow shim wraps its raw-pointer field reads in one documented unsafe block and `Link::new` its endpoint size read; `glm`'s service thread wraps its `Send` handoff, and its raw window/flag/link pointers become ordinary references (`&AtomicU32`, `&AtomicU64`, `&mut Link`) at the top, so the long loop's dereferences are safe calls. The workspace is 1479/0.

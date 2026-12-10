@@ -332,7 +332,8 @@ impl Service {
     /// of the Send contract, as the toy_cluster Follower's note cites).
     unsafe fn run(self) {
         let Service(ptr) = self;
-        service(ptr)
+        // SAFETY: the caller's Send contract keeps the owning Ep alive.
+        unsafe { service(ptr) }
     }
 }
 
@@ -636,9 +637,11 @@ impl McdmaEp {
 /// this thread; only the service-owned counters, the window's words and
 /// the link's writes are touched, like upstream.
 unsafe fn service(t: *mut McdmaEp) {
-    let t = &mut *t;
-    let posted = t.word32(POSTED) as *const AtomicU32;
-    let flag = t.word64(FLAG) as *const AtomicU64;
+    let t = unsafe { &mut *t };
+    // SAFETY: the window words are this link's, live until deinit joins.
+    let posted = unsafe { &*(t.word32(POSTED) as *const AtomicU32) };
+    // SAFETY: as above, the flag word.
+    let flag = unsafe { &*(t.word64(FLAG) as *const AtomicU64) };
     let mut x: u64 = 1;
     // an exchange sent whose peer entries have not landed yet
     let mut waiting = false;
@@ -646,12 +649,12 @@ unsafe fn service(t: *mut McdmaEp) {
     let mut want_at: u64 = 0;
     loop {
         let mut spins: usize = 0;
-        while !reached((*posted).load(Ordering::Acquire), x) {
-            t.st.watch((*flag).load(Ordering::Acquire), x - 1);
+        while !reached(posted.load(Ordering::Acquire), x) {
+            t.st.watch(flag.load(Ordering::Acquire), x - 1);
             if t.stop.load(Ordering::Acquire) {
                 return;
             }
-            if waiting && (*flag).load(Ordering::Acquire) >= want {
+            if waiting && flag.load(Ordering::Acquire) >= want {
                 waiting = false;
             }
             if waiting
@@ -680,7 +683,7 @@ unsafe fn service(t: *mut McdmaEp) {
             i32::from_le_bytes(bytes[4..8].try_into().expect("4 bytes")) as u32
         };
         t.st.posted(x, seen, n, theirs);
-        t.st.watch((*flag).load(Ordering::Acquire), x);
+        t.st.watch(flag.load(Ordering::Acquire), x);
         if t.trace {
             eprintln!("EP rank{} exchange {}: {} entries", t.rank, x, n);
         }
@@ -693,8 +696,9 @@ unsafe fn service(t: *mut McdmaEp) {
             }
             t.land(x);
         } else {
-            let link = t.link;
-            if let Err(err) = (*link).write_signal_from(
+            // SAFETY: the link outlives the service thread.
+            let link = unsafe { &mut *t.link };
+            if let Err(err) = link.write_signal_from(
                 t.peer,
                 send_at(x),
                 recv_at(x),

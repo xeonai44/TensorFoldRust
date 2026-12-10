@@ -104,7 +104,8 @@ impl Link {
     ///
     /// `ep` must be a live endpoint the caller keeps beside this link.
     pub unsafe fn new(ep: *mut dyn Rdma, layout: Layout) -> Link {
-        let n = (*ep).size() as usize;
+        // Safety: the caller guarantees `ep` is live.
+        let n = unsafe { (*ep).size() } as usize;
         Link {
             ep,
             layout,
