@@ -5097,3 +5097,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/deepseek_v41/lockstep.zig` | 108 | `crates/deepseekv41/src/lockstep.rs` | A session operation every rank runs in the leader's order then agrees: the fatal error names (transport, device, memory), the `is_fatal` check, the `Agree` callback (each rank's verdict AND-ed, upstream's function pointer and ctx as a trait), and `agreed` -- a soft rank failure votes not-done and the request goes on, a pass votes done, and a fatal error comes back as it is with no vote. **`AgreedError`** keeps the fatal error or the agreement's own failure. A walk pins the fatal names, the no-vote fatal path, the soft failure agreed false and a pass agreed false when another rank failed. Deepseekv41 7/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
+
+## Ported (Phase 3, six-hundred-second tranche of the synced census -- DeepSeek-V4.1's serve line)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/deepseek_v41/serve_line.zig` | 116 | `crates/deepseekv41/src/serve_line.rs` | The startup settings each rank reports after its model loads: the source of a setting (default or set), the transport, a resolved value, and the settings a repeated-prompt A/B compares -- resolved from the engine's state with only the provenance from the environment (the getter as a closure), the line naming each value with its source, and the print that adds the ignored-TF_ROCE notice. All three upstream walks pass (the source mapping and identical rank lines, TF_ROCE alone never marking the transport, the notice printed once). Deepseekv41 10/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
