@@ -203,7 +203,7 @@ fn description(view: &View<'_>, value: &Value) -> Result<Record, Error> {
         let found = names
             .iter()
             .zip(formats)
-            .find(|(text, _)| format == *text)
+            .find(|(text, _)| text.as_bytes() == format.as_bytes())
             .map(|(_, f)| f);
         r.format = found.ok_or(Error::UnsupportedExlr8Format)?;
     }
@@ -301,7 +301,7 @@ mod tests {
     /// (exlr8_descriptions.zig:14-97).
     #[test]
     fn the_description_table_reads() {
-        let rec = record([1, 16384, 2048, 4, 1, 256, 2, 1]);
+        let rec = record([1, 16384, 2048, 2, 1, 256, 0, 1]);
         let payload = [0u8; 8];
         let matrices = json!({
             "m": {"format": "trellis k2", "side": "out", "unit": 256, "rotation": "own", "solve": "hessian"}
@@ -322,7 +322,9 @@ mod tests {
         let t = v.get("m.record").unwrap();
         let r = parse(&v, "m", &t).unwrap();
         assert_eq!(r.format, Format::Trellis);
-        assert_eq!(r.halves, 8);
+        // "trellis k2" is two halves a k: four halves
+        assert_eq!(r.halves, 4);
+        assert_eq!(r.k, 2);
         assert_eq!(r.side, Side::Output);
         assert_eq!(r.channels, 256);
         assert_eq!(r.solve, 1);

@@ -8,9 +8,9 @@ use crate::exlr8_codec;
 use crate::exlr8_dense::{Error, Matrix};
 
 fn f16_at(bytes: &[u8], i: usize) -> f32 {
-    f32::from(crate::exl3_format::f64_of_f16_bits(u16::from_le_bytes(
+    crate::exl3_format::f64_of_f16_bits(u16::from_le_bytes(
         bytes[2 * i..][..2].try_into().expect("2 bytes"),
-    )) )
+    )) as f32
 }
 
 /// The trellis rows `[first, first + count)` of the matrix into `out`
@@ -34,8 +34,8 @@ pub fn row_trellis(
     }
     let t = Trellis::init(r.half_width(), m.book)?;
     let d0 = m.part(0);
-    let scales_in = m.data[1].expect("the format fills this part");
-    let scales_out = m.data[2].expect("the format fills this part");
+    let scales_in = m.part(1);
+    let scales_out = m.part(2);
     for row in 0..count {
         for tile in 0..(r.r#in / 256) {
             let offset = (first + row) * d0.shape[1] + tile * t.tile_bytes();
@@ -44,10 +44,10 @@ pub fn row_trellis(
             for (p, v) in row_values.iter_mut().enumerate() {
                 *v = t.book.value(t.state(bytes, p), p & 1 != 0);
             }
-            for half in 0..2 {
-                for c in 0..128 {
+            for half in 0..2usize {
+                for c in 0..128usize {
                     let mut sum: f32 = 0.0;
-                    for k in 0..128 {
+                    for k in 0..128usize {
                         let h = if (c & k).count_ones() & 1 == 0 {
                             exlr8_codec::had_f32()
                         } else {
@@ -57,7 +57,7 @@ pub fn row_trellis(
                     }
                     let i = tile * 256 + half * 128 + c;
                     out[row * r.r#in + i] =
-                        (f16_at(&scales_in.data, i) * sum) * f16_at(&scales_out.data, first + row);
+                        (f16_at(scales_in.data, i) * sum) * f16_at(scales_out.data, first + row);
                 }
             }
         }
@@ -125,7 +125,7 @@ pub fn decode(m: &Matrix<'_>, out: &mut [f32]) -> Result<(), Error> {
     for bi in 0..(r.r#in / 128) {
         for bj in 0..(r.out / 128) {
             let mut tile = [[0f32; 128]; 128];
-            for k in 0..128 {
+            for k in 0..128usize {
                 tile[k].copy_from_slice(&decoded[(bi * 128 + k) * r.out + bj * 128..][..128]);
             }
             crate::exlr8_codec::reconstruct_values_block_f32(
@@ -134,8 +134,7 @@ pub fn decode(m: &Matrix<'_>, out: &mut [f32]) -> Result<(), Error> {
                 &sv[bj * 128..],
                 &mut block,
             );
-            for (i, row) in tile.iter().enumerate() {
-                let _ = row;
+            for i in 0..128 {
                 for o in 0..128 {
                     out[(bj * 128 + o) * r.r#in + bi * 128 + i] = block[i * 128 + o];
                 }

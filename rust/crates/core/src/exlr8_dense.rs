@@ -10,10 +10,9 @@ use tensorfold_safetensors::DType;
 use crate::exlr8_codebooks::{Codebook, Trellis};
 use crate::exlr8_codec;
 use crate::exlr8_dense_decode as decode_mod;
-use crate::exlr8_dense_files as files_mod;
 use crate::exlr8_descriptions as descriptions;
 use crate::exlr8_job;
-use crate::exlr8_metadata::{self as meta, Error as MetaError, View};
+use crate::exlr8_metadata::{Error as MetaError, View};
 use crate::xxhash64;
 
 /// The dense formats as the record numbers them (exlr8_dense.zig:8).
@@ -87,6 +86,7 @@ pub enum Error {
     DenseExlr8MixedCodebook,
     Exlr8NeedsValueDecoder,
     Exlr8SplitNeedsRowMajorData,
+    Exlr8ChecksumMismatch,
     TrellisHasItsOwnKernels,
     TrellisNeedsCodebook,
     MissingExlr8Tensor,
@@ -109,6 +109,7 @@ impl std::fmt::Display for Error {
             Error::DenseExlr8MixedCodebook => "DenseExlr8MixedCodebook",
             Error::Exlr8NeedsValueDecoder => "Exlr8NeedsValueDecoder",
             Error::Exlr8SplitNeedsRowMajorData => "Exlr8SplitNeedsRowMajorData",
+            Error::Exlr8ChecksumMismatch => "Exlr8ChecksumMismatch",
             Error::TrellisHasItsOwnKernels => "TrellisHasItsOwnKernels",
             Error::TrellisNeedsCodebook => "TrellisNeedsCodebook",
             Error::MissingExlr8Tensor => "MissingExlr8Tensor",
@@ -130,6 +131,18 @@ impl From<MetaError> for Error {
 
 impl From<crate::exlr8_codebooks::Error> for Error {
     fn from(_: crate::exlr8_codebooks::Error) -> Self {
+        Error::Codebooks
+    }
+}
+
+impl From<crate::exlr8_descriptions::Error> for Error {
+    fn from(_: crate::exlr8_descriptions::Error) -> Self {
+        Error::Metadata
+    }
+}
+
+impl From<crate::exlr8_codec::Error> for Error {
+    fn from(_: crate::exlr8_codec::Error) -> Self {
         Error::Codebooks
     }
 }
@@ -303,8 +316,13 @@ pub struct Matrix<'a> {
 
 impl<'a> Matrix<'a> {
     /// The tensor of `data[i]` the format filled.
-    fn part(&self, i: usize) -> tensorfold_safetensors::Tensor<'a> {
-        self.data[i].expect("the format fills this part")
+    pub(crate) fn part(&self, i: usize) -> tensorfold_safetensors::Tensor<'a> {
+        let t = self.data[i].as_ref().expect("the format fills this part");
+        tensorfold_safetensors::Tensor {
+            dtype: t.dtype,
+            shape: t.shape,
+            data: t.data,
+        }
     }
 
     /// The matrix named `name` in a whole file (exlr8_dense.zig:93).
@@ -326,7 +344,8 @@ impl<'a> Matrix<'a> {
         let rec = descriptions::parse(
             view,
             name,
-            view.get(&format!("{name}.record"))
+            &view
+                .get(&format!("{name}.record"))
                 .ok_or(Error::MissingExlr8Tensor)?,
         )?;
         Matrix::from_record(view, name, rec)
@@ -381,8 +400,8 @@ impl<'a> Matrix<'a> {
             let _ = Trellis::init(r.half_width(), self.book)?;
         }
         let d0 = self.part(0);
-        let d1 = self.data[1];
-        let d2 = self.data[2];
+        let d1 = self.data[1].clone();
+        let d2 = self.data[2].clone();
         let is = |t: &Option<tensorfold_safetensors::Tensor<'_>>, dtype, shape: &[usize]| {
             t.as_ref().is_some_and(|t| t.is(dtype, shape))
         };
@@ -395,8 +414,9 @@ impl<'a> Matrix<'a> {
                     DType::U8,
                     &[
                         n / 128,
-                        8 * usize::from(r.half_width())
-                            .checked_mul(k)
+                        8usize
+                            .checked_mul(usize::from(r.half_width()))
+                            .and_then(|w| w.checked_mul(k))
                             .ok_or(Error::BadExlr8Shape)?,
                     ],
                 ) && is(&d1, DType::F16, &[r.r#in])
@@ -482,11 +502,12 @@ impl<'a> Matrix<'a> {
             return Err(Error::BadExlr8Shape);
         }
         if r.format == Format::Int8 {
-            if d0.data.iter().any(|q| *q == 128) {
+            if d0.data.contains(&128) {
                 return Err(Error::BadExlr8Int8Code);
             }
-            for i in 0..d1.expect("int8 scale").data.len() / 2 {
-                let scale = f16_at(&d1.expect("int8 scale"), i);
+            let scale_t = d1.as_ref().expect("int8 scale");
+            for i in 0..scale_t.data.len() / 2 {
+                let scale = f16_at(scale_t, i);
                 if !scale.is_finite() || scale < 0.0 {
                     return Err(Error::BadExlr8Int8Scale);
                 }
@@ -521,7 +542,6 @@ impl<'a> Matrix<'a> {
             return Err(Error::BadExlr8Rows);
         }
         let d0 = self.part(0);
-        let d1 = self.part(1);
         for ro in 0..n {
             for i in 0..r.r#in {
                 let o = row0 + ro;
@@ -532,7 +552,7 @@ impl<'a> Matrix<'a> {
                         } else {
                             o * r.r#in + i
                         };
-                        let scale = f16_at(&d1, at / usize::from(r.group));
+                        let scale = f16_at(&self.part(1), at / usize::from(r.group));
                         f32::from(d0.data[at] as i8) * scale
                     }
                     Format::Fp8B32 => {
@@ -548,19 +568,19 @@ impl<'a> Matrix<'a> {
                         };
                         exlr8_codec::scale_quantized(
                             exlr8_codec::e4m3_value(d0.data[at]),
-                            d1.data[sc],
+                            self.part(1).data[sc],
                         )
                     }
                     Format::Int4 => {
                         let (q, s) = if r.side == Side::Input {
                             (
                                 d0.data[((i / 128) * r.out + o) * 64 + (i % 128) / 2],
-                                f16_at(&d1, ((i / 128) * r.out + o) * 4 + (i % 128) / 32),
+                                f16_at(&self.part(1), ((i / 128) * r.out + o) * 4 + (i % 128) / 32),
                             )
                         } else {
                             (
                                 d0.data[o * (r.r#in / 2) + i / 2],
-                                f16_at(&d1, o * (r.r#in / 32) + i / 32),
+                                f16_at(&self.part(1), o * (r.r#in / 32) + i / 32),
                             )
                         };
                         let nibble: i32 = if i % 2 == 0 {
@@ -572,14 +592,14 @@ impl<'a> Matrix<'a> {
                     }
                     Format::Mxfp8 => exlr8_codec::scale_quantized(
                         exlr8_codec::e4m3_value(d0.data[o * r.r#in + i]),
-                        d1.data[o * (r.r#in / 32) + i / 32],
+                        self.part(1).data[o * (r.r#in / 32) + i / 32],
                     ),
                     Format::Fp8Block => {
                         exlr8_codec::e4m3_value(d0.data[o * r.r#in + i])
-                            * f32_at(&d1, (o / 128) * r.r#in.div_ceil(128) + i / 128)
+                            * f32_at(&self.part(1), (o / 128) * r.r#in.div_ceil(128) + i / 128)
                     }
                     Format::Fp8Row => {
-                        exlr8_codec::e4m3_value(d0.data[o * r.r#in + i]) * f32_at(&d1, o)
+                        exlr8_codec::e4m3_value(d0.data[o * r.r#in + i]) * f32_at(&self.part(1), o)
                     }
                     Format::Bf16 => f32::from_bits(
                         u32::from(u16::from_le_bytes(
@@ -678,7 +698,7 @@ impl<'a> Matrix<'a> {
         };
         let r = self.record;
         for b in 0..r.blocks() {
-            let mut x = xxhash64::Hasher::new(0);
+            let mut x = xxhash64::Hasher::init(0);
             let d0 = self.part(0);
             match r.format {
                 Format::Trellis => {
@@ -700,23 +720,21 @@ impl<'a> Matrix<'a> {
                     x.update(row_bytes(&self.part(2), 128 * b, 128));
                     x.update(self.part(1).data);
                 }
+                Format::Fp8B32 if r.side == Side::Input => {
+                    x.update(row_bytes(&d0, b, 1));
+                    x.update(row_bytes(&self.part(1), b, 1));
+                }
                 Format::Fp8B32 => {
-                    if r.side == Side::Input {
-                        x.update(row_bytes(&d0, b, 1));
-                        x.update(row_bytes(&self.part(1), b, 1));
-                    } else {
-                        x.update(row_bytes(&d0, 128 * b, 128));
-                        x.update(row_bytes(&self.part(1), 4 * b, 4));
-                    }
+                    x.update(row_bytes(&d0, 128 * b, 128));
+                    x.update(row_bytes(&self.part(1), 4 * b, 4));
+                }
+                Format::Int4 | Format::Int8 if r.side == Side::Input => {
+                    x.update(row_bytes(&d0, b, 1));
+                    x.update(row_bytes(&self.part(1), b, 1));
                 }
                 Format::Int4 | Format::Int8 => {
-                    if r.side == Side::Input {
-                        x.update(row_bytes(&d0, b, 1));
-                        x.update(row_bytes(&self.part(1), b, 1));
-                    } else {
-                        for i in 0..parts(r.format).len() {
-                            x.update(row_bytes(&self.part(i), 128 * b, 128));
-                        }
+                    for i in 0..parts(r.format).len() {
+                        x.update(row_bytes(&self.part(i), 128 * b, 128));
                     }
                 }
                 _ => {
@@ -725,7 +743,7 @@ impl<'a> Matrix<'a> {
                     }
                 }
             }
-            if x.finalize() != u64::from_le_bytes(c.data[8 * b..][..8].try_into().expect("8 bytes"))
+            if x.final_() != u64::from_le_bytes(c.data[8 * b..][..8].try_into().expect("8 bytes"))
             {
                 return Ok(false);
             }
@@ -736,7 +754,7 @@ impl<'a> Matrix<'a> {
 
 /// Rows `[row, row + n)` of a tensor along its first dimension, clipped
 /// (exlr8_dense.zig:277).
-fn row_bytes(t: &tensorfold_safetensors::Tensor<'_>, row: usize, n: usize) -> &[u8] {
+fn row_bytes<'a>(t: &tensorfold_safetensors::Tensor<'a>, row: usize, n: usize) -> &'a [u8] {
     let stride = t.data.len() / t.shape[0];
     let end = (row + n).min(t.shape[0]);
     &t.data[row * stride..end * stride]
@@ -848,7 +866,7 @@ mod tests {
         let vals: Vec<f32> = (0..64).map(|i| i as f32 * 0.25 - 3.0).collect();
         let data: Vec<u8> = vals.iter().flat_map(|v| v.to_le_bytes()).collect();
         let rec = record([7, 2, 32, 0, 0, 0, 0, 0]);
-        let mut sum = xxhash64::hash(0, &data).to_le_bytes().to_vec();
+        let sum = xxhash64::hash(0, &data).to_le_bytes().to_vec();
         let matrix = Matrix {
             record: Record::parse(&tensorfold_safetensors::Tensor {
                 dtype: DType::I64,
@@ -879,12 +897,13 @@ mod tests {
         matrix.rows(0, 2, &mut out).unwrap();
         assert_eq!(out, vals.as_slice());
         assert!(matrix.verify().unwrap());
-        sum[0] ^= 1;
+        let mut broken_sum = sum.clone();
+        broken_sum[0] ^= 1;
         let broken = Matrix {
             checksum: Some(tensorfold_safetensors::Tensor {
                 dtype: DType::U64,
                 shape: &[1],
-                data: &sum,
+                data: &broken_sum,
             }),
             ..matrix
         };

@@ -4,8 +4,7 @@
 //! Port of `zig/src/core/exlr8_dense_files.zig` (58 lines): the split matrix.
 //! `selected` waits on the profiles document of the experts cluster.
 
-use crate::exlr8_dense::{self as d, Error, Format, Matrix, Record, Side};
-use crate::exlr8_descriptions;
+use crate::exlr8_dense::{Error, Format, Matrix, Record, Side};
 use crate::exlr8_metadata::{self as meta, View};
 
 /// A large matrix stored as row ranges of one full record
@@ -30,7 +29,7 @@ impl<'a> Split<'a> {
         let tensor = view
             .get(&format!("{name}.record"))
             .ok_or(Error::MissingExlr8Tensor)?;
-        let full = descriptions::parse(view, name, &tensor)?;
+        let full = crate::exlr8_descriptions::parse(view, name, &tensor)?;
         let rows = meta::string(view.meta.get("rows"))?;
         let mut range = rows.split('-');
         let first: usize = range
@@ -86,7 +85,7 @@ mod tests {
     #[test]
     fn the_split_reads_its_range() {
         let rec = record([7, 256, 32, 0, 0, 0, 0, 0]);
-        let payload = [0u8; 256 * 32 * 4];
+        let payload = [0u8; 128 * 32 * 4];
         let metadata = json!({
             "format": "exlr8-v2",
             "model": "GlmMoeDsaForCausalLM",
@@ -97,7 +96,7 @@ mod tests {
             &metadata,
             &[
                 Item { name: "m.record", dtype: "I64", shape: &[8], bytes: &rec },
-                Item { name: "m.fp32", dtype: "F32", shape: &[256, 32], bytes: &payload },
+                Item { name: "m.fp32", dtype: "F32", shape: &[128, 32], bytes: &payload },
             ],
         )
         .unwrap();
@@ -115,7 +114,7 @@ mod tests {
             &bad,
             &[
                 Item { name: "m.record", dtype: "I64", shape: &[8], bytes: &rec },
-                Item { name: "m.fp32", dtype: "F32", shape: &[256, 32], bytes: &payload },
+                Item { name: "m.fp32", dtype: "F32", shape: &[128, 32], bytes: &payload },
             ],
         )
         .unwrap();

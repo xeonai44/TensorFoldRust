@@ -77,6 +77,12 @@ impl From<meta::Error> for Error {
     }
 }
 
+impl From<crate::exlr8_qheal::Error> for Error {
+    fn from(_: crate::exlr8_qheal::Error) -> Self {
+        Error::Metadata
+    }
+}
+
 impl From<crate::exlr8_codebooks::Error> for Error {
     fn from(_: crate::exlr8_codebooks::Error) -> Self {
         Error::Codec
@@ -126,7 +132,7 @@ impl<'a> Document<'a> {
         };
         for (key, value) in &d.layers {
             key.parse::<u16>().map_err(|_| Error::BadExlr8Layer)?;
-            validate_layer(&meta::object(Some(value))?, !v4)?;
+            validate_layer(meta::object(Some(value))?, !v4)?;
         }
         if let Some(dense) = &d.dense {
             for (key, layer) in dense {
@@ -144,7 +150,7 @@ impl<'a> Document<'a> {
     ///
     /// # Errors
     /// The format's, the manifest's, the identity's, or the overlay's refusal.
-    pub fn from_view(view: &'a View<'a>) -> Result<Document<'a>, Error> {
+    pub fn from_view(view: View<'a>) -> Result<Document<'a>, Error> {
         if meta::string(view.meta.get("format"))? != "exlr8-v4-manifest" {
             return Err(Error::UnsupportedExlr8Manifest);
         }
@@ -163,8 +169,8 @@ impl<'a> Document<'a> {
         {
             return Err(Error::Exlr8ManifestIdentity);
         }
-        let _ = crate::exlr8_qheal::Overlay::init(view)?;
-        d.payload = Some(view.clone());
+        let _ = crate::exlr8_qheal::Overlay::init(view.clone())?;
+        d.payload = Some(view);
         Ok(d)
     }
 
@@ -224,7 +230,9 @@ impl<'a> Document<'a> {
         let dense = self.dense.as_ref().ok_or(Error::MissingExlr8DenseWidth)?;
         let widths = meta::object(dense.get(&layer.to_string()))
             .map_err(|_| Error::MissingExlr8DenseWidth)?;
-        meta::width(widths.get(name).ok_or(Error::MissingExlr8DenseWidth)?)
+        Ok(meta::width(
+            widths.get(name).ok_or(Error::MissingExlr8DenseWidth)?,
+        )?)
     }
 
     fn at(value: &Value, unit: usize) -> Result<Store, Error> {

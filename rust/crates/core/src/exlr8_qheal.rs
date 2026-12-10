@@ -110,13 +110,13 @@ impl<'a> Overlay<'a> {
     ///
     /// # Errors
     /// A missing target, an ineligible one, a shape's or a non-finite value.
-    pub fn replace<'b>(
+    pub fn replace(
         &self,
-        base: &View<'b>,
+        base: &View<'_>,
         namespace: &str,
         name: &str,
-    ) -> Result<Tensor<'b>, Error> {
-        let original = base.get(name).ok_or(Error::Exlr8OverlayTargetMissing)?;
+    ) -> Result<Tensor<'static>, Error> {
+        let original = static_of(base.get(name).ok_or(Error::Exlr8OverlayTargetMissing)?);
         let full = format!("{namespace}.{name}");
         let Some(replacement) = self.view.get(&full) else {
             return Ok(original);
@@ -138,7 +138,7 @@ impl<'a> Overlay<'a> {
             }
         }
         finite(&replacement)?;
-        Ok(replacement)
+        Ok(static_of(replacement))
     }
 
     /// The matrix with its data tensors healed, the base's checksums first
@@ -156,16 +156,20 @@ impl<'a> Overlay<'a> {
             return Err(Error::Exlr8ChecksumMismatch);
         }
         self.validate(base, namespace)?;
-        let mut healed = m.clone();
-        for i in 0..dense::parts(m.record.format).len() {
-            let part = m.data[i].expect("the format fills this part");
+        let mut data: [Option<Tensor<'static>>; 3] = [None, None, None];
+        for (i, slot) in data
+            .iter_mut()
+            .enumerate()
+            .take(dense::parts(m.record.format).len())
+        {
+            let part = m.part(i);
             let mut found = false;
             for name in base.names.keys() {
                 let original = base.get(name).expect("named in the header");
                 if std::ptr::eq(original.data.as_ptr(), part.data.as_ptr())
                     && original.data.len() == part.data.len()
                 {
-                    healed.data[i] = Some(static_of(self.replace(base, namespace, name)?));
+                    *slot = Some(self.replace(base, namespace, name)?);
                     found = true;
                     break;
                 }
@@ -174,7 +178,17 @@ impl<'a> Overlay<'a> {
                 return Err(Error::Exlr8OverlayTargetMissing);
             }
         }
-        healed.base_verified = true;
+        let healed = dense::Matrix {
+            record: m.record,
+            data,
+            checksum: m
+                .checksum
+                .as_ref()
+                .map(|t| static_of(Tensor { dtype: t.dtype, shape: t.shape, data: t.data })),
+            book: m.book,
+            base_verified: true,
+            source_file: m.source_file,
+        };
         healed.check()?;
         Ok(healed)
     }
