@@ -1,8 +1,8 @@
 //! ModelOpt checkpoint metadata.
 //!
 //! Port of `zig/src/core/modelopt.zig`: the `Why` reason record the format
-//! readers fill, the recipe set and the per-module recipe classification.
-//! The checkpoint's recipe admission rides a later tranche.
+//! readers fill, the recipe set, the per-module recipe classification and the
+//! checkpoint's recipe admission.
 
 use serde_json::{Map, Value};
 
@@ -58,6 +58,143 @@ impl Recipes {
     pub fn has(&self, recipe: Recipe) -> bool {
         self.modules.values().any(|r| *r == recipe)
     }
+}
+
+/// Why the admission refused (modelopt.zig's own set plus a parse).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    NotModelOpt,
+    UnsupportedQuant,
+    Json,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Error::NotModelOpt => "NotModelOpt",
+            Error::UnsupportedQuant => "UnsupportedQuant",
+            Error::Json => "Json",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// The config's `quantization_config` (top level, else text_config's) when it is ModelOpt's
+/// (modelopt.zig:200 block).
+fn block(root: &Value) -> Option<&Map<String, Value>> {
+    let top = object(Some(root))?;
+    for source in [Some(top), object(top.get("text_config"))] {
+        let Some(source) = source else { continue };
+        let Some(q) = object(source.get("quantization_config")) else {
+            continue;
+        };
+        if text(q.get("quant_method"))
+            .unwrap_or("")
+            .eq_ignore_ascii_case("modelopt")
+        {
+            return Some(q);
+        }
+    }
+    None
+}
+
+/// A single format this engine reads as stored (modelopt.zig:78 singleFormat).
+fn single_format(algo: &str, q: &Map<String, Value>, why: &mut Why) -> Result<(), Error> {
+    if algo.eq_ignore_ascii_case("FP8") {
+        return Ok(());
+    }
+    // the grouped FP8 formats are named MXFP8 and FP8_PB_WO and stay refusals by module
+    nvfp4(q, why)
+}
+
+/// The NVFP4 check: quant_algo NVFP4, every config group 4-bit floats in groups of 16
+/// (modelopt.zig:172 nvfp4).
+fn nvfp4(q: &Map<String, Value>, why: &mut Why) -> Result<(), Error> {
+    let algo = text(q.get("quant_algo")).unwrap_or("");
+    if !algo.eq_ignore_ascii_case("NVFP4") {
+        let named = if !algo.is_empty() {
+            algo
+        } else {
+            "without quant_algo"
+        };
+        why.set(format!(
+            "ModelOpt {named}: this engine reads ModelOpt NVFP4 (nvidia/GLM-5.3-Flash-NVFP4's layout)"
+        ));
+        return Err(Error::UnsupportedQuant);
+    }
+    let Some(groups) = object(q.get("config_groups")) else {
+        why.set("ModelOpt NVFP4 without config_groups");
+        return Err(Error::UnsupportedQuant);
+    };
+    for (name, g) in groups {
+        let w = object(Some(g)).and_then(|o| object(o.get("weights")));
+        let bits = w.and_then(|o| int(o.get("num_bits")));
+        let size = w.and_then(|o| int(o.get("group_size")));
+        let kind = w.and_then(|o| text(o.get("type"))).unwrap_or("");
+        if bits != Some(4) || size != Some(NVFP4_GROUP) || kind != "float" {
+            why.set(format!(
+                "ModelOpt NVFP4 group {name}: weights {}-bit {kind} in groups of {}, expected 4-bit float in groups of 16",
+                bits.map_or("null".to_owned(), |b| b.to_string()),
+                size.map_or("null".to_owned(), |n| n.to_string())
+            ));
+            return Err(Error::UnsupportedQuant);
+        }
+    }
+    Ok(())
+}
+
+/// The checkpoint's single stored format admitted (modelopt.zig:85 admit).
+///
+/// # Errors
+/// [`Error::NotModelOpt`] without a ModelOpt block, or the format's refusal.
+pub fn admit(config_json: &str, why: &mut Why) -> Result<(), Error> {
+    let root: Value = serde_json::from_str(config_json).map_err(|_| Error::Json)?;
+    let Some(q) = block(&root) else {
+        why.set("config.json has no ModelOpt quantization_config");
+        return Err(Error::NotModelOpt);
+    };
+    single_format(text(q.get("quant_algo")).unwrap_or(""), q, why)
+}
+
+/// The checkpoint's recipes admitted (modelopt.zig:97 admitRecipes).
+///
+/// # Errors
+/// [`Error::NotModelOpt`] without a ModelOpt block, or a format or module the
+/// engine does not read.
+pub fn admit_recipes(config_json: &str, why: &mut Why) -> Result<Recipes, Error> {
+    let root: Value = serde_json::from_str(config_json).map_err(|_| Error::Json)?;
+    let Some(q) = block(&root) else {
+        why.set("config.json has no ModelOpt quantization_config");
+        return Err(Error::NotModelOpt);
+    };
+    let mut r = Recipes::default();
+    let single = text(q.get("quant_algo")).unwrap_or("");
+    if !single.eq_ignore_ascii_case("MIXED_PRECISION") {
+        single_format(single, q, why)?;
+        return Ok(r);
+    }
+    r.mixed = true;
+    let Some(layers) = object(q.get("quantized_layers")) else {
+        why.set("ModelOpt MIXED_PRECISION without quantized_layers");
+        return Err(Error::UnsupportedQuant);
+    };
+    for (name, value) in layers {
+        let Some(recipe) = recipe_of(object(Some(value))) else {
+            let algo = match object(Some(value)) {
+                Some(o) => text(o.get("quant_algo"))
+                    .unwrap_or("no quant_algo")
+                    .to_owned(),
+                None => "no recipe".to_owned(),
+            };
+            why.set(format!(
+                "ModelOpt MIXED_PRECISION {name}: {algo} as declared is not a recipe this engine reads"
+            ));
+            return Err(Error::UnsupportedQuant);
+        };
+        r.modules.insert(name.clone(), recipe);
+    }
+    Ok(r)
 }
 
 pub fn object(v: Option<&Value>) -> Option<&Map<String, Value>> {
@@ -250,5 +387,72 @@ mod tests {
         assert_eq!(r.of("model.layers.1.mlp"), None);
         assert!(r.has(Recipe::Nvfp4));
         assert!(!r.has(Recipe::Fp8));
+    }
+
+    /// Other ModelOpt formats, and configs without ModelOpt, are refused by
+    /// name (upstream modelopt.zig:239).
+    #[test]
+    fn other_formats_and_missing_blocks_are_refused_by_name() {
+        let refused = |json: &str, want: Error, word: &str| {
+            let mut why = Why::default();
+            assert_eq!(admit(json, &mut why), Err(want), "{json}");
+            assert!(why.text().contains(word), "{json}: {}", why.text());
+        };
+        refused(r#"{"text_config": {}}"#, Error::NotModelOpt, "no ModelOpt");
+        refused(
+            r#"{"quantization_config": {"quant_method": "exl3"}}"#,
+            Error::NotModelOpt,
+            "no ModelOpt",
+        );
+        refused(
+            r#"{"quantization_config": {"quant_method": "modelopt", "quant_algo": "MIXED_PRECISION"}}"#,
+            Error::UnsupportedQuant,
+            "MIXED_PRECISION",
+        );
+        refused(
+            r#"{"quantization_config": {"quant_method": "modelopt", "quant_algo": "NVFP4", "config_groups": {"g": {"weights": {"num_bits": 4, "type": "float", "group_size": 32}}}}}"#,
+            Error::UnsupportedQuant,
+            "groups of 32",
+        );
+        // the text tower's lowercase nvfp4 at group 16 is admitted
+        let mut why = Why::default();
+        admit(
+            r#"{"text_config": {"quantization_config": {"quant_method": "modelopt", "quant_algo": "nvfp4", "config_groups": {"g": {"weights": {"num_bits": 4, "type": "float", "group_size": 16}}}}}}"#,
+            &mut why,
+        )
+        .unwrap();
+    }
+
+    /// A mixed-precision table admits its named modules and refuses one no
+    /// recipe names (modelopt.zig:97).
+    #[test]
+    fn a_mixed_precision_table_admits_its_named_modules() {
+        let json = r#"{"quantization_config": {"quant_method": "modelopt", "quant_algo": "MIXED_PRECISION",
+            "quantized_layers": {
+                "layers.0.mlp": {"quant_algo": "NVFP8", "group_size": 16},
+                "layers.0.mlp.up": {"quant_algo": "MXFP8", "weight_block_size": [1, 32]}
+            }}}"#;
+        let json = json.replace("NVFP8", "NVFP4");
+        let mut why = Why::default();
+        let r = admit_recipes(&json, &mut why).unwrap();
+        assert!(r.mixed);
+        assert_eq!(r.of("layers.0.mlp.down"), Some(Recipe::Nvfp4));
+        assert_eq!(r.of("layers.0.mlp.up.weight"), Some(Recipe::Mxfp8));
+        // one no recipe names refuses, naming the module
+        let bad = r#"{"quantization_config": {"quant_method": "modelopt", "quant_algo": "MIXED_PRECISION",
+            "quantized_layers": {"layers.0.mlp": {"quant_algo": "INT4"}}}}"#;
+        let mut why = Why::default();
+        assert_eq!(
+            admit_recipes(bad, &mut why).err(),
+            Some(Error::UnsupportedQuant)
+        );
+        assert!(why.text().contains("layers.0.mlp"));
+        // a mixed table without its layers refuses
+        let none = r#"{"quantization_config": {"quant_method": "modelopt", "quant_algo": "MIXED_PRECISION"}}"#;
+        let mut why = Why::default();
+        assert_eq!(
+            admit_recipes(none, &mut why).err(),
+            Some(Error::UnsupportedQuant)
+        );
     }
 }
