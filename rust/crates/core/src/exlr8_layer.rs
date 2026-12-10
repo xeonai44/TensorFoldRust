@@ -817,7 +817,7 @@ mod tests {
         let unit_bytes = hidden * 8 * 2; // halves 2
         // the index words: expert 1, gate, unit 1 at offset 0 of length unit_bytes
         let mut words = vec![0i64; experts * projections * units * 2];
-        let at = (1 * projections + 0) * units + 1;
+        let at = projections * units + 1;
         words[at * 2] = 0;
         words[at * 2 + 1] = unit_bytes as i64;
         let sums = vec![0u8; experts * projections * units * 8];
