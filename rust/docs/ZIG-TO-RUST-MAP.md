@@ -4399,3 +4399,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 ## Fixed (Phase 3, the workspace's strict all-target clippy gate)
 
 `cargo clippy --workspace --all-targets -- -D warnings` is now clean. The last two crates' edition-2024 unsafe-op lints are fixed with behavior-neutral edits: `cluster`'s `src_of` reborrow shim wraps its raw-pointer field reads in one documented unsafe block and `Link::new` its endpoint size read; `glm`'s service thread wraps its `Send` handoff, and its raw window/flag/link pointers become ordinary references (`&AtomicU32`, `&AtomicU64`, `&mut Link`) at the top, so the long loop's dereferences are safe calls. The workspace is 1479/0.
+
+## Ported (Phase 3, four-hundred-eighty-sixth tranche of the synced census — the HC control source)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/hc_control_source.zig` | 39 | `crates/qwen4/src/hc_control_source.rs` | The planted contract faults over the HC kernel text: **`Control`** (production, nan, repeat, tail, sums) and **`source`** -- production unchanged; sums rewriting the accumulation once; otherwise the four output statements (SSP, NORMED, MIXED, A) each transformed exactly once (nan-guarded, repeat-added, or dead-tailed) and, for repeat, the three kernel arguments given the repeat control binding and the text packed through `metal_control`. **`ControlError`** joins the geometry edit's refusal and the pack's. A walk (upstream has no test file) pins every planted form and the refusal of a text without the statements. Qwen4 97/0, strict clippy clean. |
