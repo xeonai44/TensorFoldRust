@@ -60,3 +60,5 @@ pub mod quant;
 pub mod reader;
 pub mod weight_only_cuda_impl;
 pub mod weights;
+pub mod exlr8_experts;
+pub mod exlr8_pack;

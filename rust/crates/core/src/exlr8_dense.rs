@@ -87,6 +87,9 @@ pub enum Error {
     Exlr8NeedsValueDecoder,
     Exlr8SplitNeedsRowMajorData,
     Exlr8ChecksumMismatch,
+    BadExlr8Slice,
+    BadExlr8ExpertUnit,
+    BadExlr8NativeUnit,
     TrellisHasItsOwnKernels,
     TrellisNeedsCodebook,
     MissingExlr8Tensor,
@@ -110,6 +113,9 @@ impl std::fmt::Display for Error {
             Error::Exlr8NeedsValueDecoder => "Exlr8NeedsValueDecoder",
             Error::Exlr8SplitNeedsRowMajorData => "Exlr8SplitNeedsRowMajorData",
             Error::Exlr8ChecksumMismatch => "Exlr8ChecksumMismatch",
+            Error::BadExlr8Slice => "BadExlr8Slice",
+            Error::BadExlr8ExpertUnit => "BadExlr8ExpertUnit",
+            Error::BadExlr8NativeUnit => "BadExlr8NativeUnit",
             Error::TrellisHasItsOwnKernels => "TrellisHasItsOwnKernels",
             Error::TrellisNeedsCodebook => "TrellisNeedsCodebook",
             Error::MissingExlr8Tensor => "MissingExlr8Tensor",
@@ -743,8 +749,7 @@ impl<'a> Matrix<'a> {
                     }
                 }
             }
-            if x.final_() != u64::from_le_bytes(c.data[8 * b..][..8].try_into().expect("8 bytes"))
-            {
+            if x.final_() != u64::from_le_bytes(c.data[8 * b..][..8].try_into().expect("8 bytes")) {
                 return Ok(false);
             }
         }

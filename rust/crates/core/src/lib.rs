@@ -48,8 +48,10 @@ pub mod exlr8_profile_file;
 pub mod exlr8_slices;
 pub mod exlr8_profiles;
 pub mod exlr8_qheal;
+pub mod exlr8_manifest;
 pub mod exlr8_metadata;
 pub mod exlr8_native;
+pub mod exlr8_pack;
 pub mod exlr8_unit_decode;
 pub mod exlr8_v4_vectors;
 #[cfg(target_os = "macos")]
