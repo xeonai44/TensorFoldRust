@@ -16,6 +16,7 @@
 pub mod backend;
 pub mod config;
 pub mod config_checks;
+pub mod checkpoint;
 pub mod draft_prior;
 pub mod forward;
 pub mod host;

@@ -1,11 +1,132 @@
 //! The HIP loader's configuration: the family's geometry with the
 //! checkpoint's quantization table.
 //!
-//! Port of `zig/src/families/qwen3_5/weights/config.zig:15-37` (the ModelOpt
-//! declaration checks). The `Config` itself waits on `core/modelopt.zig`'s
-//! recipe admission and the family config's helpers.
+//! Port of `zig/src/families/qwen3_5/weights/config.zig` (185 lines).
 
 use serde_json::{Map, Value};
+use tensorfold_core::modelopt::{self, Why};
+use tensorfold_core::quant::{aggregate, bf16, mlx_widths, types};
+
+use crate::config_checks as checks;
+use crate::spec::{self, Spec};
+
+/// One affine width (config.zig:11 Width).
+pub type Width = mlx_widths::Width;
+
+/// The loader's configuration (config.zig:39 Config; the arena is Rust's
+/// own).
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub spec: Spec,
+    pub quant: aggregate::Config,
+    /// ModelOpt's weight-only format, NVFP4 as stored: a chat checkpoint,
+    /// not a decision backbone.
+    pub modelopt: bool,
+    /// `tie_word_embeddings`: the output head is the embedding.
+    pub tied: bool,
+    /// The end ids of config.json and generation_config.json.
+    pub eos: Vec<u32>,
+}
+
+/// The loader config's refusals (config.zig:8 over the family's).
+#[derive(Debug)]
+pub enum Error {
+    Spec(spec::Error),
+    Checks(checks::Error),
+    ModelOpt(modelopt::Error),
+    Quant,
+    Json,
+    Io,
+    InvalidConfig,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Spec(e) => e.fmt(f),
+            Error::Checks(e) => e.fmt(f),
+            Error::ModelOpt(e) => e.fmt(f),
+            Error::Quant => f.write_str("UnsupportedQuantization"),
+            Error::Json => f.write_str("Json"),
+            Error::Io => f.write_str("Io"),
+            Error::InvalidConfig => f.write_str("InvalidConfig"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<modelopt::Error> for Error {
+    fn from(e: modelopt::Error) -> Self {
+        Error::ModelOpt(e)
+    }
+}
+
+impl Config {
+    /// The config of the checkpoint directory `dir` (config.zig:75 read).
+    ///
+    /// # Errors
+    /// The files' or the config's refusal.
+    pub fn read(dir: &std::path::Path) -> Result<Config, Error> {
+        let bytes = std::fs::read(dir.join("config.json")).map_err(|_| Error::Io)?;
+        let generation = std::fs::read(dir.join("generation_config.json")).ok();
+        Config::parse(&bytes, generation.as_deref())
+    }
+
+    /// `load()`'s reading of config.json (root or `text_config`, qwen3_5 or
+    /// qwen3_5_moe) and generation_config.json (config.zig:91 parse).
+    ///
+    /// # Errors
+    /// A malformed document, an unsupported family shape or quantization, or
+    /// a geometry the checks refuse.
+    pub fn parse(bytes: &[u8], generation: Option<&[u8]>) -> Result<Config, Error> {
+        let doc: Value = serde_json::from_slice(bytes).map_err(|_| Error::Json)?;
+        let doc = doc.as_object().ok_or(Error::Json)?.clone();
+        let tower = spec::text_tower(&doc).map_err(Error::Spec)?;
+        let quantization = spec::pick_object(&doc, &tower, "quantization").map_err(Error::Spec)?;
+        let sources = types::Sources {
+            root: doc.clone(),
+            quantization: quantization.clone(),
+        };
+        // the family's own order: ModelOpt's NVFP4 as stored, an
+        // unquantized BF16 checkpoint, then the shared formats
+        let modelopt = is_model_opt(&doc, &quantization);
+        if modelopt {
+            let mut why = Why::default();
+            let text = std::str::from_utf8(bytes).map_err(|_| Error::Json)?;
+            let _ = modelopt::admit_recipes(text, &mut why)?;
+        }
+        let table = if modelopt {
+            aggregate::Config::Bf16(())
+        } else if let Some(b) = bf16::detect(&sources) {
+            aggregate::Config::Bf16(b)
+        } else {
+            aggregate::detect(&sources).map_err(|_| Error::Quant)?
+        };
+        let width: Width = match &table {
+            aggregate::Config::Bf16(_) => Width { bits: 16, group: 0 },
+            _ => table.width("").map_err(|_| Error::Quant)?,
+        };
+        let spec = spec::geometry(&tower, width.bits, width.group).map_err(Error::Spec)?;
+        let generation_doc: Option<Value> = match generation {
+            Some(g) => Some(serde_json::from_slice(g).map_err(|_| Error::Json)?),
+            None => None,
+        };
+        if generation_doc.as_ref().is_some_and(|g| !g.is_object()) {
+            return Err(Error::InvalidConfig);
+        }
+        let generation = generation_doc.as_ref().and_then(Value::as_object);
+        let mut ids = [0u32; checks::MAX_EOS];
+        let eos = checks::eos(&mut ids, &doc, &tower, generation, spec.vocab).map_err(Error::Checks)?;
+        Ok(Config {
+            spec,
+            quant: table,
+            modelopt,
+            tied: spec::is_tied(&doc, &tower).map_err(Error::Spec)?,
+            eos: eos.to_vec(),
+        })
+    }
+}
 
 /// Whether the checkpoint declares ModelOpt's own formats, at the root's
 /// `quantization_config` or in `q` (weights/config.zig:16 isModelOpt).

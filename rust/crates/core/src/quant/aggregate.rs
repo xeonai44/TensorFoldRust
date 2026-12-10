@@ -42,7 +42,7 @@ impl<R: Registry> mlx_dequant::Source for R {
 }
 
 /// The checkpoint's declared quantization (quant.zig:66 Config).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Config {
     Mlx(mlx_widths::Config),
     Dense(dense::Config),

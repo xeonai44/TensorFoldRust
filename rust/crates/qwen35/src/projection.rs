@@ -69,7 +69,7 @@ fn widen<'a>(src: &Tensor<'a>) -> Result<Cow<'a, [u8]>, convert::Error> {
 ///
 /// # Errors
 /// The table's refusal, a non-float tensor, or the conversion's.
-pub fn float<'a>(t: &'a mut Table, key: &str) -> Result<Tensor<'a>, Error> {
+pub fn float<'a>(t: &'a Table, key: &str) -> Result<Tensor<'a>, Error> {
     let src = t.get(key)?;
     if !convert::is_float(src.dtype) {
         return Err(refuse(key, "not a floating tensor"));
@@ -93,7 +93,7 @@ pub fn float<'a>(t: &'a mut Table, key: &str) -> Result<Tensor<'a>, Error> {
 ///
 /// # Errors
 /// As [`float`].
-pub fn centred<'a>(t: &'a mut Table, key: &str) -> Result<Tensor<'a>, Error> {
+pub fn centred<'a>(t: &'a Table, key: &str) -> Result<Tensor<'a>, Error> {
     let w = float(t, key)?;
     let out: Vec<f32> = (0..numel(&w))
         .map(|i| 1.0 + convert::load(DType::F32, w.data, i))
@@ -131,7 +131,7 @@ pub fn squeezed(w: Tensor<'_>) -> Option<Tensor<'_>> {
 /// # Errors
 /// The table's refusal, a non-float tensor, or a layout the kernels do not
 /// take.
-pub fn conv<'a>(t: &'a mut Table, key: &str) -> Result<Tensor<'a>, Error> {
+pub fn conv<'a>(t: &'a Table, key: &str) -> Result<Tensor<'a>, Error> {
     let bf16 = matches!(t.quant, tensorfold_core::quant::aggregate::Config::Bf16(_));
     let w = float(t, key)?;
     if bf16 {
@@ -214,15 +214,15 @@ mod tests {
             },
         ];
         let quant = tensorfold_core::quant::aggregate::Config::Bf16(());
-        let mut t = table(&d, &entries, quant);
-        let f = float(&mut t, "x.weight").unwrap();
+        let t = table(&d, &entries, quant);
+        let f = float(&t, "x.weight").unwrap();
         assert_eq!(f.dtype, DType::F32);
         assert_eq!(convert::load(DType::F32, f.data, 0), 0.5);
         assert_eq!(convert::load(DType::F32, f.data, 1), 2.0);
-        let c = centred(&mut t, "x.weight").unwrap();
+        let c = centred(&t, "x.weight").unwrap();
         assert_eq!(convert::load(DType::F32, c.data, 0), 1.5);
         assert_eq!(convert::load(DType::F32, c.data, 1), 3.0);
-        let squeezed_conv = conv(&mut t, "conv.weight").unwrap();
+        let squeezed_conv = conv(&t, "conv.weight").unwrap();
         assert_eq!(squeezed_conv.shape, [2, 2]);
         // a rank-3 tensor is not a conv of bf16 unless its middle dim is one
         let tall = Tensor {

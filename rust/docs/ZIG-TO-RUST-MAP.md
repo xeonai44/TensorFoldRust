@@ -4679,3 +4679,13 @@ The first Linux build (on the Ubuntu machine, Rust 1.98) found the port's gating
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/weights/projection.zig:60-71` (`projection`) | ~12 | `crates/qwen35/src/weights_modelopt.rs` (+ the table's registry impls) | The whole projection: ModelOpt's own algorithm when the tensors name one (the NVFP4 or stored FP8 read), else the shared readers -- a bf16 chat checkpoint's projections read as fp32 dense, a ModelOpt checkpoint's text layers dense while its vision tower keeps rocBLAS, a plain bf16 as stored, and the aggregator otherwise. The table now implements the aggregator's `Registry` and bf16's `Source` too, all shared reads over the interior used flags. `Error` joins the table's, dense's, the aggregator's and bf16's. A walk reads a bf16, an MLX affine and a ModelOpt FP8 projection from three tables. Qwen35 37/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-thirty-third tranche of the synced census -- the loader config and the checkpoint's reads)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen3_5/weights/config.zig` (the `Config` itself) | ~60 | `crates/qwen35/src/weights_config.rs` | The HIP loader's configuration: the Spec, the quantization table, the ModelOpt flag, the tied head and the end ids, with `read` (config.json and the optional generation_config.json) and `parse` (the text tower, the quantization object, ModelOpt's admission first, then bf16 or the shared formats, the width, the geometry, the generation document, the end ids and the tied head). `Error` joins the Spec's, the checks', ModelOpt's and its own quantization/JSON/IO words. |
+| `families/qwen3_5/weights/checkpoint.zig:10-40, 226-290` (the names and the tensor reads) | ~55 | `crates/qwen35/src/checkpoint.rs` | The loader's tensor names (MLX's or HF's, chosen by the embedding, refused when they disagree with bf16) with `modelOptExpertsWhy` and the mixed-dtype scan, and the reads: a projection or float under a base, a trunk norm (centred at bf16), a conv weight, the routed expert stack (a separate shared expert refused), the MLP (routed or dense) and the width. `Error` joins the family's, the table's, ModelOpt's and the projection's. Two walks: the name choice and its refusals, and the centred norm read with a clean mixed scan. |
+| `core/quant/aggregate.zig` | -- | `crates/core/src/quant/aggregate.rs` | The Config is now `Clone` (the loader keeps it beside the table it opens). |
+
+The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `release`, `unused`) and the MTP head follow. Qwen35 39/0, strict all-target clippy clean.
