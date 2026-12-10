@@ -4454,3 +4454,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 |---|---|---|---|
 | `families/kimi_k3/core_safetensors.zig` + `core/safetensors.zig:9-14` (`headerSize`) | ~10 | `crates/kimik3/src/core_safetensors.rs`, `crates/safetensors/src/safetensors.rs` | The family's safetensors names are core's own reader re-exported once (`DType`, `header_size`, `parse_header_prefix`, and the checkpoint index's names), so a program linking core owns the file once. `header_size` is newly ported with its cap (a hundred million bytes) and is now used by both image parsers (which had the file bound but not the cap) and by the Kimi shard header. A walk pins the cap and file bounds; the alias's own walk resolves each name. |
 
+
+## Ported (Phase 3, four-hundred-ninety-fifth tranche of the synced census — the GLM-DSA config)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/glm_dsa/config.zig` | 161 | `crates/glm/src/dsa_config.rs` | GLM-5.3's shape from config.json and one Mac's share of it under TP: **`Config`** (the released defaults, the full-indexer layer bitset, the rank) with its shape and share arithmetic (`isMoe`, `qHead`, `localHeads`/`head0`, `localHalves`/`half0`, `localDense`, `vocabPart`, `indexFrom`), **`parse`** (the model type, the fields, the default rope, the indexer types exactly one a layer and within the cap, layer 0 full, the MTP layer full, the optional eos list, the plain/sigmoid/shaped gates), **`split`** (the TP divisibility) and **`Error`**. Upstream's walk passes (the indexer pattern and one Mac's share), plus a parse walk over a generated config pinning the shape, the MTP bit, the eos count and the foreign-model, rope and shape refusals. GLM 46/0, strict clippy clean. |
