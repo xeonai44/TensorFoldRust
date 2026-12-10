@@ -28,6 +28,7 @@ pub enum Error {
     BadHeaderLength,
     NotUtf8,
     Io,
+    OverlappingTensors,
 }
 
 impl std::fmt::Display for Error {
@@ -41,6 +42,7 @@ impl std::fmt::Display for Error {
             Error::BadHeaderLength => "the safetensors header length is wrong",
             Error::NotUtf8 => "the safetensors header is not UTF-8",
             Error::Io => "reading the safetensors file failed",
+            Error::OverlappingTensors => "two tensors' data ranges overlap",
         };
         f.write_str(text)
     }
@@ -117,6 +119,110 @@ pub fn header_size(header_len: u64, file_size: u64) -> Result<usize, Error> {
     usize::try_from(header_len).map_err(|_| Error::BadSafetensors)
 }
 
+/// Whether an unsupported dtype or rank is refused or left out
+/// (safetensors.zig:82).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Unsupported {
+    #[default]
+    Refuse,
+    Omit,
+}
+
+/// The header options: which prefixes to keep (empty: all), and the
+/// unsupported layouts' choice (safetensors.zig:82 ParseOptions).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ParseOptions<'a> {
+    pub prefixes: &'a [&'a str],
+    pub unsupported: Unsupported,
+}
+
+/// The header's entries, each checked against the data region, with
+/// overlapping data ranges refused (safetensors.zig:89 parseHeaderOptions).
+///
+/// # Errors
+/// [`Error::BadSafetensors`] for a malformed header, entry or range,
+/// [`Error::UnsupportedDType`] or [`Error::RankTooHigh`] when refused,
+/// [`Error::OverlappingTensors`] for overlapping data.
+pub fn parse_header_options(
+    header: &str,
+    data_len: usize,
+    options: ParseOptions<'_>,
+) -> Result<Vec<(String, Entry)>, Error> {
+    if header.len() as u64 > MAX_HEADER_BYTES {
+        return Err(Error::BadSafetensors);
+    }
+    let value: Value = serde_json::from_str(header).map_err(|_| Error::BadSafetensors)?;
+    let object = value.as_object().ok_or(Error::BadSafetensors)?;
+    let mut out: Vec<(String, Entry)> = Vec::with_capacity(object.len());
+    for (name, spec) in object {
+        if name == "__metadata__" {
+            continue;
+        }
+        if !options.prefixes.is_empty() && !options.prefixes.iter().any(|p| name.starts_with(p)) {
+            continue;
+        }
+        let o = spec.as_object().ok_or(Error::BadSafetensors)?;
+        let Some(dtype) = o
+            .get("dtype")
+            .and_then(Value::as_str)
+            .and_then(DType::parse)
+        else {
+            if options.unsupported == Unsupported::Omit {
+                continue;
+            }
+            return Err(Error::UnsupportedDType);
+        };
+        let dims = o
+            .get("shape")
+            .and_then(Value::as_array)
+            .ok_or(Error::BadSafetensors)?;
+        if dims.len() > MAX_RANK {
+            if options.unsupported == Unsupported::Omit {
+                continue;
+            }
+            return Err(Error::RankTooHigh);
+        }
+        let mut entry = Entry {
+            dtype,
+            shape: Vec::with_capacity(dims.len()),
+            start: 0,
+            end: 0,
+        };
+        let mut n: usize = dtype.size();
+        for d in dims {
+            let dim = d.as_u64().ok_or(Error::BadSafetensors)? as usize;
+            entry.shape.push(dim);
+            n = n.checked_mul(dim).ok_or(Error::BadSafetensors)?;
+        }
+        let offs = o
+            .get("data_offsets")
+            .and_then(Value::as_array)
+            .ok_or(Error::BadSafetensors)?;
+        if offs.len() != 2 {
+            return Err(Error::BadSafetensors);
+        }
+        entry.start = offs[0].as_u64().ok_or(Error::BadSafetensors)? as usize;
+        entry.end = offs[1].as_u64().ok_or(Error::BadSafetensors)? as usize;
+        if entry.end < entry.start || entry.end - entry.start != n || entry.end > data_len {
+            return Err(Error::BadSafetensors);
+        }
+        out.push((name.clone(), entry));
+    }
+    let mut ranges: Vec<Entry> = out.iter().map(|(_, e)| e.clone()).collect();
+    ranges.sort_by_key(|e| e.start);
+    let mut end: usize = 0;
+    for e in ranges {
+        if e.start == e.end {
+            continue;
+        }
+        if e.start < end {
+            return Err(Error::OverlappingTensors);
+        }
+        end = e.end;
+    }
+    Ok(out)
+}
+
 /// Select one tensor namespace before interpreting shapes, so a text engine need not
 /// admit a vision tower's layouts.
 ///
@@ -159,8 +265,7 @@ impl<'a> SafeTensors<'a> {
         .map_err(|_| Error::BadHeaderLength)?;
         let header_end = 8 + header_len;
         let header = std::str::from_utf8(&bytes[8..header_end]).map_err(|_| Error::NotUtf8)?;
-        let value: Value =
-            serde_json::from_str(header).map_err(|_| Error::BadSafetensors)?;
+        let value: Value = serde_json::from_str(header).map_err(|_| Error::BadSafetensors)?;
         let object = value.as_object().ok_or(Error::BadSafetensors)?;
         let mut entries = Vec::new();
         for (name, spec) in object {
@@ -188,15 +293,17 @@ impl<'a> SafeTensors<'a> {
         .map_err(|_| Error::BadHeaderLength)?;
         let header_end = 8 + header_len;
         let header = std::str::from_utf8(&bytes[8..header_end]).map_err(|_| Error::NotUtf8)?;
-        let value: Value =
-            serde_json::from_str(header).map_err(|_| Error::BadSafetensors)?;
+        let value: Value = serde_json::from_str(header).map_err(|_| Error::BadSafetensors)?;
         let object = value.as_object().ok_or(Error::BadSafetensors)?;
         let mut entries = Vec::with_capacity(object.len());
         for (name, spec) in object {
             if name == "__metadata__" {
                 continue;
             }
-            entries.push((name.clone(), parse_entry(name, spec, bytes.len() - header_end)?));
+            entries.push((
+                name.clone(),
+                parse_entry(name, spec, bytes.len() - header_end)?,
+            ));
         }
         // Name order, the order the namespace lists tensors in (checkpoint.zig's "shard
         // files, tensors mapped" walk is by name).
@@ -260,9 +367,7 @@ fn parse_entry(_name: &str, spec: &Value, data_len: usize) -> Result<Entry, Erro
         count = count.checked_mul(dim).ok_or(Error::BadShape)?;
         shape.push(dim);
     }
-    let bytes = count
-        .checked_mul(dtype.size())
-        .ok_or(Error::BadShape)?;
+    let bytes = count.checked_mul(dtype.size()).ok_or(Error::BadShape)?;
     let offsets = object
         .get("data_offsets")
         .and_then(Value::as_array)
@@ -332,11 +437,26 @@ mod tests {
     #[test]
     fn refuses_wrong_shapes_and_offsets() {
         let cases = [
-            (r#"{"t":{"dtype":"U8","shape":[1,1,1,1,-1],"data_offsets":[0,1]}}"#, Error::BadShape),
-            (r#"{"t":{"dtype":"U8","shape":[1,1,1,1,2],"data_offsets":[0,1]}}"#, Error::BadOffsets),
-            (r#"{"t":{"dtype":"U8","shape":[4611686018427387904,4],"data_offsets":[0,0]}}"#, Error::BadShape),
-            (r#"{"t":{"dtype":"U8","shape":[1.0],"data_offsets":[0,1]}}"#, Error::BadShape),
-            (r#"{"t":{"dtype":"U8","shape":["1"],"data_offsets":[0,1]}}"#, Error::BadShape),
+            (
+                r#"{"t":{"dtype":"U8","shape":[1,1,1,1,-1],"data_offsets":[0,1]}}"#,
+                Error::BadShape,
+            ),
+            (
+                r#"{"t":{"dtype":"U8","shape":[1,1,1,1,2],"data_offsets":[0,1]}}"#,
+                Error::BadOffsets,
+            ),
+            (
+                r#"{"t":{"dtype":"U8","shape":[4611686018427387904,4],"data_offsets":[0,0]}}"#,
+                Error::BadShape,
+            ),
+            (
+                r#"{"t":{"dtype":"U8","shape":[1.0],"data_offsets":[0,1]}}"#,
+                Error::BadShape,
+            ),
+            (
+                r#"{"t":{"dtype":"U8","shape":["1"],"data_offsets":[0,1]}}"#,
+                Error::BadShape,
+            ),
         ];
         for (header, err) in cases {
             assert!(
@@ -389,4 +509,46 @@ mod tests {
         );
     }
 
+    /// Upstream's shard walk: a tensor above the max rank and an unknown
+    /// dtype are left out when the options say so, and refused otherwise
+    /// (safetensors.zig:89).
+    #[test]
+    fn unsupported_layouts_are_left_out_or_refused() {
+        let json = r#"{"a": {"dtype": "U32", "shape": [2], "data_offsets": [0, 8]},
+ "patch": {"dtype": "BF16", "shape": [1, 1, 1, 1, 1, 1], "data_offsets": [8, 10]},
+ "q9": {"dtype": "Q9_UNKNOWN", "shape": [2], "data_offsets": [10, 12]}}"#;
+        let omitted = parse_header_options(
+            json,
+            12,
+            ParseOptions {
+                prefixes: &[],
+                unsupported: Unsupported::Omit,
+            },
+        )
+        .unwrap();
+        assert_eq!(omitted.len(), 1);
+        assert_eq!(omitted[0].0, "a");
+        assert!(matches!(
+            parse_header_options(json, 12, ParseOptions::default()),
+            Err(Error::RankTooHigh)
+        ));
+        // the prefix keeps one namespace
+        let filtered = parse_header_options(
+            json,
+            12,
+            ParseOptions {
+                prefixes: &["q9"],
+                unsupported: Unsupported::Omit,
+            },
+        )
+        .unwrap();
+        assert!(filtered.is_empty());
+        // two tensors over one byte refuse
+        let overlap = r#"{"a": {"dtype": "U8", "shape": [4], "data_offsets": [0, 4]},
+ "b": {"dtype": "U8", "shape": [4], "data_offsets": [2, 6]}}"#;
+        assert!(matches!(
+            parse_header_options(overlap, 8, ParseOptions::default()),
+            Err(Error::OverlappingTensors)
+        ));
+    }
 }

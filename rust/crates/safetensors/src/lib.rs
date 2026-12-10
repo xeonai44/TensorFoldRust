@@ -16,6 +16,6 @@ pub mod safetensors;
 
 pub use dtype::DType;
 pub use safetensors::{
-    header_size, parse_header_prefix, Error, HeaderEntry, SafeTensors, Tensor, MAX_HEADER_BYTES,
-    MAX_RANK,
+    header_size, parse_header_options, parse_header_prefix, Entry, Error, HeaderEntry,
+    ParseOptions, SafeTensors, Tensor, Unsupported, MAX_HEADER_BYTES, MAX_RANK,
 };

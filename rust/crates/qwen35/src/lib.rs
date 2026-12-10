@@ -23,6 +23,7 @@ pub mod loop_arith;
 pub mod model;
 pub mod qualify;
 pub mod snapshot;
+pub mod shard;
 pub mod state;
 pub mod weights;
 

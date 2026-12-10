@@ -67,6 +67,8 @@ impl From<StError> for Error {
             StError::RankTooHigh => Error::RankTooHigh,
             StError::BadShape => Error::BadShape,
             StError::BadOffsets => Error::BadOffsets,
+            // two tensors over one byte is an offsets disagreement
+            StError::OverlappingTensors => Error::BadOffsets,
             StError::BadHeaderLength => Error::BadHeaderLength,
             StError::NotUtf8 => Error::NotUtf8,
             StError::Io => Error::ShortRead,

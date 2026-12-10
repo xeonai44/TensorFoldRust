@@ -4574,3 +4574,10 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/draft_prior.zig` | 4 | `crates/qwen35/src/draft_prior.rs` | The DFlash2 drafter's acceptance before a stream has its own, one table for the CUDA and HIP engines: fifteen probabilities by depth (a block of sixteen but its pending row). A walk pins the length, the unit range and the strict fall with depth. Qwen35 18/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fifteenth tranche of the synced census -- the safetensors header options and the mapped shard)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/safetensors.zig:82-137` (`ParseOptions`, `parseHeaderOptions`) | ~30 | `crates/safetensors/src/safetensors.rs` | The header parse with options: the prefix filter (none: all), an unsupported dtype or rank left out or refused, each kept entry's shape product and offsets checked against the data region, and overlapping data ranges refused (`OverlappingTensors`, mapped to the Metal loader's offsets disagreement). A walk is upstream's shard one (a rank-six tensor and an unknown dtype omitted, refused by default, the prefix filter, and an overlap). |
+| `families/qwen3_5/weights/shard.zig` | 96 | `crates/qwen35/src/shard.rs` | One safetensors file mapped read-only: **`Shard::open`** (the file mapped, its header length checked, the entries indexed with the unsupported layouts omitted), **`get`** by name as a tensor view, and **`release`** (a no-op off Linux; the port's Linux page advice is deferred to the CUDA machine). The mapping unmaps on drop. A walk writes a shard with a readable tensor and a rank-six one, maps it, reads the tensor's exact bytes, finds the high-rank one absent, and keeps the bytes after a release. Qwen35 19/0, the workspace 1541/0, strict all-target clippy clean. |

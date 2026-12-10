@@ -2007,6 +2007,7 @@ name = "tensorfold-qwen35"
 version = "0.1.0-phase0"
 dependencies = [
  "criterion",
+ "memmap2",
  "serde_json",
  "tensorfold-core",
  "tensorfold-engine",
