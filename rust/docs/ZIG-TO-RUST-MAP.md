@@ -5115,3 +5115,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/exlr8_job.zig` | 139 | `crates/core/src/exlr8_job.rs` | The EXLR8 projection kernels' arguments, one layout for Metal and CUDA: the row maximum, the no-entry word, the row capacities and the split-kernel table with the capacity, set-count and split choices; the ABI records (`Job`, `Rows`, `Rotate`, `Combine`, `DenseJob`) with the Zig field defaults kept (the no-entry words, manual defaults) and the dense int4 format number; and `denseGroups` (a job's 32-row blocks in order). Upstream's walk passes: every record's byte size matches the kernels (48/16/48/32, the dense job 64) and every capacity, set and split value. Core 379/0 on macOS and the walk passes on the Ubuntu box, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-fifth tranche of the synced census -- the EXLR8 tile codec)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/exlr8_codec.zig` | 254 | `crates/core/src/exlr8_codec.rs` | The EXLR8 tile codec: the tile's byte width, the OCP E4M3 conversions (nearest even, saturating, the subnormal steps, NaN by sign) and the E8M0 scaling, the mcg codebook's per-state code (through the ported EXL3 codebook and half decoding), the word-based 16-bit tile state, the value placement, a tile's decoded codes, the run order and decode, the f64 fast Walsh-Hadamard reconstruction W = diag(suh) Hb T Hb diag(svh), the fp32 reference reconstruction (its Hadamard entry, ordered fused chains), and the per-block |T| sums. Upstream's three walks pass (E4M3 round-trips and pins, the word state against the scalar EXL3 bitstream at K2/K3/K4, a sign-only block's transform), plus the placement's bijection and a run decode. Core 383/0 on macOS and the eight walks on the Ubuntu box, strict all-target clippy clean. |
