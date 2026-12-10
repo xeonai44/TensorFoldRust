@@ -15,6 +15,7 @@
 
 pub mod backend;
 pub mod config;
+pub mod config_checks;
 pub mod forward;
 pub mod kernels;
 pub mod loop_arith;
