@@ -133,9 +133,7 @@ impl<'a> Overlay<'a> {
         if target.slice || !eligible(name, target.expert) {
             return Err(Error::IneligibleExlr8Overlay);
         }
-        if original.dtype != replacement.dtype
-            || original.shape != replacement.shape
-        {
+        if original.dtype != replacement.dtype || original.shape != replacement.shape {
             return Err(Error::BadExlr8OverlayShape);
         }
         if !target.expert && original.shape.len() > 1 {
@@ -189,10 +187,13 @@ impl<'a> Overlay<'a> {
         let healed = dense::Matrix {
             record: m.record,
             data,
-            checksum: m
-                .checksum
-                .as_ref()
-                .map(|t| static_of(Tensor { dtype: t.dtype, shape: t.shape, data: t.data })),
+            checksum: m.checksum.as_ref().map(|t| {
+                static_of(Tensor {
+                    dtype: t.dtype,
+                    shape: t.shape,
+                    data: t.data,
+                })
+            }),
             book: m.book,
             base_verified: true,
             source_file: m.source_file,
@@ -218,10 +219,6 @@ impl Overlay<'_> {
     ///
     /// # Errors
     /// A failed checksum, a target's address or shape, or a missing tensor.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "mirrors upstream exlr8_qheal.zig:60 half"
-    )]
     pub fn half(
         &self,
         base: &View<'_>,
@@ -332,8 +329,10 @@ pub fn address(name: &str) -> Result<Address<'_>, Error> {
         let _: u16 = layer[1..]
             .parse()
             .map_err(|_| Error::BadExlr8OverlayNamespace)?;
-        if !["units", "offset", "checksum", "chan", "block", "signs", "codebook"]
-            .contains(&tensor)
+        if ![
+            "units", "offset", "checksum", "chan", "block", "signs", "codebook",
+        ]
+        .contains(&tensor)
         {
             return Err(Error::BadExlr8OverlayNamespace);
         }
@@ -381,8 +380,18 @@ pub fn address(name: &str) -> Result<Address<'_>, Error> {
 fn eligible(name: &str, expert: bool) -> bool {
     for part in name.split('.') {
         if [
-            "trellis", "rows", "q4", "q8", "fp8", "bf16", "fp32", "record", "index", "checksum",
-            "signs", "heldout_tokens",
+            "trellis",
+            "rows",
+            "q4",
+            "q8",
+            "fp8",
+            "bf16",
+            "fp32",
+            "record",
+            "index",
+            "checksum",
+            "signs",
+            "heldout_tokens",
         ]
         .contains(&part)
             || part.starts_with("err_")
