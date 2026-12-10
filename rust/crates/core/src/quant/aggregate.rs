@@ -172,7 +172,7 @@ pub fn slice_stack(
             mlx_dequant::slice_stack(&p.host(), r, part)?,
         ))),
         Host::Dense(d) => Ok(Host::Dense(dense::slice_stack(&d, r, part).into_owned())),
-        Host::Bf16(_) => Err(SliceError::Unsupported),
+        Host::Bf16(d) => Ok(Host::Bf16(bf16::slice_stack(&d, r, part))),
     }
 }
 
@@ -313,5 +313,24 @@ mod tests {
             detect(&none).err(),
             Some(DetectError::UnsupportedQuantization)
         );
+    }
+
+    /// The bf16 stack cut dispatches to its format's own slice (quant.zig:146).
+    #[test]
+    fn the_bf16_stack_cut_keeps_the_shared_expert_on_rank_zero() {
+        static SHAPE: [usize; 3] = [3, 2, 2];
+        static BYTES: [u8; 3 * 2 * 2 * 2] = [0; 3 * 2 * 2 * 2];
+        let host = Host::Bf16(bf16::Host {
+            weight: Tensor {
+                dtype: DType::BF16,
+                shape: &SHAPE,
+                data: &BYTES,
+            },
+        });
+        let cut = slice_stack(host, super::super::slice::Rank { rank: 0, world: 2 }, 1).unwrap();
+        match cut {
+            Host::Bf16(h) => assert_eq!(h.weight.shape[0], 2),
+            other => panic!("unexpected {other:?}"),
+        }
     }
 }

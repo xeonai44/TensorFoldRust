@@ -4391,3 +4391,7 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/experts.zig:291-318` (`routed`) | ~27 | `crates/core/src/quant/experts.rs` | `_routed`: the gate rows and the shared gate rows (the shared expert's gate last) as bf16 and widened once into f32 (the half's bits high), the row/column agreement with E + 1 by hidden refused by name, the experts read, and their count checked against E + 1 (or E + 1 beside when the shared expert runs separately). **`RoutedError`** joins the router's, the experts' and the source's refusals. A walk pins the three-by-two rows with the widened first word and the row-count refusal. With it, every declaration of `core/quant/experts.zig` is ported; the bf16 stack cut and the family reconciliation follow. Core 324/0, strict clippy clean. |
+
+## Fixed (Phase 3, the aggregator's bf16 stack cut)
+
+`aggregate::slice_stack`'s bf16 arm now dispatches to `bf16::slice_stack` (which the bf16 module already ported, returning its leaked owning host) instead of refusing `Unsupported`. A walk cuts a three-expert bf16 stack on rank 0 and finds the shared expert kept (two rows). Core 325/0, strict clippy clean.
