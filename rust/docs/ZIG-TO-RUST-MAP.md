@@ -4532,3 +4532,9 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/qsa_attn_contract.zig` (the fixture half) | ~76 | `crates/qwen4/src/qsa_attn_contract.rs` | The attention case's host side: the served geometry and scale, the **`Fixture`** with **`make`** (the query/key/value bf16 tables, the sparse doubling, the stress pattern of exact powers and residuals, the planted non-finite value columns, the selected ids and per-row counts), **`evaluate`** (each head's independent binary64 attention through the ported `attention_ref`, with its tolerance) and **`simulate`** (the equal-score average at an accumulator and order, refused off the stress fill). Two walks: the evaluated slots finite with non-negative tolerances, and the simulation's refusal plus its mean under equal scores. The `Case` kernel and backend rig are the device half; random values use the port's SplitMix64 (recorded). Qwen4 117/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-eighth tranche of the synced census -- the PLE contract's host half)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/ple_contract.zig` (the host half) | ~20 | `crates/qwen4/src/ple_contract.rs` | The PLE case's host side over the ported reference: the two served geometries admitted over one to 128 rows (256 hidden by 2 streams, 5120 by 4), the tiny dense configuration overridden by the reference shape, and the values, magnitudes, error bounds and a simulation at another accumulator and order that the case hands the contract. The `Case` kernel, gates and backend rig are the device half. Three walks: the admission table, the configuration's fields, and the handed-over values. Qwen4 120/0, strict all-target clippy clean. |

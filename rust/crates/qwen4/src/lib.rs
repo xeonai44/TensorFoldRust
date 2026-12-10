@@ -40,6 +40,7 @@ pub mod metal_storage;
 pub mod metal_tfq6;
 pub mod moe_quant;
 pub mod ple_reference;
+pub mod ple_contract;
 pub mod profile;
 pub mod mtp_config;
 pub mod mtp_fixture;
