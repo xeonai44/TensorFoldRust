@@ -44,6 +44,9 @@ mod tests {
             assert!(JOBS_SOURCE.contains(define), "missing {define}");
         }
         // the prefix comes first, then the family's job declarations
-        assert!(JOBS_SOURCE.find("Q4Exlr8Descriptor").unwrap() > JOBS_SOURCE.find("using namespace metal;").unwrap());
+        assert!(
+            JOBS_SOURCE.find("Q4Exlr8Descriptor").unwrap()
+                > JOBS_SOURCE.find("using namespace metal;").unwrap()
+        );
     }
 }
