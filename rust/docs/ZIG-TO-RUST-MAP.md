@@ -5157,3 +5157,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/exlr8_experts.zig` (131), `core/exlr8_layer.zig` (263, the host side) | ~390 | `crates/core/src/exlr8_experts.rs`, `crates/core/src/exlr8_layer.rs` | The MoE layer's index and halves: the layer constants and projection, a half's shape, order, width spec, checksum verification and `suh`/`svh` scale vectors (a down half's channels in, the hidden side out), the width entry and path, the metadata strings; and the layer over its index and width views -- the store slot mapping, the stored check, the geometry inferred from the index, the signs and width lists, the opening of the index and each requested width with its selections, over leaked views (the port's arena stand-in). 26 EXLR8 walks pass, core 401/0 on macOS and the same walks on the Ubuntu box, strict all-target clippy clean. `unit_decode`, `slices` and qheal's `half` remain. |
+
+## Ported (Phase 3, six-hundred-twelfth tranche of the synced census -- the EXL8 unit decode)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/exlr8_unit_decode.zig` | 35 | `crates/core/src/exlr8_unit_decode.rs` | One verified expert unit materialized in HF orientation with the same ordered FP32 reference transforms: a native unit through its own decode, or a trellis half's tiles decoded at their projection offsets (the down projection's own), then the two ordered Hadamard products with both scale vectors. A failed checksum, a wrong output length or a bad tile is refused by name, and `Half` is Clone for the walks. Its walk decodes a small zero half, refuses a wrong checksum and a short output. Core 402/0 on macOS and the walk on the Ubuntu box, strict all-target clippy clean. |
