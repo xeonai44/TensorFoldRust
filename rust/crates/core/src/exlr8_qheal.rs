@@ -21,6 +21,7 @@ pub enum Error {
     Exlr8ChecksumMismatch,
     Metadata,
     Dense,
+    Layer,
 }
 
 impl std::fmt::Display for Error {
@@ -34,6 +35,7 @@ impl std::fmt::Display for Error {
             Error::Exlr8ChecksumMismatch => "Exlr8ChecksumMismatch",
             Error::Metadata => "Metadata",
             Error::Dense => "Dense",
+            Error::Layer => "Layer",
         })
     }
 }
@@ -49,6 +51,12 @@ impl From<meta::Error> for Error {
 impl From<dense::Error> for Error {
     fn from(_: dense::Error) -> Self {
         Error::Dense
+    }
+}
+
+impl From<crate::exlr8_layer::Error> for Error {
+    fn from(_: crate::exlr8_layer::Error) -> Self {
+        Error::Layer
     }
 }
 
@@ -190,6 +198,80 @@ impl<'a> Overlay<'a> {
             source_file: m.source_file,
         };
         healed.check()?;
+        Ok(healed)
+    }
+}
+
+/// The fp16 bits at `start` in an owning slice (the port's arena stand-in).
+fn f16_static(bytes: &[u8], start: usize, n: usize) -> &'static [u16] {
+    let values: Vec<u16> = bytes[start * 2..][..n * 2]
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes(c.try_into().expect("2 bytes")))
+        .collect();
+    Box::leak(values.into_boxed_slice())
+}
+
+impl Overlay<'_> {
+    /// The half healed by the overlay: its channel and block vectors replaced
+    /// from eligible finite side data, after the stored bytes' checksums
+    /// (exlr8_qheal.zig:60).
+    ///
+    /// # Errors
+    /// A failed checksum, a target's address or shape, or a missing tensor.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors upstream exlr8_qheal.zig:60 half"
+    )]
+    pub fn half(
+        &self,
+        base: &View<'_>,
+        layer: usize,
+        expert: usize,
+        unit: usize,
+        store: crate::exlr8_metadata::Store,
+        h: crate::exlr8_experts::Half<'static>,
+    ) -> Result<crate::exlr8_experts::Half<'static>, Error> {
+        if !h.verify() {
+            return Err(Error::Exlr8ChecksumMismatch);
+        }
+        let namespace = format!("experts.L{layer:03}");
+        self.validate(base, &namespace)?;
+        let geometry = crate::exlr8_layer::Layer::infer_geometry(base)?;
+        let shared = expert == geometry.experts;
+        let e = if shared { 0 } else { expert };
+        let prefix = if shared { "shared." } else { "" };
+        let key = store.name();
+        let channel = self.replace(
+            base,
+            &namespace,
+            &format!(
+                "{prefix}{key}.{}.{}",
+                h.proj.name(),
+                if h.proj == crate::exlr8_experts::Proj::Down {
+                    "suh"
+                } else {
+                    "svh"
+                }
+            ),
+        )?;
+        let blocks = self.replace(
+            base,
+            &namespace,
+            &format!(
+                "{prefix}{key}.{}.{}",
+                h.proj.name(),
+                if h.proj == crate::exlr8_experts::Proj::Down {
+                    "sv_block"
+                } else {
+                    "su_block"
+                }
+            ),
+        )?;
+        let mut healed = h.clone();
+        let units = channel.shape[1] / 128;
+        healed.chan = f16_static(channel.data, (e * units + unit) * 256, 256);
+        healed.block = f16_static(blocks.data, e * h.dims / 64, h.dims / 64);
+        healed.base_verified = true;
         Ok(healed)
     }
 }
