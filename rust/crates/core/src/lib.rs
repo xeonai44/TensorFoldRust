@@ -36,6 +36,8 @@ pub mod exlr8_native_vectors;
 pub mod exlr8_v4_vectors;
 #[cfg(target_os = "macos")]
 pub mod fence;
+pub mod environment;
+pub mod environment_words;
 #[cfg(target_os = "macos")]
 pub mod file_identity;
 #[cfg(target_os = "macos")]
