@@ -4,7 +4,7 @@
 //! Port of `families/qwen4/exlr8_runtime.zig` (104 lines), the shape and
 //! scratch table. The backend buffers and the schedule are the device half.
 
-use crate::arena::Backend;
+use crate::arena::{Backend, Tensor};
 use crate::exlr8_pack::{HIDDEN as H, INTERMEDIATE as I, TOP as T, WINDOW as W};
 
 /// The slots a window's picks fill.
@@ -30,6 +30,132 @@ pub const SIZES: [usize; 10] = [
 pub trait Upload: Backend {
     /// A buffer holding `bytes`.
     fn upload(&mut self, bytes: &[u8]) -> Self::Buffer;
+}
+
+/// One layer's uploaded EXLR8 operands (exlr8_runtime.zig:17 Layer).
+pub struct Layer<Buf> {
+    pub weights: Buf,
+    pub halves: Buf,
+    pub signs: Buf,
+    pub bases: Buf,
+    pub descriptors: Buf,
+    /// Where the layer's input signs start.
+    pub sign: u32,
+}
+
+/// Which expert projection a kernel runs: the fused gate/up pair, or the raw
+/// down (upstream's two booleans, which always agree).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Projection {
+    GateUp,
+    Down,
+}
+
+/// A projection's dispatch geometry (rows, contracted inputs, written
+/// outputs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Project {
+    pub rows: usize,
+    pub k: usize,
+    pub n: usize,
+}
+
+/// The GPU kernels the runtime encodes, one set a backend
+/// (exlr8_runtime.zig's `K`).
+pub trait Kernels<B: Backend> {
+    /// The kernels compiled for the backend.
+    ///
+    /// # Errors
+    /// The backend's or the compile's refusal.
+    fn init(g: &mut B) -> Result<Self, B::Error>
+    where
+        Self: Sized;
+    /// The kernels released.
+    fn deinit(self);
+    /// The router's picks and weights for `rows` rows.
+    ///
+    /// # Errors
+    /// The backend's refusal.
+    fn route(
+        &mut self,
+        g: &mut B,
+        logits: Tensor<B::Buffer>,
+        ids: Tensor<B::Buffer>,
+        w: Tensor<B::Buffer>,
+        rows: usize,
+    ) -> Result<(), B::Error>;
+    /// The indirect jobs of `slots` slots off the layer's descriptors.
+    ///
+    /// # Errors
+    /// The backend's refusal.
+    #[allow(clippy::too_many_arguments)]
+    fn jobs(
+        &mut self,
+        g: &mut B,
+        l: &Layer<B::Buffer>,
+        scratch: &[B::Buffer],
+        ids: Tensor<B::Buffer>,
+        slots: usize,
+    ) -> Result<(), B::Error>;
+    /// The signs and scales rotated into `r`, `rows` rows of the input, the
+    /// layer's shared or own rotation.
+    ///
+    /// # Errors
+    /// The backend's refusal.
+    #[allow(clippy::too_many_arguments)]
+    fn rotate(
+        &mut self,
+        g: &mut B,
+        x: Tensor<B::Buffer>,
+        l: &Layer<B::Buffer>,
+        r: Tensor<B::Buffer>,
+        p: tensorfold_core::exlr8_job::Rotate,
+        threads: u32,
+        count: u32,
+        extra: Option<&B::Buffer>,
+    ) -> Result<(), B::Error>;
+    /// The projection into `y` at its geometry.
+    ///
+    /// # Errors
+    /// The backend's refusal.
+    #[allow(clippy::too_many_arguments)]
+    fn project(
+        &mut self,
+        g: &mut B,
+        l: &Layer<B::Buffer>,
+        scratch: &[B::Buffer],
+        x: Tensor<B::Buffer>,
+        y: Tensor<B::Buffer>,
+        projection: Projection,
+        p: Project,
+    ) -> Result<(), B::Error>;
+    /// The experts' outputs combined into `z`.
+    ///
+    /// # Errors
+    /// The backend's refusal.
+    fn combine(
+        &mut self,
+        g: &mut B,
+        l: &Layer<B::Buffer>,
+        scratch: &[B::Buffer],
+        z: Tensor<B::Buffer>,
+        p: tensorfold_core::exlr8_job::Combine,
+    ) -> Result<(), B::Error>;
+    /// The shared and routed mixture written to `out` for `rows` rows.
+    ///
+    /// # Errors
+    /// The backend's refusal.
+    #[allow(clippy::too_many_arguments)]
+    fn mix(
+        &mut self,
+        g: &mut B,
+        experts: Tensor<B::Buffer>,
+        w: Tensor<B::Buffer>,
+        residual: Tensor<B::Buffer>,
+        gate: Tensor<B::Buffer>,
+        out: Tensor<B::Buffer>,
+        rows: usize,
+    ) -> Result<(), B::Error>;
 }
 
 /// The scratch buffers opened (the ninth the all-ones vector), their total
