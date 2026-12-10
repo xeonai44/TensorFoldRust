@@ -96,10 +96,6 @@ impl<'a> Layer<'a> {
     ///
     /// # Errors
     /// A bad expert, half, store or offset.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "mirrors upstream exlr8_layer.zig:134 storeEntry"
-    )]
     pub fn store_entry(
         &self,
         expert: usize,
