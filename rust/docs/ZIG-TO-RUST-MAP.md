@@ -4773,3 +4773,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/tool_string_marks.zig` | 33 | `crates/server/src/tool_string_marks.rs` | The marks a tool string's splitting leaves, restored: each `\0{i}\0` becomes `quoted[i]` as replacing i in turn would, a malformed or out-of-range mark left as text, and two marks sharing a NUL resolved to the lower index first then the leftmost (one text pass after sorting the marks). Three walks pin a plain mark, the malformed forms and the shared-NUL resolution. Server 233/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-forty-eighth tranche of the synced census -- the tool closers and the read budget)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/tool_closers.zig`, `server/http_deadline.zig` | 82 | `crates/server/src/tool_closers.rs`, `crates/server/src/http_deadline.rs` | The namespaced tool-call closers found in one pass by lowered name and searched forward only (a name's bytes, the shared-NUL-free map read at the first lookup), and the read budget that belongs to a whole head or body: the policy's default milliseconds and rate, the budget's head (idle or not), its arrival, its body and the declarations extending the original deadline by the bytes at the rate, the wait the lesser of the idle budget and the time left, refused past the deadline. Two walks pin the closers' forward search and the budgets' arming and extension. Server 236/0, strict all-target clippy clean. |
