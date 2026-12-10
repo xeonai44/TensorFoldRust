@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use tensorfold_core::exlr8_experts::Proj;
 use tensorfold_core::exlr8_metadata::Store;
 use tensorfold_core::exlr8_profiles::Document;
 
@@ -100,6 +101,52 @@ pub fn selection_identity(table: &[Unit]) -> [u8; 32] {
         h.update([0u8]);
     }
     h.finalize().into()
+}
+
+/// One unit read and checked against the manifest's required trellis widths
+/// (exlr8_experts.zig:227 checkedUnit).
+///
+/// # Errors
+/// The unit's read, a store outside the trellis widths, or a required width
+/// the unit does not match.
+pub fn checked_unit<'a>(
+    l: &'a tensorfold_core::exlr8_layer::Layer<'_>,
+    doc: &Document<'_>,
+    layer: usize,
+    expert: usize,
+    proj: Proj,
+    u: usize,
+    p: &mut Problem,
+) -> Result<tensorfold_core::exlr8_experts::Half<'a>, UnsupportedQwen4> {
+    let name = format!(
+        "experts/exlr8-layer-{layer:03}.index.safetensors expert {expert} {} unit {u}",
+        proj.name()
+    );
+    let got = l
+        .selected(doc, expert, proj, u)
+        .map_err(|_| fail(p, &name, "UnitReadFailed"))?;
+    let tensorfold_core::exlr8_layer::Unit::Trellis(half) = got else {
+        return Err(fail(p, &name, "UndocumentedQwen4ExpertStore"));
+    };
+    if let Some(requirements) = doc.root.get("requires") {
+        let required = tensorfold_core::exlr8_metadata::object(Some(requirements))
+            .map_err(|_| fail(p, &name, "BadRequirements"))?;
+        let entries = tensorfold_core::exlr8_metadata::array(required.get("trellis"))
+            .map_err(|_| fail(p, &name, "BadRequirements"))?;
+        let spec = half.spec().map_err(|_| fail(p, &name, "BadWidth"))?;
+        let want = format!(
+            "{} {}",
+            Store::Trellis(spec.halves).name(),
+            half.book.name()
+        );
+        if !entries
+            .iter()
+            .any(|entry| entry.as_str() == Some(want.as_str()))
+        {
+            return Err(fail(p, &name, "Exlr8RequirementMismatch"));
+        }
+    }
+    Ok(half)
 }
 
 /// The manifest must describe exactly this release's routed units
@@ -499,5 +546,138 @@ mod tests {
         assert_ne!(selection_identity(&a), selection_identity(&swapped));
         // an empty table has the empty digest
         assert_eq!(selection_identity(&[]), selection_identity(&[]));
+    }
+
+    /// A unit is read and checked against the manifest's required widths, and
+    /// a width the manifest does not list refuses
+    /// (exlr8_experts.zig:227).
+    #[test]
+    fn the_unit_must_match_the_manifests_requirements() {
+        use tensorfold_core::exlr8_fixture::{Item, view};
+        use tensorfold_core::exlr8_layer::Layer;
+        use tensorfold_core::xxhash64;
+
+        let d = std::env::temp_dir().join(format!("fz-qwen4-checked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("experts")).unwrap();
+        let (hidden, experts, units, projections) = (128usize, 2usize, 2usize, 3usize);
+        let unit_bytes = hidden * 8 * 2;
+        let at = projections * units + 1;
+        let mut words = vec![0i64; experts * projections * units * 2];
+        let mut sums = vec![0u8; experts * projections * units * 8];
+        let signs = vec![1u8; hidden];
+        let channel = vec![0u8; experts * units * 128 * 2];
+        let blocks = vec![0u8; experts * (hidden / 128) * 2];
+        let width_meta = serde_json::json!({"format": "exlr8-v2", "model": "GlmMoeDsaForCausalLM", "hidden_size": "128"});
+        let width_data = vec![0u8; experts * units * unit_bytes];
+        let width_items = [
+            Item {
+                name: "trellis.gate",
+                dtype: "U8",
+                shape: &[experts * units * unit_bytes],
+                bytes: &width_data,
+            },
+            Item {
+                name: "trellis.up",
+                dtype: "U8",
+                shape: &[experts * units * unit_bytes],
+                bytes: &width_data,
+            },
+            Item {
+                name: "trellis.down",
+                dtype: "U8",
+                shape: &[experts * units * unit_bytes],
+                bytes: &width_data,
+            },
+        ];
+        let width = view(&width_meta, &width_items).unwrap();
+        let trellis = vec![0u8; unit_bytes];
+        let chan = &channel[(1 * units + 1) * 256..][..256];
+        let block = &blocks[1 * hidden / 64..][..hidden / 64];
+        let mut hasher = xxhash64::Hasher::init(0);
+        hasher.update(&trellis);
+        hasher.update(chan);
+        hasher.update(block);
+        sums[at * 8..][..8].copy_from_slice(&hasher.final_().to_le_bytes());
+        words[at * 2] = width.data as i64;
+        words[at * 2 + 1] = unit_bytes as i64;
+        let words_bytes: Vec<u8> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let index_meta = serde_json::json!({"format": "exlr8-v2", "model": "GlmMoeDsaForCausalLM", "hidden_size": "128", "widths": "1"});
+        let index_items = [
+            Item {
+                name: "signs.in",
+                dtype: "I8",
+                shape: &[hidden],
+                bytes: &signs,
+            },
+            Item {
+                name: "signs.out",
+                dtype: "I8",
+                shape: &[hidden],
+                bytes: &signs,
+            },
+            Item {
+                name: "k1.index",
+                dtype: "I64",
+                shape: &[experts, projections, units, 2],
+                bytes: &words_bytes,
+            },
+            Item {
+                name: "k1.checksum",
+                dtype: "U64",
+                shape: &[experts, projections, units],
+                bytes: &sums,
+            },
+            Item {
+                name: "k1.gate.svh",
+                dtype: "F16",
+                shape: &[experts, units * 128],
+                bytes: &channel,
+            },
+            Item {
+                name: "k1.gate.su_block",
+                dtype: "F16",
+                shape: &[experts, hidden / 128],
+                bytes: &blocks,
+            },
+        ];
+        fn write_image(path: &std::path::Path, meta: &serde_json::Value, items: &[Item<'_>]) {
+            let v = view(meta, items).unwrap();
+            std::fs::write(path, &v.memory[..v.memory.len()]).unwrap();
+        }
+        write_image(
+            &d.join("experts/exlr8-layer-000.index.safetensors"),
+            &index_meta,
+            &index_items,
+        );
+        write_image(
+            &d.join("experts/exlr8-layer-000.k1.safetensors"),
+            &width_meta,
+            &width_items,
+        );
+        let root = d.to_str().unwrap();
+        let mut wanted = [false; 15];
+        wanted[2] = true;
+        let layer = Layer::open_selected(root, 0, wanted).unwrap();
+        let layer_body = |requires: &str| {
+            format!(
+                r#"{{"format":"exlr8-v2-manifest","name":"t","layers":{{"0":{{"gate":[[1,1],[1,1]],"up":[[1,1],[1,1]],"down":[1,1],"shared":{{"gate":[1,1],"up":[1,1],"down":1}}}}}}{requires}}}"#
+            )
+        };
+        let mut p = Problem::new();
+        let doc = Document::parse(&layer_body(
+            r#","requires":{"trellis":["k1 mcg"],"stores":["mxfp4"],"mixing":"none"}"#,
+        ))
+        .unwrap();
+        let half = checked_unit(&layer, &doc, 0, 1, Proj::Gate, 1, &mut p).unwrap();
+        assert_eq!(half.half_width, 2);
+        assert_eq!(half.book, tensorfold_core::exlr8_codebooks::Codebook::Mcg);
+        // a manifest requiring another width refuses this unit
+        let doc = Document::parse(&layer_body(
+            r#","requires":{"trellis":["k2 mcg"],"stores":["mxfp4"],"mixing":"none"}"#,
+        ))
+        .unwrap();
+        assert!(checked_unit(&layer, &doc, 0, 1, Proj::Gate, 1, &mut p).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
