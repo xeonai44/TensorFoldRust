@@ -1,0 +1,6 @@
+//! tensorfold-inkling2: Inkling 2's host side.
+//!
+//! Port of `zig/src/families/inkling2`, module by module; see
+//! docs/ZIG-TO-RUST-MAP.md for status.
+
+pub mod prefill_warm;

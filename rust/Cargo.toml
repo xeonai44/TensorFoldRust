@@ -20,6 +20,7 @@ members = [
     "crates/qwen4",
     "crates/gemma4",
     "crates/hy4flash",
+    "crates/inkling2",
 ]
 
 [workspace.package]

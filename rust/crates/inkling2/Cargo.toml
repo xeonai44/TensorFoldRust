@@ -1,0 +1,9 @@
+[package]
+name = "tensorfold-inkling2"
+description = "Inkling 2: prefill policy and the host side (port of zig/src/families/inkling2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

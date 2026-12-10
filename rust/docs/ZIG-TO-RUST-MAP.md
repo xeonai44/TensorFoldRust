@@ -5049,3 +5049,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/hy4_flash/route_window.zig`, `dfly2_inputs.zig` | 80 | `crates/hy4flash/src/route_window.rs`, `crates/hy4flash/src/dfly2_inputs.rs` | The routed rows a Metal block takes (the decode window, the prompt chunk and whether a scratch of some rows serves; the source-grep half of upstream's walk is not ported) and the DFly2 draft inputs: the prepared frame, `prepare` (the target row surviving rejection, the anchor one past it, the block masked with its first token the bonus one and its positions consecutive, refused for a ragged or short block or a bad rejection count, none for no bonus or no room), and `reuse_indices` (target sparse indices below the local window's start, then the local prefix, then each query's causal draft prefix, every slot preset to -1). All three upstream walks pass plus the refusals. Hy4flash 5/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
+
+## Ported (Phase 3, five-hundred-ninety-fourth tranche of the synced census -- Inkling 2's prefill policy)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/inkling2/prefill_warm.zig` | 26 | `crates/inkling2/src/prefill_warm.rs` (a new crate) | The prefill tail-window tap gating and full-prompt DFlash2 warm absorb: the tail start (the prompt less the window and block, saturating), whether a chunk ending there overlaps the active window and needs taps, the rows a drafter absorbs from a start (up to the last prompt row when warming it), and whether the final row was reached. Two walks pin the saturating tail, the chunk overlap, the row limit with and without the warm, and the reached check. Inkling2 2/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
