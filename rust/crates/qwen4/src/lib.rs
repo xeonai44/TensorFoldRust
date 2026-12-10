@@ -21,6 +21,7 @@ pub mod hc_control_source;
 pub mod ple_control_source;
 pub mod qsa_backward;
 pub mod qsa_backward_reference;
+pub mod qsa_control_source;
 pub mod hc_activation_cuda_impl;
 pub mod hc_layout;
 pub mod hc_pointwise_cuda_impl;
