@@ -4514,3 +4514,9 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/qsa_norm_contract.zig` (the host half) | ~20 | `crates/qwen4/src/qsa_norm_contract.rs` | The case's host side over the norm reference: its depth (256), the shape admission (one to 128 rows of the served 24/4 heads), and the values it hands the contract -- the reference values and their magnitudes, the error bounds, and a simulation at another accumulator and order. The `Case`'s kernel, gates and backend rig are the device half (a `ct.gates.Kernel` over a backend's `Rig`/`bind`/`launch`). Two walks: the admission table, and the handed-over values with a simulation reproducing the fixture. Qwen4 111/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fifth tranche of the synced census -- the QSA scores fixture)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/qsa_scores_contract.zig` (the fixture half) | ~45 | `crates/qwen4/src/qsa_scores_contract.rs` | The scores case's host side: the **`Fixture`** (rows of four query heads over 128 dims, pooled keys of the blocks, the complete counts) with **`make`** (bf16 fills: ones for the non-finite case, the integer stress pattern, a deterministic random else; the planted pooled sentinels) and **`reference`** (each head's f64 dot over the two bf16 tables, its magnitude accumulated, the IEEE max-number ReLU, the four heads summed and divided by sqrt(128)). Upstream's walk passes: an exact-integer stress proves the F32 sums across every reduced order while F16 and BF16 accumulators lose them. A second walk pins the sentinels and a finite random fill. The `Case`'s kernel and backend rig are the device half. The random values use the port's SplitMix64 (recorded). Qwen4 113/0, strict all-target clippy clean. |
