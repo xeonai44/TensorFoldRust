@@ -168,3 +168,5 @@ pub mod cached_tokens;
 pub mod gguf_refusal;
 pub mod clock;
 pub mod wait_reason;
+pub mod cli_flag;
+pub mod cli_parallel;

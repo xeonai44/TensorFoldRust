@@ -4761,3 +4761,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/wait_reason.zig` | 39 | `crates/server/src/wait_reason.rs` | One reason for every wait, the fixed code a client keys on and the words it reads: the wait record with the restarting, loading and failed-reload waits, the still-unloading problem text, the capacity codes (busy, unavailable, memory pressure), the bounded sets, the OpenAI-shaped body (message, server_error type, null param, code) and the Anthropic-shaped one (overloaded type, no code), and the reload reason from a problem. Two walks: both bodies parse as JSON with the code and message (the Anthropic one without a code) and the reason mapping. Server 227/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-forty-sixth tranche of the synced census -- the serve flags and the parallel count)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/cli_parallel.zig`, `server/cli_flag.zig` | 39 | `crates/server/src/cli_parallel.rs`, `crates/server/src/cli_flag.rs` | The `--parallel` parser (`parallel`: "auto" is eight, a number clamped to one to 4,096, a non-number none; `parallelFixed`: a number that parsed, never "auto") and the serve flag's shape (`Kind`: value, store-true, append; `Flag`: its name, kind, choices, whether this binary honours and advertises it, the honoured subset, and whether the value is a path -- the default advertised and non-native). Two walks pin the count's parsing and clamping and the flag's default shape. Server 230/0, strict all-target clippy clean. `cli_fsr` waits on the FSR options struct. |
