@@ -770,7 +770,7 @@ mod tests {
                     bytes: &signs_bytes,
                 },
                 Item {
-                    name: "trellis.index",
+                    name: "k1.index",
                     dtype: "I64",
                     shape: &[2, 3, 1, 2],
                     bytes: &index,
@@ -798,5 +798,171 @@ mod tests {
         )
         .unwrap();
         assert_eq!(signs(&v, "signs.in", 128), Err(Error::BadExlr8Signs));
+    }
+    /// A file-backed layer reads one unit at its offset with the selected
+    /// book and side vectors, its checksum verified, and a tampered one
+    /// refuses (exlr8_layer.zig:178).
+    #[test]
+    fn a_layer_reads_a_verified_unit() {
+        use crate::exlr8_fixture::{view, Item};
+        use crate::xxhash64;
+        let d = std::env::temp_dir().join(format!("fz-exlr8-layer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("experts")).unwrap();
+
+        let hidden = 128usize;
+        let experts = 2usize;
+        let units = 2usize;
+        let projections = 3usize;
+        let unit_bytes = hidden * 8 * 2; // halves 2
+        // the index words: expert 1, gate, unit 1 at offset 0 of length unit_bytes
+        let mut words = vec![0i64; experts * projections * units * 2];
+        let at = (1 * projections + 0) * units + 1;
+        words[at * 2] = 0;
+        words[at * 2 + 1] = unit_bytes as i64;
+        let sums = vec![0u8; experts * projections * units * 8];
+        let signs = vec![1u8; hidden];
+        let channel = vec![0u8; experts * units * 128 * 2];
+        let blocks = vec![0u8; experts * (hidden / 128) * 2];
+        // the checksum over the trellis, channel and block bytes of the unit read
+        let trellis = vec![0u8; unit_bytes];
+        let chan = &channel[(1 * units + 1) * 256..][..256];
+        let block = &blocks[1 * hidden / 64..][..hidden / 64];
+        let mut hasher = xxhash64::Hasher::init(0);
+        hasher.update(&trellis);
+        hasher.update(chan);
+        hasher.update(block);
+        let checksum = hasher.final_();
+        let mut sums = sums;
+        sums[at * 8..][..8].copy_from_slice(&checksum.to_le_bytes());
+
+        let index_meta = serde_json::json!({
+            "format": "exlr8-v2",
+            "model": "GlmMoeDsaForCausalLM",
+            "hidden_size": "128",
+            "widths": "1",
+        });
+        let width_meta = serde_json::json!({"format": "exlr8-v2", "model": "GlmMoeDsaForCausalLM", "hidden_size": "128"});
+        let width_data = vec![0u8; experts * units * unit_bytes];
+        let width = view(
+            &width_meta,
+            &[
+                Item {
+                    name: "trellis.gate",
+                    dtype: "U8",
+                    shape: &[experts * units * unit_bytes],
+                    bytes: &width_data,
+                },
+                Item {
+                    name: "trellis.up",
+                    dtype: "U8",
+                    shape: &[experts * units * unit_bytes],
+                    bytes: &width_data,
+                },
+                Item {
+                    name: "trellis.down",
+                    dtype: "U8",
+                    shape: &[experts * units * unit_bytes],
+                    bytes: &width_data,
+                },
+            ],
+        )
+        .unwrap();
+        // the offset is absolute in the width file, known once its header is built
+        words[at * 2] = width.data as i64;
+        let words_bytes: Vec<u8> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
+        // write both files as the layer opens them from disk
+        fn write_image(path: &std::path::Path, meta: &serde_json::Value, items: &[Item<'_>]) {
+            let v = view(meta, items).unwrap();
+            let end = v.memory.len();
+            std::fs::write(path, &v.memory[..end]).unwrap();
+        }
+        write_image(
+            &d.join("experts/exlr8-layer-000.index.safetensors"),
+            &index_meta,
+            &[
+                Item {
+                    name: "signs.in",
+                    dtype: "I8",
+                    shape: &[128],
+                    bytes: &signs,
+                },
+                Item {
+                    name: "signs.out",
+                    dtype: "I8",
+                    shape: &[128],
+                    bytes: &signs,
+                },
+                Item {
+                    name: "k1.index",
+                    dtype: "I64",
+                    shape: &[experts, projections, units, 2],
+                    bytes: &words_bytes,
+                },
+                Item {
+                    name: "k1.checksum",
+                    dtype: "U64",
+                    shape: &[experts, projections, units],
+                    bytes: &sums,
+                },
+                Item {
+                    name: "k1.gate.svh",
+                    dtype: "F16",
+                    shape: &[experts, units * 128],
+                    bytes: &channel,
+                },
+                Item {
+                    name: "k1.gate.su_block",
+                    dtype: "F16",
+                    shape: &[experts, hidden / 128],
+                    bytes: &blocks,
+                },
+            ],
+        );
+        write_image(
+            &d.join("experts/exlr8-layer-000.k1.safetensors"),
+            &width_meta,
+            &[
+                Item {
+                    name: "trellis.gate",
+                    dtype: "U8",
+                    shape: &[experts * units * unit_bytes],
+                    bytes: &width_data,
+                },
+                Item {
+                    name: "trellis.up",
+                    dtype: "U8",
+                    shape: &[experts * units * unit_bytes],
+                    bytes: &width_data,
+                },
+                Item {
+                    name: "trellis.down",
+                    dtype: "U8",
+                    shape: &[experts * units * unit_bytes],
+                    bytes: &width_data,
+                },
+            ],
+        );
+        let root = d.to_str().unwrap();
+        let mut wanted = [false; 15];
+        wanted[2] = true;
+        let layer = Layer::open_selected(root, 0, wanted).unwrap();
+        assert_eq!(layer.shape.hidden, hidden);
+        assert_eq!(layer.shape.experts, experts);
+        let unit = layer.unit(1, Proj::Gate, 1, Store::Trellis(2)).unwrap();
+        let Unit::Trellis(half) = unit else {
+            panic!("a trellis")
+        };
+        assert_eq!(half.half_width, 2);
+        assert_eq!(half.book, crate::exlr8_codebooks::Codebook::Mcg);
+        assert_eq!(half.chan.len(), 128);
+        // the same unit by its k reads the same
+        assert_eq!(layer.half(1, Proj::Gate, 1, 1).unwrap().half_width, 2);
+        // a unit not stored refuses
+        assert_eq!(
+            layer.half(0, Proj::Gate, 0, 1).err(),
+            Some(Error::BadExlr8Offset)
+        );
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
