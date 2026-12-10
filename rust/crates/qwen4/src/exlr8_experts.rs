@@ -77,6 +77,49 @@ pub fn profile(
     found.ok_or_else(|| p.reject("EXLR8 manifests: no documented profile file"))
 }
 
+/// FORMAT.md's Manifest safetensors permits vectors and matrix side data,
+/// not full BF16 weight replacements (exlr8_experts.zig:139 checkPacked).
+///
+/// # Errors
+/// A read or header refusal, or a dense full-matrix override refused by name.
+pub fn check_packed(dir: &Path, rel: &str, p: &mut Problem) -> Result<(), UnsupportedQwen4> {
+    let bytes = std::fs::read(dir.join(rel)).map_err(|_| fail(p, rel, "ReadFailed"))?;
+    if bytes.len() < 8 {
+        return Err(fail(p, rel, "BadSafetensors"));
+    }
+    let header_len = tensorfold_safetensors::header_size(
+        u64::from_le_bytes(bytes[..8].try_into().expect("8 bytes")),
+        bytes.len() as u64,
+    )
+    .map_err(|_| fail(p, rel, "BadSafetensors"))?;
+    let text = std::str::from_utf8(&bytes[8..8 + header_len])
+        .map_err(|_| fail(p, rel, "BadSafetensors"))?;
+    let names = tensorfold_safetensors::parse_header(text, bytes.len() - 8 - header_len)
+        .map_err(|_| fail(p, rel, "BadSafetensors"))?;
+    for (name, entry) in &names {
+        if !name.starts_with("dense.") || entry.shape.len() < 2 || !name.ends_with(".weight") {
+            continue;
+        }
+        return Err(p.reject(&format!(
+            "EXLR8 {rel}: {name}; full matrix overrides are undefined in FORMAT.md Manifest safetensors"
+        )));
+    }
+    Ok(())
+}
+
+/// The release file's published digest checked, refused by name when it differs
+/// (exlr8_experts.zig:153 hash).
+///
+/// # Errors
+/// The check's refusal or a digest mismatch.
+pub fn hash(dir: &Path, rel: &str, p: &mut Problem) -> Result<(), UnsupportedQwen4> {
+    match tensorfold_core::exlr8_release::check_file(dir, rel) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(fail(p, rel, "Exlr8FileDigestMismatch")),
+        Err(_) => Err(fail(p, rel, "CheckFailed")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +163,61 @@ mod tests {
         // none at all refuses
         let d = temp_dir("none");
         assert!(profile(&d, None, &mut p).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A dense full-matrix override is refused in a manifest safetensors file,
+    /// and a released file passes only its own digest
+    /// (exlr8_experts.zig:139, 153).
+    #[test]
+    fn the_packed_manifest_and_the_digest_are_checked() {
+        use tensorfold_core::checkpoint_fixture::{self, Entry};
+
+        let d = std::env::temp_dir().join(format!("fz-qwen4-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let payload = [0u8; 8];
+        // an expert vector and a dense full matrix side by side
+        let entries = [
+            Entry {
+                name: "experts.0.gate.svh",
+                dtype: "F16",
+                shape: &[4],
+                bytes: &payload,
+            },
+            Entry {
+                name: "dense.0.weight",
+                dtype: "F16",
+                shape: &[2, 2],
+                bytes: &payload,
+            },
+        ];
+        checkpoint_fixture::write(&d.join("packed.safetensors"), &entries).unwrap();
+        let mut p = Problem::new();
+        assert!(check_packed(&d, "packed.safetensors", &mut p).is_err());
+        // one without a dense matrix passes
+        let entries = [Entry {
+            name: "experts.0.gate.svh",
+            dtype: "F16",
+            shape: &[4],
+            bytes: &payload,
+        }];
+        checkpoint_fixture::write(&d.join("ok.safetensors"), &entries).unwrap();
+        assert!(check_packed(&d, "ok.safetensors", &mut p).is_ok());
+
+        // the digest: a released flat file with its sidecar (the empty
+        // file's known SHA-256)
+        std::fs::create_dir_all(d.join("hashes")).unwrap();
+        std::fs::write(d.join("exlr8-x.safetensors"), b"").unwrap();
+        std::fs::write(
+            d.join("hashes/exlr8-x.sha256"),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 0\n",
+        )
+        .unwrap();
+        assert!(hash(&d, "exlr8-x.safetensors", &mut p).is_ok());
+        // a changed file is refused
+        std::fs::write(d.join("exlr8-x.safetensors"), b"changed").unwrap();
+        assert!(hash(&d, "exlr8-x.safetensors", &mut p).is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
