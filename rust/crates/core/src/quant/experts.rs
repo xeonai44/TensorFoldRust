@@ -174,6 +174,113 @@ pub fn stack(
     Ok(Tensor { dtype, shape, data })
 }
 
+/// A projection's (rows, columns) as the fallback's preflight reads them
+/// from the group tables (experts.zig:156 Side).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Side {
+    pub rows: usize,
+    pub columns: usize,
+}
+
+/// One affine side as the fallback checks it itself: (rows, columns) of a
+/// device-readable packed projection (experts.zig:159 sideShape).
+fn side_shape<R: Registry>(t: &R, key: &str) -> Option<Side> {
+    let w = t.width(key).ok()?;
+    let words = t.get(&format!("{key}.weight")).ok()?;
+    let scales = t.get(&format!("{key}.scales")).ok()?;
+    let biases = t.get(&format!("{key}.biases")).ok()?;
+    mlx_geometry::shape(
+        &words,
+        &scales,
+        &biases,
+        usize::from(w.bits),
+        usize::from(w.group),
+        false,
+    )
+    .ok()?;
+    Some(Side {
+        rows: words.shape[0],
+        columns: scales.shape[1] * usize::from(w.group),
+    })
+}
+
+/// Two rank-2 tensors of the same row length concatenated along N
+/// (experts.zig:200 stackHosts).
+fn stack_hosts(top: &Tensor<'_>, under: &Tensor<'_>) -> Result<Tensor<'static>, types::Error> {
+    if top.dtype != under.dtype
+        || top.shape.len() != 2
+        || under.shape.len() != 2
+        || top.shape[1] != under.shape[1]
+    {
+        return Err(types::Error::UnexpectedTensor);
+    }
+    let mut bytes = Vec::with_capacity(top.data.len() + under.data.len());
+    bytes.extend_from_slice(top.data);
+    bytes.extend_from_slice(under.data);
+    let shape: &'static [usize] =
+        Box::leak(vec![top.shape[0] + under.shape[0], top.shape[1]].into_boxed_slice());
+    Ok(Tensor {
+        dtype: top.dtype,
+        shape,
+        data: Box::leak(bytes.into_boxed_slice()),
+    })
+}
+
+/// Two rank-2 hosts of one width joined along N (gate rows first, then up),
+/// as the experts' fused side is (experts.zig:189 joinHost).
+fn join_host(
+    gate: &mlx_dequant::Packed<'_>,
+    up: &mlx_dequant::Packed<'_>,
+) -> Result<mlx_dequant::Packed<'static>, types::Error> {
+    let gate = gate.host();
+    let up = up.host();
+    Ok(mlx_dequant::Packed::from_host(mlx_dequant::Host {
+        words: stack_hosts(&gate.words, &up.words)?,
+        scales: stack_hosts(&gate.scales, &up.scales)?,
+        biases: stack_hosts(&gate.biases, &up.biases)?,
+        bits: gate.bits,
+        group: gate.group,
+    }))
+}
+
+/// The shared expert at its own widths; a side no format reads, or widths off
+/// the model's, refuses unloaded (experts.zig:171 separate).
+///
+/// # Errors
+/// `UnexpectedTensor` for a missing or misfit side, or a gate/up width
+/// mismatch refused by name.
+pub fn separate<'a, R: Registry>(
+    t: &'a R,
+    keys: &[&str],
+    width: usize,
+    dims: usize,
+) -> Result<Separate<'a>, types::Error> {
+    let sides: [Option<Side>; 3] =
+        std::array::from_fn(|i| keys.get(i).copied().and_then(|key| side_shape(t, key)));
+    if sides.iter().any(Option::is_none) {
+        return Err(types::Error::UnexpectedTensor);
+    }
+    let (u, g, d) = (sides[0].unwrap(), sides[1].unwrap(), sides[2].unwrap());
+    // gate and up one shape and the model's inputs; the down back from its
+    // gate's rows to the model width
+    if g.rows != u.rows || g.columns != u.columns || g.columns != width {
+        return Err(types::Error::UnexpectedTensor);
+    }
+    if d.rows != dims || d.columns != g.rows {
+        return Err(types::Error::UnexpectedTensor);
+    }
+    let gate = mlx_dequant::read(t, keys[1]).map_err(|_| types::Error::UnexpectedTensor)?;
+    let up = mlx_dequant::read(t, keys[0]).map_err(|_| types::Error::UnexpectedTensor)?;
+    let down = mlx_dequant::read(t, keys[2]).map_err(|_| types::Error::UnexpectedTensor)?;
+    if gate.bits != up.bits || gate.group != up.group {
+        types::refuse(keys[1], "shared expert's gate and up differ")?;
+    }
+    Ok(Separate {
+        gate_up: join_host(&gate, &up)?,
+        down,
+    })
+}
+
 /// One projection's tensors, checked against (bits, group)
 /// (experts.zig:132 Part).
 #[derive(Clone, Debug)]
@@ -796,5 +903,66 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    struct Sep;
+
+    static SIDE_W: [usize; 2] = [32, 4];
+    static SIDE_T: [usize; 2] = [32, 1];
+    static DOWN_W: [usize; 2] = [4, 4];
+    static DOWN_T: [usize; 2] = [4, 1];
+    static SIDE_WORDS: [u8; 32 * 4 * 4] = [0; 32 * 4 * 4];
+    static SIDE_TABLE: [u8; 32 * 2] = [0; 32 * 2];
+    static DOWN_WORDS: [u8; 4 * 4 * 4] = [0; 4 * 4 * 4];
+    static DOWN_TABLE: [u8; 4 * 2] = [0; 4 * 2];
+
+    impl Registry for Sep {
+        fn get(&self, key: &str) -> Result<Tensor<'_>, types::Error> {
+            match key {
+                "gate.weight" | "up.weight" => Ok(Tensor {
+                    dtype: DType::U32,
+                    shape: &SIDE_W,
+                    data: &SIDE_WORDS,
+                }),
+                "gate.scales" | "gate.biases" | "up.scales" | "up.biases" => Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &SIDE_T,
+                    data: &SIDE_TABLE,
+                }),
+                "down.weight" => Ok(Tensor {
+                    dtype: DType::U32,
+                    shape: &DOWN_W,
+                    data: &DOWN_WORDS,
+                }),
+                "down.scales" | "down.biases" => Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &DOWN_T,
+                    data: &DOWN_TABLE,
+                }),
+                _ => Err(types::Error::UnexpectedTensor),
+            }
+        }
+        fn has(&self, key: &str) -> bool {
+            key.starts_with("gate.") || key.starts_with("up.") || key.starts_with("down.")
+        }
+        fn width(&self, _key: &str) -> Result<mlx_widths::Width, types::Error> {
+            Ok(mlx_widths::Width { bits: 4, group: 32 })
+        }
+    }
+
+    /// The shared expert's sides: gate and up joined along N after their shapes
+    /// agree, the down checked against the model, and a missing or misfit side
+    /// refused (experts.zig:171).
+    #[test]
+    fn the_separate_shared_expert_joins_gate_and_up() {
+        let t = Sep;
+        let sep = separate(&t, &["gate", "up", "down"], 32, 4).unwrap();
+        assert_eq!(sep.gate_up.words.shape, [64, 4]);
+        assert_eq!(sep.gate_up.scales.shape[0], 64);
+        assert_eq!(sep.down.words.shape, [4, 4]);
+        // the width off the model's refuses
+        assert!(separate(&t, &["gate", "up", "down"], 64, 4).is_err());
+        // a missing side refuses
+        assert!(separate(&t, &["gate", "up"], 32, 4).is_err());
     }
 }

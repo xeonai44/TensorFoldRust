@@ -4373,3 +4373,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/experts.zig:131-143, 150-153, 214-233` (`Part`, `part`, `colsStack`, `side`) | ~35 | `crates/core/src/quant/experts.rs` | **`Part`** (one projection's words, scales and biases as pairs), **`part`** (the three pairs read and checked against the width's affine geometry, a mismatch refused by name), **`cols_stack`** (the stack's input columns from its gate/up table columns and group) and **`side`** (the parts stacked per expert along N, the shared expert last when asked, tables at their shared dtype, into the aggregator's owning MLX host). A walk over a dedicated registry pins the checked part, its columns, a two-part fused side's expert count, and a width the stack cannot describe refused. `separate`, `experts` and `routed` follow. Core 321/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-eighty-first tranche of the synced census — the shared expert beside the stack)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/experts.zig:155-197` (`Side`, `sideShape`, `separate`, `joinHost`, `stackHosts`) | ~40 | `crates/core/src/quant/experts.rs` | The shared expert at its own widths: **`Side`** and **`sideShape`** (a projection's rows and columns as the fallback preflight reads them: its width, three tensors and the affine geometry), **`separate`** (every side present, gate and up one shape at the model's width, the down back from its gate's rows to the model width, the gate/up width agreement refused by name, and the gate/up joined), **`joinHost`** and **`stackHosts`** (rank-2 tensors of one row length concatenated along N). A walk over a dedicated registry joins gate and up into sixty-four rows, checks the down, and refuses a width off the model's and a missing side. `experts` and `routed` follow. Core 322/0, strict clippy clean. |
