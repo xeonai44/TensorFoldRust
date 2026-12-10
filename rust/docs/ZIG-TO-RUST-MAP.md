@@ -4767,3 +4767,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/cli_parallel.zig`, `server/cli_flag.zig` | 39 | `crates/server/src/cli_parallel.rs`, `crates/server/src/cli_flag.rs` | The `--parallel` parser (`parallel`: "auto" is eight, a number clamped to one to 4,096, a non-number none; `parallelFixed`: a number that parsed, never "auto") and the serve flag's shape (`Kind`: value, store-true, append; `Flag`: its name, kind, choices, whether this binary honours and advertises it, the honoured subset, and whether the value is a path -- the default advertised and non-native). Two walks pin the count's parsing and clamping and the flag's default shape. Server 230/0, strict all-target clippy clean. `cli_fsr` waits on the FSR options struct. |
+
+## Ported (Phase 3, five-hundred-forty-seventh tranche of the synced census -- the tool string marks)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/tool_string_marks.zig` | 33 | `crates/server/src/tool_string_marks.rs` | The marks a tool string's splitting leaves, restored: each `\0{i}\0` becomes `quoted[i]` as replacing i in turn would, a malformed or out-of-range mark left as text, and two marks sharing a NUL resolved to the lower index first then the leftmost (one text pass after sorting the marks). Three walks pin a plain mark, the malformed forms and the shared-NUL resolution. Server 233/0, strict all-target clippy clean. |
