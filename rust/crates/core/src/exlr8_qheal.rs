@@ -219,15 +219,15 @@ impl Overlay<'_> {
     ///
     /// # Errors
     /// A failed checksum, a target's address or shape, or a missing tensor.
-    pub fn half(
+    pub fn half<'a>(
         &self,
         base: &View<'_>,
         layer: usize,
         expert: usize,
         unit: usize,
         store: crate::exlr8_metadata::Store,
-        h: crate::exlr8_experts::Half<'static>,
-    ) -> Result<crate::exlr8_experts::Half<'static>, Error> {
+        h: crate::exlr8_experts::Half<'a>,
+    ) -> Result<crate::exlr8_experts::Half<'a>, Error> {
         if !h.verify() {
             return Err(Error::Exlr8ChecksumMismatch);
         }
