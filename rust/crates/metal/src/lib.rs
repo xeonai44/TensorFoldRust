@@ -15,6 +15,7 @@
 
 pub mod ane;
 pub mod checkpoint;
+pub mod command_session;
 pub mod device;
 pub mod encoder;
 pub mod gpu_profile;
@@ -27,6 +28,7 @@ pub mod pass_metrics;
 pub mod phase_trace;
 pub mod purgeable;
 pub mod pipeline;
+pub mod queue_epoch;
 pub mod residency;
 pub mod sync;
 
