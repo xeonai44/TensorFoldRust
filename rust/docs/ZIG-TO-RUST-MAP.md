@@ -4953,3 +4953,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/cuda_request_starts.zig` | 11 | `crates/qwen35/src/cuda_request_starts.rs` | The message-start resume decision: the switch's name, the default off, and the read -- exactly "1" on, unset the default, anything else off -- over the now-ported profile registry. A walk pins every value, that the switch is registered, and leaves the live read unasserted. Qwen35 43/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-seventy-eighth tranche of the synced census -- the environment rule record)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `platform/environment.zig:7-60` (the record) + `platform/environment_words.zig` | ~110 | `crates/core/src/environment.rs`, `crates/core/src/environment_words.rs` | The environment registry's base: the one refusal, the fifteen scopes, the twenty-three read kinds, the **`Rule`** record with every field and its default (the alias retirement release), its scope match, and whether a kind is a real; then the word shapes a row checks -- **`equal`** under the row's case rules, **`word_set`** (a bit a word, the all-ones switch, the exact entry count), **`name_count`** (a comma list's nonblank entries, control characters refused, one to max) and **`pair_count`** (each entry one colon between nonblank sides). The rule tables and the parse/check/read logic follow on this branch. Four walks pin the word set, the name and pair lists. Core 368/0 on macOS and the four walks on the Ubuntu box, strict all-target clippy clean. |
