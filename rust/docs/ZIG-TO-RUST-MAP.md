@@ -4845,3 +4845,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/kv_grow.zig` | 46 | `crates/qwen27/src/kv_grow.rs` | Grow-as-used K/V: the growth step (a multiple of sixteen, unset or zero keeping slots full, a bad value refused), a slot's first rows, the rows for a need (rounded up by the step or a quarter more than held, capped at the context), an empty slot's admitted rows for a prompt, the per-head widening moves into a larger bf16 buffer, and a slot's K/V bytes across layers. Three walks pin the step's parsing, the row arithmetic inside the context, the head moves and the byte count. Qwen27 140/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-sixtieth tranche of the synced census -- the tap gather)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/tap_gather.zig` | 67 | `crates/qwen27/src/tap_gather.rs` | Completed shared-memory tap planes gathered on the host: at most eight planes of each kept row packed row by row as the ring stores them, the source and output sizes checked (a size overflow reading as a short buffer), the written count and kept path bounded and every row live, then each plane's bytes copied to its place. All three upstream walks pass (a 32-row noncontiguous path over five planes with its sentinel tail and the stale-row and short-output refusals; stale rows and oversized paths leaving the output untouched; eight planes at their stride with the ninth, none and short-output refusals). Qwen27 143/0, strict all-target clippy clean. |
