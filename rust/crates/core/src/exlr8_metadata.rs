@@ -316,6 +316,7 @@ impl Geometry {
 
 /// One EXLR8 safetensors file: its memory, data start, header, metadata and
 /// geometry (exlr8_metadata.zig:114).
+#[derive(Clone)]
 pub struct View<'a> {
     pub memory: &'a [u8],
     pub data: usize,
