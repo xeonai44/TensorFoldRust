@@ -4905,3 +4905,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/ane_policy.zig` | 39 | `crates/qwen27/src/ane_policy.rs` | The fp16 Neural Engine prompt share's policy: the off default, the not-qualified-exact note, the 32 MiB private-overhead price, the column count parsed from an override (a non-digit refused, an overflow or negative one as Zig reads it), and whether the share is asked for (a count on a tensor-unit chip). All four upstream walks pass (the default and opt-in, the chip gate, the malformed and overflowing overrides, the overhead). Qwen27 150/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-seventieth tranche of the synced census -- the myelin dispatch hook)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/myelin_open.zig` | 32 | `crates/qwen27/src/myelin_open.rs` | The Open-Kernel dispatch hook: the **`Dispatch`** record (a pipeline and its declarative launch geometry) with the default constructor and **`tg`** (the override, each dimension at least one, or the default), the **`Hook`** trait (upstream's function pointer and ctx), and **`resolve`** (the base pipeline with defaults, or the hook's dispatch). A GPU-gated walk pins the default geometry, the clamped override and the hook's decision. Qwen27 151/0, strict all-target clippy clean. |
