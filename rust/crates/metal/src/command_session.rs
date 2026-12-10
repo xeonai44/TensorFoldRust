@@ -27,7 +27,7 @@ pub trait Metal {
     type Buffer: Clone;
     type Queue: Clone;
     type CommandBuffer: Clone;
-    type ComputeEncoder: Copy;
+    type ComputeEncoder;
     type Blit;
     type Pool;
 
@@ -230,7 +230,7 @@ impl<M: Metal> Session<M> {
 
     /// The compute encoder, opened once per active buffer
     /// (command_session.zig:93 encoder).
-    pub fn encoder(&mut self) -> Result<M::ComputeEncoder, SessionError> {
+    pub fn encoder(&mut self) -> Result<&M::ComputeEncoder, SessionError> {
         self.ensure_healthy()?;
         let cb = self
             .active
@@ -240,12 +240,15 @@ impl<M: Metal> Session<M> {
         if self.encoding.is_none() {
             self.encoding = Some(M::compute(cb));
         }
-        Ok(self.encoding.expect("the encoder was just opened"))
+        Ok(self
+            .encoding
+            .as_ref()
+            .expect("the encoder was just opened"))
     }
 
     /// The encoder for a submission's epoch
     /// (command_session.zig:101 encoderFor).
-    pub fn encoder_for(&mut self, handle: Submission) -> Result<M::ComputeEncoder, SessionError> {
+    pub fn encoder_for(&mut self, handle: Submission) -> Result<&M::ComputeEncoder, SessionError> {
         self.check_epoch(handle.epoch)?;
         if self.active.is_some() && self.active_epoch != handle.epoch {
             return Err(SessionError::MetalQueueEpochStale);
