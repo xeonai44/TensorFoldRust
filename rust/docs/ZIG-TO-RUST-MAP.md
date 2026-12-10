@@ -4827,3 +4827,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/cli_fsr.zig` | 15 | `crates/server/src/cli_fsr.rs` | The Metal residency flags parsed before the adapter checks support: `--ssd-experts` (a finite positive GiB size below 2^33, else refused), `--ple-on-ssd`, and `--fsr-route-trace` (a non-empty path without a NUL, else refused), any other name not theirs. The options shape upstream writes through an `anytype` is named here (`Options`), and the refusals are its `Error`. Two walks pin the fields and the named refusals. Server 251/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fifty-seventh tranche of the synced census -- the health identity and the EOS fixture)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/identity.zig`, `server/hf_eos_fixture.zig` | 45 | `crates/server/src/identity.rs`, `crates/server/src/hf_eos_fixture.rs` | The identity /health names beside the model (the release always, the engine's first backend, the picked GPU's name; empty fields left out) -- upstream's comptime introspection resolved by the caller -- and the small real tokenizer directory the HfText/HTTP EOS regressions write (a two-special-token BPE, config, tokenizer config, an optional generation document, removed on deinit). Two walks pin the identity's fields and the fixture's written files. Server 253/0, strict all-target clippy clean. |

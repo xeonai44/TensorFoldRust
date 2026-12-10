@@ -182,3 +182,5 @@ pub mod tool_grammar_deepseek;
 pub mod linear_time;
 pub mod responses_background_request;
 pub mod cli_fsr;
+pub mod identity;
+pub mod hf_eos_fixture;
