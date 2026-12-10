@@ -14,6 +14,7 @@ pub mod mtp_widths;
 pub mod affine;
 pub mod attention;
 pub mod attention_plan;
+pub mod attention_plan_masks;
 pub mod cache_fit;
 pub mod checkpoint;
 pub mod config;
