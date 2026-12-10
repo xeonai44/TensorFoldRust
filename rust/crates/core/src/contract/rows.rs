@@ -2,7 +2,7 @@
 //! sums, dots, maxima): float64 references, sums.
 //!
 //! Port of `zig/src/core/contract/rows.zig` (351 lines). The rows own their
-//! host inputs (`x` [rows, k], `w` and `b` [k] as bf16 bits); the reference
+//! host inputs (`x` [rows, k], `w` and `b` \[k\] as bf16 bits); the reference
 //! writes the float64 outputs and their magnitudes, and the simulation
 //! replays the sums through a named accumulator and order.
 

@@ -1,4 +1,4 @@
-//! EXLR8 dense and vocabulary matrices: the int64[8] records, formats 1-7 as
+//! EXLR8 dense and vocabulary matrices: the int64\[8\] records, formats 1-7 as
 //! HF weights (out, in), block checksums.
 //!
 //! Port of `zig/src/core/exlr8_dense.zig` (384 lines). Upstream's `st.File`

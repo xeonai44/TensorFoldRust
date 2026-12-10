@@ -247,7 +247,7 @@ pub fn gather(
     gather_to(e, p, x, sums, q, offsets, y, None, rows, experts);
 }
 
-/// `gather` with sorted row i's output at row dst[i] of y (i32 [rows]; none:
+/// `gather` with sorted row i's output at row dst\[i\] of y (i32 \[rows\]; none:
 /// in sorted order).
 ///
 /// Upstream: `affine_mm.zig:74  gatherTo` — the scatter is decided by whether
@@ -286,7 +286,7 @@ pub fn gather_to(
 }
 
 /// act = SwiGLU(x W_gate^T, x W_up^T) clipped at `limit` for expert-sorted
-/// pairs (`offsets`), pair i on x's row order[i] / topk.
+/// pairs (`offsets`), pair i on x's row order\[i\] / topk.
 ///
 /// Upstream: `affine_mm.zig:93  gatherGlu`.
 #[allow(clippy::too_many_arguments)]

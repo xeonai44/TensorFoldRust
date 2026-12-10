@@ -4,7 +4,7 @@
 //! Port of `zig/src/core/rope_freq.zig` (100 lines): the exponent is fp32,
 //! theta^e is rounded once to fp32, and the reciprocal is fp32.
 
-/// out[i] = 1 / theta^(2i / dim), i < out.len (upstream rope_freq.zig:5
+/// out\[i\] = 1 / theta^(2i / dim), i < out.len (upstream rope_freq.zig:5
 /// inverseFrequencies).
 pub fn inverse_frequencies(theta: f64, dim: usize, out: &mut [f32]) {
     for (i, f) in out.iter_mut().enumerate() {

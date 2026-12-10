@@ -190,7 +190,7 @@ pub fn select(
 
 /// Upstream: `moe_route.zig:41  pack` — a [experts, hidden] bf16 router
 /// repacked for `logits`:
-/// packed[q][m][i][tm][tn] = router[4q + tn][32i + 4m + tm].
+/// packed\[q\]\[m\]\[i\]\[tm\]\[tn\] = router[4q + tn][32i + 4m + tm].
 pub fn pack(input: &[u16], out: &mut [u16], experts: usize, hidden: usize) {
     let mut o: usize = 0;
     for q in 0..experts / 4 {

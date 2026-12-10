@@ -563,7 +563,7 @@ impl Pool {
         self.leave();
     }
 
-    /// [`release`] as an error when no holder but the leases' holds the page
+    /// \[`release`\] as an error when no holder but the leases' holds the page
     /// (kv_pool.zig:348).
     ///
     /// # Errors
@@ -768,11 +768,11 @@ impl Pool {
         result
     }
 
-    /// [`cover`] for an empty table: n consecutive ids from a multiple of
+    /// \[`cover`\] for an empty table: n consecutive ids from a multiple of
     /// `step` when they are free, else as `cover` (kv_pool.zig:457).
     ///
     /// # Errors
-    /// As [`cover`].
+    /// As \[`cover`\].
     pub fn cover_run(
         &mut self,
         l: &mut Lease,

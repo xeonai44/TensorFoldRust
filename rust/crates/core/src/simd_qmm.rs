@@ -99,7 +99,7 @@ pub struct Args {
 }
 
 /// The pipeline set (upstream simd_qmm.zig:27  Pipelines; the mma tiles by
-/// [s][nt][rt], the scalar twin by [s][nr][rs]).
+/// \[s\]\[nt\]\[rt\], the scalar twin by \[s\]\[nr\]\[rs\]).
 pub struct Pipelines {
     pub mma: Vec<Option<Pipeline>>,
     pub scalar: Vec<Pipeline>,
@@ -306,7 +306,7 @@ pub fn twin_exact(p: &Pipelines, device: &Device, m: &Matrix) -> Result<bool, Er
     Ok(all[..2 * m.n] == two[..2 * m.n] && all[(rows - 2) * m.n..] == two[2 * m.n..])
 }
 
-/// A checkpoint's [n, k] matrix: words [n][k/8], scales and biases [n][k/64]
+/// A checkpoint's [n, k] matrix: words \[n\]\[k/8\], scales and biases \[n\]\[k/64\]
 /// bf16, at byte offsets (upstream simd_qmm.zig:91  Matrix).
 #[derive(Clone)]
 pub struct Matrix {

@@ -56,8 +56,8 @@ pub enum Sum {
     Bf16,
 }
 
-/// A matrix [n, k] as the checkpoint stores it: words [n][k·bits/32],
-/// scales and biases [n][k/group] bf16, at byte offsets (upstream
+/// A matrix [n, k] as the checkpoint stores it: words \[n\]\[k·bits/32\],
+/// scales and biases \[n\]\[k/group\] bf16, at byte offsets (upstream
 /// row_projection.zig:21  Weights).
 #[derive(Clone)]
 pub struct Weights {
@@ -102,7 +102,7 @@ impl Weights {
 }
 
 /// `experts` matrices of one shape back to back in W, S and B; slot i reads
-/// expert ids[i] on x row i / repeat (upstream row_projection.zig:45
+/// expert ids\[i\] on x row i / repeat (upstream row_projection.zig:45
 /// Experts).
 pub struct Experts {
     pub one: Weights, // the first matrix; the rest follow at its stride
@@ -189,7 +189,7 @@ pub fn call(p: &Pipelines, w: &Weights, rows: usize, relu2: bool) -> Result<Call
     })
 }
 
-/// y[slots, n] = x[slot / repeat] W[ids[slot]]^T; the grid's y is the slot
+/// y[slots, n] = x[slot / repeat] W[ids\[slot\]]^T; the grid's y is the slot
 /// (upstream row_projection.zig:94  callIndexed).
 pub fn call_indexed(p: &Pipelines, x: &Experts, slots: usize, relu2: bool) -> Result<Call, Error> {
     x.validate()?;

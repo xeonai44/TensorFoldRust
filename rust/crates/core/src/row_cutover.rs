@@ -24,7 +24,7 @@ pub struct Chip {
     pub tier: Option<Tier>,
 }
 
-/// A device's chip: "Apple M<n>" is base, "Apple M<n> Pro|Max|Ultra" that
+/// A device's chip: `Apple M<n>` is base, `Apple M<n> Pro|Max|Ultra` that
 /// tier; any other name keys no tier (upstream row_cutover.zig:14 chipOf).
 pub fn chip_of(generation: u32, name: &str) -> Chip {
     let mut words = name.split(' ').filter(|w| !w.is_empty());

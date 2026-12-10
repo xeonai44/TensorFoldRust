@@ -9,7 +9,7 @@ use tensorfold_metal::encoder::Fence as EncoderFence;
 use tensorfold_metal::owned_pass::{Pass, Serial};
 use tensorfold_metal::{CommandBuffer, Queue};
 
-/// The real Metal surface for [`Commands`].
+/// The real Metal surface for \[`Commands`\].
 pub struct MetalSurface;
 
 impl Metal for MetalSurface {

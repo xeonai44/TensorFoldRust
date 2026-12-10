@@ -3037,7 +3037,7 @@ pub static DSV41_RULES: [Rule; 93] = [
         ..Rule::DEFAULT
     },
 ];
-/// The Inkling 2 Mini Metal rules (upstream returns [22]Rule; the port a slice).
+/// The Inkling 2 Mini Metal rules (upstream returns \[22\]Rule; the port a slice).
 pub fn inkling2_rules() -> &'static [Rule] {
     &[
         Rule {

@@ -3,7 +3,7 @@
 //!
 //! Port of `zig/src/core/dense_ref.zig` (24 lines).
 
-/// out[n] = x . w[n] for one row; tol: fp32 error of k / 32 sequential
+/// out\[n\] = x . w\[n\] for one row; tol: fp32 error of k / 32 sequential
 /// terms and a 5-step tree, plus the result's ulp (upstream dense_ref.zig:5
 /// row).
 pub fn row(x: &[f64], w: &[f64], k: usize, out: &mut [f64], tol: &mut [f64]) {

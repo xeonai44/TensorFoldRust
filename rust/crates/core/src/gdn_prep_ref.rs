@@ -3,7 +3,7 @@
 //!
 //! Port of `zig/src/core/gdn_prep_ref.zig` (45 lines).
 
-/// A head's conv over `taps` rows (x [taps][dk], w [dk][taps]), then SiLU
+/// A head's conv over `taps` rows (x \[taps\]\[dk\], w \[dk\]\[taps\]), then SiLU
 /// into `c`; `err` is a channel's fp32 bound (upstream gdn_prep_ref.zig:5
 /// conv).
 pub fn conv(x: &[&[f64]], w: &[f64], taps: usize, c: &mut [f64], err: &mut [f64]) {

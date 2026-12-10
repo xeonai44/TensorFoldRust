@@ -97,7 +97,7 @@ fn storage(t: &impl Storage, rank: usize) -> Result<(), Error> {
     Ok(())
 }
 
-/// A projection [N,K] or expert stack [E,N,K]; the backend addresses each
+/// A projection \[N,K\] or expert stack \[E,N,K\]; the backend addresses each
 /// projection with u32 dimensions (upstream mlx_geometry.zig:30 shape).
 pub fn shape(
     words: &impl Storage,

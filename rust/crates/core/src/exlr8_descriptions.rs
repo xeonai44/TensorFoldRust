@@ -67,7 +67,7 @@ impl From<crate::exlr8_codebooks::Error> for Error {
 /// The eight int64 words of a record tensor (exlr8_descriptions.zig:8).
 ///
 /// # Errors
-/// [`Error::BadExlr8Record`] unless it is an i64[8].
+/// [`Error::BadExlr8Record`] unless it is an i64\[8\].
 pub fn fields(t: &Tensor<'_>) -> Result<[i64; 8], Error> {
     if !t.is(DType::I64, &[8]) {
         return Err(Error::BadExlr8Record);

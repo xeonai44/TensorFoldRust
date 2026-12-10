@@ -303,8 +303,8 @@ impl Attention {
         Ok(())
     }
 
-    /// positions u32[rows], frequencies f32[rotary_dim/2], storage
-    /// bf16[rows,heads,D]; prompt chunks too (upstream shared_attention
+    /// positions u32\[rows\], frequencies f32[rotary_dim/2], storage
+    /// bf16\[rows,heads,D\]; prompt chunks too (upstream shared_attention
     /// .zig:107  rotate).
     #[allow(clippy::too_many_arguments)]
     pub fn rotate(

@@ -48,7 +48,7 @@ pub fn topk(logits: &[f32], bias: Option<&[f32]>, r: Route, pick: &mut [u32], wt
     }
 }
 
-/// One row: out[d] = sum over slots of w[k] * y[k][d] (upstream
+/// One row: out\[d\] = sum over slots of w\[k\] * y\[k\]\[d\] (upstream
 /// moe_ref.zig:32 combine).
 pub fn combine(y: &[f64], w: &[f64], dims: usize, out: &mut [f64]) {
     out.fill(0.0);

@@ -232,7 +232,7 @@ pub fn unpack(
     }
 }
 
-/// su / sv int16 [n/16] -> fp16 [n] of +1 and -1: bit b of word w set
+/// su / sv int16 [n/16] -> fp16 \[n\] of +1 and -1: bit b of word w set
 /// means element 16w + b is -1 (upstream exl3_format.zig:123
 /// unpackSigns).
 pub fn unpack_signs(packed_words: &[i16], out: &mut [u16]) {
@@ -293,7 +293,7 @@ fn rotate_block(x: &mut [f64], cols: usize, base_r: usize, base_c: usize, axis: 
     }
 }
 
-/// Decode W[K,N] as diag(suh) @ H_K @ W_q @ H_N @ diag(svh); scratch holds
+/// Decode W\[K,N\] as diag(suh) @ H_K @ W_q @ H_N @ diag(svh); scratch holds
 /// 2*K*N FP64 values (upstream exl3_format.zig:158 dequantize).
 #[allow(clippy::too_many_arguments)] // upstream exl3_format.zig:158's own signature
 pub fn dequantize(
