@@ -52,6 +52,7 @@ pub mod state_layout;
 pub mod qsa_norm_reference;
 pub mod qsa_norm_contract;
 pub mod qsa_scores_contract;
+pub mod qsa_select_contract;
 pub mod quant;
 pub mod reader;
 pub mod weight_only_cuda_impl;
