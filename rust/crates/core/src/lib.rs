@@ -91,6 +91,7 @@ pub mod picture_identity;
 pub mod picture_normalize;
 pub mod picture_tags;
 pub mod platform;
+pub mod profile;
 pub mod prompt_cache_fork;
 pub mod prompt_cache_repeat;
 pub mod prompt_rules;

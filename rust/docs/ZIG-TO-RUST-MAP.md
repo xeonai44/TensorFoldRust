@@ -4595,3 +4595,9 @@ The first Linux build (on the Ubuntu machine, Rust 1.98) found the port's gating
 ## Recorded (Phase 3, the profile and qwen35-config base)
 
 `core/profile.zig` (315 lines: the switch enum, the reviewed entry table, the environment-first lookup) and the qwen35 family config (584 upstream lines against the port's 359, with `Spec`/`geometry` and the checks) are the next bases; they re-sync whole before the weights chain (ADR-039). Nothing is half-ported.
+
+## Ported (Phase 3, five-hundred-nineteenth tranche of the synced census -- the switch registry)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/profile.zig` | 315 | `crates/core/src/profile.rs` | The reviewed switch metadata and the environment-first lookup: the **`Switch`** enum (70 names, CamelCase variants keeping their exact environment names), the **`Class`**, **`Syntax`**, **`Scope`**, **`Member`** and **`Entry`** records with their matching/differing/served rules, the family sets, and the **71 reviewed rows** converted exactly from the source text (their families, backend scopes, syntax, report values, members, companion switches and prose). **`entry`**, **`resolve`** (a present value wins byte for byte), **`get`/`given`** (blank reads as unset), **`value`**, **`registered`** (a grouped row by its members, never its synthetic id) and **`lookup`**. Five walks: the registry's invariants (every switch a row, no stable defaults, disjoint scopes -- upstream's comptime checks), the name registration, the report semantics by syntax, the environment-first rule, and `served` following `on_with`. Core 341/0, strict all-target clippy clean. |
