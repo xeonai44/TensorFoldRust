@@ -158,6 +158,34 @@ pub trait Kernels<B: Backend> {
     ) -> Result<(), B::Error>;
 }
 
+/// Why a tensor view has the wrong extent (upstream's `Qwen4RouterShape`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Qwen4RouterShape;
+
+impl std::fmt::Display for Qwen4RouterShape {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Qwen4RouterShape")
+    }
+}
+
+impl std::error::Error for Qwen4RouterShape {}
+
+/// The tensor re-viewed at `rows` by `width`, its byte extent unchanged
+/// (exlr8_runtime.zig:71 flat).
+///
+/// # Errors
+/// [`Qwen4RouterShape`] when the two extents differ.
+pub fn flat<Buf: Clone>(
+    t: Tensor<Buf>,
+    rows: usize,
+    width: usize,
+) -> Result<Tensor<Buf>, Qwen4RouterShape> {
+    if t.rows * t.width != rows * width {
+        return Err(Qwen4RouterShape);
+    }
+    Ok(Tensor { rows, width, ..t })
+}
+
 /// The scratch buffers opened (the ninth the all-ones vector), their total
 /// bytes (exlr8_runtime.zig:96 openScratch).
 ///
@@ -275,5 +303,26 @@ mod tests {
         for (j, buffer) in buffers.iter().enumerate() {
             assert_eq!(buffer.as_ref().unwrap().len(), SIZES[j]);
         }
+    }
+
+    /// A tensor re-views at another rows by width with the same extent, and
+    /// refuses a different one (exlr8_runtime.zig:71).
+    #[test]
+    fn the_flat_view_keeps_the_extent() {
+        let t = Tensor {
+            buffer: vec![0u8; 64],
+            offset: 8,
+            rows: 4,
+            width: 8,
+            kind: crate::arena::Kind::F32,
+            allocation_bytes: 64,
+        };
+        let f = flat(t.clone(), 8, 4).unwrap();
+        assert_eq!((f.rows, f.width, f.offset), (8, 4, 8));
+        assert_eq!(flat(t.clone(), 2, 2).err(), Some(Qwen4RouterShape));
+        // a zero-extent tensor re-views to zero rows
+        let zero = Tensor { rows: 0, ..t };
+        let z = flat(zero, 0, 4).unwrap();
+        assert_eq!(z.rows, 0);
     }
 }
