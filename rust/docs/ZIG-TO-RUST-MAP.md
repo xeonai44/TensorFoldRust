@@ -5169,3 +5169,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/exlr8_slices.zig` (first part), `core/exlr8_qheal.zig:60-79` (`half`) | ~150 | `crates/core/src/exlr8_slices.rs`, `crates/core/src/exlr8_qheal.rs` | A rank's packed index slice: the format, store, TP ranks and unit size checked with the set identity, one layer's packed tensors and codebook table read, and the expert/unit identity with the owner check. qheal's half heals one unit's channel and block vectors after the stored bytes' checksum, the shared expert folded. A slice walk admits one rank, reads its layer identity and refuses a wrong set or rank. Core 403/0 on macOS and 28 EXLR8 walks on the Ubuntu box, strict clippy clean. The slice's unit reads, base verification and manifest bundles remain. |
+
+## Ported (Phase 3, six-hundred-fourteenth tranche of the synced census -- the EXL8 slice unit reads)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/exlr8_slices.zig:123-193` (`unit`, `readUnit`, `healedUnit`, `verifyBase`) | ~70 | `crates/core/src/exlr8_slices.rs` | A packed unit read at its offset: the tensor bounds checked, the trellis book matched against the selected one (and the ids where a table selects them), the half's channel, block and signs taken from the slice, the base index's offset, length, checksum, channel and block verified against it (its own checksum too), and the heal through the overlay with its `slices.tpX....chan`/`block` overrides. Core 403/0 on macOS and 28 EXLR8 walks on the Ubuntu box, strict clippy clean. `bundled` (the pre-healed manifest slice) remains.
