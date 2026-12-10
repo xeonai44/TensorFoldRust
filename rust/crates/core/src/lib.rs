@@ -49,6 +49,7 @@ pub mod exlr8_profiles;
 pub mod exlr8_qheal;
 pub mod exlr8_metadata;
 pub mod exlr8_native;
+pub mod exlr8_unit_decode;
 pub mod exlr8_v4_vectors;
 #[cfg(target_os = "macos")]
 pub mod fence;
