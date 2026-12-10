@@ -9,6 +9,7 @@
 //! every qualified model's tokenizer.json before the first engine lands; if any drift
 //! appears, the hand-rolled port becomes the fallback and the crate goes.
 
+pub mod eos;
 pub mod trie;
 
 use std::path::{Path, PathBuf};
