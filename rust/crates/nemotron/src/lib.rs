@@ -16,6 +16,7 @@
 pub mod cuda_prompt_cuts;
 pub mod config;
 pub mod config_bolt;
+pub mod limits;
 pub mod config_types;
 #[cfg(target_os = "macos")]
 pub mod weights;

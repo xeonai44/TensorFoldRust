@@ -4484,3 +4484,9 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/nemotron/config_bolt.zig` (+ `config.zig`'s `Moe`, `latent_max_experts`) | 70 | `crates/nemotron/src/config_bolt.rs`, `crates/nemotron/src/config.rs` | The Nemotron-H Puzzle (Bolt) checks: **`device`** (a Bolt refuses tensor-unit chips), **`EXPERT_TILE`**, **`offTile`** (the first MoE layer off the router gemv's row tile), **`shapes`** (the 74B-A9B geometry, every MoE layer's experts within the latent maximum and its width whole 128s, an off-tile layer named and refused) and **`puzzle`** (the block configs: a type a layer, each MoE layer's own experts and width, one top-k enforced, the aggregates kept as the maxima). The config gains the per-layer **`Moe`** array, **`bolt`** and **`latent`**, and the `BoltNeedsRowKernels` refusal. Two walks: the shape/device gate with the off-tile and short-width refusals, and the puzzle blocks filling the per-layer shapes with a second top-k refused. Nemotron 68/0, workspace 1503/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundredth tranche of the synced census -- the Nemotron Metal limits)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/nemotron/limits.zig` | 16 | `crates/nemotron/src/limits.rs` | The Metal round's position arithmetic without device dependencies: the reserved window words (16), lanes (64) and fallback window (2^18), **`positions`** (the window or fallback plus the lanes and one), **`reported`** (the window, or the allocation less the reserved words) and **`check`** (a non-empty prompt and prompt + reply + the window inside the allocation, else `PromptTooLong`). Three walks pin the reservations, the reported values and the boundary. Nemotron 69/0, strict all-target clippy clean. |
