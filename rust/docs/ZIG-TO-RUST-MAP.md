@@ -4923,3 +4923,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/nemotron/lora_zero_skip.zig` | 11 | `crates/nemotron/src/lora_zero_skip.rs` | The opt-in output kernel that skips zero xa ranks: the dense and sparse kernel names, the switch's name, the boolean read factored into a testable `parse` (exactly 0 or 1, unset off, anything else refused) and `on` reading it from the environment. A walk pins every accepted and refused value and the two kernel names. Nemotron 70/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-seventy-third tranche of the synced census -- the plan's options)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `cli/plan_options.zig` | 32 | `crates/cli/src/plan_options.rs` | The memory-affecting Metal plan flags with serve's defaults: the start options (context, eight lanes, whether the count is fixed or named, the prompt-cache GiB) and their one-flag parse -- a non-negative context, `auto` (eight lanes, not fixed) or a counted one (one to 128, fixed; a refused value still marks the count named, as upstream), a finite non-negative prompt cache below 2^34 GiB, an unknown flag not theirs. Two walks pin the defaults and every flag's acceptance and refusal. Tensorfold-native 28/0, strict all-target clippy clean. |
