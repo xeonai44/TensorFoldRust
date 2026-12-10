@@ -4,6 +4,7 @@
 //! Port of `families/qwen4/exlr8_runtime.zig` (104 lines), the shape and
 //! scratch table. The backend buffers and the schedule are the device half.
 
+use crate::arena::Backend;
 use crate::exlr8_pack::{HIDDEN as H, INTERMEDIATE as I, TOP as T, WINDOW as W};
 
 /// The slots a window's picks fill.
@@ -24,51 +25,39 @@ pub const SIZES: [usize; 10] = [
     N * 4,
 ];
 
-/// The device surface the runtime encodes against (exlr8_runtime.zig's `B`):
-/// one backend per binary, so a generic parameter rather than `dyn`.
-pub trait Backend {
-    type Buffer;
-    type Error: std::error::Error;
-
+/// The runtime's one extra backend operation beside [`Backend`]: uploading
+/// ready bytes (upstream `B.upload`).
+pub trait Upload: Backend {
     /// A buffer holding `bytes`.
-    fn upload(&mut self, bytes: &[u8]) -> Result<Self::Buffer, Self::Error>;
-    /// A buffer of `bytes`.
-    fn allocate(&mut self, bytes: usize) -> Result<Self::Buffer, Self::Error>;
-    /// The buffer's storage released.
-    fn release(&mut self, buffer: Self::Buffer);
-}
-
-/// Why the scratch buffers refuse: the backend's or the byte count's
-/// overflow.
-#[derive(Debug, PartialEq, Eq)]
-pub enum ScratchError<E> {
-    Backend(E),
-    Overflow,
+    fn upload(&mut self, bytes: &[u8]) -> Self::Buffer;
 }
 
 /// The scratch buffers opened (the ninth the all-ones vector), their total
 /// bytes (exlr8_runtime.zig:96 openScratch).
 ///
-/// # Errors
-/// The backend's refusal or an overflow of the total.
-pub fn open_scratch<B: Backend>(
+/// # Panics
+/// When the constant table's sum passes a `usize` (it cannot: it is under two
+/// megabytes).
+pub fn open_scratch<B: Backend + Upload>(
     b: &mut B,
     buffers: &mut [Option<B::Buffer>; SIZES.len()],
     made: &mut usize,
-) -> Result<usize, ScratchError<B::Error>> {
+) -> usize {
     let ones = [1f32; N];
+    let raw: Vec<u8> = ones.iter().flat_map(|v| v.to_ne_bytes()).collect();
     let mut bytes: usize = 0;
     for (j, n) in SIZES.iter().enumerate() {
         buffers[j] = Some(if j == 9 {
-            let raw: Vec<u8> = ones.iter().flat_map(|v| v.to_ne_bytes()).collect();
-            b.upload(&raw).map_err(ScratchError::Backend)?
+            b.upload(&raw)
         } else {
-            b.allocate(*n).map_err(ScratchError::Backend)?
+            b.allocate(*n)
         });
         *made += 1;
-        bytes = bytes.checked_add(*n).ok_or(ScratchError::Overflow)?;
+        bytes = bytes
+            .checked_add(*n)
+            .expect("the scratch table fits a usize");
     }
-    Ok(bytes)
+    bytes
 }
 
 #[cfg(test)]
@@ -108,17 +97,26 @@ mod tests {
     impl Backend for Fake {
         type Buffer = Vec<u8>;
         type Error = std::io::Error;
-        fn upload(&mut self, bytes: &[u8]) -> Result<Self::Buffer, Self::Error> {
-            self.uploaded.push(bytes.to_vec());
-            self.made += 1;
-            Ok(bytes.to_vec())
+        fn allocation_bytes(n: usize) -> u64 {
+            n as u64
         }
-        fn allocate(&mut self, bytes: usize) -> Result<Self::Buffer, Self::Error> {
+        fn allocate(&mut self, bytes: usize) -> Self::Buffer {
             self.made += 1;
-            Ok(vec![0; bytes])
+            vec![0; bytes]
+        }
+        fn drain(&mut self) -> Result<(), Self::Error> {
+            Ok(())
         }
         fn release(&mut self, buffer: Self::Buffer) {
             drop(buffer);
+        }
+    }
+
+    impl Upload for Fake {
+        fn upload(&mut self, bytes: &[u8]) -> Self::Buffer {
+            self.uploaded.push(bytes.to_vec());
+            self.made += 1;
+            bytes.to_vec()
         }
     }
 
@@ -133,7 +131,7 @@ mod tests {
         };
         let mut buffers: [Option<Vec<u8>>; SIZES.len()] = std::array::from_fn(|_| None);
         let mut made = 0;
-        let bytes = open_scratch(&mut b, &mut buffers, &mut made).unwrap();
+        let bytes = open_scratch(&mut b, &mut buffers, &mut made);
         assert_eq!(bytes, SIZES.iter().sum::<usize>());
         assert_eq!(made, SIZES.len());
         assert_eq!(b.made, SIZES.len());
