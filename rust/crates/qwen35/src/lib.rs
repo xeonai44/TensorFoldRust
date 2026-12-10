@@ -20,6 +20,7 @@ pub mod checkpoint;
 pub mod draft_prior;
 pub mod forward;
 pub mod host;
+pub mod loader;
 pub mod kernels;
 pub mod loop_arith;
 pub mod model;

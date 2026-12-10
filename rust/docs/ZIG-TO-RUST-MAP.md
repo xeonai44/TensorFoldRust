@@ -4707,3 +4707,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/weights/checkpoint.zig:183-214, 315-361` (`mtp`, `readMtp`, `uncenter`) | ~70 | `crates/qwen35/src/checkpoint.rs` (+ `host`'s owning conversions) | The MTP head: **`mtp`** (the bf16-declared head refused, the source selected at open, the side table opened and checked for a first norm and for leftovers, the head read from it or the main table, the main table's `mtp.` keys skipped once the head has its own), **`read_mtp`** (the Qwen3 shape with `pre_fc_norm_embedding`, or the Flash Next one with a fused `fc` split in halves, the attention and MLP under `mtp.layers.0.`, a routed or dense MLP, the optional head projection), and **`uncenter`** (norms averaging under 0.5 gain the 1 the MLX conversion bakes away). The head's tensors own their bytes, so the side table is dropped after the read; `routed_static` and `aggregate_static` join `projection_static`. A walk reads a whole Qwen3-shape head from the main shards, checks the uncentred norm, and finds no head without a source. Qwen35 41/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-thirty-seventh tranche of the synced census -- the loader index)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen3_5/loader.zig` | 24 | `crates/qwen35/src/loader.rs` | The weights chain's module index: the configuration (the weights loader's), the projection helpers, the Spec, the checkpoint, host, shard, slicing and table modules, and the central `Config`, `Spec`, `Checkpoint` and `Table` types. A walk resolves each re-export (the ModelOpt check, the checkpoint prefix, the shard and slicing types). Qwen35 42/0, strict all-target clippy clean. |
