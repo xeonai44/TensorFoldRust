@@ -176,6 +176,45 @@ impl CommandBuffer {
         }
     }
 
+    /// The buffer's status (upstream command.zig:178 `status`).
+    pub fn status(&self) -> ::metal::MTLCommandBufferStatus {
+        use ::metal::MTLCommandBufferStatus;
+        // Safety: a live command buffer.
+        unsafe {
+            let status: u32 = msg_send![self.id, status];
+            match status {
+                0 => MTLCommandBufferStatus::NotEnqueued,
+                1 => MTLCommandBufferStatus::Enqueued,
+                2 => MTLCommandBufferStatus::Committed,
+                3 => MTLCommandBufferStatus::Scheduled,
+                4 => MTLCommandBufferStatus::Completed,
+                _ => MTLCommandBufferStatus::Error,
+            }
+        }
+    }
+
+    /// Until the buffer completed or failed, or `ms` ran out
+    /// (upstream command.zig:157 `waitWithin`).
+    ///
+    /// # Errors
+    /// `MetalCommandTimeout` when the buffer stays in flight past `ms`.
+    pub fn wait_within(&self, ms: u64) -> Result<(), &'static str> {
+        use ::metal::MTLCommandBufferStatus;
+        let start = std::time::Instant::now();
+        loop {
+            if matches!(
+                self.status(),
+                MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error
+            ) {
+                return Ok(());
+            }
+            if start.elapsed().as_millis() as u64 > ms {
+                return Err("MetalCommandTimeout");
+            }
+            std::thread::sleep(std::time::Duration::from_micros(20));
+        }
+    }
+
     /// Whether the command buffer failed, with its message.
     ///
     /// Upstream: command.zig:90  `failure`.

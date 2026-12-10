@@ -16,6 +16,7 @@
 pub mod ane;
 pub mod checkpoint;
 pub mod command_session;
+pub mod command_session_metal;
 pub mod device;
 pub mod encoder;
 pub mod gpu_profile;
