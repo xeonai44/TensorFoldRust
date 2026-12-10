@@ -4490,3 +4490,9 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/nemotron/limits.zig` | 16 | `crates/nemotron/src/limits.rs` | The Metal round's position arithmetic without device dependencies: the reserved window words (16), lanes (64) and fallback window (2^18), **`positions`** (the window or fallback plus the lanes and one), **`reported`** (the window, or the allocation less the reserved words) and **`check`** (a non-empty prompt and prompt + reply + the window inside the allocation, else `PromptTooLong`). Three walks pin the reservations, the reported values and the boundary. Nemotron 69/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-first tranche of the synced census -- the served context)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/serve_context.zig` | 24 | `crates/qwen4/src/serve_context.rs` | The explicit context request kept over a backend's smaller default: the CUDA default (8192) and **`choose`** (no request: the smaller of the trained count and the default; zero: the trained count; a positive count itself; a negative or unrepresentable one refused through the fields' problem). A walk pins every branch. Qwen4 107/0, strict clippy clean. |

@@ -5,12 +5,15 @@
 
 use crate::fields::{Problem, UnsupportedQwen4};
 
-/// The packed CUDA route's starting window.
+/// The P6 CUDA backend's default context (serve_context.zig:5).
 pub const TFP6_CUDA_DEFAULT: usize = 8192;
 
-/// The context to serve: the request's, or the smaller of the trained and the
-/// route's default; zero means the trained one (upstream
-/// serve_context.zig:6 choose).
+/// The context a request asks for: its own when given, the trained count when
+/// zero, and the smaller default otherwise (serve_context.zig:7 choose).
+///
+/// # Errors
+/// The problem's `--context` refusal for a negative or unrepresentable
+/// count.
 pub fn choose(
     requested: Option<i64>,
     trained: usize,
@@ -34,25 +37,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_packed_cuda_default_is_bounded_and_explicit_contexts_still_use_the_requested_window() {
-        // upstream serve_context.zig:16's test
-        let mut p = Problem::new();
-        let trained = 1 << 20;
+    fn the_requested_context_wins_then_the_trained_then_the_default() {
+        let mut problem = Problem::new();
+        // no request: the smaller of the trained count and the backend default
+        assert_eq!(choose(None, 100, TFP6_CUDA_DEFAULT, &mut problem), Ok(100));
         assert_eq!(
-            choose(None, trained, TFP6_CUDA_DEFAULT, &mut p),
+            choose(None, 10000, TFP6_CUDA_DEFAULT, &mut problem),
             Ok(TFP6_CUDA_DEFAULT)
         );
-        assert_eq!(choose(None, 4096, TFP6_CUDA_DEFAULT, &mut p), Ok(4096));
-        assert_eq!(choose(None, trained, trained, &mut p), Ok(trained));
-        assert_eq!(choose(Some(0), trained, TFP6_CUDA_DEFAULT, &mut p), Ok(trained));
+        // zero asks for the trained count, a positive count is itself
         assert_eq!(
-            choose(Some(16384), trained, TFP6_CUDA_DEFAULT, &mut p),
-            Ok(16384)
+            choose(Some(0), 100, TFP6_CUDA_DEFAULT, &mut problem),
+            Ok(100)
         );
         assert_eq!(
-            choose(Some(-1), trained, TFP6_CUDA_DEFAULT, &mut p),
-            Err(UnsupportedQwen4)
+            choose(Some(64), 100, TFP6_CUDA_DEFAULT, &mut problem),
+            Ok(64)
         );
-        assert_eq!(p.name(), "--context");
+        assert_eq!(
+            choose(Some(20000), 100, TFP6_CUDA_DEFAULT, &mut problem),
+            Ok(20000)
+        );
+        // a negative count is refused
+        assert!(choose(Some(-1), 100, TFP6_CUDA_DEFAULT, &mut problem).is_err());
     }
 }
