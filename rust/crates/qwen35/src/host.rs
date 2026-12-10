@@ -98,7 +98,7 @@ impl From<tensorfold_core::quant::nvfp4::Error> for SliceError {
 }
 
 /// A tensor owning its bytes (the port's arena stand-in).
-fn tensor_static(t: Tensor<'_>) -> Tensor<'static> {
+pub(crate) fn tensor_static(t: Tensor<'_>) -> Tensor<'static> {
     Tensor {
         dtype: t.dtype,
         shape: Box::leak(t.shape.to_vec().into_boxed_slice()),
@@ -123,6 +123,49 @@ pub fn projection_static(p: Projection<'_>) -> Projection<'static> {
             scale: tensor_static(x.scale),
         }),
     }
+}
+
+/// The aggregator's host owning its bytes.
+pub fn aggregate_static(h: aggregate::Host<'_>) -> aggregate::Host<'static> {
+    match h {
+        aggregate::Host::Mlx(x) => {
+            aggregate::Host::Mlx(mlx_dequant::Packed::from_host(host_static(x.host())))
+        }
+        aggregate::Host::Dense(x) => aggregate::Host::Dense(x.into_owned()),
+        aggregate::Host::Bf16(x) => aggregate::Host::Bf16(bf16::Host {
+            weight: tensor_static(x.weight),
+        }),
+    }
+}
+
+/// The routed experts owning their bytes.
+pub fn routed_static(
+    r: tensorfold_core::quant::experts::Routed<'_>,
+) -> tensorfold_core::quant::experts::Routed<'static> {
+    use tensorfold_core::quant::experts::{Experts, Routed, Separate};
+    Routed {
+        router: tensor_static(r.router),
+        rows32: tensor_static(r.rows32),
+        experts: Experts {
+            fused: aggregate_static(r.experts.fused),
+            gated: r.experts.gated,
+            down: aggregate_static(r.experts.down),
+            width: r.experts.width,
+            dims: r.experts.dims,
+            count: r.experts.count,
+            separate: r.experts.separate.map(|s| Separate {
+                gate_up: packed_static(s.gate_up),
+                down: packed_static(s.down),
+            }),
+        },
+        top_k: r.top_k,
+        remap: r.remap,
+    }
+}
+
+/// A packed MLX linear owning its bytes.
+fn packed_static(p: mlx_dequant::Packed<'_>) -> mlx_dequant::Packed<'static> {
+    mlx_dequant::Packed::from_host(host_static(p.host()))
 }
 
 /// A host owning its bytes.

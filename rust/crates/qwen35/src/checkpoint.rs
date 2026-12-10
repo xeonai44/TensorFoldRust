@@ -135,6 +135,13 @@ impl From<crate::weights_modelopt::Error> for Error {
     }
 }
 
+impl From<crate::host::SliceError> for Error {
+    fn from(_: crate::host::SliceError) -> Self {
+        // the MTP fc must split evenly, as its two halves are read
+        Error::UnexpectedTensor
+    }
+}
+
 impl From<crate::projection::Error> for Error {
     fn from(e: crate::projection::Error) -> Self {
         Error::Projection(e)
@@ -421,6 +428,178 @@ impl Checkpoint {
         self.main.skip("vision_tower.");
         self.main.unused()
     }
+    /// The MTP layer from an MTP side file or the model's own shards; none when
+    /// absent (checkpoint.zig:183 mtp).
+    ///
+    /// # Errors
+    /// A tensor read's refusal, a head without its first norm, or leftover
+    /// side-file tensors.
+    pub fn mtp(&self) -> Result<Option<crate::host::Mtp<'static>>, Error> {
+        if matches!(self.config.quant, aggregate::Config::Bf16(_))
+            && !self.config.modelopt
+            && self.spec().mtp_layers > 0
+        {
+            eprintln!(
+                "a bf16 checkpoint's MTP head is not read: its config declares {} MTP layers",
+                self.spec().mtp_layers
+            );
+            return Err(Error::UnexpectedTensor);
+        }
+        // the source was selected in open
+        let Some(source) = &self.mtp_source else {
+            return Ok(None);
+        };
+        let m = if source.main {
+            read_mtp(&self.main, self.spec())?
+        } else {
+            let mut cand =
+                Table::open(&source.paths, "language_model.", self.config.quant.clone())?;
+            cand.modelopt = self.config.modelopt;
+            // `mtpSource` chose these files for a first norm
+            if !cand.has_mtp_norm() {
+                return Err(Error::MtpHeadWithoutNorm);
+            }
+            let m = read_mtp(&cand, self.spec())?;
+            if source.side && cand.unused() != 0 {
+                return Err(Error::UnusedQwen35Tensors);
+            }
+            m
+        };
+        if !source.main {
+            self.main.skip("mtp.");
+            self.main.skip("language_model.mtp.");
+        }
+        Ok(Some(m))
+    }
+}
+
+/// The head's tensors under `mtp.`: the Qwen3 shape
+/// (`pre_fc_norm_embedding`) or the Flash Next one (`norm_e`)
+/// (checkpoint.zig:315 readMtp).
+fn read_mtp(t: &Table, s: &Spec) -> Result<crate::host::Mtp<'static>, Error> {
+    use crate::host::{Mtp, projection_static, tensor_static};
+    let head = if t.has("mtp.head_proj.weight") {
+        Some(projection_static(sub(t, "mtp.head_proj", "")?.clone()))
+    } else {
+        None
+    };
+    let fc = |t: &Table, key: &str| -> Result<Tensor<'static>, Error> {
+        Ok(tensor_static(projection::float(t, key)?))
+    };
+    let pr = |t: &Table, key: &str| -> Result<Projection<'static>, Error> {
+        Ok(projection_static(crate::weights_modelopt::projection(
+            t, key,
+        )?))
+    };
+    if !t.has("mtp.pre_fc_norm_embedding.weight") {
+        return Ok(Mtp {
+            fc_e_norm: fc(t, "mtp.norm_e.weight")?,
+            fc_h_norm: fc(t, "mtp.norm_h.weight")?,
+            fc_e: pr(t, "mtp.fc_e")?,
+            fc_h: pr(t, "mtp.fc_h")?,
+            q_norm: fc(t, "mtp.q_norm.weight")?,
+            k_norm: fc(t, "mtp.k_norm.weight")?,
+            q: pr(t, "mtp.q_proj")?,
+            k: pr(t, "mtp.k_proj")?,
+            v: pr(t, "mtp.v_proj")?,
+            o: pr(t, "mtp.o_proj")?,
+            final_norm: fc(t, "mtp.final_norm.weight")?,
+            head,
+            input_norm: None,
+            post_norm: None,
+            mlp: None,
+            gated: false,
+        });
+    }
+    let layer = "mtp.layers.0.";
+    let attn = format!("{layer}self_attn.");
+    let mlp = format!("{layer}mlp.");
+    let halves = crate::host::halves(pr(t, "mtp.fc")?)?;
+    let routed = t.has(&format!("{mlp}switch_mlp.up_proj.weight"))
+        || t.has(&format!("{mlp}switch_mlp.up_proj.qweight"));
+    let mut m = Mtp {
+        fc_e_norm: fc(t, "mtp.pre_fc_norm_embedding.weight")?,
+        fc_h_norm: fc(t, "mtp.pre_fc_norm_hidden.weight")?,
+        fc_e: halves[0].clone(),
+        fc_h: halves[1].clone(),
+        q_norm: fc(t, &format!("{attn}q_norm.weight"))?,
+        k_norm: fc(t, &format!("{attn}k_norm.weight"))?,
+        q: pr(t, &format!("{attn}q_proj"))?,
+        k: pr(t, &format!("{attn}k_proj"))?,
+        v: pr(t, &format!("{attn}v_proj"))?,
+        o: pr(t, &format!("{attn}o_proj"))?,
+        final_norm: fc(t, "mtp.norm.weight")?,
+        head,
+        input_norm: Some(fc(t, &format!("{layer}input_layernorm.weight"))?),
+        post_norm: Some(fc(t, &format!("{layer}post_attention_layernorm.weight"))?),
+        mlp: Some(if routed {
+            Mlp::Routed(crate::host::routed_static(expert_stack(t, &mlp, s)?))
+        } else {
+            Mlp::Dense(DenseMlp {
+                gate: pr(t, &format!("{mlp}gate_proj"))?,
+                up: pr(t, &format!("{mlp}up_proj"))?,
+                down: pr(t, &format!("{mlp}down_proj"))?,
+            })
+        }),
+        gated: true,
+    };
+    uncenter(&mut m);
+    Ok(m)
+}
+
+/// Norms averaging under 0.5 are zero-centered (mlx-serve bakes only the
+/// trunk's `1 + w`): add the 1 (checkpoint.zig:345 uncenter).
+fn uncenter(m: &mut crate::host::Mtp<'static>) {
+    use crate::host::tensor_static;
+    let mut sum = 0f64;
+    let mut n: usize = 0;
+    let mut add = |t: &Tensor<'_>| {
+        for chunk in t.data.chunks_exact(4) {
+            sum += f64::from(f32::from_ne_bytes(chunk.try_into().expect("4 bytes")));
+            n += 1;
+        }
+    };
+    add(&m.fc_e_norm);
+    add(&m.fc_h_norm);
+    add(&m.q_norm);
+    add(&m.k_norm);
+    add(&m.final_norm);
+    if let Some(t) = &m.input_norm {
+        add(t);
+    }
+    if let Some(t) = &m.post_norm {
+        add(t);
+    }
+    if sum >= 0.5 * n as f64 {
+        return;
+    }
+    fn one(t: &Tensor<'_>) -> Tensor<'static> {
+        let out: Vec<u8> = t
+            .data
+            .chunks_exact(4)
+            .flat_map(|c| {
+                let w = f32::from_ne_bytes(c.try_into().expect("4 bytes"));
+                (w + 1.0).to_ne_bytes()
+            })
+            .collect();
+        Tensor {
+            dtype: t.dtype,
+            shape: Box::leak(t.shape.to_vec().into_boxed_slice()),
+            data: Box::leak(out.into_boxed_slice()),
+        }
+    }
+    let _ = tensor_static;
+    m.fc_e_norm = one(&m.fc_e_norm);
+    m.fc_h_norm = one(&m.fc_h_norm);
+    m.q_norm = one(&m.q_norm);
+    m.k_norm = one(&m.k_norm);
+    m.final_norm = one(&m.final_norm);
+    if let Some(t) = &m.input_norm {
+        m.input_norm = Some(one(t));
+    }
+    if let Some(t) = &m.post_norm {
+        m.post_norm = Some(one(t));
+    }
 }
 
 /// The width the table names for a projection, for the callers that slice it.
@@ -595,6 +774,76 @@ mod tests {
         assert!(c.head().unwrap().is_some());
         assert!(c.layer(24).is_err());
         assert_eq!(c.unused(), 0);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The MTP head reads from the main shards: its Qwen3-shape tensors load,
+    /// and zero norms are uncentred by one; no source is no head
+    /// (checkpoint.zig:183, 345).
+    #[test]
+    fn the_mtp_head_reads_and_uncentres_its_norms() {
+        let d = temp_dir("mtp");
+        let small = [0u8; 8];
+        let fused = [0u8; 16];
+        let norm = [0u8; 4];
+        let names: Vec<(&str, &[usize], &[u8])> = vec![
+            ("mtp.pre_fc_norm_embedding.weight", &[2], &norm),
+            ("mtp.pre_fc_norm_hidden.weight", &[2], &norm),
+            ("mtp.fc.weight", &[2, 4], &fused),
+            ("mtp.layers.0.self_attn.q_norm.weight", &[2], &norm),
+            ("mtp.layers.0.self_attn.k_norm.weight", &[2], &norm),
+            ("mtp.layers.0.self_attn.q_proj.weight", &[2, 2], &small),
+            ("mtp.layers.0.self_attn.k_proj.weight", &[2, 2], &small),
+            ("mtp.layers.0.self_attn.v_proj.weight", &[2, 2], &small),
+            ("mtp.layers.0.self_attn.o_proj.weight", &[2, 2], &small),
+            ("mtp.norm.weight", &[2], &norm),
+            ("mtp.layers.0.input_layernorm.weight", &[2], &norm),
+            ("mtp.layers.0.post_attention_layernorm.weight", &[2], &norm),
+            ("mtp.layers.0.mlp.gate_proj.weight", &[2, 2], &small),
+            ("mtp.layers.0.mlp.up_proj.weight", &[2, 2], &small),
+            ("mtp.layers.0.mlp.down_proj.weight", &[2, 2], &small),
+        ];
+        let entries: Vec<FixtureEntry> = names
+            .iter()
+            .map(|(name, shape, bytes)| FixtureEntry {
+                name,
+                dtype: "BF16",
+                shape,
+                bytes,
+            })
+            .collect();
+        let main = table(&d, &entries, aggregate::Config::Bf16(()));
+        let c = Checkpoint {
+            config: crate::weights_config::Config {
+                spec: Spec::sample(),
+                quant: aggregate::Config::Bf16(()),
+                modelopt: false,
+                tied: false,
+                eos: vec![],
+            },
+            files: crate::table::Files::default(),
+            main,
+            names: Names::MLX,
+            mtp_source: Some(crate::table::MtpSource {
+                paths: vec![],
+                side: false,
+                main: true,
+            }),
+        };
+        let m = c.mtp().unwrap().unwrap();
+        assert!(m.gated);
+        assert!(m.input_norm.is_some() && m.post_norm.is_some());
+        assert!(m.head.is_none());
+        assert!(m.mlp.is_some());
+        // the zero norms average below a half, so each gains one
+        let first = f32::from_ne_bytes(m.fc_e_norm.data[..4].try_into().unwrap());
+        assert_eq!(first, 1.0);
+        // no source, no head
+        let none = Checkpoint {
+            mtp_source: None,
+            ..c
+        };
+        assert!(none.mtp().unwrap().is_none());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
