@@ -74,6 +74,7 @@ pub mod kv_ledger;
 pub mod kv_reclaim;
 pub mod kv_pool;
 pub mod kv_pool_retire;
+pub mod metal_kv_pages;
 #[cfg(target_os = "macos")]
 pub mod lane_projection;
 pub mod learned_plan;
