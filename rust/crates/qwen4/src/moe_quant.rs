@@ -69,7 +69,7 @@ pub fn geometry(c: &Config) -> Result<(), MoeError> {
 
 /// A routed tensor's logical shape must match before dispatch (upstream
 /// moe_quant.zig:19 shape).
-pub fn shape(t: &Tensor<impl Copy>, rows: usize, width: usize, kind: Kind) -> Result<(), MoeError> {
+pub fn shape<Buf>(t: &Tensor<Buf>, rows: usize, width: usize, kind: Kind) -> Result<(), MoeError> {
     if rows == 0 || t.rows != rows || t.width != width || t.kind != kind {
         return Err(MoeError::Qwen4RouterShape);
     }
