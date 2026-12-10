@@ -1,9 +1,7 @@
 //! Admission for Gemma 4 MLX affine checkpoints (31B, 12B and E4B): pinned
 //! geometries and widths, each refusal named.
 //!
-//! Port of `families/gemma4/config.zig:4-63, 111-113` (the constants, the
-//! geometry record and the three admitted models). The quantization table and
-//! the parse follow.
+//! Port of `families/gemma4/config.zig` (530 lines).
 
 /// The vocabulary every admitted model shares (config.zig:5).
 pub const VOCAB: usize = 262144;
@@ -24,6 +22,144 @@ pub const GLOBAL_ROTATED: usize = 64;
 /// Layers an admitted geometry has at most: the size of per-layer arrays
 /// (config.zig:59).
 pub const MAX_LAYERS: usize = 60;
+
+/// The config's refusals (config.zig:72 Error).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    BadGemmaConfig,
+    BadGemmaContext,
+    BadGemmaEos,
+    GemmaMoeNotServed,
+    GemmaUnifiedNotServed,
+    GemmaPerLayerInputsNotServed,
+    GemmaSharedKvNotServed,
+    GemmaKeysNotValues,
+    UnsupportedGemmaGeometry,
+    UnsupportedGemmaRotary,
+    UnsupportedGemmaQuantization,
+    Widths(crate::widths::Error),
+    Json,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Widths(e) => e.fmt(f),
+            other => f.write_str(match other {
+                Error::BadGemmaConfig => "BadGemmaConfig",
+                Error::BadGemmaContext => "BadGemmaContext",
+                Error::BadGemmaEos => "BadGemmaEos",
+                Error::GemmaMoeNotServed => "GemmaMoeNotServed",
+                Error::GemmaUnifiedNotServed => "GemmaUnifiedNotServed",
+                Error::GemmaPerLayerInputsNotServed => "GemmaPerLayerInputsNotServed",
+                Error::GemmaSharedKvNotServed => "GemmaSharedKvNotServed",
+                Error::GemmaKeysNotValues => "GemmaKeysNotValues",
+                Error::UnsupportedGemmaGeometry => "UnsupportedGemmaGeometry",
+                Error::UnsupportedGemmaRotary => "UnsupportedGemmaRotary",
+                Error::UnsupportedGemmaQuantization => "UnsupportedGemmaQuantization",
+                Error::Json => "Json",
+                Error::Widths(_) => unreachable!(),
+            }),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<crate::widths::Error> for Error {
+    fn from(e: crate::widths::Error) -> Self {
+        Error::Widths(e)
+    }
+}
+
+/// An admitted checkpoint's geometry, widths and context
+/// (config.zig:86 Config).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Config {
+    pub geo: Geometry,
+    /// Each linear's MLX affine width (the config's quantization table).
+    pub widths: crate::widths::Widths,
+    pub context: usize,
+    pub eos: [u32; 4],
+    pub eos_count: usize,
+}
+
+impl Config {
+    /// The config of the checkpoint directory `dir` (config.zig:94 read).
+    ///
+    /// # Errors
+    /// The file's read or the config's refusal.
+    pub fn read(dir: &std::path::Path) -> Result<Config, Error> {
+        let bytes = std::fs::read(dir.join("config.json")).map_err(|_| Error::BadGemmaConfig)?;
+        parse(&bytes)
+    }
+
+    /// The refusal of a backend that computes neither per-layer inputs nor
+    /// shared caches, before it loads a weight (config.zig:103 requireDense).
+    ///
+    /// # Errors
+    /// Each of the three E-series needs by name.
+    pub fn require_dense(&self) -> Result<(), Error> {
+        if self.geo.layer_input != 0 {
+            return Err(Error::GemmaPerLayerInputsNotServed);
+        }
+        if self.geo.shared_layers != 0 {
+            return Err(Error::GemmaSharedKvNotServed);
+        }
+        if !self.geo.keys_are_values {
+            return Err(Error::GemmaKeysNotValues);
+        }
+        Ok(())
+    }
+}
+
+/// The layer whose cache `index` reads when the layers from `first_shared` on
+/// share: the last of its kind before them (config.zig:116 cacheOwner).
+pub fn cache_owner(index: usize, first_shared: usize) -> Option<usize> {
+    if index < first_shared {
+        return Some(index);
+    }
+    let mut j = first_shared;
+    while j > 0 {
+        if global(j - 1) == global(index) {
+            return Some(j - 1);
+        }
+        j -= 1;
+    }
+    None
+}
+
+/// A layer's head dim (config.zig:126 headDim).
+pub fn head_dim(index: usize) -> usize {
+    if global(index) {
+        GLOBAL_DIM
+    } else {
+        SLIDING_DIM
+    }
+}
+
+/// RoPE inverse frequencies for a layer kind, as f32 `[dim / 2]`: zero for the
+/// pairs proportional RoPE leaves alone (config.zig:131 inverseFrequencies).
+pub fn inverse_frequencies(is_global: bool, out: &mut [f32]) {
+    let dim: f64 = if is_global {
+        GLOBAL_DIM as f64
+    } else {
+        SLIDING_DIM as f64
+    };
+    let theta = if is_global {
+        GLOBAL_THETA
+    } else {
+        SLIDING_THETA
+    };
+    for (i, f) in out.iter_mut().enumerate() {
+        let rotated = !is_global || i < GLOBAL_ROTATED;
+        *f = if rotated {
+            (1.0 / theta.powf(2.0 * i as f64 / dim)) as f32
+        } else {
+            0.0
+        };
+    }
+}
 
 /// Whether layer `index` is a global-attention one (config.zig:111).
 pub fn global(index: usize) -> bool {
@@ -140,6 +276,261 @@ pub const E4B: Geometry = Geometry {
     keys_are_values: false,
 };
 
+use serde_json::{Map, Value};
+
+fn object(v: &Value) -> Result<&Map<String, Value>, Error> {
+    v.as_object().ok_or(Error::BadGemmaConfig)
+}
+
+fn field<'a>(o: &'a Map<String, Value>, key: &str) -> Result<&'a Value, Error> {
+    o.get(key).ok_or(Error::BadGemmaConfig)
+}
+
+fn number(v: &Value) -> Result<f64, Error> {
+    v.as_f64().ok_or(Error::BadGemmaConfig)
+}
+
+fn integer(o: &Map<String, Value>, key: &str) -> Result<i64, Error> {
+    field(o, key)?.as_i64().ok_or(Error::BadGemmaConfig)
+}
+
+fn optional_int(o: &Map<String, Value>, key: &str) -> i64 {
+    o.get(key).and_then(Value::as_i64).unwrap_or(0)
+}
+
+/// The E-series keys against each other: both per-layer input sizes set, and
+/// every shared layer has an owner to read (config.zig:167 eSeries).
+fn e_series(text: &Map<String, Value>, layers: i64) -> Result<(), Error> {
+    let shared = optional_int(text, "num_kv_shared_layers");
+    if optional_int(text, "hidden_size_per_layer_input") <= 0
+        || optional_int(text, "vocab_size_per_layer_input") <= 0
+    {
+        return Err(Error::BadGemmaConfig);
+    }
+    if layers < 1 || layers > MAX_LAYERS as i64 || shared < 0 || shared >= layers {
+        return Err(Error::BadGemmaConfig);
+    }
+    let first = (layers - shared) as usize;
+    for i in first..layers as usize {
+        if cache_owner(i, first).is_none() {
+            return Err(Error::BadGemmaConfig);
+        }
+    }
+    Ok(())
+}
+
+fn is_string(v: Option<&Value>, expected: &str) -> bool {
+    v.and_then(Value::as_str) == Some(expected)
+}
+
+fn is_true(o: &Map<String, Value>, key: &str) -> bool {
+    o.get(key).and_then(Value::as_bool) == Some(true)
+}
+
+/// The widths of `quantization`, and of `quantization_config` when present,
+/// which must name the same ones (config.zig:186 quantization).
+fn quantization(root: &Map<String, Value>, geo: &Geometry) -> Result<crate::widths::Widths, Error> {
+    let layer_input = geo.layer_input != 0;
+    let values = !geo.keys_are_values;
+    let w = crate::widths::read(
+        object(
+            root.get("quantization")
+                .ok_or(Error::UnsupportedGemmaQuantization)?,
+        )?,
+        geo.layers,
+        layer_input,
+        values,
+    )?;
+    if let Some(q) = root.get("quantization_config") {
+        if w != crate::widths::read(object(q)?, geo.layers, layer_input, values)? {
+            return Err(Error::UnsupportedGemmaQuantization);
+        }
+    }
+    Ok(w)
+}
+
+fn rope(
+    o: &Map<String, Value>,
+    kind: &str,
+    kind_type: &str,
+    theta: f64,
+    partial: Option<f64>,
+) -> Result<(), Error> {
+    let r = object(field(o, kind)?)?;
+    if !is_string(r.get("rope_type"), kind_type) {
+        return Err(Error::UnsupportedGemmaRotary);
+    }
+    if number(field(r, "rope_theta")?)? != theta {
+        return Err(Error::UnsupportedGemmaRotary);
+    }
+    if let Some(p) = partial
+        && number(field(r, "partial_rotary_factor")?)? != p
+    {
+        return Err(Error::UnsupportedGemmaRotary);
+    }
+    Ok(())
+}
+
+fn eos_ids(v: &Value, c: &mut Config) -> Result<(), Error> {
+    match v {
+        Value::Number(n) => {
+            let i = n.as_i64().ok_or(Error::BadGemmaEos)?;
+            if i < 0 || i >= VOCAB as i64 {
+                return Err(Error::BadGemmaEos);
+            }
+            if c.eos_count < c.eos.len() {
+                c.eos[c.eos_count] = i as u32;
+                c.eos_count += 1;
+            }
+            Ok(())
+        }
+        Value::Array(items) => {
+            for x in items {
+                eos_ids(x, c)?;
+            }
+            Ok(())
+        }
+        _ => Err(Error::BadGemmaEos),
+    }
+}
+
+/// Reads gemma4's config.json (config.zig:217 parse).
+///
+/// # Errors
+/// Any named refusal of the geometry, rotary, quantization, context or end
+/// ids.
+pub fn parse(bytes: &[u8]) -> Result<Config, Error> {
+    let root: Value = serde_json::from_slice(bytes).map_err(|_| Error::Json)?;
+    let root = object(&root)?;
+    let unified = is_string(root.get("model_type"), "gemma4_unified");
+    if !unified && !is_string(root.get("model_type"), "gemma4") {
+        return Err(Error::BadGemmaConfig);
+    }
+    let text = object(field(root, "text_config")?)?;
+    if unified && !is_string(text.get("model_type"), "gemma4_unified_text") {
+        return Err(Error::GemmaUnifiedNotServed);
+    }
+    let e_series_shape = !unified
+        && (optional_int(text, "hidden_size_per_layer_input") != 0
+            || optional_int(text, "num_kv_shared_layers") != 0
+            || !is_true(text, "attention_k_eq_v"));
+    let geo = if unified {
+        UNIFIED12B
+    } else if e_series_shape {
+        E4B
+    } else {
+        DENSE31B
+    };
+    if is_true(text, "enable_moe_block") {
+        return Err(Error::GemmaMoeNotServed);
+    }
+    if e_series_shape {
+        e_series(text, integer(text, "num_hidden_layers")?)?;
+    }
+    if is_true(text, "attention_k_eq_v") != geo.keys_are_values {
+        return Err(Error::UnsupportedGemmaGeometry);
+    }
+    if is_true(text, "use_double_wide_mlp") || is_true(text, "attention_bias") {
+        return Err(Error::UnsupportedGemmaGeometry);
+    }
+    if !is_string(text.get("hidden_activation"), "gelu_pytorch_tanh") {
+        return Err(Error::UnsupportedGemmaGeometry);
+    }
+    if !is_true(text, "tie_word_embeddings") {
+        return Err(Error::UnsupportedGemmaGeometry);
+    }
+    for (key, want) in [
+        ("hidden_size", geo.hidden),
+        ("vocab_size", VOCAB),
+        ("num_hidden_layers", geo.layers),
+        ("intermediate_size", geo.intermediate),
+        ("num_attention_heads", geo.query_heads),
+        ("num_key_value_heads", geo.sliding_kv_heads),
+        ("head_dim", SLIDING_DIM),
+        ("global_head_dim", GLOBAL_DIM),
+        ("sliding_window", geo.sliding_window),
+    ] {
+        if integer(text, key)? != want as i64 {
+            return Err(Error::UnsupportedGemmaGeometry);
+        }
+    }
+    if optional_int(text, "hidden_size_per_layer_input") != geo.layer_input as i64 {
+        return Err(Error::UnsupportedGemmaGeometry);
+    }
+    if optional_int(text, "num_kv_shared_layers") != geo.shared_layers as i64 {
+        return Err(Error::UnsupportedGemmaGeometry);
+    }
+    if e_series_shape {
+        if integer(text, "vocab_size_per_layer_input")? != VOCAB as i64 {
+            return Err(Error::UnsupportedGemmaGeometry);
+        }
+        // E-series global layers take num_key_value_heads
+        if let Some(heads) = text.get("num_global_key_value_heads")
+            && !heads.is_null()
+            && heads.as_i64() != Some(geo.global_kv_heads as i64)
+        {
+            return Err(Error::UnsupportedGemmaGeometry);
+        }
+    } else if integer(text, "num_global_key_value_heads")? != geo.global_kv_heads as i64 {
+        return Err(Error::UnsupportedGemmaGeometry);
+    }
+    if number(field(text, "rms_norm_eps")?)? != 1e-6 {
+        return Err(Error::UnsupportedGemmaGeometry);
+    }
+    if number(field(text, "final_logit_softcapping")?)? != f64::from(SOFTCAP) {
+        return Err(Error::UnsupportedGemmaGeometry);
+    }
+    let types = field(text, "layer_types")?;
+    let Some(types) = types.as_array() else {
+        return Err(Error::UnsupportedGemmaGeometry);
+    };
+    if types.len() != geo.layers {
+        return Err(Error::UnsupportedGemmaGeometry);
+    }
+    for (i, kind) in types.iter().enumerate() {
+        if !is_string(
+            Some(kind),
+            if global(i) {
+                "full_attention"
+            } else {
+                "sliding_attention"
+            },
+        ) {
+            return Err(Error::UnsupportedGemmaGeometry);
+        }
+    }
+    let ropes = object(field(text, "rope_parameters")?)?;
+    rope(ropes, "sliding_attention", "default", SLIDING_THETA, None)?;
+    rope(
+        ropes,
+        "full_attention",
+        "proportional",
+        GLOBAL_THETA,
+        Some(0.25),
+    )?;
+    let widths = quantization(root, &geo)?;
+    let context = integer(text, "max_position_embeddings")?;
+    if !(1..=262144).contains(&context) {
+        return Err(Error::BadGemmaContext);
+    }
+    let mut c = Config {
+        geo,
+        widths,
+        context: context as usize,
+        eos: [0; 4],
+        eos_count: 0,
+    };
+    let eos = root
+        .get("eos_token_id")
+        .or(text.get("eos_token_id"))
+        .ok_or(Error::BadGemmaEos)?;
+    eos_ids(eos, &mut c)?;
+    if c.eos_count == 0 {
+        return Err(Error::BadGemmaEos);
+    }
+    Ok(c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +558,87 @@ mod tests {
         assert!(UNIFIED12B.unified());
         assert!(!DENSE31B.unified());
         const _: () = assert!(DENSE31B.keys_are_values && !E4B.keys_are_values);
+    }
+
+    const FIXTURE: &str = include_str!("../tests/fixtures/config.json");
+    const FIXTURE_12B: &str = include_str!("../tests/fixtures/config_12b.json");
+    const FIXTURE_E4B: &str = include_str!("../tests/fixtures/config_e4b.json");
+
+    /// The 31B 4-bit checkpoint's config is admitted, with its context and end
+    /// tokens (config.zig:346).
+    #[test]
+    fn the_31b_config_is_admitted() {
+        let c = parse(FIXTURE.as_bytes()).unwrap();
+        assert_eq!(c.geo.name, "31B");
+        assert_eq!(c.geo, DENSE31B);
+        assert_eq!(c.context, 262144);
+        assert_eq!(c.eos[..c.eos_count], [1u32, 106, 50]);
+    }
+
+    /// The 12B's unified text model is admitted with its own geometry
+    /// (config.zig:354).
+    #[test]
+    fn the_12b_unified_config_is_admitted() {
+        let c = parse(FIXTURE_12B.as_bytes()).unwrap();
+        assert_eq!(c.geo.name, "12B");
+        assert_eq!(c.geo, UNIFIED12B);
+        assert_eq!(c.geo.layers, 48);
+        assert_eq!(c.context, 262144);
+        assert_eq!(c.eos[..c.eos_count], [1u32, 106, 50]);
+    }
+
+    /// The E4B's per-layer inputs, shared caches and separate values are
+    /// admitted as geometry (config.zig:363), and a backend serving none
+    /// refuses each of its three needs by name (config.zig:377).
+    #[test]
+    fn the_e4b_config_is_admitted_and_require_dense_refuses_it() {
+        let c = parse(FIXTURE_E4B.as_bytes()).unwrap();
+        assert_eq!(c.geo.name, "E4B");
+        assert_eq!(c.geo, E4B);
+        assert_eq!(c.require_dense(), Err(Error::GemmaPerLayerInputsNotServed));
+        let mut dense = c.clone();
+        dense.geo.layer_input = 0;
+        assert_eq!(dense.require_dense(), Err(Error::GemmaSharedKvNotServed));
+        dense.geo.shared_layers = 0;
+        assert_eq!(dense.require_dense(), Err(Error::GemmaKeysNotValues));
+        dense.geo.keys_are_values = true;
+        assert_eq!(dense.require_dense(), Ok(()));
+    }
+
+    /// The E4B's caches belong to its first 24 layers, every other geometry's
+    /// to all (config.zig:416).
+    #[test]
+    fn the_cache_layers_follow_the_shared_tail() {
+        assert_eq!(E4B.cache_layers(), 24);
+        assert_eq!(DENSE31B.cache_layers(), 60);
+        assert_eq!(UNIFIED12B.cache_layers(), 48);
+    }
+
+    /// The cache a shared layer reads is the last layer of its kind before
+    /// the shared ones (config.zig:423).
+    #[test]
+    fn the_cache_owner_is_the_last_of_its_kind() {
+        assert_eq!(cache_owner(3, 24), Some(3));
+        // layer 24 is sliding (24 % 6 == 0): the last sliding before 24
+        assert_eq!(cache_owner(24, 24), Some(22));
+        // layer 29 is global (29 % 6 == 5): the last global before 24
+        assert_eq!(cache_owner(29, 24), Some(23));
+    }
+
+    /// Layer kinds, head dims and the proportional RoPE table
+    /// (config.zig:516).
+    #[test]
+    fn the_head_dims_and_rope_table_follow_the_layer_kind() {
+        assert_eq!(head_dim(0), SLIDING_DIM);
+        assert_eq!(head_dim(5), GLOBAL_DIM);
+        let mut sliding = [0f32; SLIDING_DIM / 2];
+        inverse_frequencies(false, &mut sliding);
+        assert!(sliding.iter().all(|f| *f > 0.0));
+        assert_eq!(sliding[0], 1.0);
+        let mut global = [0f32; GLOBAL_DIM / 2];
+        inverse_frequencies(true, &mut global);
+        // the global layer rotates only the first 64 pairs
+        assert!(global[..GLOBAL_ROTATED].iter().all(|f| *f > 0.0));
+        assert!(global[GLOBAL_ROTATED..].iter().all(|f| *f == 0.0));
     }
 }
