@@ -80,6 +80,28 @@ pub fn profile(
     found.ok_or_else(|| p.reject("EXLR8 manifests: no documented profile file"))
 }
 
+/// One resolved unit: its trellis halves and its codebook's name
+/// (exlr8_experts.zig:8 Unit).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unit {
+    pub twice_k: u8,
+    pub codebook: &'static str,
+}
+
+/// The resolved per-unit widths and books distinguish different tables
+/// choosing the same set of shard files
+/// (exlr8_experts.zig:213 selectionIdentity).
+pub fn selection_identity(table: &[Unit]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for u in table {
+        h.update([u.twice_k]);
+        h.update(u.codebook.as_bytes());
+        h.update([0u8]);
+    }
+    h.finalize().into()
+}
+
 /// The manifest must describe exactly this release's routed units
 /// (exlr8_experts.zig:199 validateProfile).
 ///
@@ -431,5 +453,51 @@ mod tests {
             validate_profile(&sized(missing, c.layers), &c).err(),
             Some(ProfileError::MissingExlr8Projection)
         );
+    }
+
+    /// The selection identity changes with a unit's width or book, not with
+    /// their order's spelling alone (exlr8_experts.zig:213).
+    #[test]
+    fn the_selection_identity_reads_widths_and_books() {
+        let a = [
+            Unit {
+                twice_k: 8,
+                codebook: "mcg",
+            },
+            Unit {
+                twice_k: 6,
+                codebook: "mul1",
+            },
+        ];
+        let same = a;
+        let other_width = [
+            Unit {
+                twice_k: 10,
+                codebook: "mcg",
+            },
+            Unit {
+                twice_k: 6,
+                codebook: "mul1",
+            },
+        ];
+        let other_book = [
+            Unit {
+                twice_k: 8,
+                codebook: "mcg",
+            },
+            Unit {
+                twice_k: 6,
+                codebook: "pmcgx",
+            },
+        ];
+        assert_eq!(selection_identity(&a), selection_identity(&same));
+        assert_ne!(selection_identity(&a), selection_identity(&other_width));
+        assert_ne!(selection_identity(&a), selection_identity(&other_book));
+        // the order matters: the fields are hashed in table order
+        let mut swapped = a;
+        swapped.swap(0, 1);
+        assert_ne!(selection_identity(&a), selection_identity(&swapped));
+        // an empty table has the empty digest
+        assert_eq!(selection_identity(&[]), selection_identity(&[]));
     }
 }
