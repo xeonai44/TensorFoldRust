@@ -93,6 +93,7 @@ pub mod qk_ref;
 pub mod qmmw_source;
 pub mod quant;
 pub mod qwen_vl_rope;
+pub mod qwen35_layers;
 pub mod rank_auth;
 pub mod rank_key;
 pub mod restore;
