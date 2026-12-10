@@ -5079,3 +5079,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/deepseek_v41/config_number.zig` | 62 | `crates/deepseekv41/src/config_number.rs` | The config's numeric text read as Python's int would: a JSON number (its text rendered, since serde_json keeps no spelling) or a string, the whole text first tried as a plain integer of the type, else its sign, exponent and dot walked -- digits counted, a nonzero discarded fraction refused, a negative nonzero value an unsigned overflow, zeros kept, the kept digits accumulated with overflow checks, and the exponent's shift applied at most twenty times -- so `1.5e3` is 1500, `2.0` is 2 and `1e30` overflows a u32. A walk pins every shape over u32 and the u64 maximum. Deepseekv41 4/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
+
+## Ported (Phase 3, five-hundred-ninety-ninth tranche of the synced census -- Inkling 2's 8-bit pack)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/inkling2/q8_pack.zig` | 129 | `crates/inkling2/src/q8_pack.rs` | Host-side MLX affine 8-bit quantization and NAX reg_layout tile packing for the DFlash2 drafter: the BF16 helpers and Metal-matching half-to-even rounding, a `[n, k]` group-of-64 quantization (min/max, the signed scale from the larger-magnitude edge, the bias when the edge's code is nonzero, BF16-rounded metadata, and four low-byte-first codes a word), the in-place tile-to-reg permutation with its shape refusal, and the two tile packers writing reg-ordered words and metadata with the padded live rows. Walks pin the rounding, a group dequantizing within a step, and the permutation's refusal and bijection. Inkling2 5/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |

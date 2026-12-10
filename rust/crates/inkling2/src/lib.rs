@@ -4,3 +4,4 @@
 //! docs/ZIG-TO-RUST-MAP.md for status.
 
 pub mod prefill_warm;
+pub mod q8_pack;
