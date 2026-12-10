@@ -25,6 +25,7 @@ pub mod qsa_backward_reference;
 pub mod qsa_control_source;
 pub mod hc_activation_cuda_impl;
 pub mod hc_layout;
+pub mod hc_native_contract;
 pub mod hc_pointwise_cuda_impl;
 pub mod input_embedding;
 pub mod moe_contract;

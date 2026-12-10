@@ -4538,3 +4538,9 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/ple_contract.zig` (the host half) | ~20 | `crates/qwen4/src/ple_contract.rs` | The PLE case's host side over the ported reference: the two served geometries admitted over one to 128 rows (256 hidden by 2 streams, 5120 by 4), the tiny dense configuration overridden by the reference shape, and the values, magnitudes, error bounds and a simulation at another accumulator and order that the case hands the contract. The `Case` kernel, gates and backend rig are the device half. Three walks: the admission table, the configuration's fields, and the handed-over values. Qwen4 120/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-ninth tranche of the synced census -- the native HC contract's host half)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/hc_native_contract.zig` (the fixture half and host methods) | ~95 | `crates/qwen4/src/hc_native_contract.rs` | The native HC case's host side: the **`Fixture`** with **`init`** (the geometry, op and call, the sized bf16 inputs -- f32 norm weights -- with the stress and non-finite fills and the mix pattern), the per-element **`input`** and the independent **`reference`** for the four ops (a sum of squares over 256-key tiles at the accumulator and order, the RMS norm over the stream partials, the mixed streams' sigmoid product, and the scalar activation), plus the case's **`count`** (f32 for a sum, bf16 otherwise), **`bounds`** and **`intervals`** from the activation's range. A walk covers every op's finite reference and non-negative magnitudes, the activation's interval bracketing, and the bounds. The `Case` kernel and backend rig are the device half; random values use the port's SplitMix64 (recorded). Qwen4 121/0, strict all-target clippy clean. |
