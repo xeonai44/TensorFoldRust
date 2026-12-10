@@ -4435,3 +4435,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/nemotron/config_types.zig` | 35 | `crates/nemotron/src/config_types.rs` | The config refusal text (the port shares `core::modelopt::Why`, the same 320-byte cut) and the affine matrix **`Width`** (bits and group, the 4-bit kernels' 4/64 default) with **`four`** (the 4-bit kernels' width) and **`readable`** (2 to 8 bits but 7, groups of 32, 64 or 128). Two walks pin the default and the readable table. Nemotron 66/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-ninety-second tranche of the synced census — the Kimi shard header)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/kimi_k3/shard_header.zig` | 45 | `crates/kimik3/src/shard_header.rs` | The host admission of a shard's tensors before any device buffer: **`Entry`** (absolute offset, bytes, dtype, a three-dim shape and the rank) and **`Entries`** (by short name), **`short_name`** (the model's two prefixes), and **`parse`** (the header length checked, the data region eight-aligned, the header parsed under the `language_model.` prefix, each tensor's rank bounded, its dtype one of bf16/f32/u8, its dims into u32, its offset aligned and its short name unique), with **`Error`** for the refusals. A hand-built image walk pins the admission and every refusal (rank, dtype, duplicate, unaligned tensor, unaligned shard, short header). Kimi 7/0, strict clippy clean. |
