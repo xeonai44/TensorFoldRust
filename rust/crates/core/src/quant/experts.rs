@@ -10,7 +10,7 @@ use crate::quant::mlx_dequant;
 use crate::quant::mlx_widths;
 use crate::quant::slice;
 use crate::quant::{convert, types};
-use tensorfold_safetensors::Tensor;
+use tensorfold_safetensors::{DType, Tensor};
 
 /// The shared expert's own projections, at its own (bits, group): gate and up
 /// joined along N, then its down (experts.zig:17 Separate).
@@ -64,6 +64,66 @@ pub struct RouterRows {
     pub data: Vec<f32>,
     pub rows: usize,
     pub cols: usize,
+}
+
+/// The routed stack's and the shared expert's tensor for one suffix; `same`
+/// says they share (bits, group) (experts.zig:60 Pair).
+#[derive(Clone, Debug)]
+pub struct Pair<'a> {
+    pub mine: Tensor<'a>,
+    pub one: Tensor<'a>,
+}
+
+/// The two tensors of one suffix, the stack's and the shared expert's, the
+/// shared one's leading unit row dropped and the ranks checked
+/// (experts.zig:62 pair).
+///
+/// # Errors
+/// The registry's refusal, or a shared expert that does not stack.
+pub fn pair<'a, R: Registry>(
+    t: &'a R,
+    stack_key: &str,
+    shared: &str,
+    suffix: &str,
+    same: bool,
+) -> Result<Pair<'a>, types::Error> {
+    let mut mine = t.get(&format!("{stack_key}{suffix}"))?;
+    let mut one = t.get(&format!("{shared}{suffix}"))?;
+    if mine.dtype == DType::U32 {
+        mine.dtype = DType::I32;
+    }
+    if one.dtype == DType::U32 {
+        one.dtype = DType::I32;
+    }
+    if one.shape.len() == mine.shape.len() && one.shape[0] == 1 {
+        one.shape = &one.shape[1..];
+    }
+    let inner = one.shape.len().saturating_sub(1);
+    if mine.shape.len() != one.shape.len() + 1 || mine.shape[1..1 + inner] != one.shape[..inner] {
+        types::refuse(stack_key, "does not stack with the shared expert")?;
+    }
+    if same && mine.shape[mine.shape.len() - 1] != one.shape[inner] {
+        types::refuse(stack_key, "does not stack with the shared expert")?;
+    }
+    Ok(Pair { mine, one })
+}
+
+/// The dtype the group tables of `srcs` share, or fp32 when they differ or
+/// the kernels do not read them as stored (experts.zig:123 tableDtype).
+pub fn table_dtype(srcs: &[Pair<'_>], other: &[Pair<'_>]) -> DType {
+    let first = srcs[0].mine.dtype;
+    for list in [srcs, other] {
+        for s in list {
+            if s.mine.dtype != first || s.one.dtype != first {
+                return DType::F32;
+            }
+        }
+    }
+    if convert::table_dtype(first) {
+        first
+    } else {
+        DType::F32
+    }
 }
 
 /// Whether the shared expert of `key` packs at the stack's width `w`, so its
@@ -196,7 +256,6 @@ pub fn slice_rank(x: &mut Routed<'_>, r: slice::Rank) -> Result<(), aggregate::S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tensorfold_safetensors::DType;
 
     static WORDS: [u8; 3 * 2 * 4 * 4] = [0; 96];
     static TABLES: [u8; 3 * 2 * 2 * 2] = [0; 24];
@@ -376,5 +435,94 @@ mod tests {
             group: 32,
         };
         assert_eq!(cols(&host), 160);
+    }
+
+    struct Stack;
+
+    static STACK_WORDS: [u8; 64] = [0; 64];
+    static STACK_TABLE: [u8; 8] = [0; 8];
+    static SHARED_TABLE: [u8; 8] = [0; 8];
+    static MINE_W: [usize; 3] = [2, 8, 2];
+    static MINE_T: [usize; 3] = [2, 2, 2];
+    static SHARED_W: [usize; 3] = [1, 8, 2];
+    static SHARED_T: [usize; 3] = [1, 2, 2];
+
+    impl Registry for Stack {
+        fn get(&self, key: &str) -> Result<Tensor<'_>, types::Error> {
+            match key {
+                "s.weight" => Ok(Tensor {
+                    dtype: DType::U32,
+                    shape: &MINE_W,
+                    data: &STACK_WORDS,
+                }),
+                "s.scales" => Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &MINE_T,
+                    data: &STACK_TABLE,
+                }),
+                "s.biases" => Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &MINE_T,
+                    data: &STACK_TABLE,
+                }),
+                "one.weight" => Ok(Tensor {
+                    dtype: DType::U32,
+                    shape: &SHARED_W,
+                    data: &STACK_WORDS,
+                }),
+                "one.scales" => Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &SHARED_T,
+                    data: &SHARED_TABLE,
+                }),
+                "one.biases" => Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &SHARED_T,
+                    data: &SHARED_TABLE,
+                }),
+                "wide.weight" => Ok(Tensor {
+                    dtype: DType::F16,
+                    shape: &MINE_W,
+                    data: &STACK_WORDS,
+                }),
+                "wide.scales" | "wide.biases" => Ok(Tensor {
+                    dtype: DType::F16,
+                    shape: &MINE_T,
+                    data: &STACK_TABLE,
+                }),
+                "wideone.scales" | "wideone.biases" => Ok(Tensor {
+                    dtype: DType::F16,
+                    shape: &SHARED_T,
+                    data: &SHARED_TABLE,
+                }),
+                _ => Err(types::Error::UnexpectedTensor),
+            }
+        }
+        fn has(&self, key: &str) -> bool {
+            key.starts_with("s.") || key.starts_with("one.") || key.starts_with("wide.")
+        }
+        fn width(&self, _key: &str) -> Result<mlx_widths::Width, types::Error> {
+            Err(types::Error::UnexpectedTensor)
+        }
+    }
+
+    /// The shared expert's leading unit row is dropped before the rank check,
+    /// the words are seen as signed, and the tables' dtype is shared or fp32
+    /// (experts.zig:62, 123).
+    #[test]
+    fn the_shared_tensor_drops_its_unit_row_and_the_table_dtype_is_chosen() {
+        let t = Stack;
+        let words = pair(&t, "s", "one", ".weight", true).unwrap();
+        assert_eq!(words.mine.dtype, DType::I32);
+        assert_eq!(words.one.shape, [8, 2]);
+        let scales = pair(&t, "s", "one", ".scales", true).unwrap();
+        assert_eq!(scales.one.shape, [2, 2]);
+        assert_eq!(table_dtype(std::slice::from_ref(&scales), &[]), DType::BF16);
+        let wide = pair(&t, "wide", "wideone", ".scales", true).unwrap();
+        assert_eq!(table_dtype(std::slice::from_ref(&wide), std::slice::from_ref(&wide)), DType::F16);
+        // a mixed table pair falls back to fp32
+        assert_eq!(table_dtype(&[scales], &[wide]), DType::F32);
+        // a stack that does not line up is refused by name
+        assert!(pair(&t, "s", "one", ".missing", true).is_err());
     }
 }

@@ -4355,3 +4355,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/quant/experts.zig:82-85, 146-148` (`sameWidth`, `cols`) | ~6 | `crates/core/src/quant/experts.rs` | The two smallest helpers of the experts chain: **`same_width`** (the shared expert packs at the stack's width only when bits and group agree, the registry's width refusal kept) and **`cols`** (an MLX host's input columns: its group tables' columns times the group). A walk pins the agreeing and differing widths, the width refusal, and the column count. The tensor-layout helpers (`pair`, `stack`, `tableDtype`, `part`, `side`, `separate`, `colsStack`) and `experts`/`routed` follow. Core 318/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-seventy-eighth tranche of the synced census — the stack pair and table dtype)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/quant/experts.zig:59-79, 122-129` (`Pair`, `pair`, `tableDtype`) | ~30 | `crates/core/src/quant/experts.rs` | The stacking preconditions: **`Pair`** (the routed stack's and the shared expert's tensor for one suffix), **`pair`** (the shared expert's leading unit row dropped, u32 words seen as i32, and the ranks/leading dims checked, the last dim too when the widths must agree, a mismatch refused by name) and **`table_dtype`** (the shared table dtype or fp32 when the pair disagrees or the kernels do not read it as stored). A walk pins the unit-row drop, the signed words, the shared bf16 and f16 tables, a mixed pair's fp32 fallback, and the named refusal. `stack`, `part`, `side`, `separate`, `colsStack` and `experts`/`routed` follow. Core 319/0, strict clippy clean. |
