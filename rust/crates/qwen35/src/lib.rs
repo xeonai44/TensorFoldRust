@@ -30,6 +30,7 @@ pub mod spec;
 pub mod projection;
 pub mod table;
 pub mod weights_config;
+pub mod weights_modelopt;
 pub mod state;
 pub mod weights;
 
