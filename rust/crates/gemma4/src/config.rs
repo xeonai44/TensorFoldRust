@@ -641,4 +641,97 @@ mod tests {
         assert!(global[..GLOBAL_ROTATED].iter().all(|f| *f > 0.0));
         assert!(global[GLOBAL_ROTATED..].iter().all(|f| *f == 0.0));
     }
+
+    /// The fixture with `key` set to `value` (at the root when `root_eos`,
+    /// else in the text tower, the root's own end ids removed first)
+    /// (config.zig:271 boundaryFixture).
+    fn boundary_fixture(base: &str, key: &str, value: &str, root_eos: bool) -> Vec<u8> {
+        let mut doc: Value = serde_json::from_str(base).unwrap();
+        let v: Value = serde_json::from_str(value).unwrap();
+        if root_eos {
+            doc.as_object_mut().unwrap().insert(key.to_owned(), v);
+        } else {
+            let obj = doc.as_object_mut().unwrap();
+            if key == "eos_token_id" {
+                obj.remove(key);
+            }
+            obj.get_mut("text_config")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert(key.to_owned(), v);
+        }
+        serde_json::to_vec(&doc).unwrap()
+    }
+
+    /// The context is refused before any unsigned conversion in both
+    /// geometries (config.zig:287).
+    #[test]
+    fn the_context_boundaries_refuse_before_conversion() {
+        for base in [FIXTURE, FIXTURE_12B] {
+            for value in [
+                "-9223372036854775808",
+                "-1",
+                "0",
+                "262145",
+                "9223372036854775807",
+            ] {
+                assert_eq!(
+                    parse(&boundary_fixture(
+                        base,
+                        "max_position_embeddings",
+                        value,
+                        false
+                    ))
+                    .err(),
+                    Some(Error::BadGemmaContext),
+                    "{value}"
+                );
+            }
+            for value in ["1", "262144"] {
+                let c = parse(&boundary_fixture(
+                    base,
+                    "max_position_embeddings",
+                    value,
+                    false,
+                ))
+                .unwrap();
+                assert_eq!(c.context, value.parse::<usize>().unwrap());
+            }
+        }
+    }
+
+    /// The end ids are checked as a scalar and an array at the root and the
+    /// text fallback (config.zig:304).
+    #[test]
+    fn the_eos_boundaries_are_checked_at_root_and_fallback() {
+        for base in [FIXTURE, FIXTURE_12B] {
+            for root_eos in [false, true] {
+                for value in [
+                    "-1",
+                    "262144",
+                    "4294967296",
+                    "9223372036854775807",
+                    "[-1]",
+                    "[1,4294967296]",
+                    "[0,1,2,3,-1]",
+                    "[]",
+                    "null",
+                    "\"1\"",
+                ] {
+                    assert_eq!(
+                        parse(&boundary_fixture(base, "eos_token_id", value, root_eos)).err(),
+                        Some(Error::BadGemmaEos),
+                        "{value} {root_eos}"
+                    );
+                }
+                for value in ["0", "262143", "[0,262143]"] {
+                    let c =
+                        parse(&boundary_fixture(base, "eos_token_id", value, root_eos)).unwrap();
+                    assert!(c.eos_count > 0);
+                    assert!(c.eos[..c.eos_count].iter().all(|id| *id < VOCAB as u32));
+                }
+            }
+        }
+    }
 }
