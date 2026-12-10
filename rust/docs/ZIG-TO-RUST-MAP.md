@@ -4405,3 +4405,9 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/hc_control_source.zig` | 39 | `crates/qwen4/src/hc_control_source.rs` | The planted contract faults over the HC kernel text: **`Control`** (production, nan, repeat, tail, sums) and **`source`** -- production unchanged; sums rewriting the accumulation once; otherwise the four output statements (SSP, NORMED, MIXED, A) each transformed exactly once (nan-guarded, repeat-added, or dead-tailed) and, for repeat, the three kernel arguments given the repeat control binding and the text packed through `metal_control`. **`ControlError`** joins the geometry edit's refusal and the pack's. A walk (upstream has no test file) pins every planted form and the refusal of a text without the statements. Qwen4 97/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-eighty-seventh tranche of the synced census — the PLE control source)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/ple_control_source.zig` (the Metal half) | ~28 | `crates/qwen4/src/ple_control_source.rs` | The PLE kernel's planted faults: the eight fault names, **`Control`**, **`stores`** (one store at its marker: the statement's span, its assignment split, and the nan-guarded or repeat-added `qwen4_ple_control` form, or a dead tail, applied exactly once), and **`metal`** (production unchanged; sums halving the four native reductions; the three stores; for repeat the two argument bindings and the pack; the helper prepended for nan and repeat). **`Error`** joins the geometry and pack refusals. A synthetic-text walk (upstream has no test file in the Metal half) pins every fault form and the refusal. The CUDA half waits on CUDA hardware. Qwen4 98/0, strict clippy clean. |
