@@ -13,7 +13,7 @@ pub type Error = tensorfold_safetensors::Error;
 pub struct Shard {
     map: memmap2::Mmap,
     data: usize,
-    names: HashMap<String, Entry>,
+    pub names: HashMap<String, Entry>,
 }
 
 impl Shard {
