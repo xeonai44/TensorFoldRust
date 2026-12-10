@@ -4857,3 +4857,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/steer.zig` (the host half) | ~45 | `crates/qwen27/src/steer.rs` | A control vector's directions on the host: the per-layer direction and the source it is built from, the plan with the strength, the layers' ids, the directions and the per-layer lookup -- with the init that refuses an empty hidden, layer total or layer list, layer 0 or one past the total, and a direction of another width. The device buffers and the steered norm's pipeline are the Metal half. Two walks pin the lookup (covered, uncovered and past the cover) and every named refusal. Qwen27 145/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-sixty-second tranche of the synced census -- the candidate layout)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/glm/dflash_candidates.zig` | 10 | `crates/glm/src/dflash_candidates.rs` | The candidate storage boundaries allocation, gather and host readback share: the device, host and read-back spans of a rank-rows block, each the same product. A walk pins the equal spans and the empty shape. This closes the last self-contained host leaf the global census scan found in a crate the workspace has (the rest sit in families with no crate yet, the qualification queue). GLM 47/0, strict all-target clippy clean. |
