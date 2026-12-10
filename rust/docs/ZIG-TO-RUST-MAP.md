@@ -4929,3 +4929,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `cli/plan_options.zig` | 32 | `crates/cli/src/plan_options.rs` | The memory-affecting Metal plan flags with serve's defaults: the start options (context, eight lanes, whether the count is fixed or named, the prompt-cache GiB) and their one-flag parse -- a non-negative context, `auto` (eight lanes, not fixed) or a counted one (one to 128, fixed; a refused value still marks the count named, as upstream), a finite non-negative prompt cache below 2^34 GiB, an unknown flag not theirs. Two walks pin the defaults and every flag's acceptance and refusal. Tensorfold-native 28/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-seventy-fourth tranche of the synced census -- the TFQ3 output preflight)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `cli/tfq3_cli_output.zig` | 70 | `crates/cli/src/tfq3_cli_output.rs` | Source/output alias and existing-output preflight for TFQ3 conversion: the canonical source and output paths (an existing path resolved directly, a missing basename through its real parent), an overlap of either inside the other refused before conversion, and an output that is absent (fine), empty (fine) or non-empty (refused unless allowed). The error writer is the caller's. Two walks pin the preflight's outcomes with their messages, the overlap edges, the canonicalization of a missing basename and whole-component containment. Tensorfold-native 30/0, strict all-target clippy clean. |
