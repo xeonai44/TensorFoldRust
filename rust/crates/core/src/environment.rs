@@ -164,3 +164,51 @@ pub fn is_real(kind: Kind) -> bool {
 pub const ALIAS_RETIRE: &str = "1.4.0";
 
 pub use crate::environment_words as words;
+
+use crate::environment_rules::{DSV41_RULES, SAFE_RULES, STOCK_RULES, inkling2_rules};
+
+/// Every rule in table order: the stock, safe, DeepSeek-V4.1 and Inkling 2
+/// rows (environment.zig:303 rules).
+pub fn rules() -> impl Iterator<Item = &'static Rule> {
+    STOCK_RULES
+        .iter()
+        .chain(SAFE_RULES.iter())
+        .chain(DSV41_RULES.iter())
+        .chain(inkling2_rules().iter())
+}
+
+/// A dotted version's numeric triple, or none for text this reader does not
+/// take (Zig's SemanticVersion refusal).
+fn version_triple(text: &str) -> Option<[u64; 3]> {
+    let mut parts = text.split('.');
+    let mut out = [0u64; 3];
+    for (i, part) in parts.by_ref().take(3).enumerate() {
+        out[i] = part.parse().ok()?;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(out)
+}
+
+/// The rule a retired alias names, when `version` is at or past its
+/// retirement (environment.zig:305 retired).
+pub fn retired(name: &str, version: &str) -> Option<Rule> {
+    let r = rules().find(|r| r.name == name)?;
+    let at = version_triple(r.retire?)?;
+    let now = version_triple(version)?;
+    (now >= at).then_some(*r)
+}
+
+/// The row a name has (environment.zig:314 rule).
+///
+/// # Panics
+/// When the name is unregistered.
+pub fn rule(name: &str) -> Rule {
+    for r in rules() {
+        if r.name == name {
+            return *r;
+        }
+    }
+    panic!("unregistered strict environment parser")
+}
