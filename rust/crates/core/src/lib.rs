@@ -40,6 +40,7 @@ pub mod environment;
 pub mod environment_flags;
 pub mod environment_read;
 pub mod environment_rules;
+pub mod environment_valid_cases;
 pub mod environment_words;
 #[cfg(target_os = "macos")]
 pub mod file_identity;
