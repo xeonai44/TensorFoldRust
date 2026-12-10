@@ -719,3 +719,22 @@ leave it half-done.
 **Consequences:** No tranche is claimed for it yet. Everything else in the workspace
 stays green (1479/0, strict all-target clippy clean); the qwen27 attention path stays
 at the older revision until the atomic sync lands.
+
+## ADR-039: The qwen35 family config and profile re-sync before the weights chain
+
+**Context:** The remaining `families/qwen3_5/weights` modules (`table`, `host`,
+`checkpoint`, `slicing`, `projection`) sit on the family config, and the port's
+`crates/qwen35/src/config.rs` is an older, 2B-specific revision (359 lines: fixed
+constants, `parse`, `linear`) while upstream's is 584 lines with `Spec`, `geometry`,
+`declared`, `textTower`, `pickObject`, `isTied` and the `checks` re-export. The same
+turn found `core/profile.zig` (315 lines, a reviewed switch registry with ~70 entries and
+26 consumers) unported; the tiny `cuda_request_starts` module needs only its `lookup`.
+
+**Decision:** Do not start either re-sync at the end of a session. Both are
+multi-part units -- profile's enum/table/logic, the qwen35 config with its many
+consumers -- and half-porting either would leave the workspace inconsistent. The next
+sessions take them whole: profile first (it unblocks 26 sites across families), then the
+qwen35 family config, then the weights chain.
+
+**Consequences:** No tranche is claimed for them yet. Everything landed stays green
+(core 336/0 on macOS and 288/0 on Linux, workspace 1541/0, strict all-target clippy clean).

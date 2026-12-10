@@ -4591,3 +4591,7 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 ## Fixed (Phase 3, the workspace's Linux build)
 
 The first Linux build (on the Ubuntu machine, Rust 1.98) found the port's gating errors, now fixed: `libc` is a Unix-wide dependency of core rather than macOS-only (its socket and mapping calls are), the pure modules `fsr_arena`, `modelopt` and `norms_ref` are no longer macOS-gated, the Metal-only modules (`affine_mm`, `frags`, `hc`, `hc_activation_metal_impl`, `hc_pointwise_metal_impl`, `lane_projection`, `moe_route`, `owned`, `weight_only_metal_impl`) and the macOS-specific `paced_read` are, and the `fsr_trace` plan walk is gated with the plan it reads. `cargo check` and `cargo test` of `tensorfold-core` and `tensorfold-safetensors` pass on Linux (288 + 8 walks), and macOS is unchanged (core 336/0, workspace check passing).
+
+## Recorded (Phase 3, the profile and qwen35-config base)
+
+`core/profile.zig` (315 lines: the switch enum, the reviewed entry table, the environment-first lookup) and the qwen35 family config (584 upstream lines against the port's 359, with `Spec`/`geometry` and the checks) are the next bases; they re-sync whole before the weights chain (ADR-039). Nothing is half-ported.
