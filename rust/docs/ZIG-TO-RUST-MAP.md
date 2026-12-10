@@ -4989,3 +4989,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/flashnext/env_validate.zig` | 13 | `crates/flashnext/src/env_validate.rs` | The startup check over the completed environment registry: every Flash Next-scoped row parsed as its later reader parses it, with the registry's injectable scope check, and the loader's own `BadLoadThreads` kept for a malformed `TF_FLASHNEXT_LOAD_THREADS` in the process environment. `Error` is the two refusals. A walk pins an unset table, a valid thread count and a malformed setting's plain refusal (the thread-count error needs the process environment, as upstream's fallback reads it). Flashnext 196/0, strict all-target clippy clean (the crate is Metal-bound, so no Linux check).
+
+## Ported (Phase 3, five-hundred-eighty-fourth tranche of the synced census -- the MLA pool prefix move)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/glm/pool_move.zig` | 18 | `crates/glm/src/pool_move.rs` | The shared MLA prefixes moved after GPU completion: the geometry named (KV latent, index width, pool rows) and a block's four views, with the move of `at` rows from one pool region to another at each buffer's stride (the pool's rows a kpool and one more), the overlapping case in memmove order -- Rust's `copy_within` where the Zig picks forwards or backwards by the addresses. A walk pins each stride's destination and an overlapping move that keeps its source. GLM 49/0, strict all-target clippy clean. |
