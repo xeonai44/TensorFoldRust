@@ -827,7 +827,7 @@ mod tests {
         // the checksum over the trellis, channel and block bytes of the unit read
         let trellis = vec![0u8; unit_bytes];
         let chan = &channel[(units + 1) * 256..][..256];
-        let block = &blocks[1 * hidden / 64..][..hidden / 64];
+        let block = &blocks[hidden / 64..][..hidden / 64];
         let mut hasher = xxhash64::Hasher::init(0);
         hasher.update(&trellis);
         hasher.update(chan);
