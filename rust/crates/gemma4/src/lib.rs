@@ -4,4 +4,6 @@
 //! docs/ZIG-TO-RUST-MAP.md for status.
 
 pub mod config;
+#[cfg(target_os = "macos")]
+pub mod fused_lane;
 pub mod widths;
