@@ -4983,3 +4983,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `platform/environment_valid_cases.zig`, `environment_inkling2_valid.zig` | ~600 | `crates/core/src/environment_valid_cases.rs` | The valid forms of each environment setting and the number each reads as, converted exactly from the source texts: 570 cases (the stock, safe, DeepSeek and Inkling 2 tables together) with the shared-default rows by backend and Apple GPU generation. A walk parses **every one of the 570** through the ported `parse` and checks its number -- upstream's own environment_test check -- which also drove three real fixes in the parse: Zig's base-0 auto-detected radix now mirrored, the DeepSeek rules converted in, and the case table's `\r` escape decoded correctly. Core 376/0 on macOS and the twelve environment walks on the Ubuntu box, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-eighty-third tranche of the synced census -- the Flash Next startup check)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/flashnext/env_validate.zig` | 13 | `crates/flashnext/src/env_validate.rs` | The startup check over the completed environment registry: every Flash Next-scoped row parsed as its later reader parses it, with the registry's injectable scope check, and the loader's own `BadLoadThreads` kept for a malformed `TF_FLASHNEXT_LOAD_THREADS` in the process environment. `Error` is the two refusals. A walk pins an unset table, a valid thread count and a malformed setting's plain refusal (the thread-count error needs the process environment, as upstream's fallback reads it). Flashnext 196/0, strict all-target clippy clean (the crate is Metal-bound, so no Linux check).

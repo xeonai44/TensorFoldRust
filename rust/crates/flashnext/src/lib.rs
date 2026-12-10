@@ -22,6 +22,7 @@ pub mod cuda_norms;
 pub mod dense;
 #[cfg(target_os = "macos")]
 pub mod engine;
+pub mod env_validate;
 pub mod engine_warm;
 pub mod engine_widths;
 pub mod forward_graph;
