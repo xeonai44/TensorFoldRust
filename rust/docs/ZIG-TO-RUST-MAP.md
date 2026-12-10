@@ -4833,3 +4833,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/identity.zig`, `server/hf_eos_fixture.zig` | 45 | `crates/server/src/identity.rs`, `crates/server/src/hf_eos_fixture.rs` | The identity /health names beside the model (the release always, the engine's first backend, the picked GPU's name; empty fields left out) -- upstream's comptime introspection resolved by the caller -- and the small real tokenizer directory the HfText/HTTP EOS regressions write (a two-special-token BPE, config, tokenizer config, an optional generation document, removed on deinit). Two walks pin the identity's fields and the fixture's written files. Server 253/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fifty-eighth tranche of the synced census -- the chat deltas)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/chat_delta.zig` + `reply_text.zig:584` (`deltaOf`) | 12 | `crates/server/src/chat_delta.rs`, `crates/server/src/reply_text.rs` | The deltas the reply and wire endpoints share: `deltaOf` (one object with a key set to a text) and the role delta that opens a reply. A walk pins the role delta and a content one. `thinking_reserve` still waits on an engine request with `max_tokens`/`answer_max` (the port's `StreamStart` has only `think_end`), recorded. Server 254/0, strict all-target clippy clean. |

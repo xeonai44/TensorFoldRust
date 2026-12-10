@@ -184,3 +184,4 @@ pub mod responses_background_request;
 pub mod cli_fsr;
 pub mod identity;
 pub mod hf_eos_fixture;
+pub mod chat_delta;

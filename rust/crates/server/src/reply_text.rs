@@ -13,7 +13,10 @@ pub struct Markers {
 }
 
 /// Qwen's think block. Upstream: `think_markers` (reply_text.zig:7).
-pub const THINK_MARKERS: Markers = Markers { open: "", close: "</think>" };
+pub const THINK_MARKERS: Markers = Markers {
+    open: "",
+    close: "</think>",
+};
 
 /// The opener a reply writes itself when its template leaves the think block to
 /// it. Upstream: `think_open` (reply_text.zig:9).
@@ -38,6 +41,13 @@ pub const CALLS: [(&str, &str); 3] = [
 
 /// `text.find(tag, from)` led by a scan for the tag's first byte.
 /// Upstream: `findTag` (reply_text.zig:19).
+/// One delta object: `key` set to `text` (reply_text.zig:584 deltaOf).
+pub fn delta_of(key: &str, text: &str) -> serde_json::Value {
+    let mut o = serde_json::Map::new();
+    o.insert(key.to_owned(), serde_json::Value::String(text.to_owned()));
+    serde_json::Value::Object(o)
+}
+
 pub fn find_tag(text: &str, from: usize, tag: &str) -> Option<usize> {
     let (text, tag) = (text.as_bytes(), tag.as_bytes());
     if tag.is_empty() {
@@ -322,7 +332,10 @@ fn space_at(s: &str, i: usize) -> usize {
     if i + n > bytes.len() || n == 0 {
         return 0;
     }
-    let cp = match std::str::from_utf8(&bytes[i..i + n]).ok().and_then(|r| r.chars().next()) {
+    let cp = match std::str::from_utf8(&bytes[i..i + n])
+        .ok()
+        .and_then(|r| r.chars().next())
+    {
         Some(c) => c as u32,
         None => return 0,
     };
@@ -390,11 +403,7 @@ impl<'a> Stops<'a> {
                 }
             }
         }
-        if best.is_some() {
-            Some(which)
-        } else {
-            None
-        }
+        if best.is_some() { Some(which) } else { None }
     }
 
     /// Tokens the engine's stop check decodes: the longest stop's bytes plus 8
