@@ -5,6 +5,8 @@
 //! table and pool follow.
 
 use crate::kv_groups::{self as groups, Group};
+use crate::kv_pool_retire::{self as retirement, Retired};
+use crate::kv_reclaim::{Chain, Reclaim};
 
 /// Slots a plan sets aside for snapshots when the caller names no count
 /// (kv_pool.zig:76).
@@ -331,6 +333,638 @@ fn own_pages(l: &Layout, b: &Budget) -> u64 {
     }
 }
 
+/// A pool's lane-memory refusal (kv_pool.zig's `error.LaneMemory`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LaneMemory;
+
+impl std::fmt::Display for LaneMemory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LaneMemory")
+    }
+}
+
+impl std::error::Error for LaneMemory {}
+
+/// Releasing a page no holder past its leases holds (kv_pool.zig:348).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotHeld;
+
+/// A take past the lease's promise (kv_pool.zig:409).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PastReservation;
+
+/// A cover's refusal: the take's or the table's.
+pub enum CoverError {
+    PastReservation,
+    Table(Box<dyn std::error::Error>),
+}
+
+impl From<PastReservation> for CoverError {
+    fn from(_: PastReservation) -> Self {
+        CoverError::PastReservation
+    }
+}
+
+impl std::fmt::Display for CoverError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CoverError::PastReservation => f.write_str("PastReservation"),
+            CoverError::Table(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::fmt::Debug for CoverError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+/// Where a stream's page table goes on the device (kv_pool.zig:196 Table);
+/// upstream's function pointer and ctx are the trait.
+pub trait Table {
+    fn write(&mut self, ids: &[u32], from: usize) -> Result<(), Box<dyn std::error::Error>>;
+}
+
+/// Called after each outermost change to the pool's counts
+/// (kv_pool.zig:211).
+pub type Notify = Box<dyn Fn(&Pool)>;
+
+/// What an idle pool must show (kv_pool.zig:227).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Census {
+    pub total: usize,
+    pub free: usize,
+    pub promised: usize,
+    pub kept: usize,
+    pub leased: usize,
+    pub pending: usize,
+}
+
+/// The core owner of page ids: holders a page, the free list and the promised
+/// count (kv_pool.zig:230 Pool).
+#[derive(Default)]
+pub struct Pool {
+    /// Holders a page: each lease that maps it once, the store once.
+    pub refs: Vec<u32>,
+    /// Of those, the leases'.
+    pub leased: Vec<u32>,
+    /// A stack of free ids, `nfree` deep.
+    pub free: Vec<u32>,
+    pub nfree: usize,
+    pub promised: usize,
+    /// One non-lease holder, so eviction can free the page.
+    pub nreclaimable: usize,
+    /// Pages with a holder beyond their leases; may also be leased.
+    pub nkept: usize,
+    /// Pages mapped by at least one lease, counted once.
+    pub nleased: usize,
+    pub page_bytes: u64,
+    /// The stores a promise or a hold asks, in the order they joined.
+    pub reclaims: Chain,
+    /// The lane host whose ledger counts the pool.
+    pub host: Option<*const ()>,
+    pub notify: Option<Notify>,
+    /// The lane host's ledger, the only test a promise passes; none: the
+    /// pool's own pages.
+    pub ledger: Option<Box<dyn Fn(usize) -> usize>>,
+    /// Public changes in progress: the outermost one notifies.
+    pub depth: u8,
+    /// Pages a lease gave back mid-stream, until their readers are done.
+    pub retired: Retired,
+    pub freed: Option<Box<dyn Fn(u32)>>,
+}
+
+impl Pool {
+    /// `count` pages, page 0 taken first (kv_pool.zig:249 init).
+    pub fn init(count: usize, page_bytes: u64) -> Pool {
+        let mut free = vec![0u32; count];
+        for (i, f) in free.iter_mut().enumerate() {
+            *f = (count - 1 - i) as u32;
+        }
+        Pool {
+            free,
+            nfree: count,
+            page_bytes,
+            refs: vec![0; count],
+            leased: vec![0; count],
+            ..Pool::default()
+        }
+    }
+
+    pub fn total(&self) -> usize {
+        self.refs.len()
+    }
+
+    /// Pages free and not promised to a stream.
+    pub fn available(&self) -> usize {
+        self.nfree - self.promised
+    }
+
+    /// Pages the store alone holds whose readers are done.
+    pub fn reclaimable(&self) -> usize {
+        self.nreclaimable - retirement::waiting(self)
+    }
+
+    /// Whether `need` pages could be promised now, the store's idle pages
+    /// counted.
+    pub fn fits(&self, need: usize) -> bool {
+        self.available() + self.reclaimable() >= self.want(need)
+    }
+
+    /// The available pages at which `n` more fit: the ledger's answer, or
+    /// `n` on the pool's own pages.
+    fn want(&self, n: usize) -> usize {
+        match &self.ledger {
+            Some(g) => g(n),
+            None => n,
+        }
+    }
+
+    /// A page's bytes as a ledger counts them, one at least.
+    pub fn unit(&self) -> u64 {
+        self.page_bytes.max(1)
+    }
+
+    /// The counts an idle server logs (kv_pool.zig:300).
+    pub fn census(&self) -> Census {
+        Census {
+            total: self.total(),
+            free: self.nfree,
+            promised: self.promised,
+            kept: self.nkept,
+            leased: self.nleased,
+            pending: self.retired.pending.len(),
+        }
+    }
+
+    /// Ownership changes update page classes once (kv_pool.zig:305).
+    fn ownership(&mut self, id: usize, refs: u32, leased: u32) {
+        let r = self.refs[id];
+        let l = self.leased[id];
+        self.nreclaimable = self.nreclaimable - usize::from(r == 1 && l == 0)
+            + usize::from(refs == 1 && leased == 0);
+        self.nkept = self.nkept - usize::from(r > l) + usize::from(refs > leased);
+        self.nleased = self.nleased - usize::from(l > 0) + usize::from(leased > 0);
+        self.refs[id] = refs;
+        self.leased[id] = leased;
+    }
+
+    /// A lease gives back its reference; its last reference frees the page, or
+    /// holds it while its readers run (kv_pool.zig:316).
+    ///
+    /// # Panics
+    /// When the page has no lease to give back.
+    pub fn unlease(&mut self, id: u32) {
+        let i = id as usize;
+        if self.leased[i] == 0 || self.refs[i] < self.leased[i] {
+            panic!("kv pool: page {id} released with no holder");
+        }
+        self.ownership(i, self.refs[i] - 1, self.leased[i] - 1);
+        if self.refs[i] == 0 {
+            retirement::free_or_pend(self, id);
+        }
+    }
+
+    pub fn idle(&self) -> bool {
+        let c = self.census();
+        c.promised == 0 && c.leased == 0 && retirement::idle(self) && c.free + c.kept == c.total
+    }
+
+    /// How many hold the page: each lease that maps it, and the store.
+    pub fn holders(&self, id: u32) -> u32 {
+        self.refs[id as usize]
+    }
+
+    /// One more holder of a held page (kv_pool.zig:333).
+    ///
+    /// # Panics
+    /// When the page is free.
+    pub fn retain(&mut self, id: u32) {
+        self.enter();
+        let i = id as usize;
+        if self.refs[i] == 0 {
+            panic!("kv pool: page {id} retained while free");
+        }
+        self.ownership(i, self.refs[i] + 1, self.leased[i]);
+        self.leave();
+    }
+
+    /// One holder fewer; the last one's release frees the page
+    /// (kv_pool.zig:341).
+    ///
+    /// # Panics
+    /// When nobody holds the page.
+    pub fn release(&mut self, id: u32) {
+        self.enter();
+        if self.drop(id).is_err() {
+            panic!("kv pool: page {id} released with no holder");
+        }
+        self.leave();
+    }
+
+    /// [`release`] as an error when no holder but the leases' holds the page
+    /// (kv_pool.zig:348).
+    ///
+    /// # Errors
+    /// [`NotHeld`] when only the leases hold it.
+    pub fn drop(&mut self, id: u32) -> Result<(), NotHeld> {
+        self.enter();
+        let out = self.drop_inner(id);
+        self.leave();
+        out
+    }
+
+    fn drop_inner(&mut self, id: u32) -> Result<(), NotHeld> {
+        let i = id as usize;
+        if self.refs[i] <= self.leased[i] {
+            return Err(NotHeld);
+        }
+        self.ownership(i, self.refs[i] - 1, self.leased[i]);
+        if self.refs[i] == 0 {
+            retirement::free_or_pend(self, id);
+        }
+        Ok(())
+    }
+
+    /// Promise `n` more pages to `l`, the store reclaiming first if it must
+    /// (kv_pool.zig:357).
+    ///
+    /// # Errors
+    /// [`LaneMemory`] when they do not fit.
+    pub fn promise(&mut self, l: &mut Lease, n: usize) -> Result<(), LaneMemory> {
+        self.enter();
+        let out = self.promise_inner(l, n);
+        self.leave();
+        out
+    }
+
+    fn promise_inner(&mut self, l: &mut Lease, n: usize) -> Result<(), LaneMemory> {
+        self.reclaim_for(n);
+        if self.available() < self.want(n) {
+            return Err(LaneMemory);
+        }
+        // a sub-count of the ledger's: it passed the ledger's test above
+        self.promised += n;
+        l.promised += n;
+        Ok(())
+    }
+
+    /// `out.len()` free pages the store holds itself (kv_pool.zig:367).
+    pub fn hold(&mut self, out: &mut [u32]) -> bool {
+        self.enter();
+        let taken = self.hold_inner(out);
+        self.leave();
+        taken
+    }
+
+    fn hold_inner(&mut self, out: &mut [u32]) -> bool {
+        self.reclaim_for(out.len());
+        if self.available() < self.want(out.len()) {
+            return false;
+        }
+        for id in out.iter_mut() {
+            self.nfree -= 1;
+            *id = self.free[self.nfree];
+            self.ownership(*id as usize, 1, 0);
+        }
+        true
+    }
+
+    /// `r` joins the stores a promise or a hold asks (kv_pool.zig:381).
+    ///
+    /// # Errors
+    /// The chain's refusal for a repeat or a full chain.
+    pub fn join_reclaim(
+        &mut self,
+        r: Box<dyn Reclaim>,
+    ) -> Result<(), crate::kv_reclaim::ChainError> {
+        self.reclaims.join(r)
+    }
+
+    /// The store at index `i` leaves the chain (kv_pool.zig:386).
+    pub fn leave_reclaim(&mut self, i: usize) {
+        self.reclaims.leave(i);
+    }
+
+    /// Each store in join order is asked for the pages `n` more need
+    /// (kv_pool.zig:391).
+    fn reclaim_for(&mut self, n: usize) {
+        let want = self.want(n);
+        if self.available() >= want {
+            return;
+        }
+        let _ = self.reclaims.reclaim(want);
+    }
+
+    /// The part of `l`'s promise it has not taken goes back
+    /// (kv_pool.zig:400).
+    pub fn unpromise(&mut self, l: &mut Lease) {
+        self.enter();
+        self.promised -= l.promised;
+        l.promised = 0;
+        // the promises owed for its retired pages, too
+        retirement::forget(self, l);
+        self.leave();
+    }
+
+    /// A free page from `l`'s promise, appended to its table
+    /// (kv_pool.zig:409).
+    ///
+    /// # Errors
+    /// [`PastReservation`] when the promise is spent.
+    pub fn take(&mut self, l: &mut Lease) -> Result<u32, PastReservation> {
+        self.enter();
+        let out = self.take_inner(l);
+        self.leave();
+        out
+    }
+
+    fn take_inner(&mut self, l: &mut Lease) -> Result<u32, PastReservation> {
+        if l.promised == 0 {
+            return Err(PastReservation);
+        }
+        self.nfree -= 1;
+        let id = self.free[self.nfree];
+        self.ownership(id as usize, 1, 1);
+        l.promised -= 1;
+        self.promised -= 1;
+        l.ids.push(id);
+        Ok(id)
+    }
+
+    /// Pages a store's resume retained for this stream, at the head of its
+    /// table (kv_pool.zig:424).
+    pub fn adopt(&mut self, l: &mut Lease, ids: &[u32]) {
+        self.enter();
+        l.ids.extend_from_slice(ids);
+        for id in ids {
+            let (r, leased) = (self.refs[*id as usize], self.leased[*id as usize]);
+            self.ownership(*id as usize, r, leased + 1);
+        }
+        self.leave();
+    }
+
+    /// The stream's page `i` swapped for the store's copy `id` of the same
+    /// tokens (kv_pool.zig:435).
+    pub fn share(&mut self, l: &mut Lease, i: usize, id: u32) {
+        self.enter();
+        let old = l.ids[i];
+        if old == id {
+            self.leave();
+            return;
+        }
+        self.retain(id);
+        let (r, leased) = (self.refs[id as usize], self.leased[id as usize]);
+        self.ownership(id as usize, r, leased + 1);
+        l.ids[i] = id;
+        if old != retirement::NONE {
+            self.unlease(old);
+        }
+        self.leave();
+    }
+
+    /// `l` covers `n` pages, taken from its promise, and the new entries reach
+    /// `table`; a failure takes them back (kv_pool.zig:447).
+    ///
+    /// # Errors
+    /// A spent promise or the table's write.
+    pub fn cover(
+        &mut self,
+        l: &mut Lease,
+        n: usize,
+        table: Option<&mut dyn Table>,
+    ) -> Result<(), CoverError> {
+        self.enter();
+        let out = self.cover_inner(l, n, table);
+        self.leave();
+        out
+    }
+
+    fn cover_inner(
+        &mut self,
+        l: &mut Lease,
+        n: usize,
+        table: Option<&mut dyn Table>,
+    ) -> Result<(), CoverError> {
+        let old = l.ids.len();
+        let mut result = Ok(());
+        while l.ids.len() < n {
+            if let Err(e) = self.take(l) {
+                result = Err(e.into());
+                break;
+            }
+        }
+        if result.is_ok()
+            && let Some(t) = table
+            && l.ids.len() > old
+            && let Err(e) = t.write(&l.ids, old)
+        {
+            result = Err(CoverError::Table(e));
+        }
+        if result.is_err() {
+            self.shrink(l, old);
+        }
+        result
+    }
+
+    /// [`cover`] for an empty table: n consecutive ids from a multiple of
+    /// `step` when they are free, else as `cover` (kv_pool.zig:457).
+    ///
+    /// # Errors
+    /// As [`cover`].
+    pub fn cover_run(
+        &mut self,
+        l: &mut Lease,
+        n: usize,
+        step: usize,
+        table: Option<&mut dyn Table>,
+    ) -> Result<(), CoverError> {
+        self.enter();
+        let out = self.cover_run_inner(l, n, step, table);
+        self.leave();
+        out
+    }
+
+    fn cover_run_inner(
+        &mut self,
+        l: &mut Lease,
+        n: usize,
+        step: usize,
+        table: Option<&mut dyn Table>,
+    ) -> Result<(), CoverError> {
+        if !l.ids.is_empty() || n == 0 || l.promised < n {
+            return self.cover(l, n, table);
+        }
+        let Some(start) = self.find_aligned(n, step) else {
+            return self.cover(l, n, table);
+        };
+        self.claim_at(l, start, n);
+        for i in 0..n {
+            l.ids.push(start + i as u32); // held as `take` holds a page
+        }
+        if let Some(t) = table
+            && let Err(e) = t.write(&l.ids, 0)
+        {
+            self.shrink(l, 0);
+            return Err(CoverError::Table(e));
+        }
+        Ok(())
+    }
+
+    /// `l`'s table back to `n` pages, the rest to its promise
+    /// (kv_pool.zig:470).
+    pub fn trim(&mut self, l: &mut Lease, n: usize) {
+        self.enter();
+        self.shrink(l, n);
+        self.leave();
+    }
+
+    /// Pages past `n` go back to the promise (kv_pool.zig:477).
+    fn shrink(&mut self, l: &mut Lease, n: usize) {
+        while l.ids.len() > n {
+            let id = l.ids.pop().expect("longer than n");
+            if id == retirement::NONE {
+                continue;
+            }
+            self.unlease(id);
+            l.promised += 1;
+            self.promised += 1;
+        }
+    }
+
+    /// The first id of `k` consecutive free pages, highest first, or none
+    /// (kv_pool.zig:488).
+    pub fn find_run(&self, k: usize) -> Option<u32> {
+        if k == 0 || k > self.refs.len() {
+            return None;
+        }
+        let mut end = self.refs.len();
+        while end >= k {
+            let start = end - k;
+            match (start..end).find(|i| self.refs[*i] != 0 || retirement::held(self, *i)) {
+                Some(busy) => end = busy,
+                None => return Some(start as u32),
+            }
+        }
+        None
+    }
+
+    /// The highest first id of `k` free consecutive pages at a multiple of
+    /// `step`, or none (kv_pool.zig:502).
+    pub fn find_aligned(&self, k: usize, step: usize) -> Option<u32> {
+        if k == 0 || k > self.refs.len() || step == 0 {
+            return None;
+        }
+        let mut start = (self.refs.len() - k) / step * step;
+        loop {
+            if self.refs[start..start + k].iter().all(|r| *r == 0)
+                && !retirement::any_held(self, start, k)
+            {
+                return Some(start as u32);
+            }
+            if start < step {
+                return None;
+            }
+            start -= step;
+        }
+    }
+
+    /// `k` consecutive pages from `l`'s promise, held as one run until
+    /// releaseRun; none: no such run is free now (kv_pool.zig:512).
+    pub fn claim_run(&mut self, l: &mut Lease, k: usize) -> Option<u32> {
+        self.enter();
+        let out = self.claim_run_inner(l, k);
+        self.leave();
+        out
+    }
+
+    fn claim_run_inner(&mut self, l: &mut Lease, k: usize) -> Option<u32> {
+        if l.promised < k {
+            return None;
+        }
+        let start = self.find_run(k)?;
+        self.claim_at(l, start, k);
+        Some(start)
+    }
+
+    /// Free pages `[start, start + k)` held by `l`, from its promise
+    /// (kv_pool.zig:522).
+    fn claim_at(&mut self, l: &mut Lease, start: u32, k: usize) {
+        let mut n: usize = 0;
+        for i in 0..self.nfree {
+            let id = self.free[i];
+            if id < start || id >= start + k as u32 {
+                self.free[n] = id;
+                n += 1;
+            }
+        }
+        assert_eq!(n + k, self.nfree);
+        self.nfree = n;
+        for i in start as usize..start as usize + k {
+            self.refs[i] = 1;
+            // held as a lease holds its pages: never the store's to reclaim
+            self.leased[i] = 1;
+        }
+        // every page in this free run gained its first lease and no other holder
+        self.nleased += k;
+        l.promised -= k;
+        self.promised -= k;
+    }
+
+    /// A run claimed at `start` goes back to the free pages
+    /// (kv_pool.zig:538).
+    ///
+    /// # Panics
+    /// When a page is not a run's.
+    pub fn release_run(&mut self, start: u32, k: usize) {
+        self.enter();
+        for id in start..start + k as u32 {
+            if self.refs[id as usize] != 1 || self.leased[id as usize] != 1 {
+                panic!("kv pool: run page {id} released while not a run's");
+            }
+            self.ownership(id as usize, 0, 0);
+            retirement::free_or_pend(self, id);
+        }
+        self.leave();
+    }
+
+    pub fn enter(&mut self) {
+        self.depth += 1;
+    }
+
+    pub fn leave(&mut self) {
+        self.depth -= 1;
+        if self.depth == 0
+            && let Some(n) = &self.notify
+        {
+            n(self);
+        }
+    }
+
+    /// The stream ended: its promise and every page it holds go back
+    /// (kv_pool.zig:558).
+    pub fn finish(&mut self, l: &mut Lease) {
+        self.enter();
+        self.unpromise(l);
+        for id in &l.ids {
+            if *id != retirement::NONE {
+                self.unlease(*id);
+            }
+        }
+        l.ids.clear();
+        *l = Lease::default();
+        self.leave();
+    }
+
+    /// The tier's notice that `id` is free again.
+    pub(crate) fn page_freed(&self, id: u32) {
+        if let Some(f) = &self.freed {
+            f(id);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -494,5 +1128,83 @@ mod tests {
         let (gib, most) = holding(&l, &b, 2);
         assert_eq!(gib, Some(1));
         assert_eq!(most, 2);
+    }
+
+    /// A promise hands out the free pages low first, a take past it refuses,
+    /// and a finish gives everything back (kv_pool.zig:409-565).
+    #[test]
+    fn a_promise_hands_out_pages_and_a_finish_gives_them_back() {
+        let mut p = Pool::init(3, 4096);
+        let mut l = Lease::default();
+        assert_eq!(p.available(), 3);
+        p.promise(&mut l, 2).unwrap();
+        assert_eq!(p.available(), 1);
+        // page 0 is taken first
+        assert_eq!(p.take(&mut l).unwrap(), 0);
+        assert_eq!(p.take(&mut l).unwrap(), 1);
+        assert_eq!(p.take(&mut l), Err(PastReservation));
+        p.finish(&mut l);
+        assert_eq!(p.available(), 3);
+        assert!(p.idle());
+    }
+
+    /// A hold takes pages for the store itself and a release gives them back
+    /// (kv_pool.zig:367).
+    #[test]
+    fn a_store_hold_takes_and_releases() {
+        let mut p = Pool::init(2, 4096);
+        let mut ids = [0u32; 2];
+        assert!(p.hold(&mut ids));
+        assert_eq!(ids, [0, 1]);
+        assert_eq!(p.holders(0), 1);
+        assert_eq!(p.census().kept, 2);
+        p.release(ids[0]);
+        p.release(ids[1]);
+        assert_eq!(p.available(), 2);
+        assert!(!p.hold(&mut [0u32; 3]));
+    }
+
+    /// A retired page waits on its readers, then frees, its promise granted
+    /// (kv_pool.zig:40-114).
+    #[test]
+    fn a_retired_page_settles_and_its_promise_is_granted() {
+        let mut p = Pool::init(2, 4096);
+        let mut l = Lease::default();
+        p.promise(&mut l, 1).unwrap();
+        let id = p.take(&mut l).unwrap();
+        assert_eq!(id, 0);
+        // the lease's page leaves mid-stream at forward token 5
+        retirement::retire(&mut p, &mut l, 0, 5);
+        assert_eq!(l.ids[0], retirement::NONE);
+        assert!(retirement::held(&p, 0));
+        assert_eq!(p.retired.pending, [0]);
+        assert!(!p.idle());
+        // the readers up to 5 are done: the page frees and the promise returns
+        retirement::settle(&mut p, 5).unwrap();
+        assert!(!retirement::held(&p, 0));
+        assert_eq!(l.promised, 1);
+        // the granted promise is outstanding until the lease is done
+        assert!(!p.idle());
+        p.finish(&mut l);
+        assert!(p.idle());
+        assert_eq!(p.available(), 2);
+    }
+
+    /// A run is claimed from a promise at the highest aligned start and given
+    /// back whole (kv_pool.zig:488-546).
+    #[test]
+    fn a_run_is_claimed_aligned_and_released() {
+        let mut p = Pool::init(4, 4096);
+        let mut l = Lease::default();
+        p.promise(&mut l, 2).unwrap();
+        assert_eq!(p.find_run(2), Some(2));
+        assert_eq!(p.find_aligned(2, 2), Some(2));
+        let start = p.claim_run(&mut l, 2).unwrap();
+        assert_eq!(start, 2);
+        assert_eq!(p.holders(2), 1);
+        assert_eq!(p.census().leased, 2);
+        p.release_run(start, 2);
+        assert_eq!(p.available(), 4);
+        p.finish(&mut l);
     }
 }
