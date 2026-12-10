@@ -25,6 +25,7 @@ pub mod model;
 pub mod qualify;
 pub mod snapshot;
 pub mod shard;
+pub mod slicing;
 pub mod spec;
 pub mod table;
 pub mod weights_config;

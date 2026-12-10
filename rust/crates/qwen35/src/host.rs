@@ -232,6 +232,7 @@ pub struct Linear<'a> {
     pub dt_bias: Tensor<'a>,
     pub gnorm: Tensor<'a>,
     pub out: Projection<'a>,
+    pub mlp: Mlp<'a>,
 }
 
 /// A full-attention layer's tensors (host.zig:139 Full).
@@ -245,6 +246,24 @@ pub struct Full<'a> {
     pub o: Projection<'a>,
     pub q_norm: Tensor<'a>,
     pub k_norm: Tensor<'a>,
+    pub mlp: Mlp<'a>,
+}
+
+/// A layer's MLP: a dense one or the routed experts (host.zig:121 Mlp).
+#[derive(Clone, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "mirrors upstream's union; one layer lives on the host at a time"
+)]
+pub enum Mlp<'a> {
+    Dense(DenseMlp<'a>),
+    Routed(tensorfold_core::quant::experts::Routed<'a>),
+}
+
+/// One layer's tensors (host.zig:154 Layer; the port owns its bytes).
+#[derive(Clone, Debug)]
+pub struct Layer<'a> {
+    pub body: Body<'a>,
 }
 
 /// One layer's body (host.zig:151 Body).
