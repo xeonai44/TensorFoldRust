@@ -37,6 +37,36 @@ impl Default for Descriptor {
     }
 }
 
+impl Descriptor {
+    /// The record's bytes in the kernels' ABI order, every word
+    /// native-endian (the port's safe shape of upstream's
+    /// `sliceAsBytes(descriptors)`).
+    pub fn as_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(std::mem::size_of::<Descriptor>());
+        for j in self.gu.iter().chain(&self.down) {
+            for word in [
+                j.k,
+                j.blocks,
+                j.base,
+                j.in_scale,
+                j.out_scale,
+                j.out_sign,
+                j.out_block,
+                j.x_col,
+                j.y_col,
+                j.raw,
+                j.members,
+                j.count,
+            ] {
+                out.extend_from_slice(&word.to_ne_bytes());
+            }
+        }
+        out.extend_from_slice(&self.suh.to_ne_bytes());
+        out.extend_from_slice(&self.sv.to_ne_bytes());
+        out
+    }
+}
+
 /// The pack's refusals (its own over the dense and codebook sets).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -228,6 +258,31 @@ pub fn jobs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The descriptor's bytes are its words in order, the record's own size
+    /// (exlr8_pack.zig:12).
+    #[test]
+    fn the_descriptor_writes_its_words() {
+        let mut d = Descriptor {
+            suh: 3,
+            sv: 4,
+            ..Descriptor::default()
+        };
+        d.gu[0].k = 5;
+        d.gu[0].y_col = 6;
+        d.down[1].base = 7;
+        let bytes = d.as_bytes();
+        assert_eq!(bytes.len(), std::mem::size_of::<Descriptor>());
+        let words: Vec<u32> = bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_ne_bytes(c.try_into().expect("4 bytes")))
+            .collect();
+        // the first job's first words, and the record's last two
+        assert_eq!(words[0], 5);
+        assert_eq!(words[8], 6);
+        assert_eq!(words[(2 * UNITS + 1) * 12 + 2], 7);
+        assert_eq!(&words[words.len() - 2..], &[3, 4]);
+    }
 
     /// Each slot takes its picked expert's descriptor: the members name the
     /// row and slot, the scales its suh/sv, and the up half's jobs shift
