@@ -20,6 +20,7 @@ pub mod hc_act_reference;
 pub mod hc_control_source;
 pub mod ple_control_source;
 pub mod qsa_backward;
+pub mod qsa_attn_contract;
 pub mod qsa_backward_reference;
 pub mod qsa_control_source;
 pub mod hc_activation_cuda_impl;
