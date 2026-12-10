@@ -4935,3 +4935,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `cli/tfq3_cli_output.zig` | 70 | `crates/cli/src/tfq3_cli_output.rs` | Source/output alias and existing-output preflight for TFQ3 conversion: the canonical source and output paths (an existing path resolved directly, a missing basename through its real parent), an overlap of either inside the other refused before conversion, and an output that is absent (fine), empty (fine) or non-empty (refused unless allowed). The error writer is the caller's. Two walks pin the preflight's outcomes with their messages, the overlap edges, the canonicalization of a missing basename and whole-component containment. Tensorfold-native 30/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-seventy-fifth tranche of the synced census -- the pull progress)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `cli/pull_progress.zig` | 71 | `crates/cli/src/pull_progress.rs` | Byte-only pull progress, no repository, cache path or credential reaching the writer: the status (its writer, terminal flag and shown flag) and its update -- a twenty-cell bar, the percent over a u128 product (a nearly complete maximum-size transfer stays below 100), the GiB done and total, the rate in MiB/s and the ETA (or `--`), one line on a terminal (carriage return and erase) and a newline otherwise -- and its finish. Both upstream walks pass (the ETA and one terminal line, the maximum-size percent, the empty total at 100). Tensorfold-native 32/0, strict all-target clippy clean. |
