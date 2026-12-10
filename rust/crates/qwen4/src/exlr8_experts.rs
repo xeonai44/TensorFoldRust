@@ -139,7 +139,7 @@ impl Source {
 
     /// A layer's input and output signs (exlr8_experts.zig:27 signs).
     pub fn signs(&self, layer: usize) -> (&[i8], &[i8]) {
-        let l = &self.owner.as_ref().expect("an open source").layers[layer];
+        let l = self.owner.as_ref().expect("an open source").layers[layer];
         (&l.signs_in, &l.signs_out)
     }
 }
@@ -148,7 +148,10 @@ impl Source {
 /// (exlr8_experts.zig:37 Owner; the arena and allocator are Rust's own).
 pub struct Owner {
     pub profile: Option<tensorfold_core::exlr8_profile_file::File>,
-    pub layers: Vec<tensorfold_core::exlr8_layer::Layer<'static>>,
+    /// The layers leaked: a half kept in `halves` borrows the layer it was
+    /// read through, and the file mappings are process-lifetime anyway (the
+    /// port's arena stand-in), so the layers are `'static` references.
+    pub layers: Vec<&'static tensorfold_core::exlr8_layer::Layer<'static>>,
     pub halves: Vec<tensorfold_core::exlr8_experts::Half<'static>>,
     pub table: Vec<Unit>,
 }
