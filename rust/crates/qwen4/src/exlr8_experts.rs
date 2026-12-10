@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use sha2::{Digest, Sha256};
 use tensorfold_core::exlr8_experts::Proj;
 use tensorfold_core::exlr8_metadata::Store;
 use tensorfold_core::exlr8_profiles::Document;
@@ -93,7 +94,6 @@ pub struct Unit {
 /// choosing the same set of shard files
 /// (exlr8_experts.zig:213 selectionIdentity).
 pub fn selection_identity(table: &[Unit]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     for u in table {
         h.update([u.twice_k]);
@@ -200,6 +200,119 @@ pub fn checked_unit<'a>(
         }
     }
     Ok(half)
+}
+
+/// Opens the EXLR8 expert source for `dir`: the release geometry, the
+/// selected profile's manifest, and every layer's units and halves
+/// (exlr8_experts.zig:171 open).
+///
+/// # Errors
+/// A geometry the release does not have, a bad manifest, a layer's refusal, or
+/// an undocumented store.
+pub fn open(
+    dir: &Path,
+    variant: Option<&str>,
+    c: &crate::config::Config,
+    p: &mut Problem,
+) -> Result<Source, UnsupportedQwen4> {
+    if c.layers != 40
+        || c.hidden != 2048
+        || c.intermediate != 512
+        || c.experts != 256
+        || c.top_k != 8
+    {
+        return Err(
+            p.reject("EXLR8 expert geometry: release card requires L40/H2048/I512/E256/top8")
+        );
+    }
+    let selected = profile(dir, variant, p)?;
+    let is_packed = exists(
+        dir,
+        &format!("manifests/exlr8-manifest-{selected}.safetensors"),
+    );
+    let manifest_file = format!(
+        "manifests/exlr8-manifest-{selected}.{}",
+        if is_packed { "safetensors" } else { "json" }
+    );
+    if is_packed {
+        check_packed(dir, &manifest_file, p)?;
+    }
+    let profile_file = tensorfold_core::exlr8_profile_file::File::open(dir, &selected)
+        .map_err(|_| fail(p, &manifest_file, "OpenFailed"))?;
+    let manifest_name = profile_file.document.name.clone();
+    validate_profile(&profile_file.document, c)
+        .map_err(|_| fail(p, &manifest_file, "BadProfile"))?;
+    let count = c.layers * c.experts * 3 * 4;
+    let mut owner = Box::new(Owner {
+        profile: Some(profile_file),
+        layers: Vec::with_capacity(c.layers),
+        halves: Vec::with_capacity(count),
+        table: Vec::with_capacity(count),
+    });
+    let mut device_bytes: usize = 0;
+    let mut identity = Sha256::new();
+    identity.update(b"qwen4-exlr8-units-v1 ");
+    for layer in 0..c.layers {
+        let mask = {
+            let doc = &owner.profile.as_ref().expect("opened").document;
+            selected_stores(doc, layer, c.experts, 4)
+                .map_err(|_| fail(p, "manifest expert selection", "BadStore"))?
+        };
+        let loaded = open_layer(dir, layer, c, p, mask)?;
+        identity.update(loaded.index.memory);
+        let loaded: &'static tensorfold_core::exlr8_layer::Layer<'static> =
+            Box::leak(Box::new(loaded));
+        owner.layers.push(loaded);
+        for expert in 0..c.experts {
+            for proj in [Proj::Gate, Proj::Up, Proj::Down] {
+                for u in 0..4 {
+                    let doc = &owner.profile.as_ref().expect("opened").document;
+                    let mut h = checked_unit(loaded, doc, layer, expert, proj, u, p)?;
+                    h.base_verified = true;
+                    device_bytes = device_bytes
+                        .checked_add(h.trellis.len())
+                        .ok_or_else(|| p.reject("EXLR8 device bytes overflow"))?;
+                    let spec = h.spec().map_err(|_| p.reject("EXLR8 bad width"))?;
+                    owner.table.push(Unit {
+                        twice_k: spec.halves,
+                        codebook: h.book.name(),
+                    });
+                    owner.halves.push(h);
+                }
+            }
+        }
+    }
+    // side vectors, duplicated down input scales, bases, descriptors,
+    // alignment and bounded execution scratch
+    let per_layer = c
+        .experts
+        .checked_mul(
+            3 * 4 * (128 + c.hidden / 128) * 2
+                + c.intermediate * 2
+                + 3 * 4 * (c.hidden / 128) * 8
+                + 1536,
+        )
+        .and_then(|n| n.checked_add(2 * c.hidden + 4096))
+        .ok_or_else(|| p.reject("EXLR8 device bytes overflow"))?;
+    let layers = c
+        .layers
+        .checked_mul(per_layer)
+        .ok_or_else(|| p.reject("EXLR8 device bytes overflow"))?;
+    device_bytes = device_bytes
+        .checked_add(layers)
+        .and_then(|n| n.checked_add(4 * 1024 * 1024))
+        .ok_or_else(|| p.reject("EXLR8 device bytes overflow"))?;
+    identity.update(selection_identity(&owner.table));
+    let identity: [u8; 32] = identity.finalize().into();
+    Ok(Source {
+        manifest: manifest_name,
+        bytes: device_bytes,
+        experts: c.experts,
+        units: 4,
+        table: owner.table.clone(),
+        owner: Some(owner),
+        identity,
+    })
 }
 
 /// One layer's index opened, every stored width file hashed, and its
@@ -842,5 +955,32 @@ mod tests {
             source.unit(1, 1, Proj::Down, 3).twice_k,
             ((3 * 3 + 2) * 4 + 3) as u8 % 12
         );
+    }
+
+    /// The release geometry is the card's, and a missing manifest refuses
+    /// (exlr8_experts.zig:171; the release-sized success is checkpoint work).
+    #[test]
+    fn the_open_checks_the_geometry_and_the_manifest() {
+        let dir = std::env::temp_dir().join(format!("fz-qwen4-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cp = Problem::new();
+        let c = crate::config::parse(include_bytes!("../tests/fixtures/tiny-dense.json"), &mut cp)
+            .unwrap();
+        let mut p = Problem::new();
+        // the tiny config is not the release geometry
+        assert!(open(&dir, None, &c, &mut p).is_err());
+        // a release-shaped config, but no manifest
+        let c = crate::config::Config {
+            layers: 40,
+            hidden: 2048,
+            intermediate: 512,
+            experts: 256,
+            top_k: 8,
+            ..c
+        };
+        let mut p = Problem::new();
+        assert!(open(&dir, None, &c, &mut p).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
