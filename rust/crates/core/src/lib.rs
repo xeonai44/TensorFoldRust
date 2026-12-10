@@ -185,6 +185,8 @@ pub mod snapshot_file;
 pub mod template;
 pub mod test_rng;
 pub mod tfq3_format;
+pub mod tfq5_format;
+pub mod tfq5_tables;
 pub mod tfq3_row_signs;
 pub mod tokenizer;
 #[cfg(target_os = "macos")]
