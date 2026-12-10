@@ -68,13 +68,9 @@ pub fn parse(bytes: &[u8]) -> Result<Entries, Error> {
     if bytes.len() < 8 {
         return Err(Error::BadSafetensors);
     }
-    let header_len = u64::from_le_bytes(bytes[..8].try_into().expect("8 bytes")) as usize;
-    let data = 8usize
-        .checked_add(header_len)
-        .ok_or(Error::BadSafetensors)?;
-    if data > bytes.len() {
-        return Err(Error::BadSafetensors);
-    }
+    let header_len = u64::from_le_bytes(bytes[..8].try_into().expect("8 bytes"));
+    let data = 8 + tensorfold_safetensors::header_size(header_len, bytes.len() as u64)
+        .map_err(|_| Error::BadSafetensors)?;
     if data % 8 != 0 {
         return Err(Error::MisalignedShard);
     }

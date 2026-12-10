@@ -101,6 +101,22 @@ pub struct Entry {
 /// Upstream: `safetensors.zig` `parseHeaderPrefix`'s `Entry`.
 pub use Entry as HeaderEntry;
 
+/// The most header bytes a file may declare (safetensors.zig:9).
+pub const MAX_HEADER_BYTES: u64 = 100_000_000;
+
+/// The header's length checked against the file: at least its eight-byte
+/// length, within the cap, and inside the file (safetensors.zig:11
+/// headerSize).
+///
+/// # Errors
+/// [`Error::BadSafetensors`] for a short file or an out-of-range header.
+pub fn header_size(header_len: u64, file_size: u64) -> Result<usize, Error> {
+    if file_size < 8 || header_len > MAX_HEADER_BYTES || header_len > file_size - 8 {
+        return Err(Error::BadSafetensors);
+    }
+    usize::try_from(header_len).map_err(|_| Error::BadSafetensors)
+}
+
 /// Select one tensor namespace before interpreting shapes, so a text engine need not
 /// admit a vision tower's layouts.
 ///
@@ -136,13 +152,11 @@ impl<'a> SafeTensors<'a> {
     /// no-dump pack's language_model walk, which must not stop on a
     /// vision tower's rank-five entry). Entries outside the prefix skip.
     pub fn parse_prefix(bytes: &'a [u8], prefix: &str) -> Result<SafeTensors<'a>, Error> {
-        if bytes.len() < 8 {
-            return Err(Error::BadHeaderLength);
-        }
-        let header_len = u64::from_le_bytes(bytes[0..8].try_into().unwrap()) as usize;
-        if header_len > bytes.len().saturating_sub(8) {
-            return Err(Error::BadHeaderLength);
-        }
+        let header_len = header_size(
+            u64::from_le_bytes(bytes[0..8.min(bytes.len())].try_into().unwrap_or([0; 8])),
+            bytes.len() as u64,
+        )
+        .map_err(|_| Error::BadHeaderLength)?;
         let header_end = 8 + header_len;
         let header = std::str::from_utf8(&bytes[8..header_end]).map_err(|_| Error::NotUtf8)?;
         let value: Value =
@@ -167,13 +181,11 @@ impl<'a> SafeTensors<'a> {
     }
 
     pub fn parse(bytes: &'a [u8]) -> Result<SafeTensors<'a>, Error> {
-        if bytes.len() < 8 {
-            return Err(Error::BadHeaderLength);
-        }
-        let header_len = u64::from_le_bytes(bytes[0..8].try_into().unwrap()) as usize;
-        if header_len > bytes.len().saturating_sub(8) {
-            return Err(Error::BadHeaderLength);
-        }
+        let header_len = header_size(
+            u64::from_le_bytes(bytes[0..8.min(bytes.len())].try_into().unwrap_or([0; 8])),
+            bytes.len() as u64,
+        )
+        .map_err(|_| Error::BadHeaderLength)?;
         let header_end = 8 + header_len;
         let header = std::str::from_utf8(&bytes[8..header_end]).map_err(|_| Error::NotUtf8)?;
         let value: Value =
@@ -358,4 +370,23 @@ mod tests {
         let st = SafeTensors::parse(&bytes).unwrap();
         assert_eq!(st.get("text.weight").unwrap().data.len(), 24);
     }
+
+    /// The header length is bounded by the declared cap and the file, and a
+    /// short file refuses (safetensors.zig:11).
+    #[test]
+    fn the_header_size_is_bounded_by_the_cap_and_the_file() {
+        assert_eq!(header_size(16, 24), Ok(16));
+        assert_eq!(header_size(0, 8), Ok(0));
+        assert_eq!(header_size(17, 24), Err(Error::BadSafetensors));
+        assert_eq!(header_size(1, 7), Err(Error::BadSafetensors));
+        assert_eq!(
+            header_size(MAX_HEADER_BYTES + 1, u64::MAX),
+            Err(Error::BadSafetensors)
+        );
+        assert_eq!(
+            header_size(MAX_HEADER_BYTES, MAX_HEADER_BYTES + 8),
+            Ok(MAX_HEADER_BYTES as usize)
+        );
+    }
+
 }

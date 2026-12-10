@@ -4447,3 +4447,10 @@ The ring, inbox and driver walks chose a port by binding and dropping a probe li
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/kimi_k3/dsa_config.zig` | 111 | `crates/kimik3/src/dsa_config.rs` | The supported K3.1 release geometry, never falling back to dense K3: the prefix limit and its line, the indexer's geometry, **`parse`** (a K3.1 root without the DSA block refused; a text tower on another identity refused; the eight-key DSA block and every release constant checked -- integers, floats, strings and booleans -- with the layer sets required to be the every-fourth-from-4-plus-92 set and the KDA set its complement), and **`check_end`** (the prefix and reply against the limit). **`Error`** is the release's own set. Two walks over a generated valid config: the admission and each named refusal (identity, missing block, wrong shape, bad layers), and the context limit's boundary. Kimi 9/0, strict clippy clean. |
+
+## Ported (Phase 3, four-hundred-ninety-fourth tranche of the synced census — the safetensors names)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/kimi_k3/core_safetensors.zig` + `core/safetensors.zig:9-14` (`headerSize`) | ~10 | `crates/kimik3/src/core_safetensors.rs`, `crates/safetensors/src/safetensors.rs` | The family's safetensors names are core's own reader re-exported once (`DType`, `header_size`, `parse_header_prefix`, and the checkpoint index's names), so a program linking core owns the file once. `header_size` is newly ported with its cap (a hundred million bytes) and is now used by both image parsers (which had the file bound but not the cap) and by the Kimi shard header. A walk pins the cap and file bounds; the alias's own walk resolves each name. |
+

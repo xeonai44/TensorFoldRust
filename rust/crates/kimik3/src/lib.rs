@@ -56,3 +56,5 @@ mod family_root {
 pub mod shard_header;
 
 pub mod dsa_config;
+
+pub mod core_safetensors;
