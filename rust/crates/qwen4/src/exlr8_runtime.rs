@@ -237,6 +237,94 @@ impl<B: Backend, K: Kernels<B>> Experts<B, K> {
     }
 }
 
+/// Why a load fails: the backend's, a layer pack's, or the source's byte
+/// budget.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoadError<E> {
+    Backend(E),
+    Pack(crate::exlr8_pack::Error),
+    Budget,
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for LoadError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadError::Backend(e) => e.fmt(f),
+            LoadError::Pack(e) => e.fmt(f),
+            LoadError::Budget => f.write_str("Qwen4Exlr8Budget"),
+        }
+    }
+}
+
+impl<E: std::fmt::Debug + std::fmt::Display> std::error::Error for LoadError<E> {}
+
+impl<B: Backend + Upload, K: Kernels<B>> Experts<B, K> {
+    /// The runtime loaded from a source: the kernels, the forty layers'
+    /// operands and the scratch buffers, the whole within the source's byte
+    /// budget (exlr8_runtime.zig:30 load).
+    ///
+    /// # Errors
+    /// The backend's or the kernels' refusal, a layer pack's, or
+    /// [`LoadError::Budget`] when the packed bytes exceed the source's count.
+    pub fn load(
+        mut b: B,
+        s: &crate::exlr8_experts::Source,
+    ) -> Result<Experts<B, K>, LoadError<B::Error>> {
+        let k = K::init(&mut b).map_err(LoadError::Backend)?;
+        let mut layers = Vec::with_capacity(40);
+        let mut scratch: [Option<B::Buffer>; SIZES.len()] = std::array::from_fn(|_| None);
+        let mut made = 0;
+        let mut uploaded: usize = 0;
+        for l in 0..40 {
+            let p = crate::exlr8_pack::Layer::init(s, l).map_err(LoadError::Pack)?;
+            let weights = b.upload(&p.pack.bytes);
+            let halves = b.upload(
+                &p.pack
+                    .halves
+                    .iter()
+                    .flat_map(|v| v.to_ne_bytes())
+                    .collect::<Vec<u8>>(),
+            );
+            let signs = b.upload(&p.pack.signs.iter().map(|v| *v as u8).collect::<Vec<u8>>());
+            let bases = b.upload(
+                &p.pack
+                    .bases
+                    .iter()
+                    .flat_map(|v| v.to_ne_bytes())
+                    .collect::<Vec<u8>>(),
+            );
+            let descriptors = b.upload(
+                &p.descriptors
+                    .iter()
+                    .flat_map(|d| d.as_bytes())
+                    .collect::<Vec<u8>>(),
+            );
+            layers.push(Layer {
+                weights,
+                halves,
+                signs,
+                bases,
+                descriptors,
+                sign: p.signs,
+            });
+            uploaded += p.bytes();
+        }
+        uploaded = uploaded
+            .checked_add(open_scratch(&mut b, &mut scratch, &mut made))
+            .expect("the scratch table fits a usize");
+        if uploaded > s.bytes {
+            return Err(LoadError::Budget);
+        }
+        Ok(Experts {
+            b,
+            k,
+            layers,
+            scratch,
+            made,
+        })
+    }
+}
+
 /// The scratch buffers opened (the ninth the all-ones vector), their total
 /// bytes (exlr8_runtime.zig:96 openScratch).
 ///
