@@ -1,0 +1,9 @@
+[package]
+name = "tensorfold-hy4flash"
+description = "Hy4-flash: sparse-index grouping and the host side (port of zig/src/families/hy4_flash)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

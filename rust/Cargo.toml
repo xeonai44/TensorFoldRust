@@ -19,6 +19,7 @@ members = [
     "crates/cli",
     "crates/qwen4",
     "crates/gemma4",
+    "crates/hy4flash",
 ]
 
 [workspace.package]

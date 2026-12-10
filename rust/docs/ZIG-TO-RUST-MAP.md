@@ -5037,3 +5037,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `metal/purgeable.zig` | 21 | `crates/metal/src/purgeable.rs` | MTLPurgeableState's ABI values (keep current, non-volatile, volatile, empty) and the two transitions an idle weight release asks for: the release (volatile: the OS may discard the contents while no GPU work reads them) and the restore (non-volatile), with the read of a previous state as discarded when it is empty. Upstream's walk passes (the two transitions and the discarded read over every state). Metal is macOS-only, so no Linux check applies. Metal 21/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-ninety-second tranche of the synced census -- Hy4-flash's index groups)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/hy4_flash/index_groups.zig` | 61 | `crates/hy4flash/src/index_groups.rs` (a new crate) | Logical sparse-index groups shared by CUDA and Metal, token slots defining the boundaries: the slot constant, the pool shape, an append (the first whole group, how many closed, the pending slots -- each completed group consumes four slots and takes the first's rotary position), and the frontier the sparse selector ranks with (the visible end, the closed groups, the current group's start, and the groups to recall under the budget, the query group excluded). **`Error`** is the overflow or a zero budget. Both upstream walks pass plus the two refusals. Hy4flash 2/0, strict all-target clippy clean, and the walks pass on the Ubuntu box too. |
