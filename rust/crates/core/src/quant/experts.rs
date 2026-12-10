@@ -1,13 +1,14 @@
 //! A MoE layer's router rows and its affine experts stacked with the shared
 //! expert last, any table with has/get/width.
 //!
-//! Port of `zig/src/core/quant/experts.zig`'s types and `sliceRank` (the host
-//! half). The registry reads (`experts`, `routed`) wait on the checkpoint
-//! surface they walk.
+//! Port of `zig/src/core/quant/experts.zig`'s types, `sliceRank` and the
+//! router rows (the host half). `experts` and `routed` wait on the helper
+//! chain they walk.
 
-use crate::quant::aggregate;
+use crate::quant::aggregate::{self, Registry};
 use crate::quant::mlx_dequant;
 use crate::quant::slice;
+use crate::quant::{convert, types};
 use tensorfold_safetensors::Tensor;
 
 /// The shared expert's own projections, at its own (bits, group): gate and up
@@ -54,6 +55,85 @@ pub struct Shape {
     pub experts: usize,
     pub hidden: usize,
     pub top_k: usize,
+}
+
+/// One router's rows [R, D] as fp32 (experts.zig:41 routerRows).
+#[derive(Clone, Debug)]
+pub struct RouterRows {
+    pub data: Vec<f32>,
+    pub rows: usize,
+    pub cols: usize,
+}
+
+/// Why a router read refused (the source's, the convert's or the dequant's).
+#[derive(Debug)]
+pub enum RouterError {
+    Tensor(types::Error),
+    Convert(convert::Error),
+    Mlx(mlx_dequant::Error),
+}
+
+impl std::fmt::Display for RouterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RouterError::Tensor(e) => e.fmt(f),
+            RouterError::Convert(e) => e.fmt(f),
+            RouterError::Mlx(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for RouterError {}
+
+impl From<types::Error> for RouterError {
+    fn from(e: types::Error) -> Self {
+        RouterError::Tensor(e)
+    }
+}
+
+impl From<convert::Error> for RouterError {
+    fn from(e: convert::Error) -> Self {
+        RouterError::Convert(e)
+    }
+}
+
+impl From<mlx_dequant::Error> for RouterError {
+    fn from(e: mlx_dequant::Error) -> Self {
+        RouterError::Mlx(e)
+    }
+}
+
+/// One router's rows as fp32: a float tensor as stored, or an affine group
+/// table unpacked (experts.zig:41 routerRows).
+///
+/// # Errors
+/// The registry's refusal, the widening's, the dequant's, or a router
+/// weight that is not two-dimensional.
+pub fn router_rows<R: Registry>(t: &R, key: &str) -> Result<RouterRows, RouterError> {
+    let weight = t.get(&format!("{key}.weight"))?;
+    if convert::is_float(weight.dtype) {
+        if weight.shape.len() != 2 {
+            types::refuse(key, "router weight must be (rows, hidden)")?;
+        }
+        let wide = convert::float32(&weight)?;
+        let data: Vec<f32> = (0..wide.len() / 4)
+            .map(|i| convert::load(tensorfold_safetensors::DType::F32, &wide, i))
+            .collect();
+        return Ok(RouterRows {
+            data,
+            rows: weight.shape[0],
+            cols: weight.shape[1],
+        });
+    }
+    let group = t.width(key)?.group as usize;
+    let scale = t.get(&format!("{key}.scales"))?;
+    let bias = t.get(&format!("{key}.biases"))?;
+    let data = mlx_dequant::dequant(&weight, &scale, &bias, group)?;
+    Ok(RouterRows {
+        data,
+        rows: weight.shape[0],
+        cols: scale.shape[1] * group,
+    })
 }
 
 /// A rank's contiguous routed experts, the shared one on rank 0, and the
@@ -184,5 +264,62 @@ mod tests {
             slice_rank(&mut odd, slice::Rank { rank: 0, world: 2 }).err(),
             Some(aggregate::SliceError::UnevenSplit)
         );
+    }
+
+    struct Map {
+        router: Vec<u8>,
+    }
+
+    static ROUTER_WORDS: [u8; 64] = [0; 64];
+    static ROUTER_TABLE: [u8; 8] = [0; 8];
+
+    impl Registry for Map {
+        fn get(&self, key: &str) -> Result<Tensor<'_>, types::Error> {
+            match key {
+                "f.weight" => Ok(Tensor {
+                    dtype: DType::F32,
+                    shape: &[2, 3],
+                    data: &self.router,
+                }),
+                "q.weight" => Ok(Tensor {
+                    dtype: DType::U32,
+                    shape: &[2, 8],
+                    data: &ROUTER_WORDS,
+                }),
+                "q.scales" | "q.biases" => Ok(Tensor {
+                    dtype: DType::BF16,
+                    shape: &[2, 2],
+                    data: &ROUTER_TABLE,
+                }),
+                _ => Err(types::Error::UnexpectedTensor),
+            }
+        }
+        fn has(&self, key: &str) -> bool {
+            key.starts_with("q.")
+        }
+        fn width(&self, key: &str) -> Result<crate::quant::mlx_widths::Width, types::Error> {
+            if key == "q" {
+                Ok(crate::quant::mlx_widths::Width { bits: 4, group: 32 })
+            } else {
+                Err(types::Error::UnexpectedTensor)
+            }
+        }
+    }
+
+    /// A float router is widened as stored; an affine one is unpacked with
+    /// its group table (experts.zig:41).
+    #[test]
+    fn the_router_rows_are_read_float_or_unpacked() {
+        let values = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let map = Map {
+            router: values.iter().flat_map(|v| v.to_le_bytes()).collect(),
+        };
+        let rows = router_rows(&map, "f").unwrap();
+        assert_eq!(rows.data, values);
+        assert_eq!((rows.rows, rows.cols), (2, 3));
+        let q = router_rows(&map, "q").unwrap();
+        assert_eq!((q.rows, q.cols), (2, 64));
+        assert_eq!(q.data.len(), 2 * 64);
+        assert!(q.data.iter().all(|v| *v == 0.0));
     }
 }
