@@ -592,7 +592,7 @@ mod tests {
         ];
         let width = view(&width_meta, &width_items).unwrap();
         let trellis = vec![0u8; unit_bytes];
-        let chan = &channel[(1 * units + 1) * 256..][..256];
+        let chan = &channel[(units + 1) * 256..][..256];
         let block = &blocks[1 * hidden / 64..][..hidden / 64];
         let mut hasher = xxhash64::Hasher::init(0);
         hasher.update(&trellis);
