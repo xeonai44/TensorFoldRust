@@ -6,4 +6,5 @@
 pub mod config;
 #[cfg(target_os = "macos")]
 pub mod fused_lane;
+pub mod image;
 pub mod widths;
