@@ -1901,6 +1901,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-gemma4"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+]
+
+[[package]]
 name = "tensorfold-glm"
 version = "0.1.0-phase0"
 dependencies = [
