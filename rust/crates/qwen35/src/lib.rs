@@ -27,6 +27,7 @@ pub mod snapshot;
 pub mod shard;
 pub mod slicing;
 pub mod spec;
+pub mod projection;
 pub mod table;
 pub mod weights_config;
 pub mod state;

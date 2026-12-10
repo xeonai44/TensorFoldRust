@@ -4643,3 +4643,9 @@ The first Linux build (on the Ubuntu machine, Rust 1.98) found the port's gating
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/weights/slicing.zig:61-87` (`layer`, walked) | -- | `crates/qwen35/src/slicing.rs` (tests) + `spec`'s test sample | The whole full layer cut on a rank: q's rows halved from the doubled projection width, k and v's KV spans, o's column groups, and the dense MLP's gate/up rows and down groups -- every projection's shape checked after the cut. The shared `Spec::sample()` test spec rides it. Qwen35 32/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-twenty-seventh tranche of the synced census -- the projection reads)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen3_5/weights/projection.zig:21-76` (the shared-format half) | ~45 | `crates/qwen35/src/projection.rs` | The loader's tensor reads over the table: **`float`** (a floating tensor widened to fp32 -- borrowed when already f32, else owned, keeping the source's data lifetime), **`centred`** (torch's `1 + w` RMS weight in fp32), **`squeezed`** (HF's `(channels, 1, kernel)` conv weight as `(channels, kernel)`) and **`conv`** (the bf16 layout squeeze, the unsanitized middle unit refused, the rank checked) and **`halves`** (the fused projection's two halves). **`Error`** joins the table's, the conversion's and its own refusal. `projection` itself waits on `core/modelopt.zig`'s `algo`/`read`. A walk reads a bf16 tensor as f32, centres it, squeezes a conv weight and refuses a non-conv rank. Qwen35 33/0, strict all-target clippy clean. |
