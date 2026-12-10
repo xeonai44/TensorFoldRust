@@ -4725,3 +4725,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/simd_attention.zig:82-110` (`library`, `joined`) | ~18 | `crates/qwen27/src/simd_attention.rs` (+ the decode round using it) | The attention library's text assembly (the glue, kernel and io, the prompt part on the tensor-unit path, the M5 rewrite otherwise) moved out of the decode round, and **`joined`**: the Q27_JOIN switch, then the KV-group defines over the library. The paged and prompt-twin parts ride the paging tranches. A walk pins the switches' lead and the prompt part. Qwen27 129/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fortieth tranche of the synced census -- the attention join)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen27/attention_join.zig` | 25 | `crates/qwen27/src/attention_join.rs` | The Q27_JOIN pipelines: **`pipelines`** compiles pack_b, the tail and the two merges from a joined library, and **`build`** skips the join for tensor units, a group past eight or an off switch (`TF_QWEN27_JOIN`, exactly 0 or 1, on by default), else builds the joined text and compiles it. **`Error`** joins the compile's message, the source's, the shape's and the switch's. A GPU walk compiles the four pipelines at the served group (6) on this Mac and checks the two skips. Qwen27 130/0, strict all-target clippy clean. |

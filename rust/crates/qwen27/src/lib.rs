@@ -16,6 +16,7 @@ pub mod attention;
 pub mod attention_plan;
 pub mod attention_plan_masks;
 pub mod attention_memory;
+pub mod attention_join;
 pub mod cache_fit;
 pub mod checkpoint;
 pub mod config;
