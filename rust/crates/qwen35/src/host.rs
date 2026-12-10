@@ -1,11 +1,10 @@
 //! What the loader hands the GPU, still on the host: the Python TextModel's
 //! layers with the bytes its kernels read.
 //!
-//! Port of `zig/src/families/qwen3_5/weights/host.zig:7-38, 100-162` (the
-//! projection union, the stored FP8 tensor and the layer shapes). The slice
-//! dispatches (`halves`, `sliceRows`, `sliceCols`) need the aggregator's
-//! ownership design and are the next unit.
+//! Port of `zig/src/families/qwen3_5/weights/host.zig` (the projection union,
+//! its slice dispatches, the stored FP8 tensor and the layer shapes).
 
+use tensorfold_core::quant::slice;
 use tensorfold_core::quant::{aggregate, bf16, dense, mlx_dequant};
 use tensorfold_safetensors::Tensor;
 
@@ -54,6 +53,139 @@ pub fn read<'a, R: aggregate::Registry>(
         aggregate::Host::Mlx(x) => Projection::Mlx(x),
         aggregate::Host::Dense(x) => Projection::Dense(x),
         aggregate::Host::Bf16(x) => Projection::Bf16(x),
+    })
+}
+
+/// The split's refusal: the quant slice's, or the MLX cut's geometry.
+#[derive(Debug)]
+pub enum SliceError {
+    UnevenSplit,
+    Mlx(mlx_dequant::Error),
+}
+
+impl std::fmt::Display for SliceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SliceError::UnevenSplit => f.write_str("UnevenSplit"),
+            SliceError::Mlx(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for SliceError {}
+
+impl From<slice::UnevenSplit> for SliceError {
+    fn from(_: slice::UnevenSplit) -> Self {
+        SliceError::UnevenSplit
+    }
+}
+
+impl From<mlx_dequant::Error> for SliceError {
+    fn from(e: mlx_dequant::Error) -> Self {
+        SliceError::Mlx(e)
+    }
+}
+
+/// A fused projection as its two halves along K
+/// (host.zig:50 halves). Each half owns its bytes: the MLX ones rebuild the
+/// packed view, the dense ones are converted, the BF16 ones are the format's
+/// leaked cuts.
+///
+/// # Errors
+/// [`SliceError`] for a shape that does not split.
+pub fn halves(p: Projection<'_>) -> Result<[Projection<'static>; 2], SliceError> {
+    Ok(match p {
+        Projection::Mlx(x) => {
+            let [a, b] = mlx_dequant::halves(&x.host())?;
+            [
+                Projection::Mlx(mlx_dequant::Packed::from_host(a)),
+                Projection::Mlx(mlx_dequant::Packed::from_host(b)),
+            ]
+        }
+        Projection::Dense(x) => {
+            let [a, b] = dense::halves(&x);
+            [
+                Projection::Dense(a.into_owned()),
+                Projection::Dense(b.into_owned()),
+            ]
+        }
+        Projection::Bf16(x) => {
+            let [a, b] = bf16::halves(&x)?;
+            [Projection::Bf16(a), Projection::Bf16(b)]
+        }
+        Projection::Fp8(x) => {
+            let [a, b] = fp8_halves(x)?;
+            [Projection::Fp8(a), Projection::Fp8(b)]
+        }
+    })
+}
+
+/// A fused FP8 `[N, K]` projection's two halves along K: contiguous code
+/// halves, the projection's one scale shared (host.zig:61 fp8Halves).
+///
+/// # Errors
+/// [`SliceError`] for an odd K.
+fn fp8_halves(p: StoredFp8<'_>) -> Result<[StoredFp8<'static>; 2], SliceError> {
+    let k = p.weight.shape[1];
+    if k % 2 != 0 {
+        return Err(SliceError::UnevenSplit);
+    }
+    // the one scale is shared by leaking its bytes once
+    let scale_shape: &'static [usize] = Box::leak(p.scale.shape.to_vec().into_boxed_slice());
+    let scale_data: &'static [u8] = Box::leak(p.scale.data.to_vec().into_boxed_slice());
+    let scale = || Tensor {
+        dtype: p.scale.dtype,
+        shape: scale_shape,
+        data: scale_data,
+    };
+    Ok([
+        StoredFp8 {
+            weight: slice::leak(slice::take_cols(&p.weight, 0, k / 2)),
+            scale: scale(),
+        },
+        StoredFp8 {
+            weight: slice::leak(slice::take_cols(&p.weight, k / 2, k)),
+            scale: scale(),
+        },
+    ])
+}
+
+/// Output rows `spans`: a column-split projection's share on one rank
+/// (host.zig:71 sliceRows). The FP8 tensor has no row split.
+///
+/// # Errors
+/// [`SliceError`] for the FP8 format.
+pub fn slice_rows(
+    p: Projection<'_>,
+    spans: &[slice::Span],
+) -> Result<Projection<'static>, SliceError> {
+    Ok(match p {
+        Projection::Mlx(x) => Projection::Mlx(mlx_dequant::Packed::from_host(
+            mlx_dequant::slice_rows(&x.host(), spans)?,
+        )),
+        Projection::Dense(x) => Projection::Dense(dense::slice_rows(&x, spans).into_owned()),
+        Projection::Bf16(x) => Projection::Bf16(bf16::slice_rows(&x, spans)),
+        Projection::Fp8(_) => return Err(SliceError::UnevenSplit),
+    })
+}
+
+/// One rank's input groups of a row-split projection
+/// (host.zig:82 sliceCols). The FP8 tensor has no column split.
+///
+/// # Errors
+/// [`SliceError`] for an uneven split or the FP8 format.
+pub fn slice_cols(
+    p: Projection<'_>,
+    r: slice::Rank,
+    what: &str,
+) -> Result<Projection<'static>, SliceError> {
+    Ok(match p {
+        Projection::Mlx(x) => Projection::Mlx(mlx_dequant::Packed::from_host(
+            mlx_dequant::slice_cols(&x.host(), r, what)?,
+        )),
+        Projection::Dense(x) => Projection::Dense(dense::slice_cols(&x, r, what)?.into_owned()),
+        Projection::Bf16(x) => Projection::Bf16(bf16::slice_cols(&x, r, what)?),
+        Projection::Fp8(_) => return Err(SliceError::UnevenSplit),
     })
 }
 
@@ -199,5 +331,56 @@ mod tests {
         });
         assert_eq!(fp8.rows(), 4);
         assert_eq!(fp8.bytes(), 64 + 4);
+    }
+
+    /// The slice dispatches each format's own cut, the FP8 tensor splitting
+    /// its code columns and refusing an odd K (host.zig:50-98).
+    #[test]
+    fn the_slices_dispatch_each_format() {
+        let t = Map;
+        let [a, b] = halves(read(&t, "d").unwrap()).unwrap();
+        assert_eq!(a.rows(), 2);
+        assert_eq!(b.rows(), 2);
+        let cut = slice_rows(read(&t, "d").unwrap(), &[slice::Span { from: 1, to: 2 }]).unwrap();
+        assert_eq!(cut.rows(), 1);
+        let share = slice_cols(
+            read(&t, "d").unwrap(),
+            slice::Rank { rank: 1, world: 2 },
+            "test",
+        )
+        .unwrap();
+        assert_eq!(share.bytes(), 8);
+        // the MLX projection halves its words too
+        let [a, _] = halves(read(&t, "q").unwrap()).unwrap();
+        assert_eq!(a.rows(), 2);
+        // the FP8 halves share the scale and refuse an odd K
+        let fp8 = Projection::Fp8(StoredFp8 {
+            weight: Tensor {
+                dtype: DType::F8E4M3,
+                shape: &[4, 8],
+                data: &WORDS,
+            },
+            scale: Tensor {
+                dtype: DType::F32,
+                shape: &[1],
+                data: &[0; 4],
+            },
+        });
+        let [a, b] = halves(fp8).unwrap();
+        assert_eq!(a.bytes(), 16 + 4);
+        assert_eq!(b.bytes(), 16 + 4);
+        let odd = Projection::Fp8(StoredFp8 {
+            weight: Tensor {
+                dtype: DType::F8E4M3,
+                shape: &[4, 7],
+                data: &WORDS,
+            },
+            scale: Tensor {
+                dtype: DType::F32,
+                shape: &[1],
+                data: &[0; 4],
+            },
+        });
+        assert!(halves(odd).is_err());
     }
 }

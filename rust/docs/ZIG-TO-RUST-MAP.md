@@ -4625,3 +4625,9 @@ The first Linux build (on the Ubuntu machine, Rust 1.98) found the port's gating
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/weights/host.zig:7-38, 100-162` (the data half) | ~95 | `crates/qwen35/src/host.rs` | What the loader hands the GPU, still on the host: **`Projection`** (the aggregator's MLX, dense and BF16 hosts, or the stored FP8) with **`rows`/`bytes`** dispatched, **`read`** over the aggregator's registry, **`StoredFp8`** (E4M3 codes and the one scale tensor) with its rows and bytes, and the layer shapes (**`DenseMlp`**, **`Linear`**, **`Full`**, **`Body`**). A walk reads a dense and an MLX projection through a registry and counts a stored FP8's bytes. The slice dispatches (`halves`, `sliceRows`, `sliceCols`) and the MTP head struct await the aggregator's ownership design; the layer structs' arena/deinit fields are Rust's own ownership. Qwen35 27/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-twenty-fourth tranche of the synced census -- the host slice dispatches)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen3_5/weights/host.zig:49-98` (`halves`, `fp8Halves`, `sliceRows`, `sliceCols`) | ~50 | `crates/qwen35/src/host.rs` | The projection's cuts by its format, each half owning its bytes: MLX rebuilt as an owning packed view, dense converted owned, BF16's own leaked cuts, and the stored FP8's contiguous code halves sharing one leaked scale. **`SliceError`** joins the quant slice's uneven split to the MLX cut's geometry; the FP8 format has no row or column split. A walk cuts a dense projection in halves and by rows and columns, halves an MLX one and an FP8 one (sharing the scale), and refuses an odd FP8 K. Qwen35 28/0, strict all-target clippy clean. |
