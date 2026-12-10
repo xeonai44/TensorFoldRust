@@ -21,6 +21,7 @@ pub enum Error {
     /// The shapes differ from the kernels built for Nemotron 3.5
     /// Lightning 30B-A3B.
     UnsupportedShapes,
+    BoltNeedsRowKernels,
     DraftIdPastVocabulary,
     DraftIdsNotTiled,
     /// A norm row wider than the kernel's threads.
@@ -209,6 +210,7 @@ impl From<crate::config::Error> for Error {
             crate::config::Error::UnsupportedQuantization => Error::UnsupportedQuantization,
             crate::config::Error::MixedQuantization => Error::MixedQuantization,
             crate::config::Error::UnsupportedShapes => Error::UnsupportedShapes,
+            crate::config::Error::BoltNeedsRowKernels => Error::BoltNeedsRowKernels,
         }
     }
 }
@@ -282,6 +284,10 @@ impl std::fmt::Display for Error {
                 write!(f, "the native Nemotron kernels read MLX affine checkpoints")
             }
             Error::MixedQuantization => write!(f, "the checkpoint quantizes at mixed widths"),
+            Error::BoltNeedsRowKernels => write!(
+                f,
+                "the Puzzle runs on the row kernels only"
+            ),
             Error::UnsupportedShapes => write!(
                 f,
                 "this Nemotron-H's shapes differ from the kernels built for Nemotron 3.5 Lightning 30B-A3B"

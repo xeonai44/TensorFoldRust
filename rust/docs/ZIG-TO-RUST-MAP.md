@@ -4478,3 +4478,9 @@ Gate: qwen27 126/0, workspace 1500/0, strict all-target clippy clean. `Geometry:
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen27/attention_plan.zig:55-60` (`check`) + `simd_attention.zig:98-103` (`grouped`) | ~12 | `crates/qwen27/src/attention_plan.rs`, `crates/qwen27/src/simd_attention.rs`, `crates/qwen27/src/decode_round.rs` | The geometry check now admits upstream's shapes -- the GQA group 6 or, on one Mac, 32/2, 16/4 or 16/2 -- and the attention library is compiled behind the KV-group defines the kernel reads (`Q27_G` the group, `Q27_KVH` the KV heads), taken from the model config at the one build site. A walk pins the defines before the body. The qwen27 walks pass (127/0), the workspace is 1501/0, and strict all-target clippy is clean. |
+
+## Ported (Phase 3, four-hundred-ninety-ninth tranche of the synced census -- the Bolt config)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/nemotron/config_bolt.zig` (+ `config.zig`'s `Moe`, `latent_max_experts`) | 70 | `crates/nemotron/src/config_bolt.rs`, `crates/nemotron/src/config.rs` | The Nemotron-H Puzzle (Bolt) checks: **`device`** (a Bolt refuses tensor-unit chips), **`EXPERT_TILE`**, **`offTile`** (the first MoE layer off the router gemv's row tile), **`shapes`** (the 74B-A9B geometry, every MoE layer's experts within the latent maximum and its width whole 128s, an off-tile layer named and refused) and **`puzzle`** (the block configs: a type a layer, each MoE layer's own experts and width, one top-k enforced, the aggregates kept as the maxima). The config gains the per-layer **`Moe`** array, **`bolt`** and **`latent`**, and the `BoltNeedsRowKernels` refusal. Two walks: the shape/device gate with the off-tile and short-width refusals, and the puzzle blocks filling the per-layer shapes with a second top-k refused. Nemotron 68/0, workspace 1503/0, strict all-target clippy clean. |

@@ -31,6 +31,15 @@ pub enum Kind {
 }
 
 pub const MAX_LAYERS: usize = 64;
+/// The most experts a latent MoE layer takes (upstream config.zig:11).
+pub const LATENT_MAX_EXPERTS: usize = 1024;
+
+/// One MoE layer's own experts and width (upstream config.zig:42 Moe).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Moe {
+    pub experts: usize,
+    pub width: usize,
+}
 
 /// The MTP head's acceptance at depth 1, 2, ... given the ones before it,
 /// until a stream has its own (upstream config.zig:7  draft_prior).
@@ -45,6 +54,7 @@ pub enum Error {
     UnsupportedQuantization,
     MixedQuantization,
     UnsupportedShapes,
+    BoltNeedsRowKernels,
 }
 
 impl std::fmt::Display for Error {
@@ -56,6 +66,7 @@ impl std::fmt::Display for Error {
             Error::UnsupportedQuantization => "the checkpoint's quantization is unsupported",
             Error::MixedQuantization => "the checkpoint's quantization is mixed",
             Error::UnsupportedShapes => "the shapes differ from the kernels built for Lightning",
+            Error::BoltNeedsRowKernels => "the Puzzle runs on the row kernels only",
         };
         write!(f, "{text}")
     }
@@ -92,6 +103,12 @@ pub struct Config {
     pub bits: usize,
     pub eos: [u32; 4],
     pub eos_count: usize,
+    /// The Puzzle's per-layer MoE shapes (upstream's moe array; the aggregate
+    /// `experts`/`expert_width` above stay their widest).
+    pub moe: [Moe; MAX_LAYERS],
+    /// The Nemotron-H Puzzle (Bolt) checkpoint and its latent width.
+    pub bolt: bool,
+    pub latent: usize,
 }
 
 impl Config {
@@ -124,6 +141,9 @@ impl Config {
             bits: 0,
             eos: [0; 4],
             eos_count: 0,
+            moe: [Moe::default(); MAX_LAYERS],
+            bolt: false,
+            latent: 0,
         }
     }
 
@@ -169,7 +189,7 @@ impl Config {
     }
 }
 
-fn int(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> Result<usize, Error> {
+pub(crate) fn int(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> Result<usize, Error> {
     obj.get(key)
         .and_then(|v| v.as_u64())
         .map(|v| v as usize)
@@ -191,7 +211,7 @@ fn float(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> Result<
         .map(|v| v as f32)
 }
 
-fn kind_of(name: &str) -> Result<Kind, Error> {
+pub(crate) fn kind_of(name: &str) -> Result<Kind, Error> {
     match name {
         "mamba" | "M" => Ok(Kind::Mamba),
         "moe" | "E" => Ok(Kind::Moe),
@@ -395,6 +415,9 @@ pub fn parse(text: &[u8], why: &mut Why) -> Result<Config, Error> {
         bits: 4,
         eos: [0; 4],
         eos_count: 0,
+        moe: [Moe::default(); MAX_LAYERS],
+        bolt: false,
+        latent: 0,
     };
     c.head_dim = match o.get("head_dim") {
         Some(v) => v.as_u64().ok_or(Error::BadConfig)? as usize,
