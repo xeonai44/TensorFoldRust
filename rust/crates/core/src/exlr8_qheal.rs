@@ -21,6 +21,7 @@ pub enum Error {
     Exlr8ChecksumMismatch,
     Metadata,
     Dense,
+    Layer,
 }
 
 impl std::fmt::Display for Error {
@@ -34,6 +35,7 @@ impl std::fmt::Display for Error {
             Error::Exlr8ChecksumMismatch => "Exlr8ChecksumMismatch",
             Error::Metadata => "Metadata",
             Error::Dense => "Dense",
+            Error::Layer => "Layer",
         })
     }
 }
@@ -49,6 +51,12 @@ impl From<meta::Error> for Error {
 impl From<dense::Error> for Error {
     fn from(_: dense::Error) -> Self {
         Error::Dense
+    }
+}
+
+impl From<crate::exlr8_layer::Error> for Error {
+    fn from(_: crate::exlr8_layer::Error) -> Self {
+        Error::Layer
     }
 }
 
@@ -125,9 +133,7 @@ impl<'a> Overlay<'a> {
         if target.slice || !eligible(name, target.expert) {
             return Err(Error::IneligibleExlr8Overlay);
         }
-        if original.dtype != replacement.dtype
-            || original.shape != replacement.shape
-        {
+        if original.dtype != replacement.dtype || original.shape != replacement.shape {
             return Err(Error::BadExlr8OverlayShape);
         }
         if !target.expert && original.shape.len() > 1 {
@@ -181,15 +187,88 @@ impl<'a> Overlay<'a> {
         let healed = dense::Matrix {
             record: m.record,
             data,
-            checksum: m
-                .checksum
-                .as_ref()
-                .map(|t| static_of(Tensor { dtype: t.dtype, shape: t.shape, data: t.data })),
+            checksum: m.checksum.as_ref().map(|t| {
+                static_of(Tensor {
+                    dtype: t.dtype,
+                    shape: t.shape,
+                    data: t.data,
+                })
+            }),
             book: m.book,
             base_verified: true,
             source_file: m.source_file,
         };
         healed.check()?;
+        Ok(healed)
+    }
+}
+
+/// The fp16 bits at `start` in an owning slice (the port's arena stand-in).
+fn f16_static(bytes: &[u8], start: usize, n: usize) -> &'static [u16] {
+    let values: Vec<u16> = bytes[start * 2..][..n * 2]
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes(c.try_into().expect("2 bytes")))
+        .collect();
+    Box::leak(values.into_boxed_slice())
+}
+
+impl Overlay<'_> {
+    /// The half healed by the overlay: its channel and block vectors replaced
+    /// from eligible finite side data, after the stored bytes' checksums
+    /// (exlr8_qheal.zig:60).
+    ///
+    /// # Errors
+    /// A failed checksum, a target's address or shape, or a missing tensor.
+    pub fn half(
+        &self,
+        base: &View<'_>,
+        layer: usize,
+        expert: usize,
+        unit: usize,
+        store: crate::exlr8_metadata::Store,
+        h: crate::exlr8_experts::Half<'static>,
+    ) -> Result<crate::exlr8_experts::Half<'static>, Error> {
+        if !h.verify() {
+            return Err(Error::Exlr8ChecksumMismatch);
+        }
+        let namespace = format!("experts.L{layer:03}");
+        self.validate(base, &namespace)?;
+        let geometry = crate::exlr8_layer::Layer::infer_geometry(base)?;
+        let shared = expert == geometry.experts;
+        let e = if shared { 0 } else { expert };
+        let prefix = if shared { "shared." } else { "" };
+        let key = store.name();
+        let channel = self.replace(
+            base,
+            &namespace,
+            &format!(
+                "{prefix}{key}.{}.{}",
+                h.proj.name(),
+                if h.proj == crate::exlr8_experts::Proj::Down {
+                    "suh"
+                } else {
+                    "svh"
+                }
+            ),
+        )?;
+        let blocks = self.replace(
+            base,
+            &namespace,
+            &format!(
+                "{prefix}{key}.{}.{}",
+                h.proj.name(),
+                if h.proj == crate::exlr8_experts::Proj::Down {
+                    "sv_block"
+                } else {
+                    "su_block"
+                }
+            ),
+        )?;
+        let mut healed = h.clone();
+        let units = channel.shape[1] / 128;
+        healed.chan = f16_static(channel.data, (e * units + unit) * 256, 256);
+        healed.block = f16_static(blocks.data, e * h.dims / 64, h.dims / 64);
+        healed.base_verified = true;
         Ok(healed)
     }
 }
@@ -250,8 +329,10 @@ pub fn address(name: &str) -> Result<Address<'_>, Error> {
         let _: u16 = layer[1..]
             .parse()
             .map_err(|_| Error::BadExlr8OverlayNamespace)?;
-        if !["units", "offset", "checksum", "chan", "block", "signs", "codebook"]
-            .contains(&tensor)
+        if ![
+            "units", "offset", "checksum", "chan", "block", "signs", "codebook",
+        ]
+        .contains(&tensor)
         {
             return Err(Error::BadExlr8OverlayNamespace);
         }
@@ -299,8 +380,18 @@ pub fn address(name: &str) -> Result<Address<'_>, Error> {
 fn eligible(name: &str, expert: bool) -> bool {
     for part in name.split('.') {
         if [
-            "trellis", "rows", "q4", "q8", "fp8", "bf16", "fp32", "record", "index", "checksum",
-            "signs", "heldout_tokens",
+            "trellis",
+            "rows",
+            "q4",
+            "q8",
+            "fp8",
+            "bf16",
+            "fp32",
+            "record",
+            "index",
+            "checksum",
+            "signs",
+            "heldout_tokens",
         ]
         .contains(&part)
             || part.starts_with("err_")
