@@ -4785,3 +4785,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `server/query.zig` | 66 | `crates/server/src/query.rs` | The request path's query parameters decoded as form fields are: the named value after the `?` (empty without `=`), a repeated name refused, the key compared decoded without allocating (a malformed escape never matches), `+` a space and `%XX` a byte with a bad escape or hex digit refused, the value borrowed when nothing was escaped and copied otherwise, and pydantic's boolean words in any case. Two walks pin the values, the repeat and the malformed escapes, and the boolean table. Server 238/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, five-hundred-fiftieth tranche of the synced census -- the video budget)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `server/video_budget.zig` | 59 | `crates/server/src/video_budget.rs` | The byte budget for one in-progress clip: the limit, the used bytes and the exceeded flag, with the child allocator's checks kept -- a take only within the room (marking exceeded), a resize checked only when growing (a shrink always passes), and a free given back. Rust's allocator trait is nightly-only, so the child allocation itself is Rust's own (recorded). Two walks pin the take/refuse/free and the growth check with the no-underflow room. Server 240/0, strict all-target clippy clean. |
