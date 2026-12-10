@@ -377,9 +377,6 @@ mod tests {
         let row = "[4,4,4,4]";
         let gate_rows = vec![row; c.experts].join(",");
         let down_rows = vec!["4"; c.experts].join(",");
-        let routed_gate = format!("\"gate\":[{gate_rows}]");
-        let routed_up = format!("\"up\":[{gate_rows}]");
-        let routed_down = format!("\"down\":[{down_rows}]");
         let layer = format!(
             r#""gate":[{gate_rows}],"up":[{gate_rows}],"down":[{down_rows}],"shared":{{"gate":{row},"up":{row},"down":4}}"#
         );
