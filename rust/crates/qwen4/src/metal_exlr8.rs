@@ -14,9 +14,7 @@ use crate::moe_quant::MoeError;
 use tensorfold_core::exlr8_job::{Combine, Rotate, Rows};
 use tensorfold_metal::command_session::{Session, SessionError};
 use tensorfold_metal::command_session_metal::MetalSurface;
-use tensorfold_metal::{
-    Buffer, CompileOptions, Device, Encoder, Gpu, Library, Pipeline,
-};
+use tensorfold_metal::{Buffer, CompileOptions, Device, Encoder, Gpu, Library, Pipeline};
 
 /// The projection source: the codebook header then the kernel text
 /// (metal_exlr8.zig:6 source).
@@ -48,8 +46,8 @@ pub enum MetalExlr8Error {
     Compile(String),
     UnsupportedExlr8Pipeline,
     Qwen4RouteThreadLimit,
-    /// TODO(upstream: metal_gpu.zig:178) Phase 3: the HC activation source
-    /// (`metal_hc.zig`) is not ported yet, so the gated activation refuses.
+    Hc(crate::metal_hc::MetalHcError),
+    /// The gated activation was asked without the HC kernels loaded.
     Qwen4HcSourceUnported,
 }
 
@@ -61,6 +59,7 @@ impl std::fmt::Display for MetalExlr8Error {
             MetalExlr8Error::Compile(e) => f.write_str(e),
             MetalExlr8Error::UnsupportedExlr8Pipeline => f.write_str("UnsupportedExlr8Pipeline"),
             MetalExlr8Error::Qwen4RouteThreadLimit => f.write_str("Qwen4RouteThreadLimit"),
+            MetalExlr8Error::Hc(e) => e.fmt(f),
             MetalExlr8Error::Qwen4HcSourceUnported => f.write_str("Qwen4HcSourceUnported"),
         }
     }
@@ -80,11 +79,20 @@ impl From<MoeError> for MetalExlr8Error {
     }
 }
 
+impl From<crate::metal_hc::MetalHcError> for MetalExlr8Error {
+    fn from(e: crate::metal_hc::MetalHcError) -> Self {
+        MetalExlr8Error::Hc(e)
+    }
+}
+
 /// The EXL8 Metal device: the queue's command session and the buffers the
 /// arena allocates.
 pub struct MetalExlr8 {
     pub device: Device,
     pub session: Session<MetalSurface>,
+    /// The HC activation kernels, when the gated activation is used
+    /// (upstream `g.hc`).
+    pub hc: Option<crate::metal_hc::Kernels>,
     open: bool,
 }
 
@@ -94,24 +102,35 @@ impl MetalExlr8 {
         MetalExlr8 {
             device: gpu.device().clone(),
             session: Session::init(gpu.queue()),
+            hc: None,
             open: false,
         }
     }
 
+    /// The device and session with the HC activation kernels for `geometry`
+    /// compiled.
+    ///
+    /// # Errors
+    /// The HC source's, a pipeline's, or the thread bound.
+    pub fn with_hc(
+        gpu: &Gpu,
+        geometry: crate::hc_layout::Geometry,
+    ) -> Result<MetalExlr8, crate::metal_hc::MetalHcError> {
+        Ok(MetalExlr8 {
+            hc: Some(crate::metal_hc::Kernels::load(gpu.device(), geometry)?),
+            ..MetalExlr8::new(gpu)
+        })
+    }
+
     /// Encode `f` into the session's open compute pass, opening the command
     /// buffer on the first use.
-    fn with_encoder<R>(
-        &mut self,
-        f: impl FnOnce(&Encoder<'_>) -> R,
-    ) -> Result<R, SessionError> {
+    fn with_encoder<R>(&mut self, f: impl FnOnce(&Encoder<'_>) -> R) -> Result<R, SessionError> {
         if !self.open {
             self.session.begin()?;
             self.open = true;
         }
         let pass = self.session.encoder()?;
-        let encoder = pass
-            .encoder()
-            .ok_or(SessionError::MetalCommandMissing)?;
+        let encoder = pass.encoder().ok_or(SessionError::MetalCommandMissing)?;
         Ok(f(&encoder))
     }
 
@@ -335,10 +354,7 @@ impl Kernels<MetalExlr8> for Exlr8Kernels {
             e.set_value(&p, 3);
             e.set_buffer(&r.buffer, r.offset, 4);
             e.set_buffer(extra.unwrap_or(&r.buffer), 0, 5);
-            e.dispatch_groups(
-                (threads as u64, p.rows as u64, count as u64),
-                (32, 1, 1),
-            );
+            e.dispatch_groups((threads as u64, p.rows as u64, count as u64), (32, 1, 1));
             e.barrier();
         })?;
         Ok(())
@@ -346,17 +362,50 @@ impl Kernels<MetalExlr8> for Exlr8Kernels {
 
     /// The gated activation (metal_gpu.zig:178 swiglu, the HC activation's
     /// `.act` op).
-    ///
-    /// TODO(upstream: metal_gpu.zig:178) Phase 3: the stub until
-    /// `metal_hc.zig`'s source generation is ported.
     fn swiglu(
         &mut self,
-        _: &mut MetalExlr8,
-        _: &Tensor<Buffer>,
-        _: &Tensor<Buffer>,
-        _: &Tensor<Buffer>,
+        g: &mut MetalExlr8,
+        gate: &Tensor<Buffer>,
+        up: &Tensor<Buffer>,
+        out: &Tensor<Buffer>,
     ) -> Result<(), MetalExlr8Error> {
-        Err(MetalExlr8Error::Qwen4HcSourceUnported)
+        if !g.open {
+            g.session.begin()?;
+            g.open = true;
+        }
+        let hc =
+            g.hc.as_ref()
+                .ok_or(MetalExlr8Error::Qwen4HcSourceUnported)?;
+        let views = [
+            crate::metal_hc::View {
+                buffer: gate.buffer.clone(),
+                offset: gate.offset,
+                len: gate.allocation_bytes,
+            },
+            crate::metal_hc::View {
+                buffer: up.buffer.clone(),
+                offset: up.offset,
+                len: up.allocation_bytes,
+            },
+            crate::metal_hc::View {
+                buffer: out.buffer.clone(),
+                offset: out.offset,
+                len: out.allocation_bytes,
+            },
+        ];
+        let pass = g.session.encoder()?;
+        let encoder = pass.encoder().ok_or(SessionError::MetalCommandMissing)?;
+        hc.encode(
+            &encoder,
+            crate::hc_layout::Op::Act,
+            crate::hc_layout::Call {
+                rows: gate.rows,
+                width: gate.width,
+                ..crate::hc_layout::Call::default()
+            },
+            &views,
+        )?;
+        Ok(())
     }
 
     /// The projection (metal_exlr8.zig:91 project).
@@ -512,5 +561,40 @@ mod tests {
         // zero experts and gate leave the mixture at zero
         assert!(out.buffer.bytes().iter().all(|b| *b == 0));
         k.deinit();
+    }
+
+    /// The gated activation dispatches through the HC kernels when they are
+    /// loaded, and refuses without them (metal_exlr8.zig:84's `g.swiglu`).
+    #[test]
+    fn the_activation_dispatches_through_the_hc_kernels() {
+        let Some(gpu) = Gpu::open() else {
+            return;
+        };
+        let geometry = crate::hc_layout::Geometry {
+            hidden: 512,
+            streams: 2,
+        };
+        let mut g = MetalExlr8::with_hc(&gpu, geometry).unwrap();
+        let mut k = Exlr8Kernels::init(&mut g).unwrap();
+        let rows = 1;
+        let width = 512;
+        let n = rows * width * 2;
+        let gate = tensor(g.allocate(n), rows, width, Kind::Bf16);
+        let up = tensor(g.allocate(n), rows, width, Kind::Bf16);
+        let mut out_buf = g.allocate(n);
+        out_buf.bytes_mut().fill(0xFF);
+        let out = tensor(out_buf, rows, width, Kind::Bf16);
+        k.swiglu(&mut g, &gate, &up, &out).unwrap();
+        g.finish().unwrap();
+        // the activation wrote the zero product over the filled buffer
+        assert!(out.buffer.bytes().iter().all(|b| *b == 0));
+
+        // without the HC kernels loaded the activation refuses
+        let mut plain = MetalExlr8::new(&gpu);
+        let mut k2 = Exlr8Kernels::init(&mut plain).unwrap();
+        assert!(matches!(
+            k2.swiglu(&mut plain, &gate, &up, &out),
+            Err(MetalExlr8Error::Qwen4HcSourceUnported)
+        ));
     }
 }
