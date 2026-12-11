@@ -5695,3 +5695,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, six-hundred-ninetieth tranche of the synced census -- the CUDA TFQ5 MoE launch arguments)
 
 `cuda/tfq5.zig`'s MoE argument packing (the GU and down launches): `moe_gu_args` and `moe_down_args` over the ported `MoeLayer`, each in the kernels' exact order -- the five tensor addresses, the input/picks/scratch (or scratch/picks/output) addresses, dims/inter/expert and top-k, the strides, the activation mode and parameters, and the flags. A walk constructs one layer record and reads every packed slot back through `launch::Args::integer`, including the f32 parameters' bit patterns. Cuda 40/0, workspace 1975/0, strict all-target clippy clean.
+
+## Ported (Phase 3, six-hundred-ninety-first tranche of the synced census -- the Qwen4 device-weight model wrappers)
+
+`families/qwen4/device_weights.zig:79-90`'s `measureFor` and `openFor`: the model's placed bytes plus the embedding's device bytes when it rides the device (an overflow refused), and the model part opened at an explicit residency. The reconciliation's last two host-side names are now present. Qwen4 150/0, workspace 1975/0, strict all-target clippy clean.
