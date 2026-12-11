@@ -5759,3 +5759,8 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, seven-hundred-sixth tranche of the synced census -- the MOSS image PNG writer)
 
 `families/moss_image/png.zig`: an 8-bit RGB picture as a PNG -- one zlib-compressed IDAT of filter-0 rows (the workspace's established `flate2` crate, recorded as the zlib binding), the IHDR fields and a chunk writer with the CRC-32 the decoder checks. Upstream's walk is mirrored with a small test decoder: the bytes round-trip to the pixels and a short buffer is refused as `PictureSize`. Moss_image 36/0, workspace 1988/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-seventh tranche of the synced census -- the FlashNext speed-up decode message sequence)
+
+`families/flashnext/tp_seq.zig`: the decode messages both Macs number alike -- the `Seqs` counters (exchanges and picks alternating slots by the shared
+count, reduces by their own) with the next reduce slot, the `ownRows` half split, the per-kind message byte sizes, and the round walk (the MTP head's picks, 48 exchange/reduce steps with the peer-only waits, then the tail), with `find`/`answered` checking a slot is rewritten only after the peer's reply. All three upstream walks are mirrored: the slot-rewrite ordering at four window widths, the byte sizes, and the shared numbering. Flashnext 210/0, workspace 1991/0, strict all-target clippy clean.
