@@ -5441,3 +5441,9 @@ The crate's **71 modules (28,324 Rust lines)** swept against the family's **189 
 - **13 names pair ambiguously** (`choice`, `cuda_memory`, `forward`, `model`, `error`, `kernel_sources`, `metal_host`, ...); their map rows carry the correspondence.
 
 The crate is 73/0, workspace 1828/0, strict all-target clippy clean.
+
+## Ported (Phase 3, six-hundred-fifty-first tranche of the synced census -- the CUDA TFQ5 dense launch plans)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `cuda/tfq5.zig` (the dense launch host preludes) | ~120 | `crates/cuda/src/tfq5.rs` (extended) | **`Params`** (the 32-byte constant buffer), **`rateIndex`**, the **`DecodePlan`** (geometry gate, automatic or clamped Split-K factor, the `rows * n * split_k` partials need with its reservation refusal, the main dispatch and the reduce), the **`PrefillPlan`** (the staging capacity capped at 512 rows, element sizes, column blocks, each chunk's input/output offsets and its FWHT then GEMM dispatches with checked address arithmetic) and **`densePath`** (decode at eight rows or fewer, prefill above). Walk: the record layout, the rate table, the path switch, both plans' fields and dispatches, and the partials/staging refusals. The compiled `Kernels`, their loads and the launches remain device-gated. Gate: cuda 37/0, workspace 1829/0, strict all-target clippy clean. |
