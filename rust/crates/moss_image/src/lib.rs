@@ -3,6 +3,7 @@
 pub mod config;
 pub mod host;
 pub mod noise;
+pub mod reference;
 pub mod schedule;
 
 #[cfg(test)]
@@ -22,6 +23,16 @@ pub(crate) mod tests {
             z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
             z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
             z ^ (z >> 31)
+        }
+
+        /// A value in `[0, 1)`.
+        pub fn unit(&mut self) -> f32 {
+            (self.next() >> 40) as f32 / (1u64 << 24) as f32
+        }
+
+        /// A value in `[-1, 1)`.
+        pub fn norm(&mut self) -> f32 {
+            self.unit() * 2.0 - 1.0
         }
     }
 }
