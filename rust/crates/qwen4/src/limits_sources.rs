@@ -1,28 +1,33 @@
 //! The probe label selects the kernel source a resource probe compiles.
 //!
 //! Port of `families/qwen4/limits_sources.zig` (39 lines): the fault-word
-//! scan, the MoE routing source and the EXL8/MoE dispatch. The label
-//! families whose source generators are not yet ported (`hc`, `gdn`, `ple`,
-//! `qsa`) are a marked refusal until their tranche.
+//! scan, the MoE routing source, the EXL8/MoE dispatch and the HC source with
+//! its control transform. The label families whose source generators are not
+//! yet ported (`gdn`, `ple`, `qsa`) are a marked refusal until their tranche.
 
 use crate::qsa_control_source::Control;
 
 /// Why a probe source was not produced: a label family whose generator is
 /// not ported yet, or upstream's unknown launch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The family's source generator rides a later device/source tranche
     /// (TODO(upstream: limits_sources.zig:17) Phase 3).
     Unported,
     UnknownQwen4Launch,
+    /// The HC production text refused.
+    HcSource(String),
+    /// The HC control transform refused.
+    HcControl(String),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Error::Unported => "Unported",
-            Error::UnknownQwen4Launch => "UnknownQwen4Launch",
-        })
+        match self {
+            Error::Unported => f.write_str("Unported"),
+            Error::UnknownQwen4Launch => f.write_str("UnknownQwen4Launch"),
+            Error::HcSource(e) | Error::HcControl(e) => f.write_str(e),
+        }
     }
 }
 
@@ -67,16 +72,40 @@ pub fn source(label: &str) -> Result<String, Error> {
     if label.starts_with("qwen4-native moe ") {
         return Ok(moe(control as usize));
     }
-    production(label)?;
-    // TODO(upstream: limits_sources.zig:13-21) Phase 3: the hc, gdn, ple and
-    // qsa control transforms once their production text is ported.
+    let text = production(label)?;
+    if label.starts_with("qwen4-native hc ") {
+        let bytes = crate::hc_control_source::source(&text, hc_control(control))
+            .map_err(|e| Error::HcControl(e.to_string()))?;
+        return String::from_utf8(bytes)
+            .map_err(|_| Error::HcControl("the source is not UTF-8".to_owned()));
+    }
+    // TODO(upstream: limits_sources.zig:13-21) Phase 3: the gdn, ple and qsa
+    // control transforms once their production text is ported.
     Err(Error::Unported)
+}
+
+/// The QSA fault word as the HC transform's own control.
+fn hc_control(c: Control) -> crate::hc_control_source::Control {
+    use crate::hc_control_source::Control as Hc;
+    match c {
+        Control::Production => Hc::Production,
+        Control::Nan => Hc::Nan,
+        Control::Repeat => Hc::Repeat,
+        Control::Tail => Hc::Tail,
+        Control::Sums => Hc::Sums,
+    }
 }
 
 /// The production source for a label (limits_sources.zig:17 production).
 fn production(label: &str) -> Result<String, Error> {
+    if label.starts_with("qwen4-native hc ") {
+        return crate::metal_hc::source(crate::hc_layout::Geometry {
+            hidden: 5120,
+            streams: 8,
+        })
+        .map_err(|e| Error::HcSource(e.to_string()));
+    }
     for prefix in [
-        "qwen4-native hc ",
         "qwen4-native gdn-",
         "qwen4-native ple ",
         "qwen4-native qsa ",
@@ -109,7 +138,11 @@ mod tests {
         assert!(plain.contains("q4_route"));
         let faulted = source("qwen4-native moe bad_sums route").unwrap();
         assert!(faulted.starts_with("#define Q4_MOE_FAULT 4\n"));
-        assert_eq!(source("qwen4-native hc norm").err(), Some(Error::Unported));
+        let hc = source("qwen4-native hc norm").unwrap();
+        assert!(hc.contains("qwen4_hc_normed") && hc.contains("qwen4_dense_act"));
+        assert!(hc.contains("float pf_rinv("));
+        assert_ne!(hc, source("qwen4-native hc bad_nan norm").unwrap());
+        assert_eq!(source("qwen4-native gdn-x").err(), Some(Error::Unported));
         assert_eq!(
             source("qwen4-native wat").err(),
             Some(Error::UnknownQwen4Launch)

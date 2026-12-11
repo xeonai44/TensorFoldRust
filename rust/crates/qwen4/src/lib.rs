@@ -66,3 +66,4 @@ pub mod exlr8_runtime;
 pub mod limits_sources;
 pub mod metal_exlr8;
 pub mod metal_experts;
+pub mod metal_hc;
