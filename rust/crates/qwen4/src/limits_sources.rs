@@ -1,9 +1,8 @@
 //! The probe label selects the kernel source a resource probe compiles.
 //!
 //! Port of `families/qwen4/limits_sources.zig` (39 lines): the fault-word
-//! scan, the MoE routing source, the EXL8/MoE dispatch, and the HC, QSA and
-//! PLE sources with their control transforms. The `gdn` family is a marked
-//! refusal until its production text is ported.
+//! scan, the MoE routing source, the EXL8/MoE dispatch, and the HC, QSA, PLE
+//! and GDN sources with their control transforms.
 
 use crate::qsa_control_source::Control;
 
@@ -27,6 +26,10 @@ pub enum Error {
     PleSource(String),
     /// The PLE control transform refused.
     PleControl(String),
+    /// The GDN production text refused.
+    GdnSource(String),
+    /// The GDN control transform refused.
+    GdnControl(String),
 }
 
 impl std::fmt::Display for Error {
@@ -39,7 +42,9 @@ impl std::fmt::Display for Error {
             | Error::QsaSource(e)
             | Error::QsaControl(e)
             | Error::PleSource(e)
-            | Error::PleControl(e) => f.write_str(e),
+            | Error::PleControl(e)
+            | Error::GdnSource(e)
+            | Error::GdnControl(e) => f.write_str(e),
         }
     }
 }
@@ -108,9 +113,23 @@ pub fn source(label: &str) -> Result<String, Error> {
         }
         .map_err(|e| Error::QsaControl(e.to_string()));
     }
-    // TODO(upstream: limits_sources.zig:13-21) Phase 3: the gdn control
-    // transform once its production text is ported.
+    if label.starts_with("qwen4-native gdn-") {
+        return crate::gdn_control_source::metal(&text, gdn_control(control))
+            .map_err(|e| Error::GdnControl(e.to_string()));
+    }
     Err(Error::Unported)
+}
+
+/// The QSA fault word as the GDN transform's own control.
+fn gdn_control(c: Control) -> crate::gdn_control_source::Control {
+    use crate::gdn_control_source::Control as Gdn;
+    match c {
+        Control::Production => Gdn::Production,
+        Control::Nan => Gdn::Nan,
+        Control::Repeat => Gdn::Repeat,
+        Control::Tail => Gdn::Tail,
+        Control::Sums => Gdn::Sums,
+    }
 }
 
 /// The QSA fault word as the PLE transform's own control.
@@ -169,9 +188,14 @@ fn production(label: &str) -> Result<String, Error> {
         return crate::metal_ple::source(&c).map_err(|e| Error::PleSource(e.to_string()));
     }
     if label.starts_with("qwen4-native gdn-") {
-        // TODO(upstream: limits_sources.zig:17) Phase 3: the production text
-        // once its source generator is ported.
-        return Err(Error::Unported);
+        return tensorfold_flashnext::hybrid_sources::Gdn::metal(
+            include_str!("../../../kernels/metal/decode/fn_gdn.metal"),
+            include_str!("../../../kernels/metal/flashnext/q4_gdn_step_af87f500308a9afb.metal"),
+            16,
+            48,
+            label.contains("gdn-sigmoid "),
+        )
+        .map_err(|e| Error::GdnSource(e.to_string()));
     }
     Err(Error::UnknownQwen4Launch)
 }
@@ -204,7 +228,9 @@ mod tests {
         assert_ne!(qsa, source("qwen4-native qsa bad_nan frontend").unwrap());
         let ple = source("qwen4-native ple gate").unwrap();
         assert!(ple.contains("qwen4_ple_gate"));
-        assert_eq!(source("qwen4-native gdn-x").err(), Some(Error::Unported));
+        let gdn = source("qwen4-native gdn-chain").unwrap();
+        assert!(gdn.contains("qwen4_gdn_chain"));
+        assert_ne!(gdn, source("qwen4-native gdn-sigmoid chain").unwrap());
         assert_eq!(
             source("qwen4-native wat").err(),
             Some(Error::UnknownQwen4Launch)
