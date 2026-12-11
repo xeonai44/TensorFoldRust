@@ -9,4 +9,5 @@ pub mod target_masks;
 pub mod engram_discovery;
 pub mod greedy;
 pub mod lockstep;
+pub mod rowtab;
 pub mod serve_line;
