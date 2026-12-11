@@ -12,4 +12,6 @@ pub mod drafter_sidecar;
 pub mod dflash2_tree;
 pub mod dflash2_tree_coupled;
 pub mod kept_state;
+pub mod r#loop;
+pub mod exl3_config;
 pub mod q8_pack;
