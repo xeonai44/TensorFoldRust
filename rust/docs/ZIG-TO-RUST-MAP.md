@@ -5839,3 +5839,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-twenty-fifth tranche of the synced census -- the GLM shared-expert schedule)
 
 `families/glm/cuda_shared_schedule.zig`: the decode fork/join schedule -- fork, the shared expert, ready, routed, join, combine, and the recovery of a partially queued fork (ready then join) on any failure before the join completes. The `Steps` seam is a trait (upstream's `anytype` worker) with a defaulting `recover`. Upstream's walk is mirrored (the success trace and every failure tag's recovery trace, with no combine). Glm 68/0, workspace 2067/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-twenty-sixth tranche of the synced census -- the FlashNext Xe2 checkpoint geometry)
+
+`families/flashnext/xpu_shape.zig`: the geometry of the two Xe2 kernel images -- the shape record (layers, hidden, low-rank, experts, top-k, expert width, q/v heads, fp8) with its wide projection and the 3:1 linear/full attention split, the Flash Next and Qwen4 fp8 constants, and the config admission: the qwen4_exp tag or a qwen4_moe fp8 block-128 quantization, then the text config's arithmetic fields, every width against the image, the single PLE layer and the repeating four-layer attention pattern. Upstream has no walks; the port adds two (the released geometry with its derived widths and the exp tag, and the wrong-geometry/quantization/block/pattern/JSON refusals). Flashnext 221/0, workspace 2069/0, strict all-target clippy clean.
