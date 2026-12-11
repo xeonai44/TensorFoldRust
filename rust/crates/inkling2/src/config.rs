@@ -1086,3 +1086,22 @@ mod refusal_blocks {
         tiny("\"n_layers_per_attn_res_block\": 6", "\"n_layers_per_attn_res_block\": 4294967295", "is past num_hidden_layers");
     }
 }
+
+#[cfg(test)]
+mod refusal_attn {
+    use super::*;
+
+    fn tiny(from: &str, to: &str, says: &str) {
+        let text = std::str::from_utf8(include_bytes!("../tests/fixtures/tiny_config.json")).unwrap();
+        let mut why = Why::default();
+        assert!(parse(text.replace(from, to).as_bytes(), &mut why).is_err());
+        assert!(why.text().contains(says), "{}", why.text());
+    }
+
+    #[test]
+    fn the_attention_widths_are_named() {
+        tiny("\"head_dim\": 128,\n    \"d_rel\"", "\"head_dim\": 64,\n    \"d_rel\"", "head_dim 64 is not 128");
+        tiny("\"swa_head_dim\": 128", "\"swa_head_dim\": 256", "swa_head_dim 256 is not 128");
+        tiny("\"d_rel\": 16", "\"d_rel\": 32", "d_rel 32 is not 16");
+    }
+}
