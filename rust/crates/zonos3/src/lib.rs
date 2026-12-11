@@ -4,5 +4,6 @@ pub mod config;
 pub mod features;
 pub mod generation;
 pub mod npy;
+pub mod prompt;
 pub mod sampler;
 pub mod speech;
