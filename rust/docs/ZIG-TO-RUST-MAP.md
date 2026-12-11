@@ -5847,3 +5847,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-twenty-seventh tranche of the synced census -- the Inkling 2 DFlash2 fuse plan)
 
 `families/inkling2/dflash2_fuse_plan.zig`: the fused DFlash2 Q4 launch plans and their ABI -- the limits (batch rows, absorb segments, layers, hidden, k-groups, tile columns, head simdgroups, group size), the nineteen extern argument structs with their compile-time size checks, the Q4 linear/head variants, the row-batched linear planner (SK=4 and SK=8, the 8KB variant) and the head planner, the aligned cross-stream stride, its scratch bytes, and the hidden gate. Upstream has no walks; the port adds three (the planner boundaries and refusals, the head group math, the helpers). The ABI sizes are compile-time assertions in both. Inkling2 65/0, workspace 2072/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-twenty-eighth tranche of the synced census -- the Nemotron-H decode config)
+
+`families/nemotron/xpu_config.zig`: the decode-relevant Nemotron-H config -- the layer kinds (mamba/moe/attention with the attention fallback), the mamba widths (heads x head dim, the convolution with its groups and state, the projection), and the kernel-verified shape check (the pinned geometry plus one block name per layer, unknown names refused). The serde reader ignores unknown fields as upstream does. Upstream's block-name walk is mirrored, plus a reader/width walk. Nemotron 74/0, workspace 2074/0, strict all-target clippy clean.
