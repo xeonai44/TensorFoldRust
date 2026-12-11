@@ -5601,3 +5601,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen3_5/cuda_shard.zig` | 239 | `crates/qwen35/src/cuda_shard.rs` | A TP rank's share of the dense hybrids: the 128-element tile, the attention and linear head widths and the rank bound; the **`Span`** and **`Shape`** records; and **`Share::of`** -- the even head split, the KV head rule (whole heads, or one head kept by its query ranks when heads are fewer than ranks), the 128-tile split that refuses rather than rounds, and the q/o/qkv (three offset segments)/z/heads/out/mlp/vocab/hidden spans, with the conv spans equal to qkv's. All seven upstream walks are mirrored: TP 2 and 1, TP 4/8 with the head split and tile refusal, off-tile widths, bad ranks and unsplittable heads, the head-keeping invariants, and the hidden tiling. Gate: qwen35 53/0, workspace 1905/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-seventy-sixth tranche of the synced census -- the FlashNext draft-depth cost)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/flashnext/drafts_cost.zig` | 193 | `crates/flashnext/src/drafts_cost.rs` | Draft depth by cost: the per-depth landing rates with their online update toward kept drafts, the measured round times with their moving average and the interpolation/extrapolation (a slope past the widest, a row's share with one width), the expected-tokens-a-ms best, the head round picker (unmeasured depths first, then the best with one-deeper/one-shallower probes), the copied-window drafts, and the SSD depth selector (an unmeasured depth first, then the least time a token with a periodic probe around it) over its depth table. All six upstream walks are mirrored. Gate: flashnext 203/0, workspace 1911/0, strict all-target clippy clean. |

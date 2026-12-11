@@ -20,6 +20,7 @@ pub mod cuda_mtp_plan;
 pub mod cuda_norms;
 #[cfg(target_os = "macos")]
 pub mod dense;
+pub mod drafts_cost;
 #[cfg(target_os = "macos")]
 pub mod engine;
 pub mod env_validate;
