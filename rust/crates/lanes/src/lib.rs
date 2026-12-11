@@ -69,6 +69,8 @@ pub(crate) mod prompt_cache_fake;
 pub mod prompt_learn;
 pub mod proposer;
 pub mod sampling;
+pub mod sampling_row;
+pub mod sampling_row_topk;
 pub mod sampling_selection;
 #[cfg(test)]
 pub(crate) mod sampling_reference;
