@@ -1028,3 +1028,21 @@ mod refusal_geometry {
         tiny("\"intermediate_size\": 128,\n    \"mlp_gate_softcap\"", "\"intermediate_size\": 100,\n    \"mlp_gate_softcap\"", "intermediate_size 100 is not a multiple of 32");
     }
 }
+
+#[cfg(test)]
+mod refusal_mtp {
+    use super::*;
+
+    fn tiny(from: &str, to: &str, says: &str) {
+        let text = std::str::from_utf8(include_bytes!("../tests/fixtures/tiny_config.json")).unwrap();
+        let mut why = Why::default();
+        assert!(parse(text.replace(from, to).as_bytes(), &mut why).is_err());
+        assert!(why.text().contains(says), "{}", why.text());
+    }
+
+    #[test]
+    fn the_draft_head_refusals_are_named() {
+        tiny("\"markov_head_type\": \"rnn_hidden\"", "\"markov_head_type\": \"gru\"", "rnn_hidden Markov head");
+        tiny("\"hidden_size\": 128,\n    \"num_hidden_layers\": 5", "\"hidden_size\": 64,\n    \"num_hidden_layers\": 5", "the backbone's width");
+    }
+}

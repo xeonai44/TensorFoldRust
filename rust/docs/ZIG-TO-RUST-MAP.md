@@ -5731,3 +5731,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, six-hundred-ninety-ninth tranche of the synced census -- the Inkling 2 geometry refusals)
 
 `families/inkling2/config_test.zig:141-145`'s expert-geometry walks: a hidden width and an intermediate width off the 32-element quantized group are each refused as `Layout` with the width named. Inkling2 56/0, workspace 1981/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundredth tranche of the synced census -- the Inkling 2 draft-head refusals)
+
+`families/inkling2/config_test.zig:155-159`'s draft-head walks: a `markov_head_type` off `rnn_hidden` and an MTP hidden width off the backbone's are each refused as `Layout` with the reason named. Inkling2 57/0, workspace 1982/0, strict all-target clippy clean.
