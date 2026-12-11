@@ -5776,3 +5776,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-tenth tranche of the synced census -- the Zonos 3 npy reader)
 
 `families/zonos3/npy.zig`: NumPy `.npy` arrays (versions 1 to 3, C order, little-endian f4/i4/i8) for the reference checks -- the `Array` record with its element count, the f32 view and the whole-number-checked i32 view, and the header parse (magic and version, header length per version, the Fortran-order refusal, the dtype and element width, the shape tuple with its four-dimension bound, and the payload length). Upstream's walk is mirrored: a version-1 float array with its values and the non-integer refusal. Zonos3 4/0, workspace 1997/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-eleventh tranche of the synced census -- the Zonos 3 Mini geometry)
+
+`families/zonos3/config.zig`: the Mini geometry constants (widths, heads, the GDN period and widths, the MoE sizes, the codebook and audio vocabulary, the text vocabulary, the source bank, the speaker and condition dims, the bucket bound), the GDN layer rule, and the `Config` with its `params.json` load and parse -- the `model` object, every integer/string/float setting checked against the released geometry, the two off booleans, and the three condition bucket counts. Upstream's layer-kind walk is mirrored. Zonos3 5/0, workspace 1998/0, strict all-target clippy clean.
