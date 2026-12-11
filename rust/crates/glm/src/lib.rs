@@ -10,6 +10,7 @@ pub mod prompt_input;
 pub mod ep_control;
 pub mod learned_pair;
 pub mod load_plan;
+pub mod metal_dflash_source;
 pub mod generated;
 pub mod mirror;
 #[cfg(test)]
