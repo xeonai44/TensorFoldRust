@@ -5499,3 +5499,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/cuda_experts.zig` (`dispatchRoute`, `dispatchMix`) | ~20 | `crates/qwen4/src/cuda_experts.rs` (extended) | The **`Launcher`** trait (upstream's comptime `C`: the argument sink, the address and u32 words, the launch) and the two dispatches -- route packs the scores/ids/weights addresses and launches one thread a row; mix packs the experts/weights/shared/gate/out addresses plus the width and launches 128 threads a row at `(width+127)/128` by rows. A fake launcher walks both, pinning the argument order, grid, block and stream (upstream carries no walk of these). The `Experts` device struct remains on the TFQ5 CUDA store/pipelines. Gate: qwen4 150/0, workspace 1842/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-fifty-ninth tranche of the synced census -- the Gemma 4 state sizing)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/gemma4/state.zig` (the host half) | ~30 | `crates/gemma4/src/state.rs` | The window constants (16 verify rows, 128 prompt rows, 8 meta ints, a 512-row chunk, the sliding ring = window + chunk), **`slotsOf`** (the ring on a sliding layer, the capacity on a global one), **`cacheBytes`** (the logits plus every layer's two K/V buffers at its slots and head dim) and the **scratch partial-slot count** (the widest of the capacity term and the per-row floor). Walks: the ring/capacity split, the byte sum over one and six layers with the global layer's capacity term isolated, and the slot floor. The `Cache` and `Scratch` records (Metal buffers, residency follows, taps) ride the Metal device tranche. Gate: gemma4 36/0, workspace 1845/0, strict all-target clippy clean. |
