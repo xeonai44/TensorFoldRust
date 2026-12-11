@@ -5707,3 +5707,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, six-hundred-ninety-third tranche of the synced census -- the CUDA TFQ5 prefill GEMM launch)
 
 `cuda/tfq5.zig:346-446`'s `gemmPrefill`/`gemmPrefillMixed` over the ported `Kernels`: the prefill plan (staging capacity, element sizes, chunked offsets), the FWHT rotation launch and the BM=64 GEMM launch per chunk, with the uniform or mixed pipeline and the fp16/fp8 variant selected, and the mixed argument list (row-block tables) added. `PrefillKind` and a shared dispatch-config helper are new. A packed-slot walk pins the mixed argument order. Device-gated (no CUDA device here); the host plan and packing are walked. Cuda 41/0, workspace 1976/0, strict all-target clippy clean.
+
+## Ported (Phase 3, six-hundred-ninety-fourth tranche of the synced census -- the CUDA TFQ5 MoE launch)
+
+`cuda/tfq5.zig:466-478`'s `moe` over the ported `Kernels`: the activation scratch, the MoE plan (chunked offsets and slots by the reserved capacity), then each chunk's GU launch and down launch at their planned grids with the packed arguments and flags, the activation mode, and the clamp parameters. A `From<ScratchError>` joins the MoE plan to the launch's refusal. Device-gated (no CUDA device here); the plan and argument packing it drives are already walked. Cuda 41/0, workspace 1976/0, strict all-target clippy clean.
