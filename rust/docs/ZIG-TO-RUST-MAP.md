@@ -5607,3 +5607,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/flashnext/drafts_cost.zig` | 193 | `crates/flashnext/src/drafts_cost.rs` | Draft depth by cost: the per-depth landing rates with their online update toward kept drafts, the measured round times with their moving average and the interpolation/extrapolation (a slope past the widest, a row's share with one width), the expected-tokens-a-ms best, the head round picker (unmeasured depths first, then the best with one-deeper/one-shallower probes), the copied-window drafts, and the SSD depth selector (an unmeasured depth first, then the least time a token with a periodic probe around it) over its depth table. All six upstream walks are mirrored. Gate: flashnext 203/0, workspace 1911/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-seventy-seventh tranche of the synced census -- the DeepSeek-V4.1 draft cost table)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/deepseek_v41/draft/costs.zig` | 177 | `crates/deepseekv41/src/draft_costs.rs` | The verify/DSpark cost table: the row and slot bounds and the wide buckets, the **`Costs`** record (the plausibility rule, the clamped window lookup, the past-the-table line, microsecond encode/decode), the JSON calibration cache parse, Python's half-to-even rounding, the unmeasured default model and the calibrated table (monotone pooling of adjacent violators, linear extension past the measurements, non-decreasing). Both upstream walks are mirrored plus a JSON round-trip/refusal walk. Gate: deepseekv41 18/0, workspace 1914/0, strict all-target clippy clean. |
