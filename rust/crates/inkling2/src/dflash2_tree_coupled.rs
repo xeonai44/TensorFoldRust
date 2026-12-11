@@ -757,4 +757,238 @@ mod tests {
             Some(TreeError::InvalidInklingTreePath)
         );
     }
+
+    fn bf16_bits(x: f32) -> f32 {
+        let bits = x.to_bits();
+        f32::from_bits(bits.wrapping_add(0x7fff).wrapping_add((bits >> 16) & 1) & 0xffff_0000)
+    }
+
+    fn static_conv_serial(
+        hist_in: [f32; 3],
+        seq: &[f32],
+        w: [f32; 4],
+        out: &mut [f32],
+        hist_out: &mut [f32; 3],
+    ) {
+        let mut h = hist_in;
+        for (i, raw) in seq.iter().enumerate() {
+            let y = h[0] * w[0] + h[1] * w[1] + h[2] * w[2] + raw * w[3];
+            out[i] = bf16_bits(y);
+            h = [h[1], h[2], *raw];
+        }
+        *hist_out = h;
+    }
+
+    /// Upstream's sixth walk (dflash2_tree_test.zig:205): the ancestor-tap
+    /// static conv and committed history rows match the serial path 0-ULP.
+    #[test]
+    fn the_ancestor_conv_matches_the_serial_walk() {
+        let parents = [-1i32, 0, 1, 2, 0, 1, 4, 4, 0, 6];
+        let meta = build_meta(&parents, 17).unwrap();
+        assert_eq!(meta.max_depth, 3);
+        let hist = [0.25f32, -0.5, 0.75];
+        let w = [0.125f32, -0.375, 0.625, 0.875];
+        let raw: Vec<f32> = (0..parents.len())
+            .map(|i| bf16_bits((i as i32 - 4) as f32 * 0.3125))
+            .collect();
+        let mut staged = vec![0f32; 3 + parents.len()];
+        staged[..3].copy_from_slice(&hist);
+        staged[3..].copy_from_slice(&raw);
+        let tree_out: Vec<f32> = (0..parents.len())
+            .map(|r| {
+                let tp = meta.conv_taps[r];
+                let y = staged[tp[0] as usize] * w[0]
+                    + staged[tp[1] as usize] * w[1]
+                    + staged[tp[2] as usize] * w[2]
+                    + staged[tp[3] as usize] * w[3];
+                bf16_bits(y)
+            })
+            .collect();
+        for leaf in 0..parents.len() {
+            let mut path = vec![leaf as u32];
+            let mut cur = parents[leaf];
+            while cur >= 0 {
+                path.push(cur as u32);
+                cur = parents[cur as usize];
+            }
+            path.reverse();
+            validate_path(&parents, &path).unwrap();
+            let seq: Vec<f32> = path.iter().map(|r| raw[*r as usize]).collect();
+            let mut serial_out = vec![0f32; path.len()];
+            let mut serial_hist = [0f32; 3];
+            static_conv_serial(hist, &seq, w, &mut serial_out, &mut serial_hist);
+            for (k, r) in path.iter().enumerate() {
+                assert_eq!(serial_out[k].to_bits(), tree_out[*r as usize].to_bits());
+            }
+            let idx = commit_conv_indices(&path).unwrap();
+            for s in 0..3 {
+                assert_eq!(serial_hist[s].to_bits(), staged[idx[s] as usize].to_bits());
+            }
+        }
+        assert!(validate_path(&parents, &[]).is_err());
+        assert!(validate_path(&parents, &[1]).is_err());
+        assert!(validate_path(&parents, &[0, 2]).is_err());
+        assert!(validate_path(&parents, &[0, 4, 5]).is_err());
+    }
+
+    fn scalar_attn_ref(
+        q: [f32; 4],
+        ks: &[[f32; 4]],
+        vs: &[[f32; 4]],
+        lo: usize,
+        hi: usize,
+    ) -> [f32; 4] {
+        let mut mx = f32::NEG_INFINITY;
+        let mut acc = [0f32; 4];
+        let mut l = 0f32;
+        for p in lo..hi {
+            let mut s = 0f32;
+            for d in 0..4 {
+                s += q[d] * ks[p][d];
+            }
+            s *= 0.5;
+            let nm = mx.max(s);
+            let alpha = if l > 0.0 { (mx - nm).exp() } else { 0.0 };
+            let w = (s - nm).exp();
+            l = l * alpha + w;
+            for d in 0..4 {
+                acc[d] = acc[d] * alpha + w * vs[p][d];
+            }
+            mx = nm;
+        }
+        for a in &mut acc {
+            *a /= l;
+        }
+        acc
+    }
+
+    /// Upstream's seventh walk (dflash2_tree_test.zig:283): the GQA tree mask
+    /// with ring wrap and the in-place KV compaction match serial 0-ULP.
+    #[test]
+    fn the_tree_attention_mask_and_compaction_match_the_serial_walk() {
+        let (ring, window) = (16usize, 8usize);
+        let base_pos = 14usize;
+        let parents = [-1i32, 0, 1, 0, 3, 4, 1, 5];
+        let n = parents.len();
+        let meta = build_meta(&parents, base_pos as u32).unwrap();
+        let seg = meta.to_seg(0);
+        let mut prefix_k = vec![[0f32; 4]; base_pos + n];
+        let mut prefix_v = vec![[0f32; 4]; base_pos + n];
+        let mut ring_k = vec![[0f32; 4]; ring];
+        let mut ring_v = vec![[0f32; 4]; ring];
+        let mut glob_k = vec![[0f32; 4]; 32];
+        let mut glob_v = vec![[0f32; 4]; 32];
+        let mut row_q = vec![[0f32; 4]; n];
+        let mut row_k = vec![[0f32; 4]; n];
+        let mut row_v = vec![[0f32; 4]; n];
+        for p in 0..base_pos {
+            for d in 0..4 {
+                prefix_k[p][d] = bf16_bits((((p * 5 + d) % 9) as i32 - 4) as f32 * 0.25);
+                prefix_v[p][d] = bf16_bits((((p * 3 + d) % 7) as i32 - 3) as f32 * 0.25);
+            }
+            ring_k[p % ring] = prefix_k[p];
+            ring_v[p % ring] = prefix_v[p];
+            glob_k[p] = prefix_k[p];
+            glob_v[p] = prefix_v[p];
+        }
+        for r in 0..n {
+            for d in 0..4 {
+                row_q[r][d] = bf16_bits((((r * 7 + d) % 11) as i32 - 5) as f32 * 0.25);
+                row_k[r][d] = bf16_bits((((r * 5 + d + 1) % 9) as i32 - 4) as f32 * 0.25);
+                row_v[r][d] = bf16_bits((((r * 3 + d + 2) % 7) as i32 - 3) as f32 * 0.25);
+            }
+            ring_k[(base_pos + r) % ring] = row_k[r];
+            ring_v[(base_pos + r) % ring] = row_v[r];
+            glob_k[base_pos + r] = row_k[r];
+            glob_v[base_pos + r] = row_v[r];
+        }
+        for (win, rsz) in [(0usize, 32usize), (window, ring)] {
+            let (kv_k, kv_v): (&[[f32; 4]], &[[f32; 4]]) = if win == 0 {
+                (&glob_k, &glob_v)
+            } else {
+                (&ring_k, &ring_v)
+            };
+            for r in 0..n {
+                let pos = seg.base_pos as usize + seg.depths[r] as usize;
+                let lo = if win > 0 && pos + 1 > win {
+                    pos + 1 - win
+                } else {
+                    0
+                };
+                let pref_end = (pos + 1).min(seg.base_pos as usize);
+                let mut mx = f32::NEG_INFINITY;
+                let mut acc = [0f32; 4];
+                let mut l = 0f32;
+                let step = |slot: usize, mx: &mut f32, acc: &mut [f32; 4], l: &mut f32| {
+                    let mut s = 0f32;
+                    for d in 0..4 {
+                        s += row_q[r][d] * kv_k[slot][d];
+                    }
+                    s *= 0.5;
+                    let nm = mx.max(s);
+                    let alpha = if *l > 0.0 { (*mx - nm).exp() } else { 0.0 };
+                    let w = (s - nm).exp();
+                    *l = *l * alpha + w;
+                    for d in 0..4 {
+                        acc[d] = acc[d] * alpha + w * kv_v[slot][d];
+                    }
+                    *mx = nm;
+                };
+                for p in lo..pref_end {
+                    step(p % rsz, &mut mx, &mut acc, &mut l);
+                }
+                for p in lo.max(seg.base_pos as usize)..pos + 1 {
+                    let ar = seg.anc_row[r][p - seg.base_pos as usize] as usize;
+                    step(
+                        (seg.base_pos as usize + ar) % rsz,
+                        &mut mx,
+                        &mut acc,
+                        &mut l,
+                    );
+                }
+                for a in &mut acc {
+                    *a /= l;
+                }
+                let mut lin_k = prefix_k.clone();
+                let mut lin_v = prefix_v.clone();
+                for dep in 0..seg.depths[r] as usize + 1 {
+                    let ar = seg.anc_row[r][dep] as usize;
+                    lin_k[base_pos + dep] = row_k[ar];
+                    lin_v[base_pos + dep] = row_v[ar];
+                }
+                let want = scalar_attn_ref(row_q[r], &lin_k, &lin_v, lo, pos + 1);
+                for d in 0..4 {
+                    assert_eq!(want[d].to_bits(), acc[d].to_bits());
+                }
+            }
+        }
+
+        // in-place KV compaction along the non-contiguous path
+        let kept = [0u32, 3, 4, 5, 7];
+        assert!(!is_linear_prefix(&kept));
+        validate_path(&parents, &kept).unwrap();
+        for (k, r) in kept.iter().enumerate() {
+            let src = (base_pos + *r as usize) % ring;
+            let dst = (base_pos + k) % ring;
+            if src != dst {
+                ring_k[dst] = ring_k[src];
+                ring_v[dst] = ring_v[src];
+            }
+        }
+        let new_len = base_pos + kept.len();
+        for p in new_len - window..new_len {
+            let (expected_k, expected_v) = if p < base_pos {
+                (prefix_k[p], prefix_v[p])
+            } else {
+                (
+                    row_k[kept[p - base_pos] as usize],
+                    row_v[kept[p - base_pos] as usize],
+                )
+            };
+            for d in 0..4 {
+                assert_eq!(expected_k[d].to_bits(), ring_k[p % ring][d].to_bits());
+                assert_eq!(expected_v[d].to_bits(), ring_v[p % ring][d].to_bits());
+            }
+        }
+    }
 }
