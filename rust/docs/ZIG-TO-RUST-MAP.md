@@ -5353,3 +5353,13 @@ The remaining **58 non-test upstream files** (of 73 files and 16,172 lines with 
 | `families/inkling2/q8_pack.zig` | 129 | `crates/inkling2/src/q8_pack.rs` | Every declaration: `group`, `packTileReg8`, `packTileReg8Rows`, `regOrder8`; the port adds its `InvalidShape` error type for Zig's inferred set. No gap. |
 
 The remaining **115 upstream files** of the family's 117 are unported. The crate is 5/0, workspace 1819/0, strict all-target clippy clean.
+
+## Reconciled (Phase 3, six-hundred-forty-second tranche of the synced census -- the HY4 Flash family)
+
+| Upstream | Lines | Rust | Result |
+|---|---|---|---|
+| `families/hy4_flash/index_groups.zig` | 61 | `crates/hy4flash/src/index_groups.rs` | Every declaration: `Append`, `Frontier`, `PoolShape`, `slots` (`SLOTS`); the port adds its `Error` type. No gap. |
+| `families/hy4_flash/route_window.zig` | 22 | `crates/hy4flash/src/route_window.rs` | `max_rows`/`prompt_rows` (`MAX_ROWS`/`PROMPT_ROWS`). No gap. |
+| `families/hy4_flash/dfly2_inputs.zig` | 58 | `crates/hy4flash/src/dfly2_inputs.rs` | `Frame`, `default_local_window`, `prepare`, `reuseIndices` (snake-cased); the port adds its `Error` type. No gap. |
+
+The remaining **81 upstream files** of the family's 84 are unported. The crate is 5/0, workspace 1819/0, strict all-target clippy clean.
