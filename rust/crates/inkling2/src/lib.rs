@@ -3,6 +3,8 @@
 //! Port of `zig/src/families/inkling2`, module by module; see
 //! docs/ZIG-TO-RUST-MAP.md for status.
 
+pub mod config;
+pub mod plan;
 pub mod prefill_warm;
 pub mod attn;
 pub mod dflash2_plan;
