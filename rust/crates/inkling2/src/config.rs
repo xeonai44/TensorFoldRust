@@ -1066,3 +1066,23 @@ mod refusal_vision {
         tiny("\"text_hidden_size\": 128", "\"text_hidden_size\": 256", "text_hidden_size equal to hidden_size");
     }
 }
+
+#[cfg(test)]
+mod refusal_blocks {
+    use super::*;
+
+    fn tiny(from: &str, to: &str, says: &str) {
+        let text = std::str::from_utf8(include_bytes!("../tests/fixtures/tiny_config.json")).unwrap();
+        let mut why = Why::default();
+        assert!(parse(text.replace(from, to).as_bytes(), &mut why).is_err());
+        assert!(why.text().contains(says), "{}", why.text());
+    }
+
+    #[test]
+    fn the_ratio_and_block_refusals_are_named() {
+        tiny("\"mlp_ratio\": 4.0", "\"mlp_ratio\": 1e30", "at most 1024");
+        tiny("\"mlp_ratio\": 4.0", "\"mlp_ratio\": 1e39", "at most 1024");
+        tiny("\"n_layers_per_attn_res_block\": 6", "\"n_layers_per_attn_res_block\": 13", "is past num_hidden_layers");
+        tiny("\"n_layers_per_attn_res_block\": 6", "\"n_layers_per_attn_res_block\": 4294967295", "is past num_hidden_layers");
+    }
+}

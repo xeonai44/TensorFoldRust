@@ -5739,3 +5739,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, seven-hundred-first tranche of the synced census -- the Inkling 2 vision-tower refusals)
 
 `families/inkling2/config_test.zig:162-167`'s vision-tower walks: a projector bias, a fractional `mlp_ratio`, heads that do not divide the width and a `text_hidden_size` differing from the backbone are each refused by name (`Unsupported` for the bias, `Layout` otherwise). Inkling2 58/0, workspace 1983/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-second tranche of the synced census -- the Inkling 2 block refusals)
+
+`families/inkling2/config_test.zig:169-174`'s walks: a huge `mlp_ratio` (1e30, 1e39) is refused as `Layout` instead of overflowing ("at most 1024"), and an attention-residual block longer than the model is refused by name for both a normal and a u32-max value. Inkling2 59/0, workspace 1984/0, strict all-target clippy clean.
