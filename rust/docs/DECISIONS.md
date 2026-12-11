@@ -762,3 +762,23 @@ the runtime encodes.
 **Consequences:** Kernels receive the real buffer handles with no per-forward copy,
 and the load's error path matches upstream's release walk. The Zig-only `made` field
 and the `Option` table disappear; tests count `scratch.len()` instead.
+
+## ADR-041: Bridge the pinned kernel revision's `pf_rinv` in the HC source
+
+**Context:** `metal_hc.zig:11` specializes the maintained HC kernel through
+`hybrid_hc_sources.metal`, which extracts `stream_rinv` from the prompt text. The
+port's kernel copy (`kernels/metal/prefill/fn_prompt.metal`) is pinned to an older
+upstream revision whose normed body calls `pf_rinv` (defined in that same file),
+while the ported Rust generator follows the current upstream that expects
+`stream_rinv`. The kernels are upstream's byte-identical copy and are never
+edited, so the mismatch cannot be fixed on the kernel side.
+
+**Decision:** `metal_hc::source` carries the revision bridge explicitly: after the
+generator runs, if the text calls `pf_rinv` without defining it, the helper is
+extracted from the same prompt text and prepended. When the kernel copy is synced
+to the current upstream the condition no longer fires and the bridge disappears
+on its own.
+
+**Consequences:** The HC source compiles on the pinned revision and the bridge is
+self-retiring. It is a documented divergence from `metal_hc.zig`, not a kernel
+edit; the upstream-sync step removes it.
