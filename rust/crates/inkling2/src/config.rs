@@ -954,3 +954,20 @@ mod more_refusal_tests {
         assert!(why.text().contains("vision_config"));
     }
 }
+
+#[cfg(test)]
+mod layout_refusal_tests {
+    use super::*;
+
+    fn tiny_refused(from: &str, to: &str, says: &str) {
+        let text = std::str::from_utf8(include_bytes!("../tests/fixtures/tiny_config.json")).unwrap();
+        let mut why = Why::default();
+        assert!(parse(text.replace(from, to).as_bytes(), &mut why).is_err());
+        assert!(why.text().contains(says), "{}", why.text());
+    }
+
+    #[test]
+    fn the_fixed_keys_are_named() {
+        tiny_refused("\"use_value_norm_no_gamma\": true", "\"use_value_norm_no_gamma\": false", "use_value_norm_no_gamma must be true");
+    }
+}
