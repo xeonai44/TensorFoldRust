@@ -5475,3 +5475,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/nemotron/draft_ids.zig` (`Coverage`) | ~20 | `crates/nemotron/src/draft_ids.rs` (extended) | The draft vocabulary as a set and the 16-token window a draft decision reads: an id is a draft id when the context's last `RECENT` tokens are all in the set, an id past the vocabulary included as not covered. Upstream's coverage walk is mirrored exactly (empty and short contexts, the boundary token, the past-vocabulary id). Its `deinit` is the owner's drop. **With this `draft_ids.zig` is whole.** Gate: nemotron 74/0, workspace 1832/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-fifty-fifth tranche of the synced census -- the CUDA TFQ5 compiled-kernel record and table upload)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `cuda/tfq5.zig` (`Kernels` record, `load`, `reserve`/`reserveMoe`; `uploadCanonicalTables`/`uploadTables`) | ~150 | `crates/cuda/src/tfq5.rs` (extended), `crates/cuda/src/kernels.rs` (the `tfq5` image) | The compiled-kernel record -- the module, the FWHT and sv reduction, every per-rate decode/prefill function, the three mixed ones and the three MoE ones -- with its rotation, partials and activation reservations grown by checked arithmetic. **`load` refuses `BuiltWithoutKernels` in a host-only build before touching the driver** (walked over the stub driver). The table path validates the 16 KiB file before any upload (`tablesBytes`, walked on a good, a corrupted and a short file) and uploads either the canonical table or the file's. The `tfq5` fatbin joins `kernels.rs`'s images. The launches and `cuda_experts`' `Experts` remain device-gated. Gate: cuda 38/0, workspace 1833/0, strict all-target clippy clean. |
