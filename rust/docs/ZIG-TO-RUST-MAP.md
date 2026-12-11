@@ -5780,3 +5780,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-eleventh tranche of the synced census -- the Zonos 3 Mini geometry)
 
 `families/zonos3/config.zig`: the Mini geometry constants (widths, heads, the GDN period and widths, the MoE sizes, the codebook and audio vocabulary, the text vocabulary, the source bank, the speaker and condition dims, the bucket bound), the GDN layer rule, and the `Config` with its `params.json` load and parse -- the `model` object, every integer/string/float setting checked against the released geometry, the two off booleans, and the three condition bucket counts. Upstream's layer-kind walk is mirrored. Zonos3 5/0, workspace 1998/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-twelfth tranche of the synced census -- the Zonos 3 speech pipeline)
+
+`families/zonos3/speech.zig`: the generated code rows to served audio -- the undelayed frames bounded by the first end-of-audio code per codebook and the last whole frame, the output gain and soft limiter (headroom dB to a linear gain, the -1 dBFS knee with a tanh bend), half-to-even 16-bit conversion with clipping, and the mono 16-bit WAV writer. All three upstream walks are mirrored (the delay/end-of-audio bound, the gain and limiter, the half-to-even clip), plus a WAV header walk upstream does not have. Zonos3 9/0, workspace 2002/0, strict all-target clippy clean.
