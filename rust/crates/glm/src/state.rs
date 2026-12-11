@@ -258,6 +258,14 @@ pub struct Scratch<'a> {
     pub apart: Ref<'a>,
 }
 
+/// The decode select's bitmap words a row: a bit for each of `cap` tokens'
+/// pooled blocks.
+///
+/// Upstream: `state.zig:152  selectWords`.
+pub fn select_words(cap: u32, kpool: u32) -> u32 {
+    (cap / kpool + 1).div_ceil(32)
+}
+
 /// The bytes `init_state` takes for `cap` tokens (`shared`: with another
 /// state's projections).
 ///
@@ -468,5 +476,19 @@ mod tests {
             .sum();
         let want = state_bytes(&c, cap, false) + total;
         assert_eq!(want, arena.bytes());
+    }
+}
+
+#[cfg(test)]
+mod select_tests {
+    use super::select_words;
+
+    /// One bitmap word per 32 pooled blocks (state.zig:152).
+    #[test]
+    fn the_select_bitmap_words_cover_the_pooled_blocks() {
+        assert_eq!(select_words(0, 4), 1);
+        assert_eq!(select_words(4, 4), 1);
+        assert_eq!(select_words(512, 4), 5);
+        assert_eq!(select_words(4096, 128), 2);
     }
 }
