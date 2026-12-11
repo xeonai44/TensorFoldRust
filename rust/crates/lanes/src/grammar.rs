@@ -1444,3 +1444,284 @@ mod ffi_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// (fake.zig:12 vocab = 97 + 31) / 32 mask words.
+    const WORDS: usize = 4;
+    const VOCAB: usize = 97;
+    const STOP: u32 = 96;
+
+    /// A tool call as a DFA (opening 10..15, argument 20..79, `"` `}` `}` or
+    /// `"}}`, close 84); its budget hook is exact.
+    ///
+    /// Upstream: `grammar_budget_test.zig:16  const Call`.
+    struct Call {
+        /// The states after each taken token.
+        path: Vec<u8>,
+        /// false: no budget hook at all (the grammar before grammar_budget).
+        budgeted: bool,
+        consulted: usize,
+    }
+
+    impl Default for Call {
+        fn default() -> Self {
+            Call {
+                path: Vec::new(),
+                budgeted: true,
+                consulted: 0,
+            }
+        }
+    }
+
+    impl Call {
+        const OPEN: u8 = 6;
+        const CONTENT: u8 = 6;
+        const QUOTE: u8 = 7;
+        const BRACE: u8 = 8;
+        const BRACES: u8 = 9;
+        const CLOSED: u8 = 10;
+        const ENDED: u8 = 11; // its stop token taken
+
+        fn at(&self) -> u8 {
+            self.path.last().copied().unwrap_or(0)
+        }
+
+        /// The state after `t` from `s`, None when refused.
+        fn step(s: u8, t: u32) -> Option<u8> {
+            if s < Self::OPEN {
+                return if t == 10 + u32::from(s) {
+                    Some(s + 1)
+                } else {
+                    None
+                };
+            }
+            match s {
+                Self::CONTENT => {
+                    if (20..80).contains(&t) {
+                        Some(Self::CONTENT)
+                    } else if t == 81 {
+                        Some(Self::QUOTE)
+                    } else if t == 82 {
+                        Some(Self::BRACES)
+                    } else {
+                        None
+                    }
+                }
+                Self::QUOTE => (t == 83).then_some(Self::BRACE),
+                Self::BRACE => (t == 83).then_some(Self::BRACES),
+                Self::BRACES => (t == 84).then_some(Self::CLOSED),
+                Self::CLOSED => {
+                    if t == 85 {
+                        Some(Self::CLOSED)
+                    } else if t == STOP {
+                        Some(Self::ENDED)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        }
+
+        /// Fewest tokens from `s` to a complete call (the stop token then allowed).
+        fn need(s: u8) -> u32 {
+            if s < Self::OPEN {
+                return u32::from(Self::OPEN - s) + 2;
+            }
+            match s {
+                Self::CONTENT => 2,
+                Self::QUOTE => 3,
+                Self::BRACE => 2,
+                Self::BRACES => 1,
+                _ => 0,
+            }
+        }
+
+        fn accept(&mut self, t: u32) -> Result<bool, Error> {
+            match Self::step(self.at(), t) {
+                Some(next) => {
+                    self.path.push(next);
+                    Ok(true)
+                }
+                None => Ok(false),
+            }
+        }
+
+        fn rollback(&mut self, n: usize) {
+            self.path.truncate(self.path.len() - n);
+        }
+
+        fn terminated(&self) -> bool {
+            self.at() == Self::ENDED
+        }
+
+        fn fill_row(&self, bits: &mut [u32]) {
+            bits.fill(0);
+            for t in 0..VOCAB as u32 {
+                if Self::step(self.at(), t).is_some() {
+                    bits[t as usize / 32] |= 1 << (t % 32);
+                }
+            }
+        }
+
+        /// The forced text: each state with one way on, up to the argument or the end.
+        fn drafts_into(&mut self, out: &mut [u32]) -> usize {
+            let mut s = self.at();
+            let mut n = 0;
+            while n < out.len() {
+                let t: u32 = if s < Self::OPEN {
+                    10 + u32::from(s)
+                } else {
+                    match s {
+                        Self::QUOTE | Self::BRACE => 83,
+                        Self::BRACES => 84,
+                        _ => break,
+                    }
+                };
+                out[n] = t;
+                s = Self::step(s, t).expect("the forced step");
+                n += 1;
+            }
+            n
+        }
+
+        fn budget_hook(&mut self, bits: &mut [u32], left: u32) -> Result<bool, Error> {
+            if bits.is_empty() || left == 0 {
+                return Ok(true);
+            }
+            self.consulted += 1;
+            let mut keep = [0u32; WORDS];
+            keep.copy_from_slice(bits);
+            let mut any = allows(bits, STOP as usize);
+            for t in 0..STOP {
+                if allows(bits, t as usize) {
+                    let next = Self::step(self.at(), t).expect("an allowed step");
+                    if Self::need(next) > left - 1 {
+                        keep[t as usize / 32] &= !(1 << (t % 32));
+                    } else {
+                        any = true;
+                    }
+                }
+            }
+            if any {
+                bits.copy_from_slice(&keep);
+            }
+            Ok(true)
+        }
+    }
+
+    impl Rules for Rc<RefCell<Call>> {
+        fn accept(&mut self, token: u32) -> Result<bool, Error> {
+            self.borrow_mut().accept(token)
+        }
+        fn rollback(&mut self, n: usize) -> Result<(), Error> {
+            self.borrow_mut().rollback(n);
+            Ok(())
+        }
+        fn terminated(&self) -> bool {
+            self.borrow().terminated()
+        }
+        fn fill(&mut self, words: &mut [u32]) -> Result<(), Error> {
+            self.borrow().fill_row(words);
+            Ok(())
+        }
+        fn drafts(&mut self, out: &mut [u32]) -> Result<usize, Error> {
+            Ok(self.borrow_mut().drafts_into(out))
+        }
+        fn budget(&mut self, words: &mut [u32], left: u32) -> Result<bool, Error> {
+            let mut c = self.borrow_mut();
+            if !c.budgeted {
+                return Ok(false);
+            }
+            c.budget_hook(words, left)
+        }
+    }
+
+    /// A fresh constraint after `pending` and `path`, with thinking on and the
+    /// answer limit: its next bits (None: none).
+    ///
+    /// Upstream: `grammar_budget_test.zig:255  fn plainBits`.
+    fn plain_bits(
+        g: &Rc<RefCell<Call>>,
+        pending: u32,
+        path: &[u32],
+        answer: u32,
+    ) -> Option<Vec<u32>> {
+        let mut k = Constraint::init(Box::new(g.clone()), WORDS, Some(91));
+        k.arm().expect("armed");
+        if let Some(b) = k.budget_mut() {
+            b.max_new = 50;
+            b.answer_max = answer;
+            b.think_end = 91;
+        }
+        let _ = k.follow(pending).expect("pending");
+        for &t in path {
+            assert!(k.follow(t).expect("followed"));
+        }
+        k.next().expect("no error")
+    }
+
+    /// Mirrors grammar_budget_test.zig:264: a window crossing the think end
+    /// masks each row as its plain step does, chain or tree.
+    #[test]
+    fn a_window_crossing_the_think_end_masks_each_row_as_its_plain_step_does() {
+        let tokens = [5u32, 91, 10, 11, 12, 13, 14, 15, 20, 82, 81];
+        let chain = [-1i32, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+        let tree = [-1i32, 0, 1, 2, 3, 4, 5, 6, 7, 8, 8];
+        for parents in [&chain[..], &tree[..]] {
+            for answer in [9u32, 10, 30] {
+                let call = Rc::new(RefCell::new(Call::default()));
+                let mut k = Constraint::init(Box::new(call.clone()), WORDS, Some(91));
+                k.arm().expect("armed");
+                if let Some(b) = k.budget_mut() {
+                    b.max_new = 50;
+                    b.answer_max = answer;
+                    b.think_end = 91;
+                }
+                let _ = k.follow(tokens[0]).expect("pending");
+                let w = k
+                    .window(&tokens[..parents.len()], parents, false, parents.len())
+                    .expect("a window");
+                assert_eq!(w.rows.len(), parents.len());
+                let mut narrowed = false;
+                for (i, &r) in w.rows.iter().enumerate() {
+                    let mut path = Vec::new();
+                    let mut at = r as i32;
+                    while at > 0 {
+                        path.insert(0, tokens[at as usize]);
+                        at = parents[at as usize];
+                    }
+                    let h = Rc::new(RefCell::new(Call::default()));
+                    let row = &w.masks[i * WORDS..][..WORDS];
+                    if let Some(bits) = plain_bits(&h, tokens[0], &path, answer) {
+                        assert_eq!(bits, row);
+                        let mut raw = [0u32; WORDS];
+                        h.borrow().fill_row(&mut raw);
+                        narrowed = narrowed || raw != row;
+                    } else {
+                        assert!(row.iter().all(|&x| x == u32::MAX));
+                    }
+                }
+                assert_eq!(answer < 30, narrowed); // a tight answer limit binds inside the window
+            }
+        }
+    }
+
+    /// Mirrors grammar_budget_test.zig:299: a grammar without the hook refuses
+    /// to arm.
+    #[test]
+    fn a_grammar_without_the_hook_refuses_to_arm() {
+        let call = Rc::new(RefCell::new(Call {
+            budgeted: false,
+            ..Call::default()
+        }));
+        let mut k = Constraint::init(Box::new(call), WORDS, None);
+        assert_eq!(k.arm(), Err(Error::GrammarBudgetUnsupported));
+        assert!(k.budget.is_none());
+    }
+}
