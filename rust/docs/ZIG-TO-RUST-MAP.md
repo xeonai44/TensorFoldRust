@@ -5613,3 +5613,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/deepseek_v41/draft/costs.zig` | 177 | `crates/deepseekv41/src/draft_costs.rs` | The verify/DSpark cost table: the row and slot bounds and the wide buckets, the **`Costs`** record (the plausibility rule, the clamped window lookup, the past-the-table line, microsecond encode/decode), the JSON calibration cache parse, Python's half-to-even rounding, the unmeasured default model and the calibrated table (monotone pooling of adjacent violators, linear extension past the measurements, non-decreasing). Both upstream walks are mirrored plus a JSON round-trip/refusal walk. Gate: deepseekv41 18/0, workspace 1914/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-seventy-eighth tranche of the synced census -- the DeepSeek-V4.1 round profiler)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/deepseek_v41/metal/round_prof.zig` | 412 | `crates/deepseekv41/src/round_prof.rs` | A decode round's host phases, GPU time and drafter passes summed by launch shape: the **`Phase`/`Event`** enums with their names, the **`Series`** (count, sum, the kept samples and nearest-rank percentiles), the **`Round`** being timed (laps, skips, books, command-buffer spans, and `end` writing the round's wall time, its residue and the next round's seam), the **`RoundProf`** (one group per slots/row-bucket/drafted shape, the command-buffer and drafter series, periodic summaries with their reset) and the text summary. Six of upstream's seven walks are mirrored; the allocation-failure walk has no Rust equivalent without an injectable failing allocator, recorded. Gate: deepseekv41 24/0, workspace 1920/0, strict all-target clippy clean. |
