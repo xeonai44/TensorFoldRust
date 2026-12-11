@@ -148,6 +148,107 @@ impl ActScratch {
     }
 }
 
+/// One chunk of the MoE launch loop: the rows it takes and their offsets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MoeChunk {
+    pub done: usize,
+    pub take: usize,
+    pub x_off: u64,
+    pub p_off: u64,
+    pub ey_off: u64,
+    pub slots: u32,
+}
+
+/// The launch's fixed words and its chunks (tfq5_moe.zig:342-357, the
+/// planning before the two kernel launches).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoePlan {
+    pub in_elem: usize,
+    pub out_elem: usize,
+    pub flags: u32,
+    pub chunks: Vec<MoeChunk>,
+}
+
+impl MoePlan {
+    /// Plan the chunked launch over the scratch's actual row capacity.
+    ///
+    /// # Errors
+    /// [`Error::InvalidTfq5Geometry`] for an empty or unaligned layer,
+    /// [`Error::Tfq5Overflow`] for an unrepresentable offset, or
+    /// [`ScratchError::Tfq5ScratchNotReserved`] with no row capacity.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        rows: usize,
+        top_k: u32,
+        l: &MoeLayer,
+        x: u64,
+        x_stride: usize,
+        picks: u64,
+        pick_stride: u32,
+        ey: u64,
+        out_slot_stride: u32,
+        in_f32: bool,
+        out_f32: bool,
+        scratch: ActScratch,
+    ) -> Result<MoePlan, ScratchError> {
+        if rows == 0
+            || top_k == 0
+            || l.dims == 0
+            || l.inter == 0
+            || l.dims % 128 != 0
+            || l.inter % 128 != 0
+            || x_stride < l.dims as usize
+        {
+            return Err(ScratchError::Tfq5(Error::InvalidTfq5Geometry));
+        }
+        let cap_rows = scratch.row_capacity(top_k, l.inter as usize)?;
+        let in_elem = if in_f32 { 4 } else { 2 };
+        let out_elem = if out_f32 { 4 } else { 2 };
+        let flags = u32::from(in_f32) | (u32::from(out_f32) << 1) | (u32::from(scratch.fp32) << 2);
+        let overflow = || ScratchError::Tfq5(Error::Tfq5Overflow);
+        let mut chunks = Vec::new();
+        let mut done = 0usize;
+        while done < rows {
+            let take = (rows - done).min(cap_rows);
+            let x_off = done
+                .checked_mul(x_stride)
+                .and_then(|v| v.checked_mul(in_elem))
+                .and_then(|v| x.checked_add(v as u64))
+                .ok_or_else(overflow)?;
+            let p_off = done
+                .checked_mul(pick_stride as usize)
+                .and_then(|v| v.checked_mul(4))
+                .and_then(|v| picks.checked_add(v as u64))
+                .ok_or_else(overflow)?;
+            let ey_off = done
+                .checked_mul(out_slot_stride as usize)
+                .and_then(|v| v.checked_mul(l.dims as usize))
+                .and_then(|v| v.checked_mul(out_elem))
+                .and_then(|v| ey.checked_add(v as u64))
+                .ok_or_else(overflow)?;
+            let slots = take
+                .checked_mul(top_k as usize)
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or_else(overflow)?;
+            chunks.push(MoeChunk {
+                done,
+                take,
+                x_off,
+                p_off,
+                ey_off,
+                slots,
+            });
+            done += take;
+        }
+        Ok(MoePlan {
+            in_elem,
+            out_elem,
+            flags,
+            chunks,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +321,50 @@ mod tests {
         assert!(!has_dense(&dir));
         assert!(!has_moe_layer(&dir, 0));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The launch plan chunks the rows by the scratch's capacity and carries
+    /// each chunk's offsets (tfq5_moe.zig:342-357).
+    #[test]
+    fn the_moe_plan_chunks_by_the_scratch_capacity() {
+        let l = MoeLayer {
+            dims: 128,
+            inter: 512,
+            experts: 256,
+            ..MoeLayer::default()
+        };
+        // two rows: 8192 elements / (8 picks * 512) = 2
+        let scratch = ActScratch {
+            ptr: 0x1000,
+            elements: 8192,
+            fp32: false,
+        };
+        let plan = MoePlan::new(
+            5, 8, &l, 0x10000, 128, 0x20000, 8, 0x30000, 8, false, true, scratch,
+        )
+        .unwrap();
+        assert_eq!(plan.in_elem, 2);
+        assert_eq!(plan.out_elem, 4);
+        assert_eq!(plan.flags, 0b010);
+        let takes: Vec<usize> = plan.chunks.iter().map(|c| c.take).collect();
+        assert_eq!(takes, [2, 2, 1]);
+        assert_eq!(plan.chunks[1].x_off, 0x10000 + 2 * 128 * 2);
+        assert_eq!(plan.chunks[1].p_off, 0x20000 + 2 * 8 * 4);
+        assert_eq!(plan.chunks[1].ey_off, 0x30000 + 2 * 8 * 128 * 4);
+        assert_eq!(plan.chunks[0].slots, 16);
+
+        // no reserved scratch, and a bad geometry
+        let empty = ActScratch {
+            elements: 0,
+            ..scratch
+        };
+        assert_eq!(
+            MoePlan::new(1, 8, &l, 0, 128, 0, 8, 0, 8, false, false, empty),
+            Err(ScratchError::Tfq5ScratchNotReserved)
+        );
+        assert_eq!(
+            MoePlan::new(0, 8, &l, 0, 128, 0, 8, 0, 8, false, false, scratch),
+            Err(ScratchError::Tfq5(Error::InvalidTfq5Geometry))
+        );
     }
 }
