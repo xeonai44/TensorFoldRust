@@ -19,4 +19,5 @@ serde_json.workspace = true
 # cuda/segments.zig imports core's stagger (the row arithmetic and the
 # hook order both sides run) — the same cross-crate edge upstream has
 tensorfold-lanes = { path = "../lanes" }
+tensorfold-core = { path = "../core" }
 
