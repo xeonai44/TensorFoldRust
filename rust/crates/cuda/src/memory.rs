@@ -8,8 +8,8 @@
 
 use crate::abi;
 use crate::driver::{Driver, Error};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Bytes this process holds in DeviceBuffers and HostBuffers, and the
 /// device peak since the last reset. Upstream: `Usage` (memory.zig:10).
@@ -83,7 +83,12 @@ impl<'d> DeviceBuffer<'d> {
             d.check(res, "cuMemAlloc")?;
         }
         held(&DEVICE_BYTES, len);
-        Ok(DeviceBuffer { d, ptr: p, len, borrowed: false })
+        Ok(DeviceBuffer {
+            d,
+            ptr: p,
+            len,
+            borrowed: false,
+        })
     }
 
     /// Allocates and fills from host bytes in one call. Upstream:
@@ -97,14 +102,16 @@ impl<'d> DeviceBuffer<'d> {
         Ok(b)
     }
 
+    /// Free the allocation once: the pointer is cleared, so the owner's
+    /// `Drop` after an explicit call (or a second call) is a no-op.
     pub fn free(&mut self) {
-        if !self.borrowed {
-            if self.ptr != 0 {
-                // SAFETY: the device allocation freed once.
-                unsafe { (self.d.api.cuMemFree_v2.unwrap_unchecked())(self.ptr) };
-            }
-            freed(&DEVICE_BYTES, self.len);
+        if self.borrowed || self.ptr == 0 {
+            return;
         }
+        // SAFETY: the device allocation freed once.
+        unsafe { (self.d.api.cuMemFree_v2.unwrap_unchecked())(self.ptr) };
+        self.ptr = 0;
+        freed(&DEVICE_BYTES, self.len);
     }
 
     /// The device address `offset` bytes in; out of range is refused.
@@ -133,17 +140,12 @@ impl<'d> DeviceBuffer<'d> {
         }
         // SAFETY: the host bytes copied into the span.
         let res = unsafe {
-            (self.d.api.cuMemcpyHtoD_v2.unwrap_unchecked())(
-                dst,
-                bytes.as_ptr().cast(),
-                bytes.len(),
-            )
+            (self.d.api.cuMemcpyHtoD_v2.unwrap_unchecked())(dst, bytes.as_ptr().cast(), bytes.len())
         };
         self.d.check(res, "cuMemcpyHtoD")?;
         // SAFETY: the null stream's work drained (the copy's own sync).
-        let res = unsafe {
-            (self.d.api.cuStreamSynchronize.unwrap_unchecked())(std::ptr::null_mut())
-        };
+        let res =
+            unsafe { (self.d.api.cuStreamSynchronize.unwrap_unchecked())(std::ptr::null_mut()) };
         self.d.check(res, "cuStreamSynchronize")
     }
 
@@ -154,11 +156,7 @@ impl<'d> DeviceBuffer<'d> {
         }
         // SAFETY: the span copied into the host bytes.
         let res = unsafe {
-            (self.d.api.cuMemcpyDtoH_v2.unwrap_unchecked())(
-                out.as_mut_ptr().cast(),
-                src,
-                out.len(),
-            )
+            (self.d.api.cuMemcpyDtoH_v2.unwrap_unchecked())(out.as_mut_ptr().cast(), src, out.len())
         };
         self.d.check(res, "cuMemcpyDtoH")
     }
@@ -228,9 +226,8 @@ impl<'d> DeviceBuffer<'d> {
         match stream {
             // SAFETY: the async device-to-device copy on the stream.
             Some(s) => {
-                let res = unsafe {
-                    (self.d.api.cuMemcpyDtoDAsync_v2.unwrap_unchecked())(dst, src, n, s)
-                };
+                let res =
+                    unsafe { (self.d.api.cuMemcpyDtoDAsync_v2.unwrap_unchecked())(dst, src, n, s) };
                 self.d.check(res, "cuMemcpyDtoDAsync")
             }
             // SAFETY: the blocking device-to-device copy.
@@ -255,8 +252,9 @@ impl<'d> DeviceBuffer<'d> {
             }
             // SAFETY: the blocking byte fill.
             None => {
-                let res =
-                    unsafe { (self.d.api.cuMemsetD8_v2.unwrap_unchecked())(self.ptr, value, self.len) };
+                let res = unsafe {
+                    (self.d.api.cuMemsetD8_v2.unwrap_unchecked())(self.ptr, value, self.len)
+                };
                 self.d.check(res, "cuMemsetD8")
             }
         }
@@ -301,6 +299,33 @@ impl Drop for DeviceBuffer<'_> {
     }
 }
 
+/// One value shared by cloneable handles: the last drop runs the value's
+/// own `Drop`. The port's shape of a refcounted device buffer, where
+/// upstream's `DeviceBuffer` is a unique owner.
+pub struct Shared<T>(std::rc::Rc<T>);
+
+impl<T> Shared<T> {
+    pub fn new(value: T) -> Shared<T> {
+        Shared(std::rc::Rc::new(value))
+    }
+
+    /// Read the shared value.
+    pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        f(&self.0)
+    }
+
+    /// The live handles.
+    pub fn handles(&self) -> usize {
+        std::rc::Rc::strong_count(&self.0)
+    }
+}
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+}
+
 /// Page-locked host memory: the only host memory an asynchronous copy
 /// can read or write without staging. Upstream: `HostBuffer`
 /// (memory.zig:128).
@@ -338,7 +363,11 @@ impl<'d> HostBuffer<'d> {
         Ok(p)
     }
 
-    fn alloc_flags(d: &'d Driver, len: usize, flags: std::ffi::c_uint) -> Result<HostBuffer<'d>, Error> {
+    fn alloc_flags(
+        d: &'d Driver,
+        len: usize,
+        flags: std::ffi::c_uint,
+    ) -> Result<HostBuffer<'d>, Error> {
         if len == 0 {
             return Err(Error::Invalid);
         }
@@ -347,7 +376,11 @@ impl<'d> HostBuffer<'d> {
         let res = unsafe { (d.api.cuMemHostAlloc.unwrap_unchecked())(&mut p, len, flags) };
         d.check(res, "cuMemHostAlloc")?;
         held(&HOST_BYTES, len);
-        Ok(HostBuffer { d, bytes: p.cast(), len })
+        Ok(HostBuffer {
+            d,
+            bytes: p.cast(),
+            len,
+        })
     }
 
     /// The pinned bytes as a slice.
@@ -458,5 +491,32 @@ mod tests {
         assert_eq!(before.device + 100, after.device);
         assert_eq!(before.device + 400, after.peak);
         freed(&DEVICE_BYTES, 100);
+    }
+}
+
+#[cfg(test)]
+mod shared_tests {
+    use super::Shared;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    /// The handles share one value, released exactly at the last drop.
+    #[test]
+    fn shared_handles_release_at_the_last_drop() {
+        struct Counted(Rc<Cell<usize>>);
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let drops = Rc::new(Cell::new(0));
+        let a = Shared::new(Counted(drops.clone()));
+        let b = a.clone();
+        assert_eq!(a.handles(), 2);
+        assert_eq!(a.with(|v| v.0.get()), 0);
+        drop(a);
+        assert_eq!(drops.get(), 0);
+        drop(b);
+        assert_eq!(drops.get(), 1);
     }
 }
