@@ -5655,3 +5655,15 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/moss_image/reference.zig` | 169 | `crates/moss_image/src/reference.rs` | A run's rows against exact ones, gated by the reference's own distance: the **`Match`** measures (largest absolute difference, cosine, the worst row's relative L2 and its index) over a generic sample pair, the **bf16-rounding reference** (the closest a bf16 result can be), the **`FACTOR`**, the **`Verdict`** with **`gate`**/`within` (cosine error and worst row each within the factor), **`wider`** (two reference runs as their spread) and **`accept`** (every gate plus an identical repeat). All five upstream walks are mirrored: a close result passing, a planted row mismatch failing while repeated, a different repeat failing, a float64 row outside the reference, and the spread gate, with the synthetic rows over the port's generator. Gate: moss_image 18/0, workspace 1942/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-eighty-fifth tranche of the synced census -- the MOSS image generate options)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/moss_image/generate.zig` | 452 | `crates/moss_image/src/generate.rs` | tf-moss-image-generate's options: the usage text, the option and error enums, the token scan -- skip-layer guidance refused under every spelling, `--` options taking the next token (an option-looking value refused and named, the guidance case distinguished), the output path taken once -- the finished width/height pair checked once so a later `--width` rescues an earlier side, the required prompt and output, the trimmed prompt byte cap, and the refusal sentences with each option's bound. All sixteen upstream walks are mirrored. Gate: moss_image 34/0. |
+
+## Fixed (Phase 3, three load-sensitive walks)
+
+| Upstream | Rust | Notes |
+|---|---|---|
+| `fabric/stage_net.zig:194`'s test, `stage_inbox`'s bound test, `core/keepalive.zig`'s window test | `crates/fabric/src/{stage_net,stage_inbox}.rs`, `crates/core/src/keepalive.rs` | The no-listener connect retries until a just-released port stays free; the inbox waits on the posted handles instead of a snapshot of the queue the worker drains; the monotonic clock gets a fixed epoch so literal instants compare as against upstream's absolute clock (ADR-043). All three now pass repeatedly in isolation, and the workspace is 1958/0. |

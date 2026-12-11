@@ -240,8 +240,14 @@ mod tests {
     fn a_posted_round_is_taken_off_the_ring_in_order() {
         let (peers, mut listeners) = crate::stage_fixtures::loopback_ring(2);
         let key = stage_secret::from_bytes(b"a shared ring secret!").unwrap();
-        let o0 = Options { timeout_ns: 3_000_000_000, ..Options::new(0, 2, peers, [7; 32], key) };
-        let o1 = Options { timeout_ns: 3_000_000_000, ..Options::new(1, 2, peers, [7; 32], key) };
+        let o0 = Options {
+            timeout_ns: 3_000_000_000,
+            ..Options::new(0, 2, peers, [7; 32], key)
+        };
+        let o1 = Options {
+            timeout_ns: 3_000_000_000,
+            ..Options::new(1, 2, peers, [7; 32], key)
+        };
         let l0 = listeners.remove(0);
         let l1 = listeners.remove(0);
         let thread = std::thread::spawn(move || Ring::join(o0, l0));
@@ -281,8 +287,14 @@ mod tests {
     fn the_inbox_refuses_more_than_its_bound_and_latches_the_first_failure() {
         let (peers, mut listeners) = crate::stage_fixtures::loopback_ring(2);
         let key = stage_secret::from_bytes(b"a shared ring secret!").unwrap();
-        let o0 = Options { timeout_ns: 3_000_000_000, ..Options::new(0, 2, peers, [7; 32], key) };
-        let o1 = Options { timeout_ns: 3_000_000_000, ..Options::new(1, 2, peers, [7; 32], key) };
+        let o0 = Options {
+            timeout_ns: 3_000_000_000,
+            ..Options::new(0, 2, peers, [7; 32], key)
+        };
+        let o1 = Options {
+            timeout_ns: 3_000_000_000,
+            ..Options::new(1, 2, peers, [7; 32], key)
+        };
         let l0 = listeners.remove(0);
         let l1 = listeners.remove(0);
         let thread = std::thread::spawn(move || Ring::join(o0, l0));
@@ -293,14 +305,20 @@ mod tests {
         inbox.start();
         // rank 1 stops: the waiting job sees Stopped and later jobs get it too
         r1.stop();
-        inbox.post(job(1, vec![0; 8], vec![])).unwrap();
-        inbox.post(job(2, vec![0; 8], vec![])).unwrap();
-        let jobs: Vec<JobHandle> = {
-            let shared = inbox.inner.shared.lock().unwrap();
-            shared.queue.iter().cloned().collect()
-        };
-        assert_eq!(inbox.wait(&jobs[0]).err(), Some(InboxError::Ring(RingError::Stopped)));
-        assert_eq!(inbox.wait(&jobs[1]).err(), Some(InboxError::Ring(RingError::Stopped)));
+        // the handles the posts return: the worker may already be draining
+        // the queue, so a snapshot of it is not stable
+        let j0 = job(1, vec![0; 8], vec![]);
+        let j1 = job(2, vec![0; 8], vec![]);
+        inbox.post(j0.clone()).unwrap();
+        inbox.post(j1.clone()).unwrap();
+        assert_eq!(
+            inbox.wait(&j0).err(),
+            Some(InboxError::Ring(RingError::Stopped))
+        );
+        assert_eq!(
+            inbox.wait(&j1).err(),
+            Some(InboxError::Ring(RingError::Stopped))
+        );
         inbox.stop();
         r1.close();
         // SAFETY: the inbox thread joined, the ring is the caller's again.

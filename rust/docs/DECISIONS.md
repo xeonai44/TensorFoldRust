@@ -802,3 +802,18 @@ refcounted handles, matching the Metal path's shape. `Backend::allocate` is infa
 so a failed device allocation panics with a documented message; the real-device path
 remains hardware-gated (the AMD box has no CUDA device), and the shared-owner release
 semantics are host-tested with a drop counter.
+
+## ADR-043: The monotonic clock carries a fixed epoch
+
+**Context:** `keepalive::now_ns` is `Instant`-based, so it starts near zero in a fresh process,
+while upstream reads the system's absolute monotonic clock. A walk that passes a small literal
+instant (`1050`) after `end()` stores the real clock depends on `idle_since` being large: with a
+near-zero origin it failed whenever it ran first (30/30 in isolation) and passed only when an
+earlier test had initialized the anchor.
+
+**Decision:** Add a fixed epoch (`EPOCH_NS = 2^40`) to the elapsed time. Every use is a
+difference, so behavior is unchanged, and small literal instants compare as they do against
+upstream's absolute clock.
+
+**Consequences:** The keepalive walks pass in any order and in isolation. The value still has
+no absolute meaning for callers; only its differences do.

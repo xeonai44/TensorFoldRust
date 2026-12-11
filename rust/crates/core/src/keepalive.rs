@@ -8,8 +8,8 @@
 //! upstream awake clock becomes the port's process-start Instant, the
 //! same monotonic nanoseconds the timing sites read.
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// The process-start instant the awake-clock nanoseconds read from
@@ -19,12 +19,15 @@ fn process_start() -> Instant {
     *START.get_or_init(Instant::now)
 }
 
-/// Awake-clock nanoseconds since the process started.
+/// The clock's epoch: far from zero, as the system's absolute monotonic
+/// clock is, so instants a caller passes as small literals compare the way
+/// upstream's do. Only differences are ever used.
+const EPOCH_NS: i64 = 1 << 40;
+
+/// Awake-clock nanoseconds on a monotonic clock with a fixed epoch.
 pub fn now_ns() -> i64 {
-    process_start()
-        .elapsed()
-        .as_nanos()
-        .min(i64::MAX as u128) as i64
+    let elapsed = process_start().elapsed().as_nanos().min(i64::MAX as u128) as i64;
+    EPOCH_NS.saturating_add(elapsed)
 }
 
 /// The ticker: commits every 400 ms while no request runs and
@@ -62,9 +65,7 @@ impl Keepalive {
         let window_ns = window.as_nanos().min(i64::MAX as u128) as i64;
         let busy = Arc::new(AtomicU32::new(0));
         let idle_since = Arc::new(AtomicI64::new(now_ns()));
-        let interval_ns = Arc::new(AtomicI64::new(
-            Duration::from_millis(400).as_nanos() as i64
-        ));
+        let interval_ns = Arc::new(AtomicI64::new(Duration::from_millis(400).as_nanos() as i64));
         let thread_busy = Arc::clone(&busy);
         let thread_idle_since = Arc::clone(&idle_since);
         let thread_interval = Arc::clone(&interval_ns);
@@ -73,23 +74,25 @@ impl Keepalive {
         let thread_target = Arc::clone(&target);
         let thread = std::thread::Builder::new()
             .name("keepalive".to_string())
-            .spawn(move || loop {
-                // upstream's loop (keepalive.zig:63): sleep the live
-                // interval, then a due tick; stop takes effect at the
-                // next wake
-                if thread_stopped.load(Ordering::Acquire) {
-                    break;
-                }
-                let nap = thread_interval.load(Ordering::Acquire).max(0) as u64;
-                std::thread::sleep(Duration::from_nanos(nap));
-                if thread_stopped.load(Ordering::Acquire) {
-                    break;
-                }
-                let due = window_ns > 0
-                    && thread_busy.load(Ordering::Acquire) == 0
-                    && now_ns() - thread_idle_since.load(Ordering::Acquire) <= window_ns;
-                if due {
-                    thread_target();
+            .spawn(move || {
+                loop {
+                    // upstream's loop (keepalive.zig:63): sleep the live
+                    // interval, then a due tick; stop takes effect at the
+                    // next wake
+                    if thread_stopped.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let nap = thread_interval.load(Ordering::Acquire).max(0) as u64;
+                    std::thread::sleep(Duration::from_nanos(nap));
+                    if thread_stopped.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let due = window_ns > 0
+                        && thread_busy.load(Ordering::Acquire) == 0
+                        && now_ns() - thread_idle_since.load(Ordering::Acquire) <= window_ns;
+                    if due {
+                        thread_target();
+                    }
                 }
             })
             .ok();
@@ -151,7 +154,7 @@ impl Keepalive {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     /// A commit the test gates: each tick parks until the test releases
     /// it, so the thread's timing is deterministic (upstream
     /// keepalive.zig's Gated).
@@ -247,9 +250,7 @@ mod tests {
     fn the_window_decides_due_without_a_thread() {
         let no_target: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
         let mut k = Keepalive {
-            interval_ns: Arc::new(AtomicI64::new(
-                Duration::from_millis(400).as_nanos() as i64
-            )),
+            interval_ns: Arc::new(AtomicI64::new(Duration::from_millis(400).as_nanos() as i64)),
             window_ns: 100,
             busy: Arc::new(AtomicU32::new(0)),
             idle_since: Arc::new(AtomicI64::new(1000)),

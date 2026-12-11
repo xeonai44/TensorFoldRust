@@ -58,7 +58,12 @@ pub fn sleep_ns(ns: u64) {
     while unsafe { libc::nanosleep(&ts, &mut ts) } != 0 {}
 }
 
-fn set_int(fd: Fd, level: std::os::raw::c_int, name: std::os::raw::c_int, value: std::os::raw::c_int) {
+fn set_int(
+    fd: Fd,
+    level: std::os::raw::c_int,
+    name: std::os::raw::c_int,
+    value: std::os::raw::c_int,
+) {
     unsafe {
         libc::setsockopt(
             fd,
@@ -361,7 +366,10 @@ mod tests {
         let mut got = [0u8; 5];
         recv_exact(b, &mut got, deadline).unwrap();
         assert_eq!(&got, b"hello");
-        assert_eq!(recv_exact(b, &mut got, now_ns() + 20_000_000), Err(NetError::Timeout));
+        assert_eq!(
+            recv_exact(b, &mut got, now_ns() + 20_000_000),
+            Err(NetError::Timeout)
+        );
         close(a);
         assert_eq!(recv_exact(b, &mut got, deadline), Err(NetError::Closed));
         close(b);
@@ -371,11 +379,24 @@ mod tests {
     #[test]
     fn an_unknown_host_is_refused_and_a_connect_with_no_listener_times_out() {
         // upstream net.zig:194's test
-        assert_eq!(listen("no-such-host.invalid", 0).err(), Some(NetError::AddressUnresolved));
+        assert_eq!(
+            listen("no-such-host.invalid", 0).err(),
+            Some(NetError::AddressUnresolved)
+        );
         assert_eq!(listen("0.0.0.0", 0).err(), Some(NetError::WildcardAddress));
-        let l = listen("127.0.0.1", 0).unwrap();
-        let free = port(l).unwrap();
-        close(l);
-        assert_eq!(connect("127.0.0.1", free, now_ns() + 120_000_000), Err(NetError::Timeout));
+        // A port just released can be taken by a parallel test before the
+        // connect: retry until one stays free, so the timeout is asserted
+        // only where it is the actual outcome.
+        for _ in 0..8 {
+            let l = listen("127.0.0.1", 0).unwrap();
+            let free = port(l).unwrap();
+            close(l);
+            match connect("127.0.0.1", free, now_ns() + 50_000_000) {
+                Err(NetError::Timeout) => return,
+                Ok(fd) => close(fd),
+                Err(e) => panic!("unexpected {e:?}"),
+            }
+        }
+        panic!("no free loopback port found");
     }
 }
