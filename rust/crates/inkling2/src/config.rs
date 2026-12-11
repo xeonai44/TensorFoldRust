@@ -939,3 +939,18 @@ mod refusal_tests {
         refused("\"model_type\": \"inkling2_loop\"", "\"model_type\": \"inkling2\"", "model_type and architectures must match");
     }
 }
+
+#[cfg(test)]
+mod more_refusal_tests {
+    use super::*;
+
+    #[test]
+    fn the_vision_key_is_named() {
+        let tiny = include_bytes!("../tests/fixtures/tiny_config.json");
+        let text = std::str::from_utf8(tiny).unwrap();
+        let edited = text.replace("\"vision_config\"", "\"vision_cfg\"");
+        let mut why = Why::default();
+        assert!(parse(edited.as_bytes(), &mut why).is_err());
+        assert!(why.text().contains("vision_config"));
+    }
+}

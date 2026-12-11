@@ -5711,3 +5711,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, six-hundred-ninety-fourth tranche of the synced census -- the CUDA TFQ5 MoE launch)
 
 `cuda/tfq5.zig:466-478`'s `moe` over the ported `Kernels`: the activation scratch, the MoE plan (chunked offsets and slots by the reserved capacity), then each chunk's GU launch and down launch at their planned grids with the packed arguments and flags, the activation mode, and the clamp parameters. A `From<ScratchError>` joins the MoE plan to the launch's refusal. Device-gated (no CUDA device here); the plan and argument packing it drives are already walked. Cuda 41/0, workspace 1976/0, strict all-target clippy clean.
+
+## Ported (Phase 3, six-hundred-ninety-fifth tranche of the synced census -- the Inkling 2 vision-key refusal)
+
+`families/inkling2/config_test.zig:151`'s vision-key walk: a config whose `vision_config` key is renamed is refused as `BadConfig` with `vision_config` named in the sentence. It is the first of the remaining refusal-table walks, carried as its own small module beside the landed loop refusals. Inkling2 52/0, workspace 1977/0, strict all-target clippy clean.
