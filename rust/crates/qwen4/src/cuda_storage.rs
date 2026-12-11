@@ -43,7 +43,11 @@ pub struct CudaStorage<'d> {
 }
 
 impl<'d> CudaStorage<'d> {
-    pub fn new(driver: &'d Driver, stream: Stream<'d>, context: Option<&'d Context<'d>>) -> CudaStorage<'d> {
+    pub fn new(
+        driver: &'d Driver,
+        stream: Stream<'d>,
+        context: Option<&'d Context<'d>>,
+    ) -> CudaStorage<'d> {
         CudaStorage {
             driver,
             stream,
@@ -82,7 +86,12 @@ impl<'d> CudaStorage<'d> {
 
     /// Zero `n` bytes of `b` from `offset` on the stream (upstream
     /// cuda_storage.zig:24 zero).
-    pub fn zero(&mut self, b: &DeviceBuffer<'d>, offset: usize, n: usize) -> Result<(), CudaStorageError> {
+    pub fn zero(
+        &mut self,
+        b: &DeviceBuffer<'d>,
+        offset: usize,
+        n: usize,
+    ) -> Result<(), CudaStorageError> {
         self.enter()?;
         if !std::ptr::eq(self.stream.d, self.driver) || !std::ptr::eq(b.d, self.driver) {
             return Err(CudaStorageError::Qwen4DeviceContext);
@@ -93,7 +102,9 @@ impl<'d> CudaStorage<'d> {
         if n == 0 {
             return Ok(());
         }
-        let at = b.at(offset).map_err(|_| CudaStorageError::Qwen4StateRange)?;
+        let at = b
+            .at(offset)
+            .map_err(|_| CudaStorageError::Qwen4StateRange)?;
         // SAFETY: the buffer's live device span was checked above; the
         // stream belongs to the current context (entered).
         let res = unsafe {
@@ -136,16 +147,19 @@ impl<'d> CudaStorage<'d> {
         if n == 0 {
             return Ok(());
         }
-        let dst = to.at(to_offset).map_err(|_| CudaStorageError::Qwen4StateRange)?;
-        let src = from.at(from_offset).map_err(|_| CudaStorageError::Qwen4StateRange)?;
+        let dst = to
+            .at(to_offset)
+            .map_err(|_| CudaStorageError::Qwen4StateRange)?;
+        let src = from
+            .at(from_offset)
+            .map_err(|_| CudaStorageError::Qwen4StateRange)?;
         // SAFETY: both spans were checked; the stream is current.
         let res = unsafe {
-            (self.driver.api.cuMemcpyDtoDAsync_v2.expect("resolved at load"))(
-                dst,
-                src,
-                n,
-                self.stream.handle,
-            )
+            (self
+                .driver
+                .api
+                .cuMemcpyDtoDAsync_v2
+                .expect("resolved at load"))(dst, src, n, self.stream.handle)
         };
         self.driver
             .check(res, "qwen4 state copy")
@@ -159,7 +173,8 @@ impl<'d> CudaStorage<'d> {
         if !std::ptr::eq(self.stream.d, self.driver) {
             return Err(CudaStorageError::Qwen4DeviceContext);
         }
-        DeviceBuffer::from_host(self.driver, bytes).map_err(|_| CudaStorageError::Qwen4DeviceContext)
+        DeviceBuffer::from_host(self.driver, bytes)
+            .map_err(|_| CudaStorageError::Qwen4DeviceContext)
     }
 
     /// A pinned host copy of `bytes` mapped into the device (upstream
@@ -169,7 +184,9 @@ impl<'d> CudaStorage<'d> {
         let mut host = HostBuffer::alloc_mapped(self.driver, bytes.len())
             .map_err(|_| CudaStorageError::Qwen4DeviceContext)?;
         host.slice_mut()[..bytes.len()].copy_from_slice(bytes);
-        let ptr = host.device().map_err(|_| CudaStorageError::Qwen4DeviceContext)?;
+        let ptr = host
+            .device()
+            .map_err(|_| CudaStorageError::Qwen4DeviceContext)?;
         let buffer = DeviceBuffer {
             d: self.driver,
             ptr,
@@ -238,11 +255,33 @@ impl<'d> CudaStorage<'d> {
     }
 }
 
-// The arena's `Backend` impl rides the cuda memory's ownership tranche: the
-// port's `DeviceBuffer` is a unique owner (its `free` releases), where the
-// arena's tensors clone their handle the way the Metal path's refcounted
-// buffer does. The storage's own methods above are the file's whole surface
-// besides it.
+impl<'d> crate::arena::Backend for CudaStorage<'d> {
+    /// The arena's tensors clone their handle; the last one releases the
+    /// device allocation (the port's shared owner over the unique buffer).
+    type Buffer = tensorfold_cuda::Shared<DeviceBuffer<'d>>;
+    type Error = CudaStorageError;
+
+    fn allocation_bytes(n: usize) -> u64 {
+        CudaStorage::allocation_bytes(n)
+    }
+
+    /// # Panics
+    /// A device allocation failure: the arena's `allocate` is infallible and
+    /// a failed CUDA allocation has no recoverable in-process path.
+    fn allocate(&mut self, n: usize) -> Self::Buffer {
+        tensorfold_cuda::Shared::new(
+            CudaStorage::allocate(self, n).expect("the CUDA device allocation"),
+        )
+    }
+
+    fn drain(&mut self) -> Result<(), Self::Error> {
+        CudaStorage::drain(self)
+    }
+
+    fn release(&mut self, buffer: Self::Buffer) {
+        drop(buffer);
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -261,7 +300,10 @@ mod tests {
         };
         let mut s = CudaStorage::new(&driver, stream, None);
         assert_eq!(s.enter(), Err(CudaStorageError::Qwen4ContextMissing));
-        assert_eq!(s.allocate(8).err(), Some(CudaStorageError::Qwen4ContextMissing));
+        assert_eq!(
+            s.allocate(8).err(),
+            Some(CudaStorageError::Qwen4ContextMissing)
+        );
         assert_eq!(s.drain(), Err(CudaStorageError::Qwen4ContextMissing));
         assert_eq!(CudaStorage::allocation_bytes(64), 64);
     }

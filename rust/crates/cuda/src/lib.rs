@@ -30,7 +30,7 @@ pub use carveout::CarveoutError;
 pub use driver::{Driver, Error};
 pub use graph::{begin_capture, capture_status, end_capture, Exec, Graph, Node};
 pub use launch::{launch, Args, Config};
-pub use memory::{usage, DeviceBuffer, HostBuffer, Usage};
+pub use memory::{usage, DeviceBuffer, HostBuffer, Shared, Usage};
 pub use module::{Function, Module};
 pub use stream::{Event, Stream};
 pub use triton::{Kernel, Meta, Scratch};

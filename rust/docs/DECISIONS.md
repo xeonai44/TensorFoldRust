@@ -782,3 +782,23 @@ on its own.
 **Consequences:** The HC source compiles on the pinned revision and the bridge is
 self-retiring. It is a documented divergence from `metal_hc.zig`, not a kernel
 edit; the upstream-sync step removes it.
+
+## ADR-042: The arena's CUDA buffer is a shared owner
+
+**Context:** The arena's `Backend` requires its buffer handle to be `Clone` (Metal's
+buffers are refcounted handles). Upstream's CUDA `DeviceBuffer` is a unique owner with
+an explicit `deinit`, so `CudaStorage` could not implement the arena backend. The
+port's `DeviceBuffer` had both an explicit `free` and a `Drop` that called it, which
+would double-free whenever a caller freed and then dropped.
+
+**Decision:** `free` clears the device pointer, so it is idempotent and the owner's
+drop after an explicit release is a no-op. A new `cuda::memory::Shared<T>` wraps the
+buffer in `Rc`: the arena clones the handle, and the last drop releases the allocation
+through `DeviceBuffer`'s own `Drop`. `CudaStorage` implements the arena `Backend` over
+`Shared<DeviceBuffer>`, draining through its stream.
+
+**Consequences:** The arena can hold CUDA tensors with one device allocation and
+refcounted handles, matching the Metal path's shape. `Backend::allocate` is infallible,
+so a failed device allocation panics with a documented message; the real-device path
+remains hardware-gated (the AMD box has no CUDA device), and the shared-owner release
+semantics are host-tested with a drop counter.
