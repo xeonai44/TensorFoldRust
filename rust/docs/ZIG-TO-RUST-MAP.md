@@ -5535,3 +5535,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `cuda/tfq5.zig` (the launch argument packing) | ~80 | `crates/cuda/src/tfq5.rs` (extended) | **`decode_args`** (the fifteen words: the tensor addresses, input/output/partials, n/k, the two strides, Split-K and the two flags), **`decode_mixed_args`** (the dense set plus the row-block tables), **`reduce_args`** (the seven), **`fwht_args`** (the six) and **`prefill_args`** (the twelve, with the fp8 LUT only for fp8). A walk reads every packed slot back through `launch::Args::integer`, pinning the kernels' argument order. The actual `launch` calls and the MoE argument builders remain the device seam. Gate: cuda 39/0, workspace 1863/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-sixty-fifth tranche of the synced census -- the Inkling 2 kept prompt state)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/inkling2/kept_state.zig` | 185 | `crates/inkling2/src/kept_state.rs` | A kept prompt state's attention rows for any backend: the **`Visit`** record (head-major K/V, heads, ring, row, global), the **kept-rows rule** (all rows on a global layer, the window less one on a sliding one), the **packed byte count** and the **fit check**, and the **`Piece`/`Walk`** iterator yielding one contiguous copy per visit, side (K then V), head and position, splitting a head where its ring wraps. All three upstream walks are mirrored: a state restored into caches of other capacities and checked row by row, the exact pieces of a wrapped head, and mixed visit geometries preserving every packed byte for every window and position. Gate: inkling2 24/0, workspace 1866/0, strict all-target clippy clean. |
