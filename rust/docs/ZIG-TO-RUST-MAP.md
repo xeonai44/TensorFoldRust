@@ -5851,3 +5851,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-twenty-eighth tranche of the synced census -- the Nemotron-H decode config)
 
 `families/nemotron/xpu_config.zig`: the decode-relevant Nemotron-H config -- the layer kinds (mamba/moe/attention with the attention fallback), the mamba widths (heads x head dim, the convolution with its groups and state, the projection), and the kernel-verified shape check (the pinned geometry plus one block name per layer, unknown names refused). The serde reader ignores unknown fields as upstream does. Upstream's block-name walk is mirrored, plus a reader/width walk. Nemotron 74/0, workspace 2074/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-twenty-ninth tranche of the synced census -- the Inkling 2 prefill steps and relative bias)
+
+`families/inkling2/metal_exl3/prefill_steps.zig` + `families/inkling2/metal/relbias_plan.zig`: the prompt chunk ends (short prompts in small steps, long segments cut at their marks and keeping a small remainder as its own chunk so every row takes the same kernels) and the reusable relative-bias table policy (the 1024-distance extent and 24/8 heads, the sixteen-global-chunk gate, the scratch bytes, the row/head/distance offset, and the one-warp grid with its no-rows refusal). Both upstream walks are mirrored (the chunk ends at every chunk size and a short prompt's steps; the gate at 245760/245761), plus a geometry walk upstream lacks. Inkling2 68/0, workspace 2077/0, strict all-target clippy clean.

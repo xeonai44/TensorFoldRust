@@ -9,6 +9,8 @@ pub mod prefill_warm;
 pub mod attn;
 pub mod dflash2_plan;
 pub mod dflash2_fuse_plan;
+pub mod prefill_steps;
+pub mod relbias_plan;
 pub mod drafter_sidecar;
 pub mod dflash2_tree;
 pub mod dflash2_tree_coupled;
