@@ -8,5 +8,6 @@ pub mod attn;
 pub mod dflash2_plan;
 pub mod drafter_sidecar;
 pub mod dflash2_tree;
+pub mod dflash2_tree_coupled;
 pub mod kept_state;
 pub mod q8_pack;
