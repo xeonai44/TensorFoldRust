@@ -5772,3 +5772,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-ninth tranche of the synced census -- the Zonos 3 SSL features)
 
 `families/zonos3/features.zig` (a new `tensorfold-zonos3` crate): the 44.1-to-16 kHz resampler (a 475-tap Hann-windowed sinc per phase, fused multiply-adds), the Kaldi mel triangles from 20 Hz to Nyquist, the in-place radix-2 FFT, and the stacked log-mel rows (mean-removed, pre-emphasised, windowed, single-precision-cast power, mel-summed with a floor, then per-bin zero mean and unit variance) in frame pairs. All three upstream walks are mirrored: a constant through the resampler, a cosine landing in its FFT bin, and the paired, normalised noisy rows. Zonos3 3/0, workspace 1996/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-tenth tranche of the synced census -- the Zonos 3 npy reader)
+
+`families/zonos3/npy.zig`: NumPy `.npy` arrays (versions 1 to 3, C order, little-endian f4/i4/i8) for the reference checks -- the `Array` record with its element count, the f32 view and the whole-number-checked i32 view, and the header parse (magic and version, header length per version, the Fortran-order refusal, the dtype and element width, the shape tuple with its four-dimension bound, and the payload length). Upstream's walk is mirrored: a version-1 float array with its values and the non-integer refusal. Zonos3 4/0, workspace 1997/0, strict all-target clippy clean.
