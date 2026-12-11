@@ -5325,3 +5325,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 |---|---|---|---|
 | `cuda/memory.zig` (the ownership shape) | -- | `crates/cuda/src/memory.rs` (extended) | The port's **`Shared<T>`** -- cloneable handles over one value, released by the value's own drop at the last handle -- and the idempotent **`DeviceBuffer::free`** (the pointer cleared, so an explicit release followed by the owner's drop cannot double-free). Host walk: two handles share one counted value, released exactly once at the last drop. |
 | `families/qwen4/cuda_storage.zig` (the arena `Backend`) | -- | `crates/qwen4/src/cuda_storage.rs` (extended) | The arena backend over `Shared<DeviceBuffer>`: the allocation size, the infallible allocation (a device failure panics, documented), the stream drain and the handle release. The context-gate walk still passes without a CUDA device; the device path stays hardware-gated. `cuda_experts`' `Experts` remains blocked on the TFQ5 CUDA store and pipelines. Gate: cuda 30/0, workspace 1817/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-thirty-ninth tranche of the synced census -- the TFQ5 mixed expert references)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/tfq5_mixed.zig` (`roundBf16F64`, `moeActivateF64`, `moeExpertRef`) | ~110 | `crates/core/src/tfq5_mixed.rs` (extended) | The bf16 rounding step, the three-mode SwiGLU activation (clamp with its limit, plain, tanh softcap with both caps) and one expert's whole reference -- the gate/up projections at their own rates and su/sv vectors, the activation, then the down projection. Walks: every activation mode against its formula (including the zero limit) and the expert reference against the hand-composed dense path (three `dequantizeMatrix` projections, dot, activate, dot) over a nonzero shard. **With this `core/tfq5_mixed.zig` is whole.** Gate: core 434/0, workspace 1819/0, strict all-target clippy clean. |
