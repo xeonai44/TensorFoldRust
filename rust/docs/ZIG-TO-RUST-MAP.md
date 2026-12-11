@@ -5723,3 +5723,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, six-hundred-ninety-seventh tranche of the synced census -- more Inkling 2 refusal walks)
 
 `families/inkling2/config_test.zig:128-134`'s remaining fixed-key walks: `n_shared_experts` past 0 and `sconv_kernel_size` off 4 are each refused as `Unsupported` with the key named, over the tiny fixture. Inkling2 54/0, workspace 1979/0, strict all-target clippy clean.
+
+## Ported (Phase 3, six-hundred-ninety-eighth tranche of the synced census -- the Inkling 2 layer-list refusal)
+
+`families/inkling2/config_test.zig:136-138`'s layer-list walks: a `local_layer_ids` entry swapped to a global layer is refused as `Layout` ("global, repeated or missing layer"), and a renamed `n_layers_per_attn_res_block` key is `BadConfig` naming it. Inkling2 55/0, workspace 1980/0, strict all-target clippy clean.

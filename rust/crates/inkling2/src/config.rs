@@ -989,3 +989,24 @@ mod refusal_more {
         tiny_refused("\"sconv_kernel_size\": 4", "\"sconv_kernel_size\": 3", "sconv_kernel_size must be 4");
     }
 }
+
+#[cfg(test)]
+mod refusal_layers {
+    use super::*;
+
+    fn refused(json: &[u8], from: &str, to: &str, says: &str) {
+        let text = std::str::from_utf8(json).unwrap();
+        let mut why = Why::default();
+        assert!(parse(text.replace(from, to).as_bytes(), &mut why).is_err());
+        assert!(why.text().contains(says), "{}", why.text());
+    }
+
+    const TINY: &[u8] = include_bytes!("../tests/fixtures/tiny_config.json");
+    const REAL: &[u8] = include_bytes!("../tests/fixtures/config.json");
+
+    #[test]
+    fn the_layer_list_is_the_every_sixth_rule() {
+        refused(TINY, "4,\n      6,", "4,\n      5,", "global, repeated or missing layer");
+        refused(REAL, "\"n_layers_per_attn_res_block\":", "\"n_layers_per_block\":", "n_layers_per_attn_res_block");
+    }
+}
