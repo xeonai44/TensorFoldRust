@@ -465,6 +465,141 @@ impl From<crate::driver::Error> for KernelsError {
 /// The compiled TFQ5 module, its functions and the reserved rotation,
 /// partials and activation scratch (tfq5.zig:138 Kernels). Its `unload` is
 /// its drop.
+/// The decode launch's arguments in kernel order (tfq5.zig:248-263).
+#[allow(clippy::too_many_arguments)]
+pub fn decode_args(
+    w: &DenseWeight,
+    x: u64,
+    out: u64,
+    parts_ptr: u64,
+    ldx: u32,
+    ldo: u32,
+    split_k: u32,
+    in_f32: bool,
+    out_f32: bool,
+) -> crate::launch::Args {
+    let mut a = crate::launch::Args::new();
+    a.add(w.words);
+    a.add(w.scales);
+    a.add(w.lut_fp16);
+    a.add(w.su);
+    a.add(w.sv);
+    a.add(x);
+    a.add(out);
+    a.add(parts_ptr);
+    a.add(w.n);
+    a.add(w.k);
+    a.add(ldx);
+    a.add(ldo);
+    a.add(split_k);
+    a.add(u32::from(in_f32));
+    a.add(u32::from(out_f32));
+    a
+}
+
+/// The mixed decode launch's arguments: the dense ones then the row-block
+/// tables (tfq5.zig:300-317).
+#[allow(clippy::too_many_arguments)]
+pub fn decode_mixed_args(
+    w: &DenseWeight,
+    x: u64,
+    out: u64,
+    parts_ptr: u64,
+    ldx: u32,
+    ldo: u32,
+    split_k: u32,
+    in_f32: bool,
+    out_f32: bool,
+) -> crate::launch::Args {
+    let mut a = crate::launch::Args::new();
+    a.add(w.words);
+    a.add(w.scales);
+    a.add(w.lut_fp16);
+    a.add(w.su);
+    a.add(w.sv);
+    a.add(x);
+    a.add(out);
+    a.add(parts_ptr);
+    a.add(w.rowblk_rates);
+    a.add(w.rowblk_word_offs);
+    a.add(w.n);
+    a.add(w.k);
+    a.add(ldx);
+    a.add(ldo);
+    a.add(split_k);
+    a.add(u32::from(in_f32));
+    a.add(u32::from(out_f32));
+    a
+}
+
+/// The Split-K reduction's arguments (tfq5.zig:329-336).
+pub fn reduce_args(
+    parts_ptr: u64,
+    sv: u64,
+    out: u64,
+    n: u32,
+    ldo: u32,
+    split_k: u32,
+    out_f32: bool,
+) -> crate::launch::Args {
+    let mut a = crate::launch::Args::new();
+    a.add(parts_ptr);
+    a.add(sv);
+    a.add(out);
+    a.add(n);
+    a.add(ldo);
+    a.add(split_k);
+    a.add(u32::from(out_f32));
+    a
+}
+
+/// The prefill FWHT's arguments (tfq5.zig:448-456).
+pub fn fwht_args(
+    x_off: u64,
+    su: u64,
+    xrot: u64,
+    c: u32,
+    ldx: u32,
+    in_f32: bool,
+) -> crate::launch::Args {
+    let mut a = crate::launch::Args::new();
+    a.add(x_off);
+    a.add(su);
+    a.add(xrot);
+    a.add(c);
+    a.add(ldx);
+    a.add(u32::from(in_f32));
+    a
+}
+
+/// The prefill GEMM's arguments (tfq5.zig:377-390).
+pub fn prefill_args(
+    w: &DenseWeight,
+    xrot: u64,
+    y_off: u64,
+    take: u32,
+    ldo: u32,
+    out_f32: bool,
+    fp8: bool,
+) -> crate::launch::Args {
+    let mut a = crate::launch::Args::new();
+    a.add(w.words);
+    a.add(w.scales);
+    a.add(w.lut_fp16);
+    if fp8 {
+        a.add(w.lut_e4m3);
+    }
+    a.add(w.sv);
+    a.add(xrot);
+    a.add(y_off);
+    a.add(take);
+    a.add(w.n);
+    a.add(w.k);
+    a.add(ldo);
+    a.add(u32::from(out_f32));
+    a
+}
+
 #[expect(dead_code, reason = "the decode and prefill launches bind these next")]
 pub struct Kernels<'d> {
     pub d: &'d Driver,
@@ -845,5 +980,74 @@ mod tests {
         std::fs::write(dir.join("pw_v5_tables.bin"), b"short").unwrap();
         assert!(matches!(tables_bytes(&dir), Err(UploadError::Tfq5(_))));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The launch arguments pack in kernel order: the dense decode's fifteen
+    /// words, the mixed table pair, the reduction's seven, the FWHT's six and
+    /// the prefill GEMM's twelve with the fp8 LUT only for fp8
+    /// (tfq5.zig:248,300,329,377,448).
+    #[test]
+    fn the_launch_arguments_pack_in_kernel_order() {
+        let w = DenseWeight {
+            words: 0x10,
+            scales: 0x20,
+            lut_fp16: 0x30,
+            lut_e4m3: 0x40,
+            su: 0x50,
+            sv: 0x60,
+            rowblk_rates: 0x70,
+            rowblk_word_offs: 0x80,
+            n: 128,
+            k: 256,
+            rate_x2: 6,
+        };
+        let a = decode_args(&w, 0x100, 0x200, 0x300, 256, 128, 2, true, false);
+        let got: Vec<Option<u64>> = (0..15).map(|i| a.integer(i)).collect();
+        assert_eq!(
+            got,
+            vec![
+                Some(0x10),
+                Some(0x20),
+                Some(0x30),
+                Some(0x50),
+                Some(0x60),
+                Some(0x100),
+                Some(0x200),
+                Some(0x300),
+                Some(128),
+                Some(256),
+                Some(256),
+                Some(128),
+                Some(2),
+                Some(1),
+                Some(0),
+            ]
+        );
+        let m = decode_mixed_args(&w, 0, 0, 0, 0, 0, 0, false, false);
+        assert_eq!((m.integer(8), m.integer(9)), (Some(0x70), Some(0x80)));
+        assert_eq!(m.integer(16), Some(0));
+        let r = reduce_args(1, 2, 3, 4, 5, 6, true);
+        let got: Vec<Option<u64>> = (0..7).map(|i| r.integer(i)).collect();
+        assert_eq!(
+            got,
+            vec![
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(4),
+                Some(5),
+                Some(6),
+                Some(1)
+            ]
+        );
+        let f = fwht_args(1, 2, 3, 4, 5, true);
+        assert_eq!((f.integer(0), f.integer(5)), (Some(1), Some(1)));
+        let p = prefill_args(&w, 0x100, 0x200, 4, 8, true, false);
+        assert_eq!(
+            (p.integer(3), p.integer(4), p.integer(5), p.integer(6)),
+            (Some(0x60), Some(0x100), Some(0x200), Some(4))
+        );
+        let p8 = prefill_args(&w, 0x100, 0x200, 4, 8, true, true);
+        assert_eq!((p8.integer(3), p8.integer(4)), (Some(0x40), Some(0x60)));
     }
 }

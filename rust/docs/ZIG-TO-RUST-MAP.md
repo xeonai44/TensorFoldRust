@@ -5529,3 +5529,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/inkling2/attn.zig` | 324 | `crates/inkling2/src/attn.rs` | The host attention both ways: the limits, the **`Shape`** and **`Inputs`** records, the **shape gate** (grouped heads, head and bias-state widths, rows, the key bound by window or position, every array's length), the first-key window rule and the scale. The **float64 formula** (per head: the scaled dot, the distance bias, the sink in the max and the softmax, the gated value sum) and the **fp32 eager model** (the 32-lane mul-add chains, the xor-tree warp sums, the 128-thread block sum and the bf16 rounding points) are separate entry points over the same checks. All eight upstream walks are mirrored: one key with a sink, the bias under `rext`, the window, grouped heads, NaN/inf values, a +inf sink, a -inf sink, and the shape gate's per-condition refusals. Gate: inkling2 21/0, workspace 1862/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-sixty-fourth tranche of the synced census -- the CUDA TFQ5 launch arguments)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `cuda/tfq5.zig` (the launch argument packing) | ~80 | `crates/cuda/src/tfq5.rs` (extended) | **`decode_args`** (the fifteen words: the tensor addresses, input/output/partials, n/k, the two strides, Split-K and the two flags), **`decode_mixed_args`** (the dense set plus the row-block tables), **`reduce_args`** (the seven), **`fwht_args`** (the six) and **`prefill_args`** (the twelve, with the fp8 LUT only for fp8). A walk reads every packed slot back through `launch::Args::integer`, pinning the kernels' argument order. The actual `launch` calls and the MoE argument builders remain the device seam. Gate: cuda 39/0, workspace 1863/0, strict all-target clippy clean. |
