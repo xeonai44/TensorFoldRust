@@ -25,6 +25,7 @@ pub mod drafts_cost;
 pub mod tp_seq;
 pub mod cuda_draft_affine;
 pub mod host_pages;
+pub mod host_pool;
 #[cfg(target_os = "macos")]
 pub mod engine;
 pub mod env_validate;
