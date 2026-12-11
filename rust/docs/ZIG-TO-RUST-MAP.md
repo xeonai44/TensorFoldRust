@@ -5458,3 +5458,14 @@ The crate's **69 modules (21,502 Rust lines)** swept against the family's **145 
 - **3 modules pair outside this family** (`hc_activation_cuda_impl`, `hc_pointwise_cuda_impl`, `weight_only_cuda_impl`): their upstream is under `core/`, already reconciled there.
 
 The crate is 149/0, workspace 1830/0, strict all-target clippy clean.
+
+## Reconciled (Phase 3, six-hundred-fifty-third tranche of the synced census -- the FlashNext family)
+
+The crate's **70 modules (25,289 Rust lines)** swept against the family's **397 upstream Zig files**, scoped to `families/flashnext`.
+
+- **54 modules reconcile completely**, including the FSR sources, `geometry_source`, the hybrid/GDN/PLE sources, `forward_graph`, `dense`, `weights` and `config`.
+- **16 pair uniquely with genuinely absent names**, concentrated in device/source halves and host helpers still in progress (`engine_widths`, `gdn`, `index`, `load_admission`, `marks`, `pack`, `pack_io`, `pack_widen`, `replay`, `rows_w`, `shape`, `tfq3_check`, `variants`).
+- **One module's API gap was fixed**: `shape.zig`'s derived accessors (`hcDownWidth`, `sspTiles`, `routerRows`, `expertSlots`, `pleKvpWidth`, `kvLayerBytesPerToken`, `pooledBytesPerBlock`, `attentionLayerCount`, `totalExpertLayers`, `defaultCapacity`) and the `of(id)` lookup were missing; all are now ported with a walk.
+- **6 names pair outside or ambiguously** (`engine`, `generated_sources`, `prompt`, `snapshot`, `sources`, `tp_settings`).
+
+The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
