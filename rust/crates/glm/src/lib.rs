@@ -3,6 +3,7 @@
 //! follow tranche by tranche).
 
 pub mod cuda_mtp_chance;
+pub mod cuda_shared_schedule;
 pub mod config;
 pub mod dsa_config;
 pub mod dflash_candidates;
