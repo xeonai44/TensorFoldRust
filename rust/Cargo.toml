@@ -22,6 +22,7 @@ members = [
     "crates/hy4flash",
     "crates/inkling2",
     "crates/deepseekv41",
+    "crates/moss_image",
 ]
 
 [workspace.package]
