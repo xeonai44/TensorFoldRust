@@ -4,7 +4,8 @@
 //! Port of `families/gemma4/widths.zig` (223 lines).
 
 use serde_json::{Map, Value};
-use tensorfold_core::quant::mlx_widths::{self, Width};
+pub use tensorfold_core::quant::mlx_widths::Width;
+use tensorfold_core::quant::mlx_widths;
 use tensorfold_core::quant::types::Sources;
 
 use crate::config::{self, MAX_LAYERS};
