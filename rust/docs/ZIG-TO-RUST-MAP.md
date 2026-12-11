@@ -5331,3 +5331,16 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `core/tfq5_mixed.zig` (`roundBf16F64`, `moeActivateF64`, `moeExpertRef`) | ~110 | `crates/core/src/tfq5_mixed.rs` (extended) | The bf16 rounding step, the three-mode SwiGLU activation (clamp with its limit, plain, tanh softcap with both caps) and one expert's whole reference -- the gate/up projections at their own rates and su/sv vectors, the activation, then the down projection. Walks: every activation mode against its formula (including the zero limit) and the expert reference against the hand-composed dense path (three `dequantizeMatrix` projections, dot, activate, dot) over a nonzero shard. **With this `core/tfq5_mixed.zig` is whole.** Gate: core 434/0, workspace 1819/0, strict all-target clippy clean. |
+
+## Reconciled (Phase 3, six-hundred-fortieth tranche of the synced census -- the Gemma 4 family)
+
+The family's ported modules were checked declaration by declaration against the upstream Zig sources:
+
+| Upstream | Lines | Rust | Result |
+|---|---|---|---|
+| `families/gemma4/config.zig` | 530 | `crates/gemma4/src/config.rs` | The host content whole: the constants, the three geometries (31B, 12B, E4B), `max_layers`, the refusal set, the admitted config, the parse and every walk. The map's earlier ranges (:4-63, 72-263, 271-326, 391-514) understated it -- the E4B geometry and bound (:64-71), the fixture helpers (:327-390) and the head-dim/RoPE walk (:515-530) are all present. |
+| `families/gemma4/widths.zig` | 223 | `crates/gemma4/src/widths.rs` | Every declaration: `Widths`, the module names, the bit widths, the group, the fast width, `allFast` (`all_fast`), `read`/`readable`, `named`, `optional`, the per-layer input width and the test table helpers. One API gap found and fixed: upstream exports `Width` (`widths.zig:6`); the port imported the core type privately, now `pub use`d. |
+| `families/gemma4/fused_lane.zig` (:15-32) | 89 | `crates/gemma4/src/fused_lane.rs` | The launch shape only; the kernel side is the device tranche. |
+| `families/gemma4/image.zig` (:4-53) | 117 | `crates/gemma4/src/image.rs` | The geometry and budget half; the processor's rest follows. |
+
+The remaining **58 non-test upstream files** (of 73 files and 16,172 lines with tests: weights, backend, plan, forward, state, prompt, vision, snapshots, assistant, dflash and the CUDA/XPU variants) are unported, so the family is not complete. The crate is 25/0, workspace 1819/0, strict all-target clippy clean.
