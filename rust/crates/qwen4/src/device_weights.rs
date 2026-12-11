@@ -281,6 +281,34 @@ impl<'a, B: PlaceBackend> Placed<'a, B> {
         Self::open_part_for(backend, reader, c, part, budget, Residency::Auto, problem)
     }
 
+    pub fn measure_for(
+        reader: &'a Reader,
+        c: &'a Config,
+        mode: Residency,
+        problem: &mut Problem,
+    ) -> Result<u64, PlaceError> {
+        let embedding = crate::input_embedding::measure::<B>(reader, c, mode, problem)?;
+        let extra = if mode == Residency::Device && !c.tie_embeddings {
+            embedding.device
+        } else {
+            0
+        };
+        Self::measure(reader, c, problem)?
+            .checked_add(extra)
+            .ok_or(PlaceError::Overflow)
+    }
+
+    pub fn open_for(
+        backend: &'a mut B,
+        reader: &'a Reader,
+        c: &'a Config,
+        budget: u64,
+        mode: Residency,
+        problem: &mut Problem,
+    ) -> Result<Placed<'a, B>, PlaceError> {
+        Self::open_part_for(backend, reader, c, Part::Model, budget, mode, problem)
+    }
+
     /// The whole path counted before the first allocation, then placed and
     /// re-counted (the dry walk and the device walk must agree)
     /// (upstream device_weights.zig:91 openPartFor).
