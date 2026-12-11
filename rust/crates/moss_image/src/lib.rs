@@ -1,6 +1,7 @@
 //! MOSS image: the host side (port of `zig/src/families/moss_image`).
 
 pub mod config;
+pub mod encoder_config;
 pub mod generate;
 pub mod host;
 pub mod noise;

@@ -1865,6 +1865,7 @@ version = "0.1.0-phase0"
 dependencies = [
  "serde",
  "serde_json",
+ "tensorfold-core",
  "tensorfold-lanes",
 ]
 
@@ -1940,6 +1941,9 @@ version = "0.1.0-phase0"
 [[package]]
 name = "tensorfold-inkling2"
 version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "tensorfold-kimik3"
@@ -1970,6 +1974,15 @@ dependencies = [
  "metal",
  "objc",
  "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-moss-image"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
 ]
 
 [[package]]
