@@ -75,6 +75,12 @@ pub fn scratch_bytes(rows: usize) -> usize {
     routed_tiles(rows) * std::mem::size_of::<Tile>() + rows * TOP * std::mem::size_of::<u32>()
 }
 
+/// Whether the first MoE TFP6 shard is in `dir`
+/// (upstream metal_tfq6.zig:45 hasFirst).
+pub fn has_first(dir: &std::path::Path) -> bool {
+    dir.join("moe_L00.tffp6").exists()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,5 +97,24 @@ mod tests {
         assert_eq!(std::mem::size_of::<Tile>(), 16);
         assert_eq!(std::mem::size_of::<Bucket>(), 16);
         assert_eq!(std::mem::size_of::<Params>(), 32);
+    }
+
+    /// The first-shard probe is the `moe_L00.tffp6` file's presence
+    /// (upstream metal_tfq6.zig:45).
+    #[test]
+    fn the_first_shard_probe_sees_the_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "tensorfold-tfq6-first-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!has_first(&dir));
+        std::fs::write(dir.join("moe_L00.tffp6"), [0u8; 4]).unwrap();
+        assert!(has_first(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

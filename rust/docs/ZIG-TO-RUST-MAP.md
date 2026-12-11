@@ -5447,3 +5447,14 @@ The crate is 73/0, workspace 1828/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `cuda/tfq5.zig` (the dense launch host preludes) | ~120 | `crates/cuda/src/tfq5.rs` (extended) | **`Params`** (the 32-byte constant buffer), **`rateIndex`**, the **`DecodePlan`** (geometry gate, automatic or clamped Split-K factor, the `rows * n * split_k` partials need with its reservation refusal, the main dispatch and the reduce), the **`PrefillPlan`** (the staging capacity capped at 512 rows, element sizes, column blocks, each chunk's input/output offsets and its FWHT then GEMM dispatches with checked address arithmetic) and **`densePath`** (decode at eight rows or fewer, prefill above). Walk: the record layout, the rate table, the path switch, both plans' fields and dispatches, and the partials/staging refusals. The compiled `Kernels`, their loads and the launches remain device-gated. Gate: cuda 37/0, workspace 1829/0, strict all-target clippy clean. |
+
+## Reconciled (Phase 3, six-hundred-fifty-second tranche of the synced census -- the Qwen4 family)
+
+The crate's **69 modules (21,502 Rust lines)** swept against the family's **145 upstream Zig files**, scoped to `families/qwen4`.
+
+- **60 modules reconcile completely**, including the EXL8 runtime and its Metal kernels, the arena, config, the MoE contract/geometry/quant, the QSA references and contracts, the control sources, the Metal storage/attention/draw, the weights reader and the native admission.
+- **4 pair uniquely with absent names**: `cuda_experts` (`dispatchRoute`/`dispatchMix`, the device launchers), `cuda_gdn` (`loadControls`), `device_weights` (`measureFor`/`openFor`, the generic device wrappers) and `metal_tfq6` (`hasFirst`).
+- **One simple API gap was found and fixed**: `metal_tfq6.zig:45 hasFirst` -- **`has_first`** now probes for `moe_L00.tffp6`, with a walk.
+- **3 modules pair outside this family** (`hc_activation_cuda_impl`, `hc_pointwise_cuda_impl`, `weight_only_cuda_impl`): their upstream is under `core/`, already reconciled there.
+
+The crate is 149/0, workspace 1830/0, strict all-target clippy clean.
