@@ -971,3 +971,21 @@ mod layout_refusal_tests {
         tiny_refused("\"use_value_norm_no_gamma\": true", "\"use_value_norm_no_gamma\": false", "use_value_norm_no_gamma must be true");
     }
 }
+
+#[cfg(test)]
+mod refusal_more {
+    use super::*;
+
+    fn tiny_refused(from: &str, to: &str, says: &str) {
+        let text = std::str::from_utf8(include_bytes!("../tests/fixtures/tiny_config.json")).unwrap();
+        let mut why = Why::default();
+        assert!(parse(text.replace(from, to).as_bytes(), &mut why).is_err());
+        assert!(why.text().contains(says), "{}", why.text());
+    }
+
+    #[test]
+    fn the_more_fixed_keys_are_named() {
+        tiny_refused("\"n_shared_experts\": 0", "\"n_shared_experts\": 1", "n_shared_experts must be 0");
+        tiny_refused("\"sconv_kernel_size\": 4", "\"sconv_kernel_size\": 3", "sconv_kernel_size must be 4");
+    }
+}
