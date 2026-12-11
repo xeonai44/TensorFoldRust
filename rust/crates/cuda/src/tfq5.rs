@@ -4,6 +4,10 @@
 //! `DenseWeight` record with its Col-TP slice and `pickSplitK`. The compiled
 //! kernels and the MoE launches follow.
 
+use crate::driver::Driver;
+use crate::memory::DeviceBuffer;
+use crate::module::{Function, Module};
+use std::path::Path;
 use tensorfold_core::tfq_tp::{self, Range, TpError};
 use tensorfold_core::tfq5_format::{self, Error, LUT_E4M3_OFFSET, LUT_FP16_OFFSET};
 
@@ -395,6 +399,264 @@ pub fn dense_path(rows: usize) -> DensePath {
     }
 }
 
+/// The decode kernel names by rate index (tfq5.zig:124).
+const DECODE_NAMES: [&str; 8] = [
+    "tf_tfq5_decode_r3",
+    "tf_tfq5_decode_r4",
+    "tf_tfq5_decode_r5",
+    "tf_tfq5_decode_r6",
+    "tf_tfq5_decode_r7",
+    "tf_tfq5_decode_r8",
+    "tf_tfq5_decode_r9",
+    "tf_tfq5_decode_r10",
+];
+
+/// (tfq5.zig:128).
+const PREFILL_F16_NAMES: [&str; 8] = [
+    "tf_tfq5_prefill_f16_r3",
+    "tf_tfq5_prefill_f16_r4",
+    "tf_tfq5_prefill_f16_r5",
+    "tf_tfq5_prefill_f16_r6",
+    "tf_tfq5_prefill_f16_r7",
+    "tf_tfq5_prefill_f16_r8",
+    "tf_tfq5_prefill_f16_r9",
+    "tf_tfq5_prefill_f16_r10",
+];
+
+/// (tfq5.zig:132).
+const PREFILL_FP8_NAMES: [&str; 8] = [
+    "tf_tfq5_prefill_fp8_r3",
+    "tf_tfq5_prefill_fp8_r4",
+    "tf_tfq5_prefill_fp8_r5",
+    "tf_tfq5_prefill_fp8_r6",
+    "tf_tfq5_prefill_fp8_r7",
+    "tf_tfq5_prefill_fp8_r8",
+    "tf_tfq5_prefill_fp8_r9",
+    "tf_tfq5_prefill_fp8_r10",
+];
+
+/// Why the TFQ5 kernels do not load: a build without them, a driver
+/// failure, or an unrepresentable reservation.
+#[derive(Debug)]
+pub enum KernelsError {
+    BuiltWithoutKernels,
+    Driver(crate::driver::Error),
+    Overflow,
+}
+
+impl std::fmt::Display for KernelsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KernelsError::BuiltWithoutKernels => f.write_str("BuiltWithoutKernels"),
+            KernelsError::Driver(e) => e.fmt(f),
+            KernelsError::Overflow => f.write_str("Overflow"),
+        }
+    }
+}
+
+impl std::error::Error for KernelsError {}
+
+impl From<crate::driver::Error> for KernelsError {
+    fn from(e: crate::driver::Error) -> Self {
+        KernelsError::Driver(e)
+    }
+}
+
+/// The compiled TFQ5 module, its functions and the reserved rotation,
+/// partials and activation scratch (tfq5.zig:138 Kernels). Its `unload` is
+/// its drop.
+#[expect(dead_code, reason = "the decode and prefill launches bind these next")]
+pub struct Kernels<'d> {
+    pub d: &'d Driver,
+    module: Module<'d>,
+    fwht_x: Function<'d>,
+    reduce_sv: Function<'d>,
+    decode: Vec<Function<'d>>,
+    prefill_f16: Vec<Function<'d>>,
+    prefill_fp8: Vec<Function<'d>>,
+    decode_mixed: Function<'d>,
+    prefill_f16_mixed: Function<'d>,
+    prefill_fp8_mixed: Function<'d>,
+    moe_gu: Function<'d>,
+    moe_down: Function<'d>,
+    moe_own_picks: Function<'d>,
+    pub xrot: Option<DeviceBuffer<'d>>,
+    pub xrot_elems: usize,
+    pub partials: Option<DeviceBuffer<'d>>,
+    pub partials_floats: usize,
+    pub moe_act: Option<DeviceBuffer<'d>>,
+    pub moe_act_floats: usize,
+}
+
+impl<'d> Kernels<'d> {
+    /// The TFQ5 module and every function (tfq5.zig:159 load).
+    ///
+    /// # Errors
+    /// [`KernelsError::BuiltWithoutKernels`] in a host-only build, or the
+    /// driver's load/symbol refusal.
+    pub fn load(d: &'d Driver) -> Result<Kernels<'d>, KernelsError> {
+        if !crate::kernels::available {
+            return Err(KernelsError::BuiltWithoutKernels);
+        }
+        let module = Module::load(d, &crate::kernels::tfq5.bytes).map_err(KernelsError::Driver)?;
+        let mut decode = Vec::with_capacity(8);
+        let mut prefill_f16 = Vec::with_capacity(8);
+        let mut prefill_fp8 = Vec::with_capacity(8);
+        for i in 0..8 {
+            decode.push(module.function(DECODE_NAMES[i])?);
+            prefill_f16.push(module.function(PREFILL_F16_NAMES[i])?);
+            prefill_fp8.push(module.function(PREFILL_FP8_NAMES[i])?);
+        }
+        let fwht_x = module.function("tf_tfq5_fwht_x")?;
+        let reduce_sv = module.function("tf_tfq5_reduce_sv")?;
+        let decode_mixed = module.function("tf_tfq5_decode_mixed")?;
+        let prefill_f16_mixed = module.function("tf_tfq5_prefill_f16_mixed")?;
+        let prefill_fp8_mixed = module.function("tf_tfq5_prefill_fp8_mixed")?;
+        let moe_gu = module.function("tf_tfq5_moe_gu_swiglu")?;
+        let moe_down = module.function("tf_tfq5_moe_down")?;
+        let moe_own_picks = module.function("tf_tfq5_moe_own_picks")?;
+        Ok(Kernels {
+            d,
+            module,
+            fwht_x,
+            reduce_sv,
+            decode,
+            prefill_f16,
+            prefill_fp8,
+            decode_mixed,
+            prefill_f16_mixed,
+            prefill_fp8_mixed,
+            moe_gu,
+            moe_down,
+            moe_own_picks,
+            xrot: None,
+            xrot_elems: 0,
+            partials: None,
+            partials_floats: 0,
+            moe_act: None,
+            moe_act_floats: 0,
+        })
+    }
+
+    /// Grow the rotation and partials reservations (tfq5.zig:188 reserve).
+    ///
+    /// # Errors
+    /// An overflow or the driver's allocation refusal.
+    pub fn reserve(
+        &mut self,
+        max_xrot_elems: usize,
+        max_partials_floats: usize,
+    ) -> Result<(), KernelsError> {
+        if max_xrot_elems > self.xrot_elems {
+            let bytes = max_xrot_elems
+                .checked_mul(2)
+                .ok_or(KernelsError::Overflow)?;
+            self.xrot = Some(DeviceBuffer::alloc(self.d, bytes)?);
+            self.xrot_elems = max_xrot_elems;
+        }
+        if max_partials_floats > self.partials_floats {
+            let bytes = max_partials_floats
+                .checked_mul(4)
+                .ok_or(KernelsError::Overflow)?;
+            self.partials = Some(DeviceBuffer::alloc(self.d, bytes)?);
+            self.partials_floats = max_partials_floats;
+        }
+        Ok(())
+    }
+
+    /// Grow the MoE activation reservation (tfq5.zig:203 reserveMoe).
+    ///
+    /// # Errors
+    /// An overflow or the driver's allocation refusal.
+    pub fn reserve_moe(&mut self, max_act_floats: usize) -> Result<(), KernelsError> {
+        if max_act_floats > self.moe_act_floats {
+            let bytes = max_act_floats
+                .checked_mul(4)
+                .ok_or(KernelsError::Overflow)?;
+            self.moe_act = Some(DeviceBuffer::alloc(self.d, bytes)?);
+            self.moe_act_floats = max_act_floats;
+        }
+        Ok(())
+    }
+}
+
+/// Why a table upload fails: the file's, the table's, or the driver's.
+#[derive(Debug)]
+pub enum UploadError {
+    Io(std::io::Error),
+    Tfq5(Error),
+    Driver(crate::driver::Error),
+}
+
+impl std::fmt::Display for UploadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            UploadError::Io(e) => e.fmt(f),
+            UploadError::Tfq5(e) => e.fmt(f),
+            UploadError::Driver(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for UploadError {}
+
+impl From<std::io::Error> for UploadError {
+    fn from(e: std::io::Error) -> Self {
+        UploadError::Io(e)
+    }
+}
+
+impl From<Error> for UploadError {
+    fn from(e: Error) -> Self {
+        UploadError::Tfq5(e)
+    }
+}
+
+impl From<crate::driver::Error> for UploadError {
+    fn from(e: crate::driver::Error) -> Self {
+        UploadError::Driver(e)
+    }
+}
+
+/// The validated `dir/pw_v5_tables.bin` bytes (tfq5.zig:488 uploadTables'
+/// read half).
+///
+/// # Errors
+/// The file's or the table's refusal.
+pub fn tables_bytes(dir: &Path) -> Result<Vec<u8>, UploadError> {
+    let bytes = std::fs::read(dir.join("pw_v5_tables.bin"))?;
+    tfq5_format::validate_pwv5_tables(&bytes)?;
+    Ok(bytes)
+}
+
+/// The canonical table in device memory (tfq5.zig:482
+/// uploadCanonicalTables).
+///
+/// # Errors
+/// The driver's allocation refusal.
+pub fn upload_canonical_tables<'d>(
+    d: &'d Driver,
+) -> Result<UploadedTables<DeviceBuffer<'d>>, UploadError> {
+    let pw = tfq5_format::build_canonical_pwv5();
+    Ok(UploadedTables {
+        buf: DeviceBuffer::from_host(d, &pw)?,
+    })
+}
+
+/// The validated tables file in device memory (tfq5.zig:488 uploadTables).
+///
+/// # Errors
+/// The file's, the table's, or the driver's refusal.
+pub fn upload_tables<'d>(
+    d: &'d Driver,
+    dir: &Path,
+) -> Result<UploadedTables<DeviceBuffer<'d>>, UploadError> {
+    let bytes = tables_bytes(dir)?;
+    Ok(UploadedTables {
+        buf: DeviceBuffer::from_host(d, &bytes)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -547,5 +809,41 @@ mod tests {
             PrefillPlan::new(&w, 1, 0, 256, 0, 512, false, false, 255),
             Err(PlanError::Tfq5ScratchNotReserved)
         );
+    }
+
+    /// A host-only build has no TFQ5 module, so the load refuses by name
+    /// before touching the driver (the stub), and the tables file validates
+    /// before any upload (tfq5.zig:159,488).
+    #[test]
+    fn the_kernels_refuse_without_images_and_the_tables_validate() {
+        let d = crate::driver::stub::stub();
+        assert!(matches!(
+            Kernels::load(d),
+            Err(KernelsError::BuiltWithoutKernels)
+        ));
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "tensorfold-tfq5-tables-{}-{now}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("pw_v5_tables.bin"),
+            tfq5_format::build_canonical_pwv5(),
+        )
+        .unwrap();
+        let bytes = tables_bytes(&dir).unwrap();
+        assert_eq!(bytes.len(), tfq5_format::ALIGN_16K);
+        let mut bad = bytes;
+        bad[0] ^= 1;
+        std::fs::write(dir.join("pw_v5_tables.bin"), &bad).unwrap();
+        assert!(matches!(tables_bytes(&dir), Err(UploadError::Tfq5(_))));
+        std::fs::write(dir.join("pw_v5_tables.bin"), b"short").unwrap();
+        assert!(matches!(tables_bytes(&dir), Err(UploadError::Tfq5(_))));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

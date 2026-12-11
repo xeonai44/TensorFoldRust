@@ -72,6 +72,7 @@ pub static nemotron_route: &Fatbin = fatbin!("fatbin_nemotron_route");
 pub static nemotron_mamba: &Fatbin = fatbin!("fatbin_nemotron_mamba");
 pub static nemotron_attention: &Fatbin = fatbin!("fatbin_nemotron_attention");
 pub static nemotron_keyed: &Fatbin = fatbin!("fatbin_nemotron_keyed");
+pub static tfq5: &Fatbin = fatbin!("fatbin_tfq5");
 
 /// Symbols in the gdn image as cuobjdump lists them for the built
 /// fatbin (named namespace tf_gdn). Upstream: `gdn_symbols`
@@ -98,14 +99,62 @@ pub struct TreeVariant {
 /// `gdn_variants` (kernels.zig:47) — the comptime `tree` names spelled
 /// out.
 pub const GDN_VARIANTS: [TreeVariant; 8] = [
-    TreeVariant { slots: 0, r: 8, warps: 4, chain: true, symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li0ELi8ELi4ELb1EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b" },
-    TreeVariant { slots: 1, r: 8, warps: 4, chain: false, symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li1ELi8ELi4ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b" },
-    TreeVariant { slots: 2, r: 8, warps: 2, chain: false, symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li2ELi8ELi2ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b" },
-    TreeVariant { slots: 2, r: 4, warps: 4, chain: false, symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li2ELi4ELi4ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b" },
-    TreeVariant { slots: 4, r: 2, warps: 4, chain: false, symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li4ELi2ELi4ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b" },
-    TreeVariant { slots: 8, r: 2, warps: 4, chain: false, symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li8ELi2ELi4ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b" },
-    TreeVariant { slots: 16, r: 2, warps: 2, chain: false, symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li16ELi2ELi2ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b" },
-    TreeVariant { slots: 32, r: 2, warps: 1, chain: false, symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li32ELi2ELi1ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b" },
+    TreeVariant {
+        slots: 0,
+        r: 8,
+        warps: 4,
+        chain: true,
+        symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li0ELi8ELi4ELb1EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b",
+    },
+    TreeVariant {
+        slots: 1,
+        r: 8,
+        warps: 4,
+        chain: false,
+        symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li1ELi8ELi4ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b",
+    },
+    TreeVariant {
+        slots: 2,
+        r: 8,
+        warps: 2,
+        chain: false,
+        symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li2ELi8ELi2ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b",
+    },
+    TreeVariant {
+        slots: 2,
+        r: 4,
+        warps: 4,
+        chain: false,
+        symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li2ELi4ELi4ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b",
+    },
+    TreeVariant {
+        slots: 4,
+        r: 2,
+        warps: 4,
+        chain: false,
+        symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li4ELi2ELi4ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b",
+    },
+    TreeVariant {
+        slots: 8,
+        r: 2,
+        warps: 4,
+        chain: false,
+        symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li8ELi2ELi4ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b",
+    },
+    TreeVariant {
+        slots: 16,
+        r: 2,
+        warps: 2,
+        chain: false,
+        symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li16ELi2ELi2ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b",
+    },
+    TreeVariant {
+        slots: 32,
+        r: 2,
+        warps: 1,
+        chain: false,
+        symbol: "_ZN6tf_gdn11tree_kernelI13__nv_bfloat16Li32ELi2ELi1ELb0EEEvPKT_S4_PKS1_PKfS8_S8_PKxPKiSC_iPS1_iiiNS_7PendingIS2_EEPfSA_b",
+    },
 ];
 
 /// The tree_kernel instantiation gdn.cu's dispatch_tree launches for
