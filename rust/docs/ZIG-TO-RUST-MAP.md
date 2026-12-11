@@ -5743,3 +5743,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, seven-hundred-second tranche of the synced census -- the Inkling 2 block refusals)
 
 `families/inkling2/config_test.zig:169-174`'s walks: a huge `mlp_ratio` (1e30, 1e39) is refused as `Layout` instead of overflowing ("at most 1024"), and an attention-residual block longer than the model is refused by name for both a normal and a u32-max value. Inkling2 59/0, workspace 1984/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-third tranche of the synced census -- the Inkling 2 attention-width refusals)
+
+`families/inkling2/config_test.zig:176-184`'s width walks: a `head_dim`, a `swa_head_dim` and a `d_rel` off the kernels' fixed widths are each refused as `Unsupported` with the value and the expected width named. Inkling2 60/0, workspace 1985/0, strict all-target clippy clean.
