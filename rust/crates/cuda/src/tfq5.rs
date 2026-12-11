@@ -164,6 +164,7 @@ pub struct Dispatch {
 pub enum PlanError {
     Tfq5(Error),
     Tfq5ScratchNotReserved,
+    Driver(String),
 }
 
 impl std::fmt::Display for PlanError {
@@ -171,6 +172,7 @@ impl std::fmt::Display for PlanError {
         match self {
             PlanError::Tfq5(e) => e.fmt(f),
             PlanError::Tfq5ScratchNotReserved => f.write_str("Tfq5ScratchNotReserved"),
+            PlanError::Driver(e) => f.write_str(e),
         }
     }
 }
@@ -1143,3 +1145,85 @@ pub fn moe_down_args(
         assert_eq!(d.integer(13), Some(18));
         assert_eq!(d.integer(14), Some(16));
     }
+
+impl<'d> Kernels<'d> {
+    /// The dense Split-K decode launch (tfq5.zig:221 matvecDecode).
+    ///
+    /// # Errors
+    /// The plan's refusal, a missing partials buffer, or the launch's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn matvec_decode(
+        &self,
+        stream: &crate::stream::Stream<'d>,
+        w: &DenseWeight,
+        x: u64,
+        ldx: usize,
+        out: u64,
+        ldo: usize,
+        rows: usize,
+        split_k_req: u32,
+        in_f32: bool,
+        out_f32: bool,
+    ) -> Result<(), PlanError> {
+        let plan = DecodePlan::new(w, rows, ldx, ldo, split_k_req, self.partials_floats)?;
+        let parts_ptr = if plan.split_k > 1 {
+            self.partials
+                .as_ref()
+                .ok_or(PlanError::Tfq5ScratchNotReserved)?
+                .ptr
+        } else {
+            0
+        };
+        let mut a = if plan.mixed {
+            decode_mixed_args(
+                w, x, out, parts_ptr, ldx as u32, ldo as u32, plan.split_k, in_f32, out_f32,
+            )
+        } else {
+            decode_args(
+                w, x, out, parts_ptr, ldx as u32, ldo as u32, plan.split_k, in_f32, out_f32,
+            )
+        };
+        let cfg = crate::launch::Config {
+            grid: crate::abi::Dim3 {
+                x: plan.main.grid.0 as u32,
+                y: plan.main.grid.1 as u32,
+                z: plan.main.grid.2 as u32,
+            },
+            block: crate::abi::Dim3 {
+                x: plan.main.group.0 as u32,
+                y: 1,
+                z: 1,
+            },
+            shared: 0,
+            cluster: None,
+            cluster_spread: false,
+            pdl: false,
+            cooperative: false,
+        };
+        let f = match plan.rate_index {
+            Some(i) => &self.decode[i],
+            None => &self.decode_mixed,
+        };
+        crate::launch::launch(f, cfg, stream, &mut a)
+            .map_err(|e| PlanError::Driver(e.to_string()))?;
+        if let Some(reduce) = plan.reduce {
+            let mut a = reduce_args(parts_ptr, w.sv, out, w.n, ldo as u32, plan.split_k, out_f32);
+            let cfg = crate::launch::Config {
+                grid: crate::abi::Dim3 {
+                    x: reduce.grid.0 as u32,
+                    y: reduce.grid.1 as u32,
+                    z: 1,
+                },
+                block: crate::abi::Dim3 { x: 32, y: 1, z: 1 },
+                shared: 0,
+                cluster: None,
+                cluster_spread: false,
+                pdl: false,
+                cooperative: false,
+            };
+            crate::launch::launch(&self.reduce_sv, cfg, stream, &mut a)
+                .map_err(|e| PlanError::Driver(e.to_string()))?;
+        }
+        Ok(())
+    }
+}
