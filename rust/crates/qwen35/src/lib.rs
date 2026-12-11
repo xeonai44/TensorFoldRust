@@ -35,6 +35,7 @@ pub mod table;
 pub mod weights_config;
 pub mod weights_modelopt;
 pub mod state;
+pub mod stages;
 pub mod weights;
 
 /// The family's errors, one flat set like the Zig error unions it mirrors. The
