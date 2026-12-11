@@ -5,5 +5,8 @@ pub mod features;
 pub mod generation;
 pub mod npy;
 pub mod prompt;
+pub mod release;
+pub mod request;
 pub mod sampler;
 pub mod speech;
+pub mod voices;
