@@ -652,6 +652,144 @@ pub fn matvec_ref_mixed(
     Ok(())
 }
 
+/// `x` rounded once to bf16 and back (tfq5_mixed.zig:348 roundBf16F64).
+fn round_bf16_f64(x: f64) -> f64 {
+    let f = x as f32;
+    let bits = f.to_bits();
+    let r = bits.wrapping_add(0x7FFF).wrapping_add((bits >> 16) & 1);
+    f64::from(f32::from_bits(r & 0xFFFF_0000))
+}
+
+/// The reference SwiGLU activation matching the TFQ5 MoE kernels: clamp,
+/// plain, or tanh softcap (tfq5_mixed.zig:356 moeActivateF64).
+pub fn moe_activate_f64(g: f64, u: f64, mode: MoeActMode, param0: f32, param1: f32) -> f64 {
+    match mode {
+        MoeActMode::SwigluSoftcap => {
+            let gc = f64::from(param0);
+            let uc = f64::from(param1);
+            let raw = round_bf16_f64(g);
+            let g_cap = gc * (raw / gc).tanh();
+            let u_cap = uc * (round_bf16_f64(u) / uc).tanh();
+            let sig = 1.0 / (1.0 + (-raw).exp());
+            (g_cap * sig) * u_cap
+        }
+        MoeActMode::SwigluClamp => {
+            let mut gv = g;
+            let mut uv = u;
+            if param0 > 0.0 {
+                let lim = f64::from(param0);
+                gv = gv.min(lim);
+                uv = uv.max(-lim).min(lim);
+            }
+            (gv / (1.0 + (-gv).exp())) * uv
+        }
+        MoeActMode::SwigluPlain => (g / (1.0 + (-g).exp())) * u,
+    }
+}
+
+/// The CPU f64 reference for one TFQ5 MoE expert
+/// (`down(act(gate(x), up(x)))`) with mixed per-projection rates
+/// (tfq5_mixed.zig:382 moeExpertRef).
+///
+/// # Errors
+/// A rate or geometry refusal, or a section shorter than its record.
+#[allow(clippy::too_many_arguments)]
+pub fn moe_expert_ref(
+    words: &[u32],
+    scales: &[u16],
+    su_sv: &[u16],
+    em: &ExpertMeta,
+    hidden: u32,
+    inter: u32,
+    lut_fp16: &[u16],
+    x: &[f32],
+    mode: MoeActMode,
+    param0: f32,
+    param1: f32,
+    y_out: &mut [f64],
+) -> Result<(), Error> {
+    let mut g_y = vec![0f64; inter as usize];
+    let mut u_y = vec![0f64; inter as usize];
+    let mut act = vec![0f32; inter as usize];
+
+    let g_su = if em.flags & 1 != 0 {
+        Some(&su_sv[em.gate_su_off as usize..][..hidden as usize])
+    } else {
+        None
+    };
+    let g_sv = if em.flags & 2 != 0 {
+        Some(&su_sv[em.gate_sv_off as usize..][..inter as usize])
+    } else {
+        None
+    };
+    let u_su = if em.flags & 4 != 0 {
+        Some(&su_sv[em.up_su_off as usize..][..hidden as usize])
+    } else {
+        None
+    };
+    let u_sv = if em.flags & 8 != 0 {
+        Some(&su_sv[em.up_sv_off as usize..][..inter as usize])
+    } else {
+        None
+    };
+    let d_su = if em.flags & 16 != 0 {
+        Some(&su_sv[em.down_su_off as usize..][..inter as usize])
+    } else {
+        None
+    };
+    let d_sv = if em.flags & 32 != 0 {
+        Some(&su_sv[em.down_sv_off as usize..][..hidden as usize])
+    } else {
+        None
+    };
+
+    let g_wc = tfq5_format::tensor_u32_words(inter, hidden, em.gate_rate_x2)? as usize;
+    let u_wc = tfq5_format::tensor_u32_words(inter, hidden, em.up_rate_x2)? as usize;
+    let d_wc = tfq5_format::tensor_u32_words(hidden, inter, em.down_rate_x2)? as usize;
+    let sc_gu = tfq5_format::mat_scales(inter, hidden) as usize;
+    let sc_dn = tfq5_format::mat_scales(hidden, inter) as usize;
+
+    tfq5_format::matvec_ref(
+        &words[em.gate_word_off as usize..][..g_wc],
+        &scales[em.gate_sc_off as usize..][..sc_gu],
+        inter,
+        hidden,
+        em.gate_rate_x2,
+        lut_fp16,
+        g_su,
+        g_sv,
+        x,
+        &mut g_y,
+    )?;
+    tfq5_format::matvec_ref(
+        &words[em.up_word_off as usize..][..u_wc],
+        &scales[em.up_sc_off as usize..][..sc_gu],
+        inter,
+        hidden,
+        em.up_rate_x2,
+        lut_fp16,
+        u_su,
+        u_sv,
+        x,
+        &mut u_y,
+    )?;
+    for (i, a) in act.iter_mut().enumerate() {
+        *a = moe_activate_f64(g_y[i], u_y[i], mode, param0, param1) as f32;
+    }
+    tfq5_format::matvec_ref(
+        &words[em.down_word_off as usize..][..d_wc],
+        &scales[em.down_sc_off as usize..][..sc_dn],
+        hidden,
+        inter,
+        em.down_rate_x2,
+        lut_fp16,
+        d_su,
+        d_sv,
+        &act,
+        y_out,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -808,6 +946,205 @@ mod tests {
                 (dot - y[row]).abs() < 1e-11,
                 "row {row}: {dot} vs {}",
                 y[row]
+            );
+        }
+    }
+
+    /// The three activation modes against their formulas
+    /// (tfq5_mixed.zig:356).
+    #[test]
+    fn the_activation_modes_match_their_formulas() {
+        let (g, u) = (1.5f64, -0.5f64);
+        assert!(
+            (moe_activate_f64(g, u, MoeActMode::SwigluPlain, 0.0, 0.0)
+                - (g / (1.0 + (-g).exp()) * u))
+                .abs()
+                < 1e-15
+        );
+        let lim = 1.0f64;
+        let gv = g.min(lim);
+        let uv = u.max(-lim).min(lim);
+        assert_eq!(
+            moe_activate_f64(g, u, MoeActMode::SwigluClamp, 1.0, 0.0),
+            (gv / (1.0 + (-gv).exp())) * uv
+        );
+        // a zero limit leaves the values alone
+        assert_eq!(
+            moe_activate_f64(g, u, MoeActMode::SwigluClamp, 0.0, 0.0),
+            moe_activate_f64(g, u, MoeActMode::SwigluPlain, 0.0, 0.0)
+        );
+        let raw = round_bf16_f64(g);
+        let want = (2.0 * (raw / 2.0).tanh() * (1.0 / (1.0 + (-raw).exp())))
+            * (2.0 * (round_bf16_f64(u) / 2.0).tanh());
+        assert_eq!(
+            moe_activate_f64(g, u, MoeActMode::SwigluSoftcap, 2.0, 2.0),
+            want
+        );
+    }
+
+    /// One expert's three projections with nonzero words, scales and su/sv.
+    fn random_moe_shard(rng: &mut crate::test_rng::Rng) -> Vec<u8> {
+        use crate::tfq5_fixtures::{put_u32, put_u64, write_meta};
+        use crate::tfq5_format::{
+            ALIGN_16K, FLAG_HAS_SU, FLAG_HAS_SV, FORMAT_VERSION, MAGIC_TFP5, pack_tile_symbols,
+        };
+        let words = 1536u64;
+        let off_meta = 64u64;
+        let off_scales = ALIGN_16K as u64;
+        let off_su_sv = ALIGN_16K as u64 * 2;
+        let off_weights = ALIGN_16K as u64 * 3;
+        let mut buf = vec![0u8; (off_weights + 3 * words * 4) as usize];
+        put_u32(&mut buf, 0, MAGIC_TFP5);
+        put_u32(&mut buf, 4, FORMAT_VERSION);
+        put_u32(&mut buf, 8, 3);
+        put_u64(&mut buf, 16, off_meta);
+        put_u64(&mut buf, 24, off_scales);
+        put_u64(&mut buf, 32, off_su_sv);
+        put_u64(&mut buf, 40, off_weights);
+        put_u64(&mut buf, 48, 3);
+        put_u64(&mut buf, 56, 3 * words);
+        let mut all_words = vec![0u32; 3 * words as usize];
+        for i in 0..3 {
+            for tile in 0..64 {
+                let mut syms = [0u32; 256];
+                for s in &mut syms {
+                    *s = rng.less_than(1 << 10);
+                }
+                let at = i * words as usize + tile * 24;
+                pack_tile_symbols(&syms, 6, &mut all_words[at..][..24]).unwrap();
+            }
+        }
+        for (i, w) in all_words.iter().enumerate() {
+            buf[off_weights as usize + i * 4..][..4].copy_from_slice(&w.to_le_bytes());
+        }
+        for i in 0..3 {
+            let s =
+                crate::exl3_format::f64_of_f16_rounded(0.25 + rng.less_than(100) as f64 / 100.0);
+            buf[off_scales as usize + i * 2..][..2].copy_from_slice(&s.to_le_bytes());
+        }
+        for i in 0..3 * 256 {
+            let s = crate::exl3_format::f64_of_f16_rounded(0.5 + rng.less_than(100) as f64 / 100.0);
+            buf[off_su_sv as usize + i * 2..][..2].copy_from_slice(&s.to_le_bytes());
+        }
+        for i in 0..3 {
+            let mut name = [0u8; 56];
+            let head = b"e0.";
+            name[..head.len()].copy_from_slice(head);
+            let leaf: &[u8] = [b"gate".as_slice(), b"up", b"down"][i];
+            name[head.len()..head.len() + leaf.len()].copy_from_slice(leaf);
+            let start = off_weights as usize + i * words as usize * 4;
+            let m = Tfp5TensorMeta {
+                name,
+                r: 128,
+                c: 128,
+                orig_r: 128,
+                orig_c: 128,
+                rate_x2: 6,
+                flags: FLAG_HAS_SU | FLAG_HAS_SV,
+                sc_off: i as u32,
+                su_off: i as u32 * 256,
+                sv_off: i as u32 * 256 + 128,
+                word_off: i as u64 * words,
+                word_count: words,
+                weight_xxh64: crate::xxhash64::hash(0, &buf[start..][..words as usize * 4]),
+                ..Tfp5TensorMeta::default()
+            };
+            write_meta(&mut buf, off_meta as usize + 128 * i, &m);
+        }
+        buf
+    }
+
+    /// One expert's reference equals the dense path composed by hand:
+    /// gate and up projections, the activation, then the down projection
+    /// (tfq5_mixed.zig:382).
+    #[test]
+    fn the_expert_reference_matches_the_dense_path() {
+        use crate::tfq5_format::{
+            build_canonical_pwv5, dequantize_matrix, validate_pwv5_tables, validate_tfp5_shard,
+        };
+        let lut = validate_pwv5_tables(&build_canonical_pwv5())
+            .unwrap()
+            .lut_fp16;
+        let mut rng = crate::test_rng::Rng::new(0x5446_5135);
+        let buf = random_moe_shard(&mut rng);
+        let shard = validate_tfp5_shard(&buf).unwrap();
+        let em = build_moe_metas(&shard, 1, 128, 128, 0, 1).unwrap()[0];
+        let h = shard.header();
+        let bytes = shard.bytes();
+        let halves = |off: usize, n: usize| -> Vec<u16> {
+            bytes[off..][..n * 2]
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes(c.try_into().unwrap()))
+                .collect()
+        };
+        let words: Vec<u32> = bytes[h.off_weights as usize..][..3 * 1536 * 4]
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        let scales = halves(h.off_scales as usize, 3);
+        let su_sv = halves(h.off_su_sv as usize, 3 * 256);
+        let x: Vec<f32> = (0..128)
+            .map(|_| ((rng.less_than(2001) as f64 - 1000.0) / 1000.0) as f32)
+            .collect();
+        let mut got = vec![0f64; 128];
+        moe_expert_ref(
+            &words,
+            &scales,
+            &su_sv,
+            &em,
+            128,
+            128,
+            &lut,
+            &x,
+            MoeActMode::SwigluPlain,
+            0.0,
+            0.0,
+            &mut got,
+        )
+        .unwrap();
+
+        let project = |which: usize, su: &[u16], sv: &[u16]| -> Vec<f64> {
+            let mut w = vec![0f64; 128 * 128];
+            dequantize_matrix(
+                &words[which * 1536..][..1536],
+                &scales[which..which + 1],
+                128,
+                128,
+                6,
+                &lut,
+                Some(su),
+                Some(sv),
+                &mut w,
+            )
+            .unwrap();
+            (0..128)
+                .map(|r| (0..128).map(|c| w[r * 128 + c] * f64::from(x[c])).sum())
+                .collect()
+        };
+        let g = project(0, &su_sv[0..128], &su_sv[128..256]);
+        let u = project(1, &su_sv[256..384], &su_sv[384..512]);
+        let act: Vec<f32> = (0..128)
+            .map(|i| moe_activate_f64(g[i], u[i], MoeActMode::SwigluPlain, 0.0, 0.0) as f32)
+            .collect();
+        let mut wd = vec![0f64; 128 * 128];
+        dequantize_matrix(
+            &words[2 * 1536..][..1536],
+            &scales[2..3],
+            128,
+            128,
+            6,
+            &lut,
+            Some(&su_sv[512..640]),
+            Some(&su_sv[640..768]),
+            &mut wd,
+        )
+        .unwrap();
+        for r in 0..128 {
+            let want: f64 = (0..128).map(|c| wd[r * 128 + c] * f64::from(act[c])).sum();
+            assert!(
+                (got[r] - want).abs() < 1e-9,
+                "row {r}: {} vs {want}",
+                got[r]
             );
         }
     }
