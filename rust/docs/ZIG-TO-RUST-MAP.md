@@ -5385,3 +5385,17 @@ The remaining **81 upstream files** of the family's 84 are unported. The crate i
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `cuda/tfq5.zig` (`UploadedTables`) + `cuda/tfq5_moe.zig` (`launchMoeWithScratch`'s planning) | ~60 | `crates/cuda/src/tfq5.rs`, `crates/cuda/src/tfq5_moe.rs` (extended) | **`UploadedTables<B>`** over an **`Address`** buffer (the FP16 and E4M3 LUT pointers at the wire offsets; `DeviceBuffer` is the real address source) and **`MoePlan`/`MoeChunk`** -- the geometry gate, the scratch row capacity, the element sizes and flags, and the chunked offsets (input, picks, expert output, slots) every launch iteration uses, with checked address arithmetic. Walks: the LUT pointers over a fake address, and a five-row plan at capacity two (three chunks, their offsets and slots) plus the unreserved-scratch and bad-geometry refusals. The compiled `Kernels`, the table upload, the two launches and `cuda_experts`' `Experts` remain device-gated. Gate: cuda 36/0, workspace 1826/0, strict all-target clippy clean. |
+
+## Reconciled (Phase 3, six-hundred-forty-sixth tranche of the synced census -- the DeepSeek-V4.1 family)
+
+| Upstream | Lines | Rust | Result |
+|---|---|---|---|
+| `families/deepseek_v41/checkpoint_metadata.zig` | 30 | `crates/deepseekv41/src/checkpoint_metadata.rs` | Every declaration. No gap. |
+| `families/deepseek_v41/config_number.zig` | 62 | `crates/deepseekv41/src/config_number.rs` | Every declaration (`numberText` is `number_text`). No gap. |
+| `families/deepseek_v41/engram_discovery.zig` | 88 | `crates/deepseekv41/src/engram_discovery.rs` | Every declaration. No gap. |
+| `families/deepseek_v41/greedy.zig` | 69 | `crates/deepseekv41/src/greedy.rs` | Every declaration. No gap. |
+| `families/deepseek_v41/lockstep.zig` | 108 | `crates/deepseekv41/src/lockstep.rs` | Every declaration (`Agree` is a trait, `isFatal` is `is_fatal`). No gap. |
+| `families/deepseek_v41/serve_line.zig` | 116 | `crates/deepseekv41/src/serve_line.rs` | Every declaration; shape notes: upstream's `Get` fn pointer is `&dyn Fn`, and its anonymous comm record is the named `CommSetting`. |
+| `families/deepseek_v41/target_masks.zig` | 11 | `crates/deepseekv41/src/target_masks.rs` | Every declaration. No gap. |
+
+The remaining **262 upstream files** of the family's 269 are unported. The crate (1,051 Rust lines) is 10/0, workspace 1826/0, strict all-target clippy clean.
