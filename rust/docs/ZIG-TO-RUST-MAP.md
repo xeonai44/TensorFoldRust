@@ -5430,3 +5430,14 @@ The crate's **30 modules (14,428 Rust lines)** swept against the family's **258 
 - **3 names pair ambiguously** (`dsa_config`, `generated`, `test_checkpoint`); their map rows carry the correspondence.
 
 The crate is 50/0, workspace 1827/0, strict all-target clippy clean.
+
+## Reconciled (Phase 3, six-hundred-fiftieth tranche of the synced census -- the Nemotron 3.5 Lightning family)
+
+The crate's **71 modules (28,324 Rust lines)** swept against the family's **189 upstream Zig files**, scoped to `families/nemotron`.
+
+- **28 modules reconcile completely**: `config_bolt`, `config_types`, `copy_lanes`, `cuda_decode`, `cuda_drafts`, `cuda_dump`, `cuda_prompt_cuts`, `cuda_sampler`, `cuda_source`, `cuda_torch_ops`, `cuda_triton`, `glue_math`, `gpu_round`, `gpu_round_api`, `head_block`, `head_tree`, `learned`, `learned_prompts`, `limits`, `lora_zero_skip`, `mtp`, `prefill`, `prefill_kernels`, `prefill_mixers`, `round_depth`, `timing`, `train_back`, `tree`.
+- **29 more pair uniquely but have absent names** -- the CUDA device halves recorded as deferred (`cuda_kernels`, `cuda_lanes`, `cuda_mtp`, `cuda_native`, `cuda_segments`, `cuda_state`, `cuda_weights`, ...) or host halves in progress (`encoder`, `kernels`, `layers`, `prefill_launch`, `simd_attention`, `slide`, `snapshot`, `state`, `train`, `train_ops`, `weights`, ...).
+- **One simple API gap was found and fixed**: `glue_ref.zig:200 superTopk` was missing while its pick logic lived inline in `topk`. `pickRow` is now the shared `pick_row`, `super_topk` is ported over it, and a walk pins the pair ids and both weight modes (the existing router walk still passes).
+- **13 names pair ambiguously** (`choice`, `cuda_memory`, `forward`, `model`, `error`, `kernel_sources`, `metal_host`, ...); their map rows carry the correspondence.
+
+The crate is 73/0, workspace 1828/0, strict all-target clippy clean.
