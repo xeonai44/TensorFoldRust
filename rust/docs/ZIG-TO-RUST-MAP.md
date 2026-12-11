@@ -5547,3 +5547,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/inkling2/drafter_sidecar.zig` | 116 | `crates/inkling2/src/drafter_sidecar.rs` | Bundled DFlash2 sidecar auto-detection: the two subdirectories in priority order, the `TF_INK_AUTO_DRAFTER` switch (default on), **`isBundledDFlash2`** (a bounded `config.json` read whose `dflash_config` must be an object, plus `model.safetensors`), **`detect`** (drafter before dflash2), the **`Resolved`** record and **`resolveWith`** (explicit path, `none`, the drafter name, drafts off, auto off) with **`resolve`** at the environment. Upstream's walk is mirrored over a temp directory: plain packs, a config without weights, priority when both exist, every override, and a non-DFlash2 config ignored. The crate gained `serde_json` for the config document. Gate: inkling2 25/0, workspace 1867/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-sixty-seventh tranche of the synced census -- the DFlash2 tree sampling and calibration)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/inkling2/dflash2_tree.zig` (the sampling/calibration half) | ~150 | `crates/inkling2/src/dflash2_tree.rs` | The environment controls with typed readers, the shared-budget resolution (off, default, capped at the width), the keyed Gumbel race draws (**SplitMix64** matching the core lane draw, the position key base, the 24-bit uniform just below one, the Gumbel noise), the **`GumbelCtx`** record and the online logistic **`Calib`** (slope clamped at init, `estProb`, the bounded `observe` step, and `observeRound` skipping unreachable parents). Upstream's calibration walk is mirrored exactly, plus the budget resolution and the key determinism/range. The ABI records and the anchored/best-first tree builders (with the coupled re-exports) follow. Gate: inkling2 28/0, workspace 1870/0, strict all-target clippy clean. |
