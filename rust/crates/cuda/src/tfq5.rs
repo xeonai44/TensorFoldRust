@@ -5,6 +5,7 @@
 //! kernels and the MoE launches follow.
 
 use crate::driver::Driver;
+use crate::tfq5_moe::MoeLayer;
 use crate::memory::DeviceBuffer;
 use crate::module::{Function, Module};
 use std::path::Path;
@@ -1051,3 +1052,94 @@ mod tests {
         assert_eq!((p8.integer(3), p8.integer(4)), (Some(0x40), Some(0x60)));
     }
 }
+
+/// The GU launch's arguments in kernel order (tfq5.zig:358-377).
+#[allow(clippy::too_many_arguments)]
+pub fn moe_gu_args(
+    l: &MoeLayer,
+    x: u64,
+    picks: u64,
+    act_scratch: u64,
+    top_k: u32,
+    pick_stride: u32,
+    x_stride: u32,
+    act_mode: u32,
+    param0: f32,
+    param1: f32,
+    flags: u32,
+) -> crate::launch::Args {
+    let mut a = crate::launch::Args::new();
+    a.add(l.words);
+    a.add(l.scales);
+    a.add(l.su_sv);
+    a.add(l.metas);
+    a.add(l.lut_fp16);
+    a.add(x);
+    a.add(picks);
+    a.add(act_scratch);
+    a.add(l.dims);
+    a.add(l.inter);
+    a.add(l.experts);
+    a.add(top_k);
+    a.add(pick_stride);
+    a.add(x_stride);
+    a.add(act_mode);
+    a.add(param0);
+    a.add(param1);
+    a.add(flags);
+    a
+}
+
+/// The down launch's arguments in kernel order (tfq5.zig:380-397).
+#[allow(clippy::too_many_arguments)]
+pub fn moe_down_args(
+    l: &MoeLayer,
+    act_scratch: u64,
+    picks: u64,
+    ey: u64,
+    top_k: u32,
+    pick_stride: u32,
+    out_slot_stride: u32,
+    flags: u32,
+) -> crate::launch::Args {
+    let mut a = crate::launch::Args::new();
+    a.add(l.words);
+    a.add(l.scales);
+    a.add(l.su_sv);
+    a.add(l.metas);
+    a.add(l.lut_fp16);
+    a.add(act_scratch);
+    a.add(picks);
+    a.add(ey);
+    a.add(l.dims);
+    a.add(l.inter);
+    a.add(l.experts);
+    a.add(top_k);
+    a.add(pick_stride);
+    a.add(out_slot_stride);
+    a.add(flags);
+    a
+}
+
+    #[test]
+    fn the_moe_launch_arguments_pack_in_kernel_order() {
+        let l = MoeLayer { words: 1, scales: 2, su_sv: 3, metas: 4, lut_fp16: 5, dims: 6, inter: 7, experts: 8, first_expert: 0, total_experts: 8 };
+        let a = moe_gu_args(&l, 9, 10, 11, 12, 13, 14, 15, 1.5, 2.5, 16);
+        assert_eq!(a.integer(0), Some(1));
+        assert_eq!(a.integer(4), Some(5));
+        assert_eq!(a.integer(5), Some(9));
+        assert_eq!(a.integer(7), Some(11));
+        assert_eq!(a.integer(8), Some(6));
+        assert_eq!(a.integer(10), Some(8));
+        assert_eq!(a.integer(13), Some(14));
+        assert_eq!(a.integer(14), Some(15));
+        assert_eq!(a.integer(15), Some(1.5f32.to_bits() as u64));
+        assert_eq!(a.integer(17), Some(16));
+        let d = moe_down_args(&l, 9, 10, 17, 12, 13, 18, 16);
+        assert_eq!(d.integer(5), Some(9));
+        assert_eq!(d.integer(7), Some(17));
+        assert_eq!(d.integer(8), Some(6));
+        assert_eq!(d.integer(12), Some(13));
+        assert_eq!(d.integer(13), Some(18));
+        assert_eq!(d.integer(14), Some(16));
+    }

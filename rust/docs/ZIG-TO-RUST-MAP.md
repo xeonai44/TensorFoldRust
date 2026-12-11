@@ -5691,3 +5691,7 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 ## Ported (Phase 3, six-hundred-eighty-ninth tranche of the synced census -- the Inkling 2 config refusal walks)
 
 The shared config's `fixed` sentence now matches upstream ("must be false"), and the port gains upstream's loop refusal walk over the Mini fixture: a turned-on `is_varloop`, a zero and an unaligned `core_start`, the two `core_end` bounds, and the architecture/model mismatches, each edit applied once and its sentence checked. Inkling2 51/0, workspace 1974/0, strict all-target clippy clean.
+
+## Ported (Phase 3, six-hundred-ninetieth tranche of the synced census -- the CUDA TFQ5 MoE launch arguments)
+
+`cuda/tfq5.zig`'s MoE argument packing (the GU and down launches): `moe_gu_args` and `moe_down_args` over the ported `MoeLayer`, each in the kernels' exact order -- the five tensor addresses, the input/picks/scratch (or scratch/picks/output) addresses, dims/inter/expert and top-k, the strides, the activation mode and parameters, and the flags. A walk constructs one layer record and reads every packed slot back through `launch::Args::integer`, including the f32 parameters' bit patterns. Cuda 40/0, workspace 1975/0, strict all-target clippy clean.
