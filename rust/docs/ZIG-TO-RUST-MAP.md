@@ -5751,3 +5751,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, seven-hundred-fourth tranche of the synced census -- the Inkling 2 misc refusals)
 
 `families/inkling2/config_test.zig:186-195`'s walks: a non-`sigmoid` `scoring_func` is `Unsupported`, a 129-layer config is `Layout` ("the plan tables hold 128"), and a non-object `quantization_config` is `Quant`. The root refusals (`[]`, `{`) were already mirrored. Inkling2 61/0, workspace 1986/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-fifth tranche of the synced census -- the Inkling 2 EXL3 quantization walks)
+
+`families/inkling2/config_test.zig:219-242`'s Mini EXL3 walks: both `inkling2-mini-exl3-v1` and `-v2` parse to the Mini EXL3 dialect, and an unknown `inkling2-mini-exl3-v9` is refused with the two accepted formats named. Inkling2 62/0, workspace 1987/0, strict all-target clippy clean.
