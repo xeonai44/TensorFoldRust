@@ -5469,3 +5469,9 @@ The crate's **70 modules (25,289 Rust lines)** swept against the family's **397 
 - **6 names pair outside or ambiguously** (`engine`, `generated_sources`, `prompt`, `snapshot`, `sources`, `tp_settings`).
 
 The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
+
+## Ported (Phase 3, six-hundred-fifty-fourth tranche of the synced census -- the Nemotron draft coverage)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/nemotron/draft_ids.zig` (`Coverage`) | ~20 | `crates/nemotron/src/draft_ids.rs` (extended) | The draft vocabulary as a set and the 16-token window a draft decision reads: an id is a draft id when the context's last `RECENT` tokens are all in the set, an id past the vocabulary included as not covered. Upstream's coverage walk is mirrored exactly (empty and short contexts, the boundary token, the past-vocabulary id). Its `deinit` is the owner's drop. **With this `draft_ids.zig` is whole.** Gate: nemotron 74/0, workspace 1832/0, strict all-target clippy clean. |
