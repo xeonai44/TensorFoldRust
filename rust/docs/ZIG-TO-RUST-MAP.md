@@ -5493,3 +5493,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/gemma4/layer_input.zig` | 292 | `crates/gemma4/src/layer_input.rs` | The E-series per-layer inputs at MLX's bf16 steps: the two `simd_sum` butterflies, MLX 0.32.4's one-row bf16 matmul, the in-place row RMS with the correct rsqrt, the subnormal-flushed `gelu`/`geglu`, **`inputs`** (the projected row, its norm and the table mix) and **`apply`** (gate, projection, post norm, residual scale) over the ported weights, plus the float64 **`Ref`** with its one skipped-rounding control and the **`spread`** statistic. Both upstream walks are mirrored -- the worst column, aggregate RMS and differing count against the reference, and the control differing far more -- with the fixture over the port's SplitMix64 generator (Zig's DefaultPrng stream is not reproduced, recorded). Gate: gemma4 33/0, workspace 1841/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-fifty-eighth tranche of the synced census -- the CUDA routed launches' argument packing)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/cuda_experts.zig` (`dispatchRoute`, `dispatchMix`) | ~20 | `crates/qwen4/src/cuda_experts.rs` (extended) | The **`Launcher`** trait (upstream's comptime `C`: the argument sink, the address and u32 words, the launch) and the two dispatches -- route packs the scores/ids/weights addresses and launches one thread a row; mix packs the experts/weights/shared/gate/out addresses plus the width and launches 128 threads a row at `(width+127)/128` by rows. A fake launcher walks both, pinning the argument order, grid, block and stream (upstream carries no walk of these). The `Experts` device struct remains on the TFQ5 CUDA store/pipelines. Gate: qwen4 150/0, workspace 1842/0, strict all-target clippy clean. |
