@@ -1,9 +1,9 @@
 //! The probe label selects the kernel source a resource probe compiles.
 //!
 //! Port of `families/qwen4/limits_sources.zig` (39 lines): the fault-word
-//! scan, the MoE routing source, the EXL8/MoE dispatch and the HC source with
-//! its control transform. The label families whose source generators are not
-//! yet ported (`gdn`, `ple`, `qsa`) are a marked refusal until their tranche.
+//! scan, the MoE routing source, the EXL8/MoE dispatch, and the HC, QSA and
+//! PLE sources with their control transforms. The `gdn` family is a marked
+//! refusal until its production text is ported.
 
 use crate::qsa_control_source::Control;
 
@@ -19,6 +19,14 @@ pub enum Error {
     HcSource(String),
     /// The HC control transform refused.
     HcControl(String),
+    /// The QSA production text refused.
+    QsaSource(String),
+    /// The QSA control transform refused.
+    QsaControl(String),
+    /// The PLE production text refused.
+    PleSource(String),
+    /// The PLE control transform refused.
+    PleControl(String),
 }
 
 impl std::fmt::Display for Error {
@@ -26,7 +34,12 @@ impl std::fmt::Display for Error {
         match self {
             Error::Unported => f.write_str("Unported"),
             Error::UnknownQwen4Launch => f.write_str("UnknownQwen4Launch"),
-            Error::HcSource(e) | Error::HcControl(e) => f.write_str(e),
+            Error::HcSource(e)
+            | Error::HcControl(e)
+            | Error::QsaSource(e)
+            | Error::QsaControl(e)
+            | Error::PleSource(e)
+            | Error::PleControl(e) => f.write_str(e),
         }
     }
 }
@@ -79,9 +92,37 @@ pub fn source(label: &str) -> Result<String, Error> {
         return String::from_utf8(bytes)
             .map_err(|_| Error::HcControl("the source is not UTF-8".to_owned()));
     }
-    // TODO(upstream: limits_sources.zig:13-21) Phase 3: the gdn, ple and qsa
-    // control transforms once their production text is ported.
+    if label.starts_with("qwen4-native ple ") {
+        return crate::ple_control_source::metal(&text, ple_control(control))
+            .map_err(|e| Error::PleControl(e.to_string()));
+    }
+    if label.starts_with("qwen4-native qsa ") {
+        return if label.contains("qwen4_idx_scores") {
+            crate::qsa_control_source::scores(&text, control)
+        } else if label.contains("qwen4_idx_select") {
+            crate::qsa_control_source::selection(&text, control)
+        } else if label.contains("qwen4_attn_parts") || label.contains("qwen4_attn_merge") {
+            crate::qsa_control_source::attention(&text, control)
+        } else {
+            crate::qsa_control_source::frontend(&text, control)
+        }
+        .map_err(|e| Error::QsaControl(e.to_string()));
+    }
+    // TODO(upstream: limits_sources.zig:13-21) Phase 3: the gdn control
+    // transform once its production text is ported.
     Err(Error::Unported)
+}
+
+/// The QSA fault word as the PLE transform's own control.
+fn ple_control(c: Control) -> crate::ple_control_source::Control {
+    use crate::ple_control_source::Control as Ple;
+    match c {
+        Control::Production => Ple::Production,
+        Control::Nan => Ple::Nan,
+        Control::Repeat => Ple::Repeat,
+        Control::Tail => Ple::Tail,
+        Control::Sums => Ple::Sums,
+    }
 }
 
 /// The QSA fault word as the HC transform's own control.
@@ -105,16 +146,32 @@ fn production(label: &str) -> Result<String, Error> {
         })
         .map_err(|e| Error::HcSource(e.to_string()));
     }
-    for prefix in [
-        "qwen4-native gdn-",
-        "qwen4-native ple ",
-        "qwen4-native qsa ",
-    ] {
-        if label.starts_with(prefix) {
-            // TODO(upstream: limits_sources.zig:17) Phase 3: the production
-            // text once its source generator is ported.
-            return Err(Error::Unported);
-        }
+    if label.starts_with("qwen4-native qsa ") {
+        return crate::metal_attention_source::source(crate::cuda_attention::Geometry {
+            heads: 24,
+            kv: 4,
+            index_heads: 4,
+            index_dim: 128,
+            rotary: 64,
+            ratio: 4,
+            top: 512,
+        })
+        .map_err(|e| Error::QsaSource(e.to_string()));
+    }
+    if label.starts_with("qwen4-native ple ") {
+        let mut c = crate::config::parse(
+            include_bytes!("../tests/fixtures/native-dense.json"),
+            &mut crate::fields::Problem::default(),
+        )
+        .map_err(|e| Error::PleSource(e.to_string()))?;
+        c.hidden = 5120;
+        c.streams = 8;
+        return crate::metal_ple::source(&c).map_err(|e| Error::PleSource(e.to_string()));
+    }
+    if label.starts_with("qwen4-native gdn-") {
+        // TODO(upstream: limits_sources.zig:17) Phase 3: the production text
+        // once its source generator is ported.
+        return Err(Error::Unported);
     }
     Err(Error::UnknownQwen4Launch)
 }
@@ -142,6 +199,11 @@ mod tests {
         assert!(hc.contains("qwen4_hc_normed") && hc.contains("qwen4_dense_act"));
         assert!(hc.contains("float pf_rinv("));
         assert_ne!(hc, source("qwen4-native hc bad_nan norm").unwrap());
+        let qsa = source("qwen4-native qsa frontend").unwrap();
+        assert!(qsa.contains("qwen4_attn_prep"));
+        assert_ne!(qsa, source("qwen4-native qsa bad_nan frontend").unwrap());
+        let ple = source("qwen4-native ple gate").unwrap();
+        assert!(ple.contains("qwen4_ple_gate"));
         assert_eq!(source("qwen4-native gdn-x").err(), Some(Error::Unported));
         assert_eq!(
             source("qwen4-native wat").err(),
