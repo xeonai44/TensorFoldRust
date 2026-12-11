@@ -5715,3 +5715,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, six-hundred-ninety-fifth tranche of the synced census -- the Inkling 2 vision-key refusal)
 
 `families/inkling2/config_test.zig:151`'s vision-key walk: a config whose `vision_config` key is renamed is refused as `BadConfig` with `vision_config` named in the sentence. It is the first of the remaining refusal-table walks, carried as its own small module beside the landed loop refusals. Inkling2 52/0, workspace 1977/0, strict all-target clippy clean.
+
+## Ported (Phase 3, six-hundred-ninety-sixth tranche of the synced census -- the Inkling 2 layout refusal)
+
+`families/inkling2/config_test.zig:128-134`'s first layout walk: a config turning `use_value_norm_no_gamma` off is refused as `Unsupported` with the key named. Added beside the vision-key walk with a tiny-fixture helper. Inkling2 53/0, workspace 1978/0, strict all-target clippy clean.
