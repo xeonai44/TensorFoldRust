@@ -1347,3 +1347,103 @@ impl<'d> Kernels<'d> {
         let a = prefill_mixed_args(&w, 8, 9, 10, 11, false, true);
         assert_eq!(a.integer(3), Some(4));
     }
+
+impl From<crate::tfq5_moe::ScratchError> for PlanError {
+    fn from(e: crate::tfq5_moe::ScratchError) -> Self {
+        match e {
+            crate::tfq5_moe::ScratchError::Tfq5(e) => PlanError::Tfq5(e),
+            crate::tfq5_moe::ScratchError::Tfq5ScratchNotReserved => {
+                PlanError::Tfq5ScratchNotReserved
+            }
+        }
+    }
+}
+
+impl<'d> Kernels<'d> {
+    /// The fused MoE launch (tfq5.zig:466 moe).
+    ///
+    /// # Errors
+    /// The MoE plan's refusal or the launch's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn moe(
+        &self,
+        stream: &crate::stream::Stream<'d>,
+        l: &MoeLayer,
+        x: u64,
+        x_stride: usize,
+        picks: u64,
+        pick_stride: u32,
+        ey: u64,
+        out_slot_stride: u32,
+        rows: usize,
+        top_k: u32,
+        lim: f32,
+        mode: tensorfold_core::tfq5_mixed::MoeActMode,
+        in_f32: bool,
+        out_f32: bool,
+    ) -> Result<(), PlanError> {
+        let act = crate::tfq5_moe::ActScratch {
+            ptr: self
+                .moe_act
+                .as_ref()
+                .ok_or(PlanError::Tfq5ScratchNotReserved)?
+                .ptr,
+            elements: self.moe_act_floats,
+            fp32: true,
+        };
+        let plan = crate::tfq5_moe::MoePlan::new(
+            rows, top_k, l, x, x_stride, picks, pick_stride, ey, out_slot_stride, in_f32, out_f32,
+            act,
+        )?;
+        for chunk in &plan.chunks {
+            let mut a = moe_gu_args(
+                l,
+                chunk.x_off,
+                chunk.p_off,
+                act.ptr,
+                top_k,
+                pick_stride,
+                x_stride as u32,
+                mode.backing(),
+                lim,
+                0.0,
+                plan.flags,
+            );
+            let cfg = crate::launch::Config {
+                grid: crate::abi::Dim3 {
+                    x: l.inter >> 7,
+                    y: chunk.slots,
+                    z: 1,
+                },
+                block: crate::abi::Dim3 { x: 256, y: 1, z: 1 },
+                shared: 0,
+                cluster: None,
+                cluster_spread: false,
+                pdl: false,
+                cooperative: false,
+            };
+            crate::launch::launch(&self.moe_gu, cfg, stream, &mut a)
+                .map_err(|e| PlanError::Driver(e.to_string()))?;
+            let mut a = moe_down_args(
+                l, act.ptr, chunk.p_off, chunk.ey_off, top_k, pick_stride, out_slot_stride,
+                plan.flags,
+            );
+            let cfg = crate::launch::Config {
+                grid: crate::abi::Dim3 {
+                    x: l.dims >> 7,
+                    y: chunk.slots,
+                    z: 1,
+                },
+                block: crate::abi::Dim3 { x: 256, y: 1, z: 1 },
+                shared: 0,
+                cluster: None,
+                cluster_spread: false,
+                pdl: false,
+                cooperative: false,
+            };
+            crate::launch::launch(&self.moe_down, cfg, stream, &mut a)
+                .map_err(|e| PlanError::Driver(e.to_string()))?;
+        }
+        Ok(())
+    }
+}
