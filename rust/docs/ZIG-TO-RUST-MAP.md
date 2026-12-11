@@ -5409,3 +5409,13 @@ The crate's **70 modules (21,023 Rust lines)** were swept against the family's *
 - The other nineteen paired modules' absent names sit in the device-side members the map already records as deferred (`gpu_frame`, `gpu_weights`, `quant_gpu`, `gdn_pool_gpu`, `decode_round`, the dflash runtime model/frame/backend/context/head/selector, `myelin_open`'s `bind`) or in host halves still in progress. The spot-checked apparent gaps (`numberText`, `Agree`, `isFatal`, `limit`, `flag`, `stored_head`) are all present under their Rust shapes; `unstack` is a test fake's method.
 
 The crate is 151/0, workspace 1826/0, strict all-target clippy clean.
+
+## Reconciled (Phase 3, six-hundred-forty-eighth tranche of the synced census -- the Qwen3.5 family)
+
+The crate's **24 modules (7,268 Rust lines)** swept against the family's **283 upstream Zig files**, scoped to `families/qwen3_5`.
+
+- **15 modules pair uniquely**: nine reconcile completely (`config_checks`, `cuda_request_starts`, `draft_prior`, `loader`, `loop_arith`, `projection`, `qualify`, `slicing`, `snapshot`); six differ only in teardown members (`checkpoint`/`host`/`shard`/`table`'s `close`/`deinit`, `kernels`' `libraries`/`deinit`, `model`'s `deinit`), which Rust owns as `Drop` -- a recorded shape difference, not a gap.
+- **8 names pair ambiguously** (`backend`, `config`, `forward`, `spec`, `state`, `weights`, `weights_config`, `weights_modelopt`): upstream's subdirectories hold same-named files, and the map's qwen35 rows carry their correspondence.
+- **No missing public export was found.**
+
+The crate is 43/0, workspace 1826/0, strict all-target clippy clean.
