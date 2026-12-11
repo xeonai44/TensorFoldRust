@@ -5819,3 +5819,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-twentieth tranche of the synced census -- the grammar budget window)
 
 `grammar_budget_test.zig`'s Constraint-level walks: the tool-call DFA test grammar (opening, argument, quote/brace/braces, close, stop) with its exact budget hook (the stop token, and each allowed token's remaining need under the draw limit), the window crossing the think end masked row by row against the plain step (chain and tree, tight and loose answer limits), and the refusal to arm a grammar without the hook. The engine-level budget walks wait on the round loop. Lanes 148/0, workspace 2052/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-twenty-first tranche of the synced census -- the FlashNext draft widths)
+
+`families/flashnext/drafts.zig`: the decode's draft widths -- the landing-rate depth rule (3 for prose, 6 while drafts land, 8 when nearly all land; the pair's even windows 3/7) and the copy drafts that find the latest earlier match of the history's longest repeated suffix (2..8) and copy what follows it, bounded by the output. Both upstream walks are mirrored (the pair's even windows and the single Mac's 8), plus a copy walk upstream lacks (the latest match, the output bound, no repeat). Flashnext 214/0, workspace 2054/0, strict all-target clippy clean.
