@@ -67,3 +67,4 @@ pub mod limits_sources;
 pub mod metal_exlr8;
 pub mod metal_experts;
 pub mod metal_hc;
+pub mod metal_ple;
