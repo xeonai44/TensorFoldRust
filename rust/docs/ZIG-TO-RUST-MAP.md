@@ -5363,3 +5363,13 @@ The remaining **115 upstream files** of the family's 117 are unported. The crate
 | `families/hy4_flash/dfly2_inputs.zig` | 58 | `crates/hy4flash/src/dfly2_inputs.rs` | `Frame`, `default_local_window`, `prepare`, `reuseIndices` (snake-cased); the port adds its `Error` type. No gap. |
 
 The remaining **81 upstream files** of the family's 84 are unported. The crate is 5/0, workspace 1819/0, strict all-target clippy clean.
+
+## Ported (Phase 3, six-hundred-forty-third tranche of the synced census -- the CUDA TFQ5 host records)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `core/tfq_tp.zig` (`validateAlignedSlice`, `Tfq5ColSpan`, `colSpanTfq5`) | ~40 | `crates/core/src/tfq_tp.rs` (extended) | The aligned-slice admission with its named refusals, the zero-copy Col-TP span record, and the span arithmetic over the row blocks' words and scales (`rateParams` for the block width). A walk pins the refusals, one span's words/scales/sv offset, and a bad rate. |
+| `cuda/tfq5.zig` (the host half so far) | ~50 | `crates/cuda/src/tfq5.rs` | **`DenseWeight`** (the device addresses, dimensions and rate) with **`isMixed`** and the zero-copy **`sliceRows`** Col-TP view for uniform and mixed tensors, and **`pickSplitK`** (the SM-saturating Split-K factor). Upstream's own test (tfq5.zig:509) is mirrored exactly: both slices' offsets, the alignment refusal and the heuristic table. The compiled kernels and launches follow. |
+| `cuda/tfq5_moe.zig` (`ActScratch`) | ~10 | `crates/cuda/src/tfq5_moe.rs` | The reserved activation scratch and **`rowCapacity`** (whole rows for a pick count and intermediate width, refusing unreserved scratch). Upstream's own test (tfq5_moe.zig:500) is mirrored. The layer upload and launches follow. |
+
+`tensorfold-cuda` gained the `tensorfold-core` dependency (upstream's `cuda` imports the TFQ5 format from core). Gate: cuda 32/0, core 436/0, workspace 1822/0, strict all-target clippy clean.

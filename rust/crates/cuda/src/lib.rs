@@ -21,6 +21,8 @@ pub mod nccl;
 pub mod qlinear;
 pub mod segments;
 pub mod stream;
+pub mod tfq5;
+pub mod tfq5_moe;
 pub mod topk_rows;
 pub mod triton;
 
