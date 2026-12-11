@@ -5755,3 +5755,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, seven-hundred-fifth tranche of the synced census -- the Inkling 2 EXL3 quantization walks)
 
 `families/inkling2/config_test.zig:219-242`'s Mini EXL3 walks: both `inkling2-mini-exl3-v1` and `-v2` parse to the Mini EXL3 dialect, and an unknown `inkling2-mini-exl3-v9` is refused with the two accepted formats named. Inkling2 62/0, workspace 1987/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-sixth tranche of the synced census -- the MOSS image PNG writer)
+
+`families/moss_image/png.zig`: an 8-bit RGB picture as a PNG -- one zlib-compressed IDAT of filter-0 rows (the workspace's established `flate2` crate, recorded as the zlib binding), the IHDR fields and a chunk writer with the CRC-32 the decoder checks. Upstream's walk is mirrored with a small test decoder: the bytes round-trip to the pixels and a short buffer is refused as `PictureSize`. Moss_image 36/0, workspace 1988/0, strict all-target clippy clean.
