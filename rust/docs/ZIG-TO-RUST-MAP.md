@@ -5768,3 +5768,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-eighth tranche of the synced census -- the FlashNext affine proposal head)
 
 `families/flashnext/cuda_draft_affine.zig`: the optional group-32 affine proposal head -- the bf16 bits, the little-endian element reader, the clamped half-to-even 4-bit code, and the row encoder (32-value groups, their finite min/max, the bf16 scale and bias, 16 packed nibble-pair words a group). Both upstream walks are mirrored: the known ties with a flat row on its exact bias and the non-finite refusal, and the per-value approximation bound against an independent FP64 dequantizer. Flashnext 212/0, workspace 1993/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-ninth tranche of the synced census -- the Zonos 3 SSL features)
+
+`families/zonos3/features.zig` (a new `tensorfold-zonos3` crate): the 44.1-to-16 kHz resampler (a 475-tap Hann-windowed sinc per phase, fused multiply-adds), the Kaldi mel triangles from 20 Hz to Nyquist, the in-place radix-2 FFT, and the stacked log-mel rows (mean-removed, pre-emphasised, windowed, single-precision-cast power, mel-summed with a floor, then per-bin zero mean and unit variance) in frame pairs. All three upstream walks are mirrored: a constant through the resampler, a cosine landing in its FFT bin, and the paired, normalised noisy rows. Zonos3 3/0, workspace 1996/0, strict all-target clippy clean.
