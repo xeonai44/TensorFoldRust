@@ -360,6 +360,11 @@ impl Device {
         self.0.recommended_max_working_set_size()
     }
 
+    /// The device's longest buffer (upstream device.zig:91 maxBufferLength).
+    pub fn max_buffer_length(&self) -> u64 {
+        self.0.max_buffer_length()
+    }
+
     /// The kernels the build embedded, as a library on this device.
     pub fn library_from_builtin(&self) -> Result<metal::Library, String> {
         objc::rc::autoreleasepool(|| self.0.new_library_with_data(super::METALLIB))

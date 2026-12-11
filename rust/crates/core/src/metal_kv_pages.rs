@@ -1,16 +1,29 @@
 //! The core KV pool on Metal: every page in one arena buffer, each stream's
 //! page table in one shared buffer.
 //!
-//! Port of `zig/src/core/metal_kv_pages.zig` (346 lines): the host behavior
-//! (the arena's offsets, the page tables and the `Pages` over the pool). The
-//! device buffers and their bindings are the Metal half, recorded at each
-//! type.
+//! Port of `zig/src/core/metal_kv_pages.zig` (346 lines): the arena and page
+//! tables, over a device buffer on macOS and host memory elsewhere, and the
+//! `Pages` over the pool.
 
 use crate::kv_pool::{self, CoverError, LaneMemory, Lease, Pool, Table};
+
+#[cfg(target_os = "macos")]
+use tensorfold_metal::{Buffer, Device, MTLResourceOptions};
 
 /// Positions a page holds: a multiple of every Metal attention key tile, so
 /// no tile spans two pages (metal_kv_pages.zig:8).
 pub const PAGE_TOKENS: usize = 256;
+
+/// A position's byte offset in the arena through its stream's table
+/// (metal_kv_pages.zig:11 address_msl).
+pub const ADDRESS_MSL: &str = include_str!("../../../kernels/metal/core/kv_pages.h");
+
+/// The device buffer behind the arena and tables: Metal's on macOS, absent
+/// on a host-only build.
+#[cfg(target_os = "macos")]
+pub type DeviceBuffer = Buffer;
+#[cfg(not(target_os = "macos"))]
+pub type DeviceBuffer = std::convert::Infallible;
 
 /// The pages' refusals.
 #[derive(Debug)]
@@ -19,6 +32,9 @@ pub enum Error {
     PastTable,
     LaneMemory,
     PastReservation,
+    ArenaTooLarge,
+    ArenaTooSmall,
+    TablesTooSmall,
     Table(Box<dyn std::error::Error>),
 }
 
@@ -29,6 +45,9 @@ impl std::fmt::Display for Error {
             Error::PastTable => f.write_str("PastTable"),
             Error::LaneMemory => f.write_str("LaneMemory"),
             Error::PastReservation => f.write_str("PastReservation"),
+            Error::ArenaTooLarge => f.write_str("ArenaTooLarge"),
+            Error::ArenaTooSmall => f.write_str("ArenaTooSmall"),
+            Error::TablesTooSmall => f.write_str("TablesTooSmall"),
             Error::Table(e) => e.fmt(f),
         }
     }
@@ -58,16 +77,58 @@ impl From<CoverError> for Error {
 }
 
 /// Every page in one arena, page `id` at `id x page_bytes`
-/// (metal_kv_pages.zig:19 Arena; the device buffer is the Metal half).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// (metal_kv_pages.zig:19 Arena).
+#[derive(Clone, Default)]
 pub struct Arena {
+    /// The device buffer; absent on a host-only build or with no pages.
+    pub buf: Option<DeviceBuffer>,
     pub pages: usize,
     pub page_bytes: u64,
 }
 
 impl Arena {
+    /// A host-memory arena.
     pub fn init(pages: usize, page_bytes: u64) -> Arena {
-        Arena { pages, page_bytes }
+        Arena {
+            buf: None,
+            pages,
+            page_bytes,
+        }
+    }
+
+    /// `pages` pages of `page_bytes` in one device buffer
+    /// (metal_kv_pages.zig:26 init, the device path).
+    ///
+    /// # Errors
+    /// [`Error::ArenaTooLarge`] past the device's longest buffer.
+    #[cfg(target_os = "macos")]
+    pub fn init_device(
+        device: Option<&Device>,
+        pages: usize,
+        page_bytes: u64,
+        options: MTLResourceOptions,
+    ) -> Result<Arena, Error> {
+        let Some(d) = device else {
+            return Ok(Arena::init(pages, page_bytes));
+        };
+        if pages == 0 {
+            return Ok(Arena {
+                buf: None,
+                pages: 0,
+                page_bytes,
+            });
+        }
+        let bytes = (pages as u64)
+            .checked_mul(page_bytes)
+            .ok_or(Error::ArenaTooLarge)?;
+        if bytes > d.max_buffer_length() {
+            return Err(Error::ArenaTooLarge);
+        }
+        Ok(Arena {
+            buf: Some(d.buffer_with_options(bytes as usize, options)),
+            pages,
+            page_bytes,
+        })
     }
 
     /// Page `id`'s first byte in the arena.
@@ -77,10 +138,11 @@ impl Arena {
 }
 
 /// Every stream's page table, `most` entries a stream, in one buffer the host
-/// writes and the kernels read (metal_kv_pages.zig:46 Tables; the shared
-/// device buffer is the Metal half).
-#[derive(Clone, Debug, Default)]
+/// writes and the kernels read (metal_kv_pages.zig:46 Tables).
+#[derive(Clone)]
 pub struct Tables {
+    /// The shared device buffer; absent on a host-only build.
+    pub buf: Option<DeviceBuffer>,
     pub host: Vec<u32>,
     pub most: usize,
 }
@@ -89,6 +151,12 @@ pub struct Tables {
 /// (metal_kv_pages.zig:54 At).
 pub struct LaneTable<'a> {
     entries: &'a mut [u32],
+    buf: Option<&'a mut DeviceBuffer>,
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "the device flush is macOS-only")
+    )]
+    base: usize,
 }
 
 impl Table for LaneTable<'_> {
@@ -97,24 +165,63 @@ impl Table for LaneTable<'_> {
             return Err("PastTable".into());
         }
         self.entries[from..ids.len()].copy_from_slice(&ids[from..]);
+        #[cfg(target_os = "macos")]
+        if let Some(buf) = self.buf.as_deref_mut() {
+            for (i, id) in ids[from..].iter().enumerate() {
+                let at = self.base + (from + i) * 4;
+                buf.bytes_mut()[at..at + 4].copy_from_slice(&id.to_le_bytes());
+            }
+        }
         Ok(())
     }
 }
 
 impl Tables {
-    /// `lanes` tables of `most` entries, zeroed (metal_kv_pages.zig:56 init).
+    /// `lanes` tables of `most` entries, zeroed in host memory
+    /// (metal_kv_pages.zig:56 init).
     pub fn init(lanes: usize, most: usize) -> Tables {
         Tables {
+            buf: None,
             host: vec![0; lanes * most],
             most,
         }
     }
 
+    /// The tables over a fresh shared device buffer, zeroed
+    /// (metal_kv_pages.zig:56 init, the device path).
+    #[cfg(target_os = "macos")]
+    pub fn init_device(device: &Device, lanes: usize, most: usize) -> Tables {
+        let n = lanes * most;
+        Tables {
+            buf: Some(device.buffer_with_len(n.max(1) * 4)),
+            host: vec![0; n],
+            most,
+        }
+    }
+
+    /// The tables over a family's buffer, zeroed
+    /// (metal_kv_pages.zig:66 on).
+    #[cfg(target_os = "macos")]
+    fn on(buf: Buffer, lanes: usize, most: usize) -> Tables {
+        let mut t = Tables {
+            buf: Some(buf),
+            host: vec![0; lanes * most],
+            most,
+        };
+        if let Some(b) = t.buf.as_mut() {
+            b.bytes_mut().fill(0);
+        }
+        t
+    }
+
     /// Lane `lane`'s table as the pool writes it
     /// (metal_kv_pages.zig:80 table).
     pub fn table(&mut self, lane: usize) -> LaneTable<'_> {
+        let most = self.most;
         LaneTable {
-            entries: &mut self.host[lane * self.most..][..self.most],
+            entries: &mut self.host[lane * most..][..most],
+            buf: self.buf.as_mut(),
+            base: lane * most * 4,
         }
     }
 
@@ -122,6 +229,11 @@ impl Tables {
     /// (metal_kv_pages.zig:91 set).
     pub fn set(&mut self, lane: usize, i: usize, id: u32) {
         self.host[lane * self.most + i] = id;
+        #[cfg(target_os = "macos")]
+        if let Some(buf) = self.buf.as_mut() {
+            let at = (lane * self.most + i) * 4;
+            buf.bytes_mut()[at..at + 4].copy_from_slice(&id.to_le_bytes());
+        }
     }
 
     /// Lane `lane`'s table, `n` entries (metal_kv_pages.zig:96 entries).
@@ -171,6 +283,71 @@ impl Pages {
             pool,
             arena,
             tables,
+            leases: vec![Lease::default(); lanes],
+        })
+    }
+
+    /// As [`Pages::init`] over device buffers (metal_kv_pages.zig:116 init
+    /// with a device).
+    ///
+    /// # Errors
+    /// [`Error::PageTokens`] or the arena's size refusal.
+    #[cfg(target_os = "macos")]
+    pub fn init_device(
+        device: &Device,
+        l: kv_pool::Layout,
+        lanes: usize,
+        pages: usize,
+        most_tokens: u64,
+        options: MTLResourceOptions,
+    ) -> Result<Pages, Error> {
+        if l.page_tokens as usize != PAGE_TOKENS {
+            return Err(Error::PageTokens);
+        }
+        Ok(Pages {
+            layout: l,
+            pool: Pool::init(pages, l.page_bytes()),
+            arena: Arena::init_device(Some(device), pages, l.page_bytes(), options)?,
+            tables: Tables::init_device(device, lanes, l.pages(most_tokens)),
+            leases: vec![Lease::default(); lanes],
+        })
+    }
+
+    /// As [`Pages::init`] over a family's own buffers
+    /// (metal_kv_pages.zig:138 initIn): it keeps and releases them.
+    ///
+    /// # Errors
+    /// [`Error::PageTokens`], [`Error::ArenaTooSmall`] or
+    /// [`Error::TablesTooSmall`].
+    #[cfg(target_os = "macos")]
+    pub fn init_in(
+        l: kv_pool::Layout,
+        lanes: usize,
+        pages: usize,
+        most_tokens: u64,
+        arena: Option<Buffer>,
+        tables: Buffer,
+    ) -> Result<Pages, Error> {
+        if l.page_tokens as usize != PAGE_TOKENS {
+            return Err(Error::PageTokens);
+        }
+        let (arena_bytes, table_bytes) = Pages::bytes(l, lanes, pages, most_tokens);
+        if pages > 0 && arena.as_ref().is_none_or(|a| (a.len as u64) < arena_bytes) {
+            return Err(Error::ArenaTooSmall);
+        }
+        if (tables.len as u64) < table_bytes {
+            return Err(Error::TablesTooSmall);
+        }
+        let most = l.pages(most_tokens);
+        Ok(Pages {
+            layout: l,
+            pool: Pool::init(pages, l.page_bytes()),
+            arena: Arena {
+                buf: arena,
+                pages,
+                page_bytes: l.page_bytes(),
+            },
+            tables: Tables::on(tables, lanes, most),
             leases: vec![Lease::default(); lanes],
         })
     }
@@ -441,5 +618,68 @@ mod tests {
         assert_eq!(a.offset(0), 0);
         assert_eq!(a.offset(3), 3072);
         assert_eq!(format!("{}", Error::PastTable), "PastTable");
+    }
+
+    /// The kernels' address helper pages by the pool's page tokens
+    /// (metal_kv_pages.zig:320).
+    #[test]
+    fn the_kernels_address_helper_pages_by_page_tokens() {
+        assert!(ADDRESS_MSL.contains(&format!("#define TF_PAGE_TOKENS {PAGE_TOKENS}")));
+        assert!(ADDRESS_MSL.contains("pos / TF_PAGE_TOKENS"));
+        assert!(ADDRESS_MSL.contains("pos % TF_PAGE_TOKENS"));
+    }
+
+    /// A device-backed pool writes its tables into the shared buffer, and a
+    /// pool over family buffers bounds-checks them first
+    /// (metal_kv_pages.zig:116,138; upstream walks them with a null device).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_device_arena_and_tables_carry_the_pages() {
+        let Some(gpu) = tensorfold_metal::Gpu::open() else {
+            return;
+        };
+        let l = test_layout();
+        let mut p = Pages::init_device(
+            gpu.device(),
+            l,
+            2,
+            8,
+            4 * PAGE_TOKENS as u64,
+            tensorfold_metal::MTLResourceOptions::StorageModeShared,
+        )
+        .unwrap();
+        p.admit(0, 3).unwrap();
+        p.cover(0, 3 * PAGE_TOKENS as u64).unwrap();
+        let want = p.tables.entries(0, 3).to_vec();
+        let buf = p.tables.buf.as_ref().unwrap();
+        let got: Vec<u32> = buf.bytes()[..want.len() * 4]
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(got, want);
+        p.finish(0);
+        assert!(p.idle());
+
+        // the family's buffers, sized by `bytes`
+        let (arena_bytes, table_bytes) = Pages::bytes(l, 2, 8, 4 * PAGE_TOKENS as u64);
+        let arena = gpu
+            .device()
+            .buffer_with_len(usize::try_from(arena_bytes).unwrap());
+        let tables = gpu
+            .device()
+            .buffer_with_len(usize::try_from(table_bytes).unwrap());
+        let mut q = Pages::init_in(l, 2, 8, 4 * PAGE_TOKENS as u64, Some(arena), tables).unwrap();
+        q.admit(0, 1).unwrap();
+        q.cover(0, PAGE_TOKENS as u64).unwrap();
+        assert_eq!(q.ids(0), q.tables.entries(0, 1));
+        q.finish(0);
+        assert!(q.idle());
+
+        // a short family buffer refuses
+        let short = gpu.device().buffer_with_len(4);
+        assert!(matches!(
+            Pages::init_in(l, 2, 8, 4 * PAGE_TOKENS as u64, None, short),
+            Err(Error::ArenaTooSmall)
+        ));
     }
 }
