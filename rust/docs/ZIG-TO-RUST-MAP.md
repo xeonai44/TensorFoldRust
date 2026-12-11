@@ -5399,3 +5399,13 @@ The remaining **81 upstream files** of the family's 84 are unported. The crate i
 | `families/deepseek_v41/target_masks.zig` | 11 | `crates/deepseekv41/src/target_masks.rs` | Every declaration. No gap. |
 
 The remaining **262 upstream files** of the family's 269 are unported. The crate (1,051 Rust lines) is 10/0, workspace 1826/0, strict all-target clippy clean.
+
+## Reconciled (Phase 3, six-hundred-forty-seventh tranche of the synced census -- the Qwen3.8-27B family)
+
+The crate's **70 modules (21,023 Rust lines)** were swept against the family's **115 upstream Zig files** by public declaration.
+
+- **33 modules pair uniquely** by file name with an upstream file. **36 do not** -- upstream splits one Rust module across files or vice versa (`weights`, `session`, `forward`, `state`, `snapshot`, ...); the per-row entries above carry their correspondence.
+- Of the uniquely paired modules, **fourteen reconcile completely**: `attention_join`, `attention_memory`, `attention_plan_masks`, `runtime_lattice`, `flight_fallback`, `gdn_hook`, `kv_grow`, `mtp_widths`, `prompt_marks`, `quant_schedule`, `round_fingerprint`, `slot_pages`, `tap_gather`, `tied_head` -- every upstream public declaration is present, under the Rust's `snake_case` or `SCREAMING_SNAKE` name.
+- The other nineteen paired modules' absent names sit in the device-side members the map already records as deferred (`gpu_frame`, `gpu_weights`, `quant_gpu`, `gdn_pool_gpu`, `decode_round`, the dflash runtime model/frame/backend/context/head/selector, `myelin_open`'s `bind`) or in host halves still in progress. The spot-checked apparent gaps (`numberText`, `Agree`, `isFatal`, `limit`, `flag`, `stored_head`) are all present under their Rust shapes; `unstack` is a test fake's method.
+
+The crate is 151/0, workspace 1826/0, strict all-target clippy clean.
