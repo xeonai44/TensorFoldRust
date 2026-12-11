@@ -5511,3 +5511,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/gemma4/image.zig:54-117` (`patches`, the decoder-free part of `For`) | ~15 | `crates/gemma4/src/image.rs` (extended) | The decoded **`Rgb`** record and **`patches`**: patches_merge's order (patch, then row, column, channel), RGB, the byte scaled by 1/255 in f64 then cast once to f32. A walk pins both a one-pixel and a two-pixel patch over a 2x2 image. The `prepare` step (decoder, Pillow resize, identity hash) still waits on the ported picture decoder. Gate: gemma4 37/0, workspace 1846/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-sixty-first tranche of the synced census -- the DFlash2 plan and ABI records)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/inkling2/dflash2_plan.zig` (the plan/ABI half) | ~180 | `crates/inkling2/src/dflash2_plan.rs` | The five constants, **`logitsVocab`**, the two slot byte offsets, the six kernel argument records (**`BlkDesc`**, the three batch args, the two top-k args) with their sizes and offsets asserted at compile time, **`blkDesc`** (the ring bounds with and without the from clamp), **`topkShards`**, **`q8Eligible`**, **`Q8Plan`** with its threadgroup and lane-check bytes, **`q8LinearPlan`**, **`q8HeadPlan`** and **`selectBits`**. Five upstream walks are mirrored (the block descriptor, the shards, the Q8 schedules, the sizing/offsets, the bit selector). The sharded bitonic top-k and the 4-bit quantizer/packer follow. Gate: inkling2 10/0, workspace 1851/0, strict all-target clippy clean. |
