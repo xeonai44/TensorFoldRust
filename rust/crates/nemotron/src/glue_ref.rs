@@ -251,6 +251,45 @@ pub fn router(x: &[u16], w: &[u16], part: &mut [f32], rows: usize, d: usize, e: 
 
 /// Sum slices in order, rank sigmoid scores plus bias (lowest id on
 /// ties), then add shared slots. Upstream: `topk` (glue_ref.zig:139).
+/// One row's picks: the sigmoid scores, the bias-augmented selection, and
+/// the total of the picked scores (upstream glue_ref.zig:162 pickRow).
+fn pick_row(
+    part: &[f32],
+    bias: &[f32],
+    r: usize,
+    rows: usize,
+    e: usize,
+    sk: usize,
+    ids: &mut [usize],
+    probs: &mut [f32],
+) -> f32 {
+    let mut score = [0.0f32; 256];
+    let mut sel = [0.0f32; 256];
+    for ex in 0..e {
+        let mut logit: f32 = 0.0;
+        for s in 0..sk {
+            logit += part[(s * rows + r) * e + ex];
+        }
+        score[ex] = m::sigmoid(logit);
+        let v = score[ex] + bias[ex];
+        sel[ex] = if v.is_nan() { f32::NEG_INFINITY } else { v };
+    }
+    let mut total: f32 = 0.0;
+    for k in 0..ids.len() {
+        let mut bi: usize = 0;
+        for ex in 1..e {
+            if sel[ex] > sel[bi] {
+                bi = ex;
+            }
+        }
+        probs[k] = score[bi];
+        ids[k] = bi;
+        total += score[bi];
+        sel[bi] = f32::NEG_INFINITY;
+    }
+    total
+}
+
 pub fn topk(
     part: &[f32],
     bias: &[f32],
@@ -264,36 +303,22 @@ pub fn topk(
     ns: usize,
     norm: bool,
 ) {
-    let mut score = [0.0f32; 256];
-    let mut sel = [0.0f32; 256];
     for r in 0..rows {
-        for ex in 0..e {
-            let mut logit: f32 = 0.0;
-            for s in 0..sk {
-                logit += part[(s * rows + r) * e + ex];
-            }
-            score[ex] = m::sigmoid(logit);
-            let v = score[ex] + bias[ex];
-            sel[ex] = if v.is_nan() { f32::NEG_INFINITY } else { v };
-        }
-        let mut total: f32 = 0.0;
         let mut probs = [0.0f32; 8];
-        let mut ids = [0i32; 8];
-        for k in 0..top_k {
-            let mut bi: usize = 0;
-            for ex in 1..e {
-                if sel[ex] > sel[bi] {
-                    bi = ex;
-                }
-            }
-            probs[k] = score[bi];
-            ids[k] = bi as i32;
-            total += score[bi];
-            sel[bi] = f32::NEG_INFINITY;
-        }
+        let mut ids = [0usize; 8];
+        let total = pick_row(
+            part,
+            bias,
+            r,
+            rows,
+            e,
+            sk,
+            &mut ids[..top_k],
+            &mut probs[..top_k],
+        );
         for k in 0..ns {
             idx[r * ns + k] = if k < top_k {
-                ids[k]
+                ids[k] as i32
             } else {
                 (e + k - top_k) as i32
             };
@@ -304,6 +329,47 @@ pub fn topk(
             } else {
                 probs[k] * scaling
             };
+        }
+    }
+}
+
+/// tf_super_topk: pickRow's picks; pick k's pair ids `s * e + expert` at
+/// `(r * top_k + k) * shares + s` (upstream glue_ref.zig:200 superTopk).
+pub fn super_topk(
+    part: &[f32],
+    bias: &[f32],
+    idx: &mut [i32],
+    wt: &mut [f32],
+    rows: usize,
+    scaling: f32,
+    e: usize,
+    sk: usize,
+    top_k: usize,
+    shares: usize,
+    norm: bool,
+) {
+    let mut probs = [0.0f32; 8];
+    let mut ids = [0usize; 8];
+    for r in 0..rows {
+        let total = pick_row(
+            part,
+            bias,
+            r,
+            rows,
+            e,
+            sk,
+            &mut ids[..top_k],
+            &mut probs[..top_k],
+        );
+        for k in 0..top_k {
+            wt[r * top_k + k] = if norm {
+                (probs[k] / (total + 1e-20)) * scaling
+            } else {
+                probs[k] * scaling
+            };
+            for s in 0..shares {
+                idx[(r * top_k + k) * shares + s] = (s * e + ids[k]) as i32;
+            }
         }
     }
 }
@@ -713,9 +779,7 @@ mod tests {
             dim: 128,
             nch: 1,
         };
-        let qkv: Vec<u16> = (0..a.nqkv)
-            .map(|i| tobf((i % 7) as f32 - 3.0))
-            .collect();
+        let qkv: Vec<u16> = (0..a.nqkv).map(|i| tobf((i % 7) as f32 - 3.0)).collect();
         let kv = 2 * 128;
         let mut kc = [0u16; 2 * 128];
         let mut vc = [0u16; 2 * 128];
@@ -733,7 +797,10 @@ mod tests {
         );
         for h in 0..32 {
             assert_eq!(1.0f32, pl[h]);
-            assert_eq!(&vc[(h / 16) * 128..(h / 16) * 128 + 128], &out[h * 128..h * 128 + 128]);
+            assert_eq!(
+                &vc[(h / 16) * 128..(h / 16) * 128 + 128],
+                &out[h * 128..h * 128 + 128]
+            );
         }
     }
 
@@ -749,5 +816,25 @@ mod tests {
         assert_eq!([6, 1, 8, 9], idx);
         assert_eq!(m::sigmoid(1.0) * 2.0, wt[0]);
         assert_eq!(1.0f32, wt[3]);
+    }
+
+    /// The super-router writes pair ids and normalized weights
+    /// (glue_ref.zig:200).
+    #[test]
+    fn the_super_topk_pairs_every_share() {
+        // one row, two experts, one score part: expert 1 scores higher
+        let part = [0.0f32, 1.0];
+        let bias = [0.0f32; 2];
+        let mut idx = [0i32; 4];
+        let mut wt = [0.0f32; 2];
+        super_topk(&part, &bias, &mut idx, &mut wt, 1, 2.0, 2, 1, 2, 2, true);
+        assert_eq!(idx, [1, 3, 0, 2]);
+        let total = m::sigmoid(0.0) + m::sigmoid(1.0);
+        assert!((wt[0] - m::sigmoid(1.0) / (total + 1e-20) * 2.0).abs() < 1e-7);
+        assert!((wt[1] - m::sigmoid(0.0) / (total + 1e-20) * 2.0).abs() < 1e-7);
+        // without normalization the raw scores scale
+        let mut wt2 = [0.0f32; 2];
+        super_topk(&part, &bias, &mut idx, &mut wt2, 1, 2.0, 2, 1, 2, 2, false);
+        assert_eq!(wt2, [m::sigmoid(1.0) * 2.0, m::sigmoid(0.0) * 2.0]);
     }
 }
