@@ -1124,3 +1124,26 @@ mod refusal_misc {
         tiny("\"model_type\": \"inkling2\",", "\"model_type\": \"inkling2\",\n  \"quantization_config\": 5,", "quantization_config is not an object");
     }
 }
+
+#[cfg(test)]
+mod refusal_exl3 {
+    use super::*;
+
+    const FROM: &str = "  \"quantization_config\": {\n    \"quant_method\": \"modelopt\",\n    \"quant_algo\": \"NVFP4\"\n  }";
+
+    #[test]
+    fn the_mini_exl3_formats_parse() {
+        let mini = std::str::from_utf8(include_bytes!("../tests/fixtures/mini_config.json")).unwrap();
+        for fmt in ["inkling2-mini-exl3-v1", "inkling2-mini-exl3-v2"] {
+            let to = format!("  \"quantization_config\": {{\n    \"quant_method\": \"exl3\",\n    \"format\": \"{fmt}\"\n  }}");
+            let text = mini.replace(FROM, &to);
+            let mut why = Why::default();
+            let c = parse(text.as_bytes(), &mut why).unwrap();
+            assert_eq!(c.quant, Quant::Exl3MiniV1);
+        }
+        let bad = "  \"quantization_config\": {\n    \"quant_method\": \"exl3\",\n    \"format\": \"inkling2-mini-exl3-v9\"\n  }";
+        let mut why = Why::default();
+        assert!(parse(mini.replace(FROM, bad).as_bytes(), &mut why).is_err());
+        assert!(why.text().contains("inkling2-mini-exl3-v1 or inkling2-mini-exl3-v2"));
+    }
+}
