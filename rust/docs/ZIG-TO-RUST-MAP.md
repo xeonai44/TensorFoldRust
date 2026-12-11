@@ -5583,3 +5583,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/deepseek_v41/rowtab.zig` | 206 | `crates/deepseekv41/src/rowtab.rs` | Row mode's per-row metadata: the bucket ladder and its rounding within a cap, the **`Seg`** window record, the six-column **`Col`** table, the **mix check** (window rows, unique slot, limit and slot range), **`bounds`/`totalRows`/`lastPos`**, the **`plan`** that writes each window's position, rslot/wslot, carry-aware prev and src into the padded table (padding mirrors the last real row and writes nothing) plus the int32 rslot copy, the **table layout** (`tableBytes`, `colOffset`, `rslot32Offset`) and the **forward packing** that keeps segments whole under a row cap. All five upstream walks are mirrored (buckets, the Python-reference plan, the checks, the packing, the layout). Gate: deepseekv41 15/0, workspace 1893/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-seventy-third tranche of the synced census -- the HY4 kept-image layout)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/hy4_flash/serve_snapshot_layout.zig` | 218 | `crates/hy4flash/src/serve_snapshot_layout.rs` | The kept-state disk image's host metadata and byte layout: the widths, the magic and version, the **`Spec`** and the 88-byte **`Header`** with its field-order codec (validated against the `extern struct` size), the **`Layout`** (aligned metadata, KV rows, index tokens, complete groups, sparse layers), **`encodeHeader`** (unheld draft slots zeroed), and the **decode validators** (magic/version/flags/geometry/position, total size, metadata sizes, held tail) with the history and logits accessors. Both upstream walks are mirrored: the layout and independent serialization, and truncation/stale-geometry/incomplete-metadata refusals. Gate: hy4flash 7/0, workspace 1895/0, strict all-target clippy clean. |
