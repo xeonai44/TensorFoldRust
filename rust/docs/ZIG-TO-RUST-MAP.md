@@ -5419,3 +5419,14 @@ The crate's **24 modules (7,268 Rust lines)** swept against the family's **283 u
 - **No missing public export was found.**
 
 The crate is 43/0, workspace 1826/0, strict all-target clippy clean.
+
+## Reconciled (Phase 3, six-hundred-forty-ninth tranche of the synced census -- the GLM-5.3-Flash family)
+
+The crate's **30 modules (14,428 Rust lines)** swept against the family's **258 upstream Zig files**, scoped to `families/glm`.
+
+- **27 modules pair uniquely** with an upstream file; **ten reconcile completely**: `attn_check`, `cuda_mtp_chance`, `dflash_candidates`, `ep`, `learned_pair`, `mtp`, `plain_rounds`, `pool_move`, `prompt_input`, `snapshot_file`.
+- The remaining paired modules' upstream-only names were classified. A number are present elsewhere in the crate (split across Rust modules: `deinit` as `Drop`, `profile`, `widen`, `kda_in`, ...). The genuinely absent ones are the device/engine members still recorded as deferred (`backend`'s prompt/peer/snapshot operations, `forward`'s records, `kernels`' pipeline names, `slots`' host operations, `weights`' views, ...) or whole engine functions (`checks`/`engine`'s `promptNll`).
+- **One simple API gap was found and fixed**: `state.zig:152 selectWords` had no counterpart although `state_bytes` is ported; **`select_words`** now exists, with a walk.
+- **3 names pair ambiguously** (`dsa_config`, `generated`, `test_checkpoint`); their map rows carry the correspondence.
+
+The crate is 50/0, workspace 1827/0, strict all-target clippy clean.
