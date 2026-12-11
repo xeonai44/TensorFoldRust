@@ -5505,3 +5505,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/gemma4/state.zig` (the host half) | ~30 | `crates/gemma4/src/state.rs` | The window constants (16 verify rows, 128 prompt rows, 8 meta ints, a 512-row chunk, the sliding ring = window + chunk), **`slotsOf`** (the ring on a sliding layer, the capacity on a global one), **`cacheBytes`** (the logits plus every layer's two K/V buffers at its slots and head dim) and the **scratch partial-slot count** (the widest of the capacity term and the per-row floor). Walks: the ring/capacity split, the byte sum over one and six layers with the global layer's capacity term isolated, and the slot floor. The `Cache` and `Scratch` records (Metal buffers, residency follows, taps) ride the Metal device tranche. Gate: gemma4 36/0, workspace 1845/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-sixtieth tranche of the synced census -- the Gemma 4 patch conversion)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/gemma4/image.zig:54-117` (`patches`, the decoder-free part of `For`) | ~15 | `crates/gemma4/src/image.rs` (extended) | The decoded **`Rgb`** record and **`patches`**: patches_merge's order (patch, then row, column, channel), RGB, the byte scaled by 1/255 in f64 then cast once to f32. A walk pins both a one-pixel and a two-pixel patch over a 2x2 image. The `prepare` step (decoder, Pillow resize, identity hash) still waits on the ported picture decoder. Gate: gemma4 37/0, workspace 1846/0, strict all-target clippy clean. |
