@@ -1046,3 +1046,23 @@ mod refusal_mtp {
         tiny("\"hidden_size\": 128,\n    \"num_hidden_layers\": 5", "\"hidden_size\": 64,\n    \"num_hidden_layers\": 5", "the backbone's width");
     }
 }
+
+#[cfg(test)]
+mod refusal_vision {
+    use super::*;
+
+    fn tiny(from: &str, to: &str, says: &str) {
+        let text = std::str::from_utf8(include_bytes!("../tests/fixtures/tiny_config.json")).unwrap();
+        let mut why = Why::default();
+        assert!(parse(text.replace(from, to).as_bytes(), &mut why).is_err());
+        assert!(why.text().contains(says), "{}", why.text());
+    }
+
+    #[test]
+    fn the_vision_tower_refusals_are_named() {
+        tiny("\"projector_bias\": false", "\"projector_bias\": true", "projector_bias must be false");
+        tiny("\"mlp_ratio\": 4.0", "\"mlp_ratio\": 4.5", "whole mlp_ratio");
+        tiny("\"num_attention_heads\": 4,\n    \"mlp_ratio\"", "\"num_attention_heads\": 5,\n    \"mlp_ratio\"", "heads that divide the width");
+        tiny("\"text_hidden_size\": 128", "\"text_hidden_size\": 256", "text_hidden_size equal to hidden_size");
+    }
+}

@@ -5735,3 +5735,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, seven-hundredth tranche of the synced census -- the Inkling 2 draft-head refusals)
 
 `families/inkling2/config_test.zig:155-159`'s draft-head walks: a `markov_head_type` off `rnn_hidden` and an MTP hidden width off the backbone's are each refused as `Layout` with the reason named. Inkling2 57/0, workspace 1982/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-first tranche of the synced census -- the Inkling 2 vision-tower refusals)
+
+`families/inkling2/config_test.zig:162-167`'s vision-tower walks: a projector bias, a fractional `mlp_ratio`, heads that do not divide the width and a `text_hidden_size` differing from the backbone are each refused by name (`Unsupported` for the bias, `Layout` otherwise). Inkling2 58/0, workspace 1983/0, strict all-target clippy clean.
