@@ -5667,3 +5667,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream | Rust | Notes |
 |---|---|---|
 | `fabric/stage_net.zig:194`'s test, `stage_inbox`'s bound test, `core/keepalive.zig`'s window test | `crates/fabric/src/{stage_net,stage_inbox}.rs`, `crates/core/src/keepalive.rs` | The no-listener connect retries until a just-released port stays free; the inbox waits on the posted handles instead of a snapshot of the queue the worker drains; the monotonic clock gets a fixed epoch so literal instants compare as against upstream's absolute clock (ADR-043). All three now pass repeatedly in isolation, and the workspace is 1958/0. |
+
+## Ported (Phase 3, six-hundred-eighty-sixth tranche of the synced census -- the MOSS image prompt encoder config)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/moss_image/encoder_config.zig` | 115 | `crates/moss_image/src/encoder_config.rs` | The prompt encoder's geometry (Qwen3.5's text model: hidden, layers, vocab, FFN, the full-attention interval, heads and KV heads, head dim, rotary, theta, the DeltaNet key/value widths, conv taps, the mixed row, eps, the prompt bound) and its config check: the model kind, thirteen integer sizes, the two boolean flags, the norm eps, the partial rotary factor, the rope theta and the per-layer attention types against the interval, each refused by name. Upstream's walk is mirrored: the released config passing, and a changed width, theta, swapped layer types or another model kind refused. Gate: moss_image 35/0, workspace 1959/0, strict all-target clippy clean. |
