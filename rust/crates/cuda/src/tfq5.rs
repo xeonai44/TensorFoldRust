@@ -5,6 +5,36 @@
 //! kernels and the MoE launches follow.
 
 use tensorfold_core::tfq_tp::{self, Range, TpError};
+use tensorfold_core::tfq5_format::{LUT_E4M3_OFFSET, LUT_FP16_OFFSET};
+
+/// A buffer with a device address.
+pub trait Address {
+    fn address(&self) -> u64;
+}
+
+impl Address for crate::memory::DeviceBuffer<'_> {
+    fn address(&self) -> u64 {
+        self.ptr
+    }
+}
+
+/// The uploaded 16 KiB PWV5 table with its two LUT pointers (tfq5.zig:30
+/// UploadedTables).
+pub struct UploadedTables<B> {
+    pub buf: B,
+}
+
+impl<B: Address> UploadedTables<B> {
+    /// The FP16 LUT's device address (tfq5.zig:33 lutFp16Ptr).
+    pub fn lut_fp16_ptr(&self) -> u64 {
+        self.buf.address() + LUT_FP16_OFFSET as u64
+    }
+
+    /// The E4M3 LUT's device address (tfq5.zig:37 lutE4m3Ptr).
+    pub fn lut_e4m3_ptr(&self) -> u64 {
+        self.buf.address() + LUT_E4M3_OFFSET as u64
+    }
+}
 
 /// One dense TFQ5 tensor's device addresses (tfq5.zig:52 DenseWeight).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -157,5 +187,20 @@ mod tests {
         assert_eq!(pick_split_k(14336, 4096, 8), 1);
         // no rows means no work, not a divide by zero
         assert_eq!(pick_split_k(4096, 14336, 0), 1);
+    }
+
+    /// The table's LUT pointers are the buffer plus the wire offsets
+    /// (tfq5.zig:30).
+    #[test]
+    fn the_uploaded_tables_point_at_both_luts() {
+        struct Fake(u64);
+        impl Address for Fake {
+            fn address(&self) -> u64 {
+                self.0
+            }
+        }
+        let t = UploadedTables { buf: Fake(0x1000) };
+        assert_eq!(t.lut_fp16_ptr(), 0x1000 + 64);
+        assert_eq!(t.lut_e4m3_ptr(), 0x1000 + 64 + 4096);
     }
 }
