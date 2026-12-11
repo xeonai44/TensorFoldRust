@@ -17,12 +17,16 @@ unsafe extern "C" {
 }
 
 /// libm's exp (Python's), the one the Zig sampler calls.
-fn exp(x: f64) -> f64 {
+///
+/// Upstream: `sampling.zig:6  extern "c" fn exp(x: f64) f64`.
+pub fn exp(x: f64) -> f64 {
     unsafe { libm_exp(x) }
 }
 
 /// libm's log (Python's), the one the Zig sampler calls.
-fn log(x: f64) -> f64 {
+///
+/// Upstream: `sampling.zig:7  extern "c" fn log(x: f64) f64`.
+pub fn log(x: f64) -> f64 {
     unsafe { libm_log(x) }
 }
 
@@ -99,21 +103,33 @@ pub fn mix(v: u64) -> u64 {
     x ^ (x >> 31)
 }
 
+/// splitmix64 of (seed, position): the shared start of every candidate's key.
+///
+/// Upstream: `sampling.zig:78  fn keyBase`.
+pub fn key_base(seed: u64, position: u64) -> u64 {
+    mix(mix(seed.wrapping_add(0x9E37_79B9_7F4A_7C15))
+        ^ position.wrapping_mul(0xD1B5_4A32_D192_ED03))
+}
+
 /// splitmix64 of (seed, position, id): the bits every keyed sampler starts from.
 ///
-/// Upstream: `sampling.zig:44  fn keyBits`.
+/// Upstream: `sampling.zig:73  pub fn keyBits`.
 pub fn key_bits(seed: u64, position: u64, id: u64) -> u64 {
-    let mut x = mix(seed.wrapping_add(0x9E37_79B9_7F4A_7C15));
-    x = mix(x ^ position.wrapping_mul(0xD1B5_4A32_D192_ED03));
-    mix(x ^ id)
+    mix(key_base(seed, position) ^ id)
+}
+
+/// Uniform (0, 1] double from a key's top 53 bits (Python `uniform`).
+///
+/// Upstream: `sampling.zig:87  fn uniformOf`.
+pub fn uniform_of(x: u64) -> f64 {
+    (x >> 11) as f64 * f64::from_bits(0x3CA0_0000_0000_0000) + f64::from_bits(0x3C90_0000_0000_0000)
 }
 
 /// Uniform (0, 1] double from the key's top 53 bits (Python `uniform`).
 ///
-/// Upstream: `sampling.zig:51  fn uniform`.
+/// Upstream: `sampling.zig:83  pub fn uniform`.
 pub fn uniform(seed: u64, position: u64, id: u64) -> f64 {
-    let x = key_bits(seed, position, id);
-    (x >> 11) as f64 * f64::from_bits(0x3CA0_0000_0000_0000) + f64::from_bits(0x3C90_0000_0000_0000)
+    uniform_of(key_bits(seed, position, id))
 }
 
 /// numpy's float64 pairwise sum (`np.add.reduce` on a contiguous row).
