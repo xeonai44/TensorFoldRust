@@ -36,10 +36,14 @@ pub const LUT_E4M3_BYTES: usize = 2048;
 pub const PAYLOAD_BYTES: usize = LUT_FP16_BYTES + LUT_E4M3_BYTES;
 
 fn u32_at(bytes: &[u8], off: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(off..off + 4)?.try_into().ok()?))
+    Some(u32::from_le_bytes(
+        bytes.get(off..off + 4)?.try_into().ok()?,
+    ))
 }
 fn u64_at(bytes: &[u8], off: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(bytes.get(off..off + 8)?.try_into().ok()?))
+    Some(u64::from_le_bytes(
+        bytes.get(off..off + 8)?.try_into().ok()?,
+    ))
 }
 fn put_u32(bytes: &mut [u8], off: usize, value: u32) {
     bytes[off..off + 4].copy_from_slice(&value.to_le_bytes());
@@ -205,11 +209,19 @@ impl Tfp5TensorMeta {
     }
 
     pub fn orig_r(&self) -> u32 {
-        if self.orig_r != 0 { self.orig_r } else { self.r }
+        if self.orig_r != 0 {
+            self.orig_r
+        } else {
+            self.r
+        }
     }
 
     pub fn orig_c(&self) -> u32 {
-        if self.orig_c != 0 { self.orig_c } else { self.c }
+        if self.orig_c != 0 {
+            self.orig_c
+        } else {
+            self.c
+        }
     }
 
     pub fn has_su(&self) -> bool {
@@ -268,9 +280,7 @@ impl<'a> Tfp5Shard<'a> {
         let len = usize::try_from(m.word_count.checked_mul(4).ok_or(Error::Tfq5Overflow)?)
             .map_err(|_| Error::InvalidTfq5Shard)?;
         let end = start.checked_add(len).ok_or(Error::Tfq5Overflow)?;
-        self.weights
-            .get(start..end)
-            .ok_or(Error::InvalidTfq5Shard)
+        self.weights.get(start..end).ok_or(Error::InvalidTfq5Shard)
     }
 
     /// The tensor's scales as wire bytes (tfq5_format.zig:155 tensorScales).
@@ -321,12 +331,7 @@ impl<'a> Tfp5Shard<'a> {
     }
 }
 
-fn tensor_vec(
-    section: &[u8],
-    off: u32,
-    present: bool,
-    count: u32,
-) -> Result<Option<&[u8]>, Error> {
+fn tensor_vec(section: &[u8], off: u32, present: bool, count: u32) -> Result<Option<&[u8]>, Error> {
     if !present {
         return Ok(None);
     }
@@ -464,8 +469,7 @@ pub fn build_canonical_pwv5() -> Vec<u8> {
     for (i, v) in tfq5_tables::CANONICAL_LUT_FP16.iter().enumerate() {
         out[LUT_FP16_OFFSET + i * 2..][..2].copy_from_slice(&v.to_le_bytes());
     }
-    out[LUT_E4M3_OFFSET..][..LUT_E4M3_BYTES]
-        .copy_from_slice(&tfq5_tables::CANONICAL_LUT_E4M3);
+    out[LUT_E4M3_OFFSET..][..LUT_E4M3_BYTES].copy_from_slice(&tfq5_tables::CANONICAL_LUT_E4M3);
     let payload = crate::xxhash64::hash(0, &out[LUT_FP16_OFFSET..][..PAYLOAD_BYTES]);
     put_u64(&mut out, 32, payload);
     out
@@ -673,9 +677,7 @@ pub fn validate_tfp5_shard(bytes: &[u8]) -> Result<Tfp5Shard<'_>, Error> {
         let wb_len = usize::try_from(m.word_count.checked_mul(4).ok_or(Error::Tfq5Overflow)?)
             .map_err(|_| Error::InvalidTfq5Shard)?;
         let wb_end = wb_off.checked_add(wb_len).ok_or(Error::Tfq5Overflow)?;
-        let words = weights
-            .get(wb_off..wb_end)
-            .ok_or(Error::InvalidTfq5Shard)?;
+        let words = weights.get(wb_off..wb_end).ok_or(Error::InvalidTfq5Shard)?;
         if crate::xxhash64::hash(0, words) != m.weight_xxh64 {
             return Err(Error::Tfq5ChecksumMismatch);
         }
@@ -689,6 +691,379 @@ pub fn validate_tfp5_shard(bytes: &[u8]) -> Result<Tfp5Shard<'_>, Error> {
         su_sv,
         weights,
     })
+}
+
+/// MMA m16n8k16 placement: stream index `p in 0..255` to `(out_r, in_c)` in
+/// `0..15` (tfq5_format.zig:330 placement).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Coord {
+    pub out_r: u32,
+    pub in_c: u32,
+}
+
+pub fn placement(p: u32) -> Coord {
+    let l = p >> 3;
+    let j = p & 7;
+    Coord {
+        out_r: (l >> 2) + 8 * (j >> 2),
+        in_c: 2 * (l & 3) + (j & 1) + 8 * ((j >> 1) & 1),
+    }
+}
+
+/// Pack 256 symbols (even: `k_even` bits, odd: `k_odd`) MSB-first into
+/// `4 * rate_x2` words (tfq5_format.zig:343 packTileSymbols).
+///
+/// # Errors
+/// A bad rate or a short output.
+pub fn pack_tile_symbols(
+    syms: &[u32; 256],
+    rate_x2: u32,
+    words_out: &mut [u32],
+) -> Result<(), Error> {
+    let rp = rate_params(rate_x2)?;
+    if words_out.len() < rp.tile_words as usize {
+        return Err(Error::InvalidTfq5Geometry);
+    }
+    words_out[..rp.tile_words as usize].fill(0);
+    let mut bit_pos: u32 = 0;
+    for (p, sym) in syms.iter().enumerate() {
+        let k = if p & 1 != 0 { rp.k_odd } else { rp.k_even };
+        let mask: u32 = (1 << k) - 1;
+        let sym = *sym & mask;
+        for rem in (0..k).rev() {
+            if (sym >> rem) & 1 != 0 {
+                let w = (bit_pos >> 5) as usize;
+                let off = 31 - (bit_pos & 31);
+                words_out[w] |= 1 << off;
+            }
+            bit_pos += 1;
+        }
+    }
+    Ok(())
+}
+
+fn virtual_word(words: &[u32], idx: u32, nwords: u32) -> u32 {
+    if idx == 0 {
+        return SEED_INIT;
+    }
+    if idx <= nwords {
+        return words[(idx - 1) as usize];
+    }
+    0
+}
+
+/// Exact lane-parallel 64-bit state extraction, all 32 lanes (256 states)
+/// (tfq5_format.zig:372 decodeTileStatesLane).
+///
+/// # Errors
+/// A bad rate or short words.
+pub fn decode_tile_states_lane(
+    words: &[u32],
+    rate_x2: u32,
+    states_out: &mut [u16; 256],
+) -> Result<(), Error> {
+    let rp = rate_params(rate_x2)?;
+    if words.len() < rp.tile_words as usize {
+        return Err(Error::InvalidTfq5Geometry);
+    }
+    for l in 0..32u32 {
+        let b0 = 16 + 4 * l * rate_x2 + rp.k_even;
+        let widx = b0 >> 5;
+        let off = b0 & 31;
+        let t0 = u64::from(virtual_word(words, widx, rp.tile_words));
+        let t1 = u64::from(virtual_word(words, widx + 1, rp.tile_words));
+        let t2 = u64::from(virtual_word(words, widx + 2, rp.tile_words));
+        let hi = (t0 << 32) | t1;
+        let bits = if off != 0 {
+            (hi << off) | (t2 >> (32 - off))
+        } else {
+            hi
+        };
+        for pair in 0..4u32 {
+            let sh_even = 48 - pair * rate_x2;
+            let sh_odd = 48 - pair * rate_x2 - rp.k_odd;
+            states_out[(8 * l + 2 * pair) as usize] = (bits >> sh_even) as u16;
+            states_out[(8 * l + 2 * pair + 1) as usize] = (bits >> sh_odd) as u16;
+        }
+    }
+    Ok(())
+}
+
+/// The Weyl-Golden-Angle hash index `((state * mul) >> shift)` in `0..2047`
+/// (tfq5_format.zig:396 lutIndex).
+pub fn lut_index(state: u16) -> u32 {
+    (u32::from(state).wrapping_mul(MUL_CONST)) >> LUT_SHIFT
+}
+
+/// One 16x16 tile as row-major IEEE fp16 bit patterns
+/// (tfq5_format.zig:401 decodeTileFp16Bits).
+///
+/// # Errors
+/// A bad rate, short words, or a short LUT.
+pub fn decode_tile_fp16_bits(
+    words: &[u32],
+    rate_x2: u32,
+    lut_fp16: &[u16],
+    tile_out: &mut [u16; 256],
+) -> Result<(), Error> {
+    if lut_fp16.len() < LUT_SIZE as usize {
+        return Err(Error::InvalidTfq5Tables);
+    }
+    let mut states = [0u16; 256];
+    decode_tile_states_lane(words, rate_x2, &mut states)?;
+    for (p, state) in states.iter().enumerate() {
+        let c = placement(p as u32);
+        tile_out[(c.out_r * 16 + c.in_c) as usize] = lut_fp16[lut_index(*state) as usize];
+    }
+    Ok(())
+}
+
+/// Orthonormal Sylvester FWHT-128 in place, dividing by `sqrt(128)`
+/// (tfq5_format.zig:417 fwht128).
+pub fn fwht128(v: &mut [f64; 128]) {
+    let mut h: usize = 1;
+    while h < 128 {
+        let mut i = 0;
+        while i < 128 {
+            for j in 0..h {
+                let a = v[i + j];
+                let b = v[i + j + h];
+                v[i + j] = a + b;
+                v[i + j + h] = a - b;
+            }
+            i += h * 2;
+        }
+        h <<= 1;
+    }
+    let inv = 1.0 / 128.0f64.sqrt();
+    for e in v.iter_mut() {
+        *e *= inv;
+    }
+}
+
+/// Orthonormal 2D FWHT-128 in place on a row-major `[128, 128]`
+/// (tfq5_format.zig:435 fwht128_2d).
+pub fn fwht128_2d(block: &mut [f64; 128 * 128]) {
+    for r in 0..128 {
+        let row: &mut [f64; 128] = (&mut block[r * 128..r * 128 + 128])
+            .try_into()
+            .expect("a 128-wide row");
+        fwht128(row);
+    }
+    let mut col = [0.0f64; 128];
+    for c in 0..128 {
+        for (r, v) in col.iter_mut().enumerate() {
+            *v = block[r * 128 + c];
+        }
+        fwht128(&mut col);
+        for (r, v) in col.iter().enumerate() {
+            block[r * 128 + c] = *v;
+        }
+    }
+}
+
+/// Decode one 128x128 super-block (`tc8`-major tiles) and apply
+/// `scale * H_128 Q H_128^T` in f64 (tfq5_format.zig:446
+/// dequantizeBlock128).
+///
+/// # Errors
+/// A bad rate, short words, a short LUT, or short tile words.
+pub fn dequantize_block128(
+    blk_words: &[u32],
+    scale_u16: u16,
+    rate_x2: u32,
+    lut_fp16: &[u16],
+    out_block: &mut [f64; 128 * 128],
+) -> Result<(), Error> {
+    let rp = rate_params(rate_x2)?;
+    if blk_words.len() < rp.block128_words as usize {
+        return Err(Error::InvalidTfq5Geometry);
+    }
+    let scale = crate::exl3_format::f64_of_f16_bits(scale_u16);
+    let mut tile_bits = [0u16; 256];
+    for tc8 in 0..8 {
+        for tr8 in 0..8 {
+            let t_off = (8 * tc8 + tr8) * rp.tile_words as usize;
+            decode_tile_fp16_bits(
+                &blk_words[t_off..][..rp.tile_words as usize],
+                rate_x2,
+                lut_fp16,
+                &mut tile_bits,
+            )?;
+            for r in 0..16 {
+                let dst = (tr8 * 16 + r) * 128 + tc8 * 16;
+                for c in 0..16 {
+                    let v = crate::exl3_format::f64_of_f16_bits(tile_bits[r * 16 + c]);
+                    out_block[dst + c] = v * scale;
+                }
+            }
+        }
+    }
+    fwht128_2d(out_block);
+    Ok(())
+}
+
+/// Reference f64 dequantization of a full `[r, c]` matrix (`br`-major
+/// blocks) with optional su/sv (tfq5_format.zig:474 dequantizeMatrix).
+///
+/// # Errors
+/// Bad geometry, short words/scales/output, or a short su/sv.
+#[allow(clippy::too_many_arguments)]
+pub fn dequantize_matrix(
+    words: &[u32],
+    scales_u16: &[u16],
+    r: u32,
+    c: u32,
+    rate_x2: u32,
+    lut_fp16: &[u16],
+    su_u16: Option<&[u16]>,
+    sv_u16: Option<&[u16]>,
+    out_w: &mut [f64],
+) -> Result<(), Error> {
+    let ew = tensor_u32_words(r, c, rate_x2)?;
+    let es = mat_scales(r, c);
+    if words.len() < ew as usize
+        || scales_u16.len() < es as usize
+        || out_w.len() < r as usize * c as usize
+    {
+        return Err(Error::InvalidTfq5Geometry);
+    }
+    if let Some(su) = su_u16 {
+        if su.len() < c as usize {
+            return Err(Error::InvalidTfq5Geometry);
+        }
+    }
+    if let Some(sv) = sv_u16 {
+        if sv.len() < r as usize {
+            return Err(Error::InvalidTfq5Geometry);
+        }
+    }
+    let rp = rate_params(rate_x2)?;
+    let nbr = r as usize / 128;
+    let nbc = c as usize / 128;
+    let mut blk = [0.0f64; 128 * 128];
+    for br in 0..nbr {
+        for bc in 0..nbc {
+            let idx = br * nbc + bc;
+            let b_off = idx * rp.block128_words as usize;
+            dequantize_block128(
+                &words[b_off..][..rp.block128_words as usize],
+                scales_u16[idx],
+                rate_x2,
+                lut_fp16,
+                &mut blk,
+            )?;
+            for lr in 0..128 {
+                let row_off = (br * 128 + lr) * c as usize + bc * 128;
+                out_w[row_off..][..128].copy_from_slice(&blk[lr * 128..][..128]);
+            }
+        }
+    }
+    if let Some(sv) = sv_u16 {
+        for (row, s) in sv.iter().take(r as usize).enumerate() {
+            let sv_f = crate::exl3_format::f64_of_f16_bits(*s);
+            let row_off = row * c as usize;
+            for v in &mut out_w[row_off..][..c as usize] {
+                *v *= sv_f;
+            }
+        }
+    }
+    if let Some(su) = su_u16 {
+        for row in 0..r as usize {
+            let row_off = row * c as usize;
+            for (col, s) in su.iter().take(c as usize).enumerate() {
+                let su_f = crate::exl3_format::f64_of_f16_bits(*s);
+                out_w[row_off + col] *= su_f;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reference f64 matvec `y = W @ x` using the factored FWHT
+/// `sv * H_128(sum_bc S_blk Q (H_128(su * x)))` (tfq5_format.zig:527
+/// matvecRef).
+///
+/// # Errors
+/// Bad geometry, short words/scales/input/output, or a short su/sv.
+#[allow(clippy::too_many_arguments)]
+pub fn matvec_ref(
+    words: &[u32],
+    scales_u16: &[u16],
+    r: u32,
+    c: u32,
+    rate_x2: u32,
+    lut_fp16: &[u16],
+    su_u16: Option<&[u16]>,
+    sv_u16: Option<&[u16]>,
+    x: &[f32],
+    y_out: &mut [f64],
+) -> Result<(), Error> {
+    let ew = tensor_u32_words(r, c, rate_x2)?;
+    let es = mat_scales(r, c);
+    if words.len() < ew as usize
+        || scales_u16.len() < es as usize
+        || x.len() < c as usize
+        || y_out.len() < r as usize
+    {
+        return Err(Error::InvalidTfq5Geometry);
+    }
+    if let Some(su) = su_u16 {
+        if su.len() < c as usize {
+            return Err(Error::InvalidTfq5Geometry);
+        }
+    }
+    if let Some(sv) = sv_u16 {
+        if sv.len() < r as usize {
+            return Err(Error::InvalidTfq5Geometry);
+        }
+    }
+    let rp = rate_params(rate_x2)?;
+    let nbr = r as usize / 128;
+    let nbc = c as usize / 128;
+    let mut tile_bits = [0u16; 256];
+    let mut x_rot = [0.0f64; 128];
+    let mut acc = [0.0f64; 128];
+    for br in 0..nbr {
+        acc.fill(0.0);
+        for bc in 0..nbc {
+            for (lc, xr) in x_rot.iter_mut().enumerate() {
+                let col = bc * 128 + lc;
+                let su_f = su_u16.map_or(1.0, |su| crate::exl3_format::f64_of_f16_bits(su[col]));
+                *xr = f64::from(x[col]) * su_f;
+            }
+            fwht128(&mut x_rot);
+            let idx = br * nbc + bc;
+            let scale = crate::exl3_format::f64_of_f16_bits(scales_u16[idx]);
+            let b_off = idx * rp.block128_words as usize;
+            for tc8 in 0..8 {
+                for tr8 in 0..8 {
+                    let t_off = b_off + (8 * tc8 + tr8) * rp.tile_words as usize;
+                    decode_tile_fp16_bits(
+                        &words[t_off..][..rp.tile_words as usize],
+                        rate_x2,
+                        lut_fp16,
+                        &mut tile_bits,
+                    )?;
+                    for lr in 0..16 {
+                        let mut sum = 0.0f64;
+                        for lc in 0..16 {
+                            let w = crate::exl3_format::f64_of_f16_bits(tile_bits[lr * 16 + lc]);
+                            sum += w * x_rot[tc8 * 16 + lc];
+                        }
+                        acc[tr8 * 16 + lr] += sum * scale;
+                    }
+                }
+            }
+        }
+        fwht128(&mut acc);
+        for (lr, a) in acc.iter().enumerate() {
+            let row = br * 128 + lr;
+            let sv_f = sv_u16.map_or(1.0, |sv| crate::exl3_format::f64_of_f16_bits(sv[row]));
+            y_out[row] = a * sv_f;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -757,6 +1132,128 @@ mod tests {
         );
     }
 
+    /// Packed symbols decode back to the exact forward-shift states at every
+    /// rate (tfq5_format_test.zig:57).
+    #[test]
+    fn tile_symbols_round_trip_through_the_lane_states() {
+        let mut rng = crate::test_rng::Rng::new(0x5446_5135);
+        let mut syms = [0u32; 256];
+        let mut words = [0u32; 40];
+        let mut want = [0u16; 256];
+        let mut got = [0u16; 256];
+        for rate in 3..=10u32 {
+            let rp = rate_params(rate).unwrap();
+            let mut st: u32 = SEED_INIT;
+            for (p, sym) in syms.iter_mut().enumerate() {
+                let k = if p & 1 != 0 { rp.k_odd } else { rp.k_even };
+                let mask = (1u32 << k) - 1;
+                *sym = rng.less_than(mask + 1) & mask;
+                st = ((st << k) | *sym) & 0xFFFF;
+                want[p] = st as u16;
+            }
+            let n = rp.tile_words as usize;
+            pack_tile_symbols(&syms, rate, &mut words[..n]).unwrap();
+            decode_tile_states_lane(&words[..n], rate, &mut got).unwrap();
+            assert_eq!(got, want, "rate {rate}");
+        }
+    }
+
+    /// The tile decode writes each state's LUT value at its MMA placement,
+    /// a bijection over the 16x16 tile (tfq5_format_test.zig:26's tile half,
+    /// without the frozen vectors).
+    #[test]
+    fn the_tile_decode_places_lut_values_by_state() {
+        let info = validate_pwv5_tables(&build_canonical_pwv5()).unwrap();
+        let mut rng = crate::test_rng::Rng::new(7);
+        let rate = 6u32;
+        let rp = rate_params(rate).unwrap();
+        let mut syms = [0u32; 256];
+        for s in &mut syms {
+            *s = rng.less_than(1 << 10);
+        }
+        let mut words = vec![0u32; rp.tile_words as usize];
+        pack_tile_symbols(&syms, rate, &mut words).unwrap();
+        let mut states = [0u16; 256];
+        decode_tile_states_lane(&words, rate, &mut states).unwrap();
+        let mut tile = [0u16; 256];
+        decode_tile_fp16_bits(&words, rate, &info.lut_fp16, &mut tile).unwrap();
+        let mut seen = [false; 256];
+        for (p, state) in states.iter().enumerate() {
+            let c = placement(p as u32);
+            let at = (c.out_r * 16 + c.in_c) as usize;
+            assert!(!seen[at], "placement {p} collides");
+            seen[at] = true;
+            assert_eq!(tile[at], info.lut_fp16[lut_index(*state) as usize]);
+        }
+    }
+
+    /// The factored matvec equals the dense dequantization dotted with the
+    /// input (tfq5_format_test.zig:82's parity assertion, without the frozen
+    /// vector).
+    #[test]
+    fn the_matvec_matches_the_dense_dequantize() {
+        let info = validate_pwv5_tables(&build_canonical_pwv5()).unwrap();
+        let rate = 6u32;
+        let rp = rate_params(rate).unwrap();
+        let mut rng = crate::test_rng::Rng::new(0x5446_5135);
+        let mut words = vec![0u32; rp.block128_words as usize];
+        for tile in 0..64 {
+            let mut syms = [0u32; 256];
+            for s in &mut syms {
+                *s = rng.less_than(1 << 10);
+            }
+            let off = tile * rp.tile_words as usize;
+            pack_tile_symbols(&syms, rate, &mut words[off..][..rp.tile_words as usize]).unwrap();
+        }
+        let scales = [crate::exl3_format::f64_of_f16_rounded(0.75)];
+        let su: Vec<u16> = (0..128)
+            .map(|i| crate::exl3_format::f64_of_f16_rounded(0.5 + (i % 5) as f64 * 0.125))
+            .collect();
+        let sv: Vec<u16> = (0..128)
+            .map(|i| crate::exl3_format::f64_of_f16_rounded(0.5 + (i % 3) as f64 * 0.25))
+            .collect();
+        let x: Vec<f32> = (0..128)
+            .map(|_| ((rng.less_than(2001) as f64 - 1000.0) / 1000.0) as f32)
+            .collect();
+        let mut y = vec![0f64; 128];
+        matvec_ref(
+            &words,
+            &scales,
+            128,
+            128,
+            rate,
+            &info.lut_fp16,
+            Some(&su),
+            Some(&sv),
+            &x,
+            &mut y,
+        )
+        .unwrap();
+        let mut w = vec![0f64; 128 * 128];
+        dequantize_matrix(
+            &words,
+            &scales,
+            128,
+            128,
+            rate,
+            &info.lut_fp16,
+            Some(&su),
+            Some(&sv),
+            &mut w,
+        )
+        .unwrap();
+        for row in 0..128 {
+            let dot: f64 = (0..128)
+                .map(|col| w[row * 128 + col] * f64::from(x[col]))
+                .sum();
+            assert!(
+                (dot - y[row]).abs() < 1e-11,
+                "row {row}: {dot} vs {}",
+                y[row]
+            );
+        }
+    }
+
     /// The records keep the wire sizes and the rate arithmetic its table
     /// (tfq5_format.zig:105's assertions, the rates).
     #[test]
@@ -782,7 +1279,10 @@ mod tests {
         assert_eq!(rate_params(11), Err(Error::InvalidTfq5Rate));
         assert_eq!(mat_scales(384, 256), 6);
         assert_eq!(tensor_u32_words(128, 128, 6), Ok(1536));
-        assert_eq!(tensor_u32_words(129, 128, 6), Err(Error::InvalidTfq5Geometry));
+        assert_eq!(
+            tensor_u32_words(129, 128, 6),
+            Err(Error::InvalidTfq5Geometry)
+        );
         assert_eq!(optimal_cb_scale(6), 1.00);
         assert_eq!(optimal_cb_scale(7), 1.02);
         assert_eq!(optimal_cb_scale(8), 1.03);
@@ -814,9 +1314,15 @@ mod tests {
         bad = base.clone();
         let meta = 64;
         put_u32(&mut bad, meta + 72, 2);
-        assert_eq!(validate_tfp5_shard(&bad).err(), Some(Error::InvalidTfq5Rate));
+        assert_eq!(
+            validate_tfp5_shard(&bad).err(),
+            Some(Error::InvalidTfq5Rate)
+        );
         put_u32(&mut bad, meta + 72, 11);
-        assert_eq!(validate_tfp5_shard(&bad).err(), Some(Error::InvalidTfq5Rate));
+        assert_eq!(
+            validate_tfp5_shard(&bad).err(),
+            Some(Error::InvalidTfq5Rate)
+        );
         put_u32(&mut bad, meta + 72, 6);
 
         put_u32(&mut bad, meta + 56, 100);
