@@ -5823,3 +5823,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-twenty-first tranche of the synced census -- the FlashNext draft widths)
 
 `families/flashnext/drafts.zig`: the decode's draft widths -- the landing-rate depth rule (3 for prose, 6 while drafts land, 8 when nearly all land; the pair's even windows 3/7) and the copy drafts that find the latest earlier match of the history's longest repeated suffix (2..8) and copy what follows it, bounded by the output. Both upstream walks are mirrored (the pair's even windows and the single Mac's 8), plus a copy walk upstream lacks (the latest match, the output bound, no repeat). Flashnext 214/0, workspace 2054/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-twenty-second tranche of the synced census -- the GLM fit candidates)
+
+`families/glm/fit_candidates.zig`: the bounded host candidate dimensions -- the census (the exact endpoint then 256-token tiers, stream counts descending, bounded before iteration) and the advertised dimensions (reserve capacity, pooled block/pool usable rows, the tail, the zero-capacity refusal), with checked u32 arithmetic. All four upstream walks are mirrored (the unaligned endpoint walk, exact/fixed counts, the census bound and u32 extremes, the pooled and private advertisements). Glm 64/0, workspace 2058/0, strict all-target clippy clean.
