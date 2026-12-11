@@ -5373,3 +5373,9 @@ The remaining **81 upstream files** of the family's 84 are unported. The crate i
 | `cuda/tfq5_moe.zig` (`ActScratch`) | ~10 | `crates/cuda/src/tfq5_moe.rs` | The reserved activation scratch and **`rowCapacity`** (whole rows for a pick count and intermediate width, refusing unreserved scratch). Upstream's own test (tfq5_moe.zig:500) is mirrored. The layer upload and launches follow. |
 
 `tensorfold-cuda` gained the `tensorfold-core` dependency (upstream's `cuda` imports the TFQ5 format from core). Gate: cuda 32/0, core 436/0, workspace 1822/0, strict all-target clippy clean.
+
+## Ported (Phase 3, six-hundred-forty-fourth tranche of the synced census -- the CUDA TFQ5 MoE host records)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `cuda/tfq5_moe.zig` (the host half so far) | ~40 | `crates/cuda/src/tfq5_moe.rs` (extended) | **`MoeLayer`** (the device addresses, dimensions and expert range), **`expertSlice`** (the even EP-in-TP partition with the remainder on the first ranks and the empty-partition refusal), the directory discovery (**`hasTables`**, **`hasDense`**, **`findMoeShard`** for both `moe_L{ll}` and `moe_L{layer}` spellings, **`hasMoeLayer`**) and the already-ported **`ActScratch`**. Walks: the rank table with its refusals, and the discovery over a temp directory with both spellings and without the tables file (upstream carries no walk of the discovery). The compiled `Kernels`, `UploadedTables`/`uploadTables`, the layer upload and `launchMoeWithScratch` remain device-gated, and with them `cuda_experts`' `Experts`. Gate: cuda 34/0, workspace 1824/0, strict all-target clippy clean. |
