@@ -246,6 +246,295 @@ pub fn select_bits(q4_on: bool, q8_on: bool) -> Option<u8> {
     None
 }
 
+fn bf16_value(h: u16) -> f32 {
+    f32::from_bits(u32::from(h) << 16)
+}
+
+fn bf16_round(x: f32) -> u16 {
+    let u = x.to_bits();
+    (u.wrapping_add(0x7fff).wrapping_add((u >> 16) & 1) >> 16) as u16
+}
+
+fn rint(x: f32) -> f32 {
+    if (x - x.trunc()).abs() == 0.5 {
+        return 2.0 * (x / 2.0).round();
+    }
+    x.round()
+}
+
+/// `mx.quantize(group_size=64, bits=4)` of a BF16 `[n, k]` matrix: eight codes
+/// a word, low nibble first; BF16 scale/bias (dflash2_plan.zig:168
+/// quantize4).
+pub fn quantize4(
+    src: &[u16],
+    n: usize,
+    k: usize,
+    words: &mut [u32],
+    scales: &mut [u16],
+    biases: &mut [u16],
+) {
+    let groups = k / Q8_GROUP;
+    for r in 0..n {
+        for g in 0..groups {
+            let base = r * k + g * Q8_GROUP;
+            let mut lo = f32::INFINITY;
+            let mut hi = f32::NEG_INFINITY;
+            for h in &src[base..][..Q8_GROUP] {
+                let v = bf16_value(*h);
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+            let mut scale = ((hi - lo) / 15.0).max(1e-7);
+            let side = lo.abs() > hi.abs();
+            if !side {
+                scale = -scale;
+            }
+            let edge = if side { lo } else { hi };
+            let q0 = rint(edge / scale);
+            let mut bias: f32 = 0.0;
+            if q0 != 0.0 {
+                scale = edge / q0;
+                bias = edge;
+            }
+            scales[r * groups + g] = bf16_round(scale);
+            biases[r * groups + g] = bf16_round(bias);
+            let row_words = r * (k / 8) + g * (Q8_GROUP / 8);
+            for wi in 0..Q8_GROUP / 8 {
+                let mut word: u32 = 0;
+                for ni in 0..8 {
+                    let v = bf16_value(src[base + wi * 8 + ni]);
+                    let code = rint((v - bias) / scale).clamp(0.0, 15.0) as u32;
+                    word |= code << (4 * ni);
+                }
+                words[row_words + wi] = word;
+            }
+        }
+    }
+}
+
+/// One 32-row tile to 4-bit g64 tile order `[ng][32][8]` words and
+/// interleaved `[ng][n_pad][2]` metadata (dflash2_plan.zig:205 packTile4).
+#[allow(clippy::too_many_arguments)]
+pub fn pack_tile4(
+    src: &[u16],
+    vocab: usize,
+    n_pad: usize,
+    k: usize,
+    tile: usize,
+    tile_src: &mut [u16],
+    tile_words: &mut [u32],
+    tile_scales: &mut [u16],
+    tile_biases: &mut [u16],
+    out_tiled: &mut [u32],
+    out_sb: &mut [u16],
+) {
+    let ng = k / Q8_GROUP;
+    let wp = Q8_GROUP / 8;
+    let row_words = k / 8;
+    let n0 = tile * 32;
+    let live = 32.min(vocab.saturating_sub(n0));
+    let tile_in: &[u16] = if live == 32 {
+        &src[n0 * k..][..32 * k]
+    } else {
+        tile_src[..live * k].copy_from_slice(&src[n0 * k..][..live * k]);
+        tile_src[live * k..32 * k].fill(0);
+        &tile_src[..32 * k]
+    };
+    quantize4(tile_in, 32, k, tile_words, tile_scales, tile_biases);
+    for g in 0..ng {
+        for col in 0..32 {
+            out_tiled[(g * 32 + col) * wp..][..wp]
+                .copy_from_slice(&tile_words[col * row_words + g * wp..][..wp]);
+            let sb = (g * n_pad + n0 + col) * 2;
+            out_sb[sb] = tile_scales[col * ng + g];
+            out_sb[sb + 1] = tile_biases[col * ng + g];
+        }
+    }
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the top-k kernel launch binds it next")
+)]
+fn df_before(a: f32, ia: u32, b: f32, ib: u32) -> bool {
+    a > b || (a == b && ia < ib)
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the top-k kernel launch binds it next")
+)]
+fn sim_bitonic_merge32(v: &mut [f32; 32], id: &mut [u32; 32], desc: bool) {
+    let mut j: usize = 16;
+    while j > 0 {
+        let pv = *v;
+        let pi = *id;
+        for lane in 0..32 {
+            let p = lane ^ j;
+            let lo = (lane & j) == 0;
+            let want = if desc { lo } else { !lo };
+            let take = if want {
+                df_before(pv[p], pi[p], pv[lane], pi[lane])
+            } else {
+                df_before(pv[lane], pi[lane], pv[p], pi[p])
+            };
+            if take {
+                v[lane] = pv[p];
+                id[lane] = pi[p];
+            }
+        }
+        j >>= 1;
+    }
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the top-k kernel launch binds it next")
+)]
+fn sim_bitonic_sort32(v: &mut [f32; 32], id: &mut [u32; 32], desc: bool) {
+    let mut k: usize = 2;
+    while k <= 32 {
+        let mut j: usize = k >> 1;
+        while j > 0 {
+            let pv = *v;
+            let pi = *id;
+            for lane in 0..32 {
+                let dir = if (lane & k) == 0 { desc } else { !desc };
+                let p = lane ^ j;
+                let lo = (lane & j) == 0;
+                let want = if dir { lo } else { !lo };
+                let take = if want {
+                    df_before(pv[p], pi[p], pv[lane], pi[lane])
+                } else {
+                    df_before(pv[lane], pi[lane], pv[p], pi[p])
+                };
+                if take {
+                    v[lane] = pv[p];
+                    id[lane] = pi[p];
+                }
+            }
+            j >>= 1;
+        }
+        k <<= 1;
+    }
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the top-k kernel launch binds it next")
+)]
+fn sim_merge_top32(sv: &mut [f32; 32], si: &mut [u32; 32], nv: [f32; 32], ni: [u32; 32]) {
+    for lane in 0..32 {
+        if df_before(nv[lane], ni[lane], sv[lane], si[lane]) {
+            sv[lane] = nv[lane];
+            si[lane] = ni[lane];
+        }
+    }
+    sim_bitonic_merge32(sv, si, true);
+}
+
+/// The sharded bitonic top-32 the kernel runs (dflash2_plan.zig:289
+/// simFastTopk).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the top-k kernel launch binds it next")
+)]
+fn sim_fast_topk(
+    logits: &[f32],
+    map: Option<&[u32]>,
+    shards: u32,
+    out_v: &mut [f32; 32],
+    out_i: &mut [u32; 32],
+) {
+    let n = logits.len() as u32;
+    let chunk = (n.div_ceil(shards) + 31) & !31u32;
+    let mut sh_v = [[0f32; 32]; 32];
+    let mut sh_i = [[0u32; 32]; 32];
+    for shard in 0..shards as usize {
+        let lo = shard as u32 * chunk;
+        let hi = n.min(lo + chunk);
+        let mut sg_v = [[f32::NEG_INFINITY; 32]; 8];
+        let mut sg_i = [[0xffff_ffffu32; 32]; 8];
+        for sg in 0..8 {
+            let first_base = lo + sg as u32 * 32;
+            if first_base < hi {
+                for lane in 0..32 {
+                    let col = first_base + lane as u32;
+                    if col < hi && !logits[col as usize].is_nan() {
+                        sg_v[sg][lane] = logits[col as usize];
+                        sg_i[sg][lane] = col;
+                    }
+                }
+                sim_bitonic_sort32(&mut sg_v[sg], &mut sg_i[sg], true);
+            }
+            let mut base = first_base + 256;
+            while base < hi {
+                let mut nv = [f32::NEG_INFINITY; 32];
+                let mut ni = [0xffff_ffffu32; 32];
+                let mut any = false;
+                for lane in 0..32 {
+                    let col = base + lane as u32;
+                    if col < hi && !logits[col as usize].is_nan() {
+                        nv[lane] = logits[col as usize];
+                        ni[lane] = col;
+                    }
+                    if df_before(nv[lane], ni[lane], sg_v[sg][31], sg_i[sg][31]) {
+                        any = true;
+                    }
+                }
+                if !any {
+                    base += 256;
+                    continue;
+                }
+                sim_bitonic_sort32(&mut nv, &mut ni, false);
+                sim_merge_top32(&mut sg_v[sg], &mut sg_i[sg], nv, ni);
+                base += 256;
+            }
+        }
+        for step in [4usize, 2, 1] {
+            for sg in 0..step {
+                let mut rev_v = [0f32; 32];
+                let mut rev_i = [0u32; 32];
+                for l in 0..32 {
+                    rev_v[l] = sg_v[sg + step][31 - l];
+                    rev_i[l] = sg_i[sg + step][31 - l];
+                }
+                sim_merge_top32(&mut sg_v[sg], &mut sg_i[sg], rev_v, rev_i);
+            }
+        }
+        sh_v[shard] = sg_v[0];
+        for l in 0..32 {
+            let raw = sg_i[0][l];
+            sh_i[shard][l] = match map {
+                Some(m) => {
+                    if raw != 0xffff_ffff {
+                        m[raw as usize]
+                    } else {
+                        0xffff_ffff
+                    }
+                }
+                None => raw,
+            };
+        }
+    }
+    let mut sv = sh_v[0];
+    let mut si = sh_i[0];
+    for sh in 1..shards as usize {
+        let mut rev_v = [0f32; 32];
+        let mut rev_i = [0u32; 32];
+        for l in 0..32 {
+            rev_v[l] = sh_v[sh][31 - l];
+            rev_i[l] = sh_i[sh][31 - l];
+        }
+        if !df_before(rev_v[31], rev_i[31], sv[31], si[31]) {
+            continue;
+        }
+        sim_merge_top32(&mut sv, &mut si, rev_v, rev_i);
+    }
+    *out_v = sv;
+    *out_i = si;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,6 +602,220 @@ mod tests {
         // 12-lane multi-pass (8 + 4): pass 0 and pass 1 spans never overlap
         assert!(ids_pass_byte_offset(0, 8) + 8 * 8 * 4 <= ids_pass_byte_offset(8, 8));
         assert!(held_drafts_byte_offset(7) + 7 * 4 <= held_drafts_byte_offset(8));
+    }
+
+    /// The port's SplitMix64 generator (Zig's DefaultPrng stream is not
+    /// reproduced; these walks are properties, not frozen vectors).
+    struct Rng(u64);
+
+    impl Rng {
+        fn new(seed: u64) -> Rng {
+            Rng(seed)
+        }
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+        fn less_than(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+        fn unit(&mut self) -> f32 {
+            (self.next() >> 40) as f32 / (1u64 << 24) as f32
+        }
+        fn norm(&mut self) -> f32 {
+            self.unit() * 2.0 - 1.0
+        }
+    }
+
+    /// Upstream's bitonic walk (dflash2_plan.zig:390): the sharded top-32 is
+    /// the exact sort across sizes, ties, maps and NaNs.
+    #[test]
+    fn the_sharded_topk_matches_the_exact_sort() {
+        #[derive(Clone, Copy)]
+        struct Pair {
+            v: f32,
+            id: u32,
+        }
+        let mut rng = Rng::new(0xdf2_229);
+        for n in [17usize, 32, 97, 2048, 4113, 32768] {
+            let mut logits = vec![0f32; n];
+            let mut map = vec![0u32; n];
+            for mode in 0..4 {
+                for i in 0..n {
+                    map[i] = (i * 5 + 3) as u32;
+                    logits[i] = match mode {
+                        0 => (rng.less_than(129) as f32 - 64.0) * 0.25,
+                        1 => i as f32,
+                        2 => (n - i) as f32,
+                        _ => {
+                            if i % 97 == 0 {
+                                f32::NAN
+                            } else if i % 31 == 0 {
+                                f32::NEG_INFINITY
+                            } else {
+                                (i % 7) as f32 - 3.0
+                            }
+                        }
+                    };
+                }
+                let use_map = if mode % 2 == 1 {
+                    Some(map.as_slice())
+                } else {
+                    None
+                };
+                let mut reference: Vec<Pair> = (0..n)
+                    .map(|i| {
+                        let nan = logits[i].is_nan();
+                        Pair {
+                            v: if nan { f32::NEG_INFINITY } else { logits[i] },
+                            id: if nan {
+                                0xffff_ffff
+                            } else if let Some(m) = use_map {
+                                m[i]
+                            } else {
+                                i as u32
+                            },
+                        }
+                    })
+                    .collect();
+                reference.sort_by(|a, b| {
+                    if df_before(a.v, a.id, b.v, b.id) {
+                        std::cmp::Ordering::Less
+                    } else if df_before(b.v, b.id, a.v, a.id) {
+                        std::cmp::Ordering::Greater
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                });
+                let shards = topk_shards(n as u32, n.div_ceil(2048) as u32);
+                let mut got_v = [0f32; 32];
+                let mut got_i = [0u32; 32];
+                sim_fast_topk(&logits, use_map, shards, &mut got_v, &mut got_i);
+                for j in 0..32 {
+                    let want_v = if j < n {
+                        reference[j].v
+                    } else {
+                        f32::NEG_INFINITY
+                    };
+                    let want_i = if j < n { reference[j].id } else { 0xffff_ffff };
+                    assert_eq!(got_v[j], want_v, "n {n} mode {mode} j {j}");
+                    assert_eq!(got_i[j], want_i, "n {n} mode {mode} j {j}");
+                }
+            }
+        }
+    }
+
+    /// Upstream's quantizer walk (dflash2_plan.zig:479): exact for zero and
+    /// constant groups, within a step for mixed and one-signed ones.
+    #[test]
+    fn the_quantizer_reconstructs_within_a_step() {
+        let (n, k) = (4usize, 64usize);
+        let mut rng = Rng::new(0xdf24_0004);
+        let mut src = vec![0u16; n * k];
+        for j in 0..k {
+            src[j] = if j == 0 {
+                0
+            } else {
+                bf16_round(rng.norm() * 0.08)
+            };
+            src[k + j] = 0;
+            src[2 * k + j] = bf16_round(0.025);
+            src[3 * k + j] = bf16_round(0.01 + j as f32 * 0.001);
+        }
+        let mut words = vec![0u32; n * (k / 8)];
+        let mut scales = vec![0u16; n];
+        let mut biases = vec![0u16; n];
+        quantize4(&src, n, k, &mut words, &mut scales, &mut biases);
+        for r in 0..n {
+            let s = bf16_value(scales[r]);
+            let b = bf16_value(biases[r]);
+            for j in 0..k {
+                let code = (words[r * 8 + j / 8] >> (4 * (j % 8))) & 0xf;
+                let dq = s * code as f32 + b;
+                let orig = bf16_value(src[r * k + j]);
+                if r == 1 || r == 2 {
+                    assert_eq!(orig, dq, "r {r} j {j}");
+                } else {
+                    assert!(
+                        (dq - orig).abs() <= s.abs() * 0.8 + 1e-3,
+                        "r {r} j {j}: {dq} vs {orig}"
+                    );
+                }
+            }
+        }
+        let z_code = words[0] & 0xf;
+        assert!((bf16_value(scales[0]) * z_code as f32 + bf16_value(biases[0])).abs() <= 1e-3);
+    }
+
+    /// Upstream's packer walk (dflash2_plan.zig:513): tiles pack with tail
+    /// padding and reconstruct the matmul reference.
+    #[test]
+    fn the_packed_tiles_match_the_matmul_reference() {
+        let vocab = 58usize;
+        let n_pad = q8_head_plan(vocab, 128, true).n_pad;
+        let k = 128usize;
+        let ng = k / Q8_GROUP;
+        assert_eq!(n_pad, 64);
+        let mut rng = Rng::new(0xdf24_9ac0);
+        let mut src = vec![0u16; vocab * k];
+        for v in &mut src {
+            *v = bf16_round(rng.norm() * 0.1);
+        }
+        let mut x = vec![0u16; k];
+        for v in &mut x {
+            *v = bf16_round(rng.norm() * 0.5);
+        }
+        let mut out_w = vec![0u32; (n_pad / 32) * ng * 256];
+        let mut out_sb = vec![0u16; n_pad * ng * 2];
+        let mut ts = vec![0u16; 32 * k];
+        let mut tw = vec![0u32; 32 * (k / 8)];
+        let mut tsc = vec![0u16; 32 * ng];
+        let mut tb = vec![0u16; 32 * ng];
+        for tile in 0..n_pad / 32 {
+            pack_tile4(
+                &src,
+                vocab,
+                n_pad,
+                k,
+                tile,
+                &mut ts,
+                &mut tw,
+                &mut tsc,
+                &mut tb,
+                &mut out_w[tile * ng * 256..][..ng * 256],
+                &mut out_sb,
+            );
+        }
+        let mut max_err: f32 = 0.0;
+        for row in 0..n_pad {
+            let tile = row / 32;
+            let col = row % 32;
+            let mut q_acc = 0f32;
+            let mut ref_acc = 0f32;
+            for g in 0..ng {
+                let s = bf16_value(out_sb[(g * n_pad + row) * 2]);
+                let b = bf16_value(out_sb[(g * n_pad + row) * 2 + 1]);
+                let base = (tile * ng + g) * 256 + col * 8;
+                for j in 0..Q8_GROUP {
+                    let code = (out_w[base + j / 8] >> (4 * (j % 8))) & 0xf;
+                    let wq = s * code as f32 + b;
+                    let xv = bf16_value(x[g * Q8_GROUP + j]);
+                    q_acc += xv * wq;
+                    if row < vocab {
+                        ref_acc += xv * bf16_value(src[row * k + g * Q8_GROUP + j]);
+                    }
+                }
+            }
+            if row >= vocab {
+                assert_eq!(q_acc, 0.0);
+            } else {
+                max_err = max_err.max((q_acc - ref_acc).abs());
+            }
+        }
+        assert!(max_err < 0.25, "max error {max_err}");
     }
 
     /// Upstream's selector walk (dflash2_plan.zig:472).
