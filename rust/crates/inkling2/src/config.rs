@@ -1105,3 +1105,22 @@ mod refusal_attn {
         tiny("\"d_rel\": 16", "\"d_rel\": 32", "d_rel 32 is not 16");
     }
 }
+
+#[cfg(test)]
+mod refusal_misc {
+    use super::*;
+
+    fn tiny(from: &str, to: &str, says: &str) {
+        let text = std::str::from_utf8(include_bytes!("../tests/fixtures/tiny_config.json")).unwrap();
+        let mut why = Why::default();
+        assert!(parse(text.replace(from, to).as_bytes(), &mut why).is_err());
+        assert!(why.text().contains(says), "{}", why.text());
+    }
+
+    #[test]
+    fn the_misc_refusals_are_named() {
+        tiny("\"use_gate_bias\": true,\n    \"tie_word_embeddings\"", "\"use_gate_bias\": true,\n    \"scoring_func\": \"softmax\",\n    \"tie_word_embeddings\"", "scoring_func must be");
+        tiny("\"hidden_size\": 128,\n    \"num_hidden_layers\": 12", "\"hidden_size\": 128,\n    \"num_hidden_layers\": 129", "129 layers: the plan tables hold 128");
+        tiny("\"model_type\": \"inkling2\",", "\"model_type\": \"inkling2\",\n  \"quantization_config\": 5,", "quantization_config is not an object");
+    }
+}
