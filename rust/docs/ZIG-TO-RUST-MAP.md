@@ -5764,3 +5764,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 
 `families/flashnext/tp_seq.zig`: the decode messages both Macs number alike -- the `Seqs` counters (exchanges and picks alternating slots by the shared
 count, reduces by their own) with the next reduce slot, the `ownRows` half split, the per-kind message byte sizes, and the round walk (the MTP head's picks, 48 exchange/reduce steps with the peer-only waits, then the tail), with `find`/`answered` checking a slot is rewritten only after the peer's reply. All three upstream walks are mirrored: the slot-rewrite ordering at four window widths, the byte sizes, and the shared numbering. Flashnext 210/0, workspace 1991/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-eighth tranche of the synced census -- the FlashNext affine proposal head)
+
+`families/flashnext/cuda_draft_affine.zig`: the optional group-32 affine proposal head -- the bf16 bits, the little-endian element reader, the clamped half-to-even 4-bit code, and the row encoder (32-value groups, their finite min/max, the bf16 scale and bias, 16 packed nibble-pair words a group). Both upstream walks are mirrored: the known ties with a flat row on its exact bias and the non-finite refusal, and the per-value approximation bound against an independent FP64 dequantizer. Flashnext 212/0, workspace 1993/0, strict all-target clippy clean.
