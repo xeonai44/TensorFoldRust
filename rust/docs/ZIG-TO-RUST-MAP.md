@@ -5306,3 +5306,9 @@ The `Checkpoint` struct's own methods (`open`, `embed`, `head`, `layer`, `releas
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/qwen4/limits_sources.zig` (the GDN branch) | ~10 | `crates/qwen4/src/limits_sources.rs` (extended) | The GDN production through the already-ported flashnext **`Gdn::metal`** (the embedded `fn_gdn.metal` and `q4_gdn_step` text, 16 keys by 48 values, the `gdn-sigmoid` label selecting the sigmoid activation) and its **Metal control transform**. With this every label family of `limits_sources` is live: hc, qsa, ple, gdn, moe and exlr8. The probe walk covers the GDN production, its sigmoid variant and a fault. Gate: qwen4 147/0, workspace 1813/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-thirty-sixth tranche of the synced census -- the PLE kernels' device half)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/qwen4/metal_ple.zig` (the `Kernels` half) | ~70 | `crates/qwen4/src/metal_ple.rs` (extended), `crates/qwen4/src/metal_exlr8.rs` (the session access) | The **`Session`** trait (the device, a compute-encoder scope and the blit copy) implemented by the EXL8 Metal backend, **`View`**, and **`Kernels`**: the two pipelines compiled from the source with the control transform and the 256-thread/SIMD-32 checks, plus **`encode`/`testEncode`** -- the eleven views checked for device, span, size, alignment, and the four staging/output views checked against every alias, then the gate launch, the two staging copies, the convolution launch and the per-row tail copies, with the repeat control bound. A live GPU walk compiles both pipelines, runs both launches and the copies over sized zero buffers, and refuses an empty row and an aliased staging view. **With this `core`'s PLE is whole**: `metal_ple.zig` is fully ported. Gate: qwen4 148/0, workspace 1814/0, strict all-target clippy clean. |

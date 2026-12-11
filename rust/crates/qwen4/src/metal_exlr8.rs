@@ -124,7 +124,10 @@ impl MetalExlr8 {
 
     /// Encode `f` into the session's open compute pass, opening the command
     /// buffer on the first use.
-    fn with_encoder<R>(&mut self, f: impl FnOnce(&Encoder<'_>) -> R) -> Result<R, SessionError> {
+    pub(crate) fn with_encoder<R>(
+        &mut self,
+        f: impl FnOnce(&Encoder<'_>) -> R,
+    ) -> Result<R, SessionError> {
         if !self.open {
             self.session.begin()?;
             self.open = true;
@@ -132,6 +135,22 @@ impl MetalExlr8 {
         let pass = self.session.encoder()?;
         let encoder = pass.encoder().ok_or(SessionError::MetalCommandMissing)?;
         Ok(f(&encoder))
+    }
+
+    /// One blit copy on the session's queue (the PLE kernels' staging
+    /// copies).
+    ///
+    /// # Errors
+    /// The session's refusal.
+    pub fn copy(
+        &mut self,
+        to: &Buffer,
+        to_offset: usize,
+        from: &Buffer,
+        from_offset: usize,
+        n: usize,
+    ) -> Result<(), SessionError> {
+        self.session.copy(to, to_offset, from, from_offset, n)
     }
 
     /// Submit the open command buffer (if any) and wait for every buffer.
