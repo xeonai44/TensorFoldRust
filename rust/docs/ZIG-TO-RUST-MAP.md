@@ -5541,3 +5541,9 @@ The crate is 197/0, workspace 1831/0, strict all-target clippy clean.
 | Upstream Zig | Lines | Rust | Notes |
 |---|---|---|---|
 | `families/inkling2/kept_state.zig` | 185 | `crates/inkling2/src/kept_state.rs` | A kept prompt state's attention rows for any backend: the **`Visit`** record (head-major K/V, heads, ring, row, global), the **kept-rows rule** (all rows on a global layer, the window less one on a sliding one), the **packed byte count** and the **fit check**, and the **`Piece`/`Walk`** iterator yielding one contiguous copy per visit, side (K then V), head and position, splitting a head where its ring wraps. All three upstream walks are mirrored: a state restored into caches of other capacities and checked row by row, the exact pieces of a wrapped head, and mixed visit geometries preserving every packed byte for every window and position. Gate: inkling2 24/0, workspace 1866/0, strict all-target clippy clean. |
+
+## Ported (Phase 3, six-hundred-sixty-sixth tranche of the synced census -- the Inkling 2 drafter sidecar detection)
+
+| Upstream Zig | Lines | Rust | Notes |
+|---|---|---|---|
+| `families/inkling2/drafter_sidecar.zig` | 116 | `crates/inkling2/src/drafter_sidecar.rs` | Bundled DFlash2 sidecar auto-detection: the two subdirectories in priority order, the `TF_INK_AUTO_DRAFTER` switch (default on), **`isBundledDFlash2`** (a bounded `config.json` read whose `dflash_config` must be an object, plus `model.safetensors`), **`detect`** (drafter before dflash2), the **`Resolved`** record and **`resolveWith`** (explicit path, `none`, the drafter name, drafts off, auto off) with **`resolve`** at the environment. Upstream's walk is mirrored over a temp directory: plain packs, a config without weights, priority when both exist, every override, and a non-DFlash2 config ignored. The crate gained `serde_json` for the config document. Gate: inkling2 25/0, workspace 1867/0, strict all-target clippy clean. |
