@@ -67,6 +67,10 @@ pub mod prompt_imprint;
 pub(crate) mod prompt_cache_fake;
 pub mod prompt_learn;
 pub mod proposer;
+pub mod sampling;
+pub mod sampling_selection;
+#[cfg(test)]
+pub(crate) mod sampling_reference;
 pub mod serial_host;
 pub mod shape;
 pub mod stagger;
