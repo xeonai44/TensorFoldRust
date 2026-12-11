@@ -5344,3 +5344,12 @@ The family's ported modules were checked declaration by declaration against the 
 | `families/gemma4/image.zig` (:4-53) | 117 | `crates/gemma4/src/image.rs` | The geometry and budget half; the processor's rest follows. |
 
 The remaining **58 non-test upstream files** (of 73 files and 16,172 lines with tests: weights, backend, plan, forward, state, prompt, vision, snapshots, assistant, dflash and the CUDA/XPU variants) are unported, so the family is not complete. The crate is 25/0, workspace 1819/0, strict all-target clippy clean.
+
+## Reconciled (Phase 3, six-hundred-forty-first tranche of the synced census -- the Inkling 2 family)
+
+| Upstream | Lines | Rust | Result |
+|---|---|---|---|
+| `families/inkling2/prefill_warm.zig` | 26 | `crates/inkling2/src/prefill_warm.rs` | Every declaration: `chunkNeedsTaps`, `reachedLastRow`, `tailStart`, `takeRows` (snake-cased). No gap. |
+| `families/inkling2/q8_pack.zig` | 129 | `crates/inkling2/src/q8_pack.rs` | Every declaration: `group`, `packTileReg8`, `packTileReg8Rows`, `regOrder8`; the port adds its `InvalidShape` error type for Zig's inferred set. No gap. |
+
+The remaining **115 upstream files** of the family's 117 are unported. The crate is 5/0, workspace 1819/0, strict all-target clippy clean.
