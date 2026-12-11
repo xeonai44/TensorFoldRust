@@ -57,6 +57,7 @@ pub mod events;
 pub mod fake;
 pub mod fill;
 pub mod gpu_full;
+pub mod grammar;
 pub mod plan_lanes;
 pub mod learned_dirs;
 pub mod learned_disk;
