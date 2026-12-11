@@ -1227,3 +1227,123 @@ impl<'d> Kernels<'d> {
         Ok(())
     }
 }
+
+/// The prefill GEMM's operand width (tfq5.zig:105).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrefillKind {
+    Fp16,
+    Fp8,
+}
+
+/// A planned dispatch as the launch config (zero shared memory, no cluster).
+fn dispatch_config(d: Dispatch) -> crate::launch::Config {
+    crate::launch::Config {
+        grid: crate::abi::Dim3 {
+            x: d.grid.0 as u32,
+            y: d.grid.1 as u32,
+            z: d.grid.2 as u32,
+        },
+        block: crate::abi::Dim3 {
+            x: d.group.0 as u32,
+            y: d.group.1 as u32,
+            z: d.group.2 as u32,
+        },
+        shared: 0,
+        cluster: None,
+        cluster_spread: false,
+        pdl: false,
+        cooperative: false,
+    }
+}
+
+/// The mixed prefill GEMM's arguments (tfq5.zig:427-441).
+#[allow(clippy::too_many_arguments)]
+pub fn prefill_mixed_args(
+    w: &DenseWeight,
+    xrot: u64,
+    y_off: u64,
+    take: u32,
+    ldo: u32,
+    out_f32: bool,
+    fp8: bool,
+) -> crate::launch::Args {
+    let mut a = crate::launch::Args::new();
+    a.add(w.words);
+    a.add(w.scales);
+    a.add(w.lut_fp16);
+    if fp8 {
+        a.add(w.lut_e4m3);
+    }
+    a.add(w.sv);
+    a.add(xrot);
+    a.add(y_off);
+    a.add(w.rowblk_rates);
+    a.add(w.rowblk_word_offs);
+    a.add(take);
+    a.add(w.n);
+    a.add(w.k);
+    a.add(ldo);
+    a.add(u32::from(out_f32));
+    a
+}
+
+impl<'d> Kernels<'d> {
+    /// The BM=64 Tensor Core prefill GEMM (tfq5.zig:346 gemmPrefill).
+    ///
+    /// # Errors
+    /// The plan's refusal, a missing rotation scratch, or the launch's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn gemm_prefill(
+        &self,
+        stream: &crate::stream::Stream<'d>,
+        w: &DenseWeight,
+        x: u64,
+        ldx: usize,
+        out: u64,
+        ldo: usize,
+        rows: usize,
+        kind: PrefillKind,
+        in_f32: bool,
+        out_f32: bool,
+    ) -> Result<(), PlanError> {
+        let xrot = self
+            .xrot
+            .as_ref()
+            .ok_or(PlanError::Tfq5ScratchNotReserved)?;
+        let plan = PrefillPlan::new(w, rows, x, ldx, out, ldo, in_f32, out_f32, self.xrot_elems)?;
+        for (chunk, pair) in plan.chunks.iter().zip(plan.launches.chunks_exact(2)) {
+            let mut a = fwht_args(chunk.x_off, w.su, xrot.ptr, w.k, ldx as u32, in_f32);
+            crate::launch::launch(&self.fwht_x, dispatch_config(pair[0]), stream, &mut a)
+                .map_err(|e| PlanError::Driver(e.to_string()))?;
+            let fp8 = kind == PrefillKind::Fp8;
+            let mut a = if plan.mixed {
+                prefill_mixed_args(
+                    w, xrot.ptr, chunk.y_off, chunk.take as u32, ldo as u32, out_f32, fp8,
+                )
+            } else {
+                prefill_args(
+                    w, xrot.ptr, chunk.y_off, chunk.take as u32, ldo as u32, out_f32, fp8,
+                )
+            };
+            let f = match (plan.rate_index, fp8) {
+                (Some(i), true) => &self.prefill_fp8[i],
+                (Some(i), false) => &self.prefill_f16[i],
+                (None, true) => &self.prefill_fp8_mixed,
+                (None, false) => &self.prefill_f16_mixed,
+            };
+            crate::launch::launch(f, dispatch_config(pair[1]), stream, &mut a)
+                .map_err(|e| PlanError::Driver(e.to_string()))?;
+        }
+        Ok(())
+    }
+}
+
+    #[test]
+    fn the_mixed_prefill_arguments_pack_in_kernel_order() {
+        let w = DenseWeight { words: 1, scales: 2, lut_fp16: 3, lut_e4m3: 4, su: 0, sv: 5, rowblk_rates: 6, rowblk_word_offs: 7, n: 128, k: 256, rate_x2: 0 };
+        let a = prefill_mixed_args(&w, 8, 9, 10, 11, true, false);
+        let got: Vec<Option<u64>> = (0..13).map(|i| a.integer(i)).collect();
+        assert_eq!(got, vec![Some(1), Some(2), Some(3), Some(5), Some(8), Some(9), Some(6), Some(7), Some(10), Some(128), Some(256), Some(11), Some(1)]);
+        let a = prefill_mixed_args(&w, 8, 9, 10, 11, false, true);
+        assert_eq!(a.integer(3), Some(4));
+    }
