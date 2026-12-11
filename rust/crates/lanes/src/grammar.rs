@@ -1,11 +1,10 @@
 //! Structured output: a stream's grammar walk over the matcher's mask words.
 //!
-//! Port of `zig/src/core/lanes/grammar.zig` (596 lines), the host half: the
-//! `Rules` a matcher serves, the reply `Constraint` with its budget and window
-//! walk, and the `Sequence` test grammar. The library half (`Fns`, `load`,
-//! `Compiler`, `Compiled`, `Matcher`, and the xgrammar-backed `Rules`) is not
-//! ported yet: it loads `libtfgrammar` at run time and waits on the device and
-//! server track.
+//! Port of `zig/src/core/lanes/grammar.zig` (596 lines): the `Rules` a matcher
+//! serves, the reply `Constraint` with its budget and window walk, the
+//! `libtfgrammar` compiler/matcher FFI, and the `Sequence` test grammar. The
+//! optional timing profile (`grammar_time.zig`) is not ported; it only records
+//! durations.
 
 /// The grammar walk's refusals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +15,10 @@ pub enum Error {
     GrammarDeadEnd,
     /// The matcher has no budget support.
     GrammarBudgetUnsupported,
+    /// The libtfgrammar library was not found.
+    NoGrammarLibrary,
+    /// The library refused the tokenizer or the compiler handle.
+    GrammarSetup,
 }
 
 impl std::fmt::Display for Error {
@@ -24,6 +27,8 @@ impl std::fmt::Display for Error {
             Error::Grammar => "Grammar",
             Error::GrammarDeadEnd => "GrammarDeadEnd",
             Error::GrammarBudgetUnsupported => "GrammarBudgetUnsupported",
+            Error::NoGrammarLibrary => "NoGrammarLibrary",
+            Error::GrammarSetup => "GrammarSetup",
         })
     }
 }
@@ -658,5 +663,784 @@ mod tests {
         assert!(!allows(&[], 0));
         assert!(!allows(&[u32::MAX], 32));
         assert!(allows(&[0, 1], 32));
+    }
+}
+
+// ---- the libtfgrammar half (grammar.zig:1-160) ----
+
+use crate::grammar_readiness::{self, Status};
+use std::ffi::{c_char, c_int, c_void};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// libtfgrammar's entry points (grammar.zig:8 Fns).
+#[derive(Clone, Copy)]
+struct Fns {
+    open: OpenFn,
+    close: CloseFn,
+    words: WordsFn,
+    compile: CompileFn,
+    free: FreeFn,
+    matcher: MatcherFn,
+    matcher_free: MatcherFreeFn,
+    accept: AcceptFn,
+    rollback: RollbackFn,
+    terminated: TerminatedFn,
+    fill: FillFn,
+    drafts: DraftsFn,
+    // grammar_budget's entries: optional, so a library built before them still serves everything else
+    budget: Option<BudgetFn>,
+    budget_ready: Option<StatusFn>,
+    budget_status: Option<StatusFn>,
+}
+
+type OpenFn =
+    unsafe extern "C" fn(*const u8, usize, c_int, *const i32, c_int, *mut u8, usize) -> *mut c_void;
+type CloseFn = unsafe extern "C" fn(*mut c_void);
+type WordsFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+type CompileFn =
+    unsafe extern "C" fn(*mut c_void, c_int, *const u8, usize, *mut u8, usize) -> *mut c_void;
+type FreeFn = unsafe extern "C" fn(*mut c_void);
+type MatcherFn = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+type MatcherFreeFn = unsafe extern "C" fn(*mut c_void);
+type AcceptFn = unsafe extern "C" fn(*mut c_void, i32) -> c_int;
+type RollbackFn = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
+type TerminatedFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+type FillFn = unsafe extern "C" fn(*mut c_void, *mut i32, c_int) -> c_int;
+type DraftsFn = unsafe extern "C" fn(*mut c_void, *mut i32, c_int) -> c_int;
+type BudgetFn = unsafe extern "C" fn(*mut c_void, *mut i32, c_int, c_int) -> c_int;
+type StatusFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+
+/// The library's file name, for the refusal when it cannot be loaded.
+///
+/// Upstream: `grammar.zig:72  pub const library`.
+#[cfg(target_os = "macos")]
+pub const LIBRARY: &str = "libtfgrammar.dylib";
+#[cfg(target_os = "windows")]
+pub const LIBRARY: &str = "tfgrammar.dll";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub const LIBRARY: &str = "libtfgrammar.so";
+
+/// libtfgrammar's kinds in order: structural_tag is xgrammar's JSON form (a
+/// tool call's markup around its arguments).
+///
+/// Upstream: `grammar.zig:78  pub const Kind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Kind {
+    Json,
+    JsonSchema,
+    Regex,
+    Choice,
+    Grammar,
+    StructuralTag,
+}
+
+struct LibState {
+    lib: Option<Fns>,
+    failed: bool,
+}
+
+/// The library from the server's ../lib (an archive's lib, zig build
+/// grammar's), beside it, else the loader's path.
+///
+/// Upstream: `grammar.zig:37  fn load`.
+fn load() -> Option<Fns> {
+    static LIB: Mutex<LibState> = Mutex::new(LibState {
+        lib: None,
+        failed: false,
+    });
+    let mut state = LIB.lock().expect("the grammar library lock");
+    if let Some(l) = state.lib {
+        return Some(l);
+    }
+    if state.failed {
+        return None;
+    }
+    state.failed = true;
+    let mut names: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            names.push(dir.join("..").join("lib").join(LIBRARY));
+            names.push(dir.join(LIBRARY));
+        }
+    }
+    names.push(PathBuf::from(LIBRARY));
+    for name in names {
+        if let Some(f) = open_library(&name) {
+            state.failed = false;
+            state.lib = Some(f);
+            return Some(f);
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+unsafe extern "C" {
+    fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+}
+
+/// The platform loader's `RTLD_NOW` (2 on Unix).
+#[cfg(unix)]
+const RTLD_NOW: c_int = 2;
+
+/// One library's table, every `tfg_<field>` entry resolved.
+#[cfg(unix)]
+fn open_library(path: &Path) -> Option<Fns> {
+    let name = std::ffi::CString::new(path.to_str()?).ok()?;
+    // SAFETY: `name` is a live NUL-terminated path; dlopen returns a handle or null.
+    let lib = unsafe { dlopen(name.as_ptr(), RTLD_NOW) };
+    if lib.is_null() {
+        return None;
+    }
+    let sym = |field: &str| -> Option<*mut c_void> {
+        let field = std::ffi::CString::new(format!("tfg_{field}")).ok()?;
+        // SAFETY: lib is the live handle dlopen returned and field is NUL-terminated.
+        let raw = unsafe { dlsym(lib, field.as_ptr()) };
+        if raw.is_null() { None } else { Some(raw) }
+    };
+    macro_rules! required {
+        ($name:literal, $ty:ty) => {{
+            let raw = sym($name)?;
+            // SAFETY: dlsym returned the library's non-null `tfg_<name>` export, whose C
+            // signature is the one this type spells (the library's own header).
+            unsafe { std::mem::transmute::<*mut c_void, $ty>(raw) }
+        }};
+    }
+    macro_rules! optional {
+        ($name:literal, $ty:ty) => {
+            sym($name).map(|raw| {
+                // SAFETY: as `required`: a non-null export of this exact C signature.
+                unsafe { std::mem::transmute::<*mut c_void, $ty>(raw) }
+            })
+        };
+    }
+    Some(Fns {
+        open: required!("open", OpenFn),
+        close: required!("close", CloseFn),
+        words: required!("words", WordsFn),
+        compile: required!("compile", CompileFn),
+        free: required!("free", FreeFn),
+        matcher: required!("matcher", MatcherFn),
+        matcher_free: required!("matcher_free", MatcherFreeFn),
+        accept: required!("accept", AcceptFn),
+        rollback: required!("rollback", RollbackFn),
+        terminated: required!("terminated", TerminatedFn),
+        fill: required!("fill", FillFn),
+        drafts: required!("drafts", DraftsFn),
+        budget: optional!("budget", BudgetFn),
+        budget_ready: optional!("budget_ready", StatusFn),
+        budget_status: optional!("budget_status", StatusFn),
+    })
+}
+
+/// The loader is not ported past Unix: elsewhere there is no library.
+#[cfg(not(unix))]
+fn open_library(_path: &Path) -> Option<Fns> {
+    None
+}
+
+/// One tokenizer's grammar compiler; compiled grammars are cached by their
+/// text (xgrammar's cache).
+///
+/// Upstream: `grammar.zig:81  pub const Compiler`. The library handle closes
+/// when the compiler drops (upstream's `defer c.close()`).
+pub struct Compiler {
+    f: Fns,
+    h: *mut c_void,
+    words: usize,
+}
+
+impl Compiler {
+    /// `tokenizer_json`: tokenizer.json's text; `vocab`: the logits' width;
+    /// `stops`: the model's eos ids.
+    ///
+    /// Upstream: `grammar.zig:87  pub fn open`.
+    ///
+    /// # Errors
+    /// [`Error::NoGrammarLibrary`] without the library, and
+    /// [`Error::GrammarSetup`] when it refuses the tokenizer.
+    pub fn open(
+        tokenizer_json: &[u8],
+        vocab: u32,
+        stops: &[u32],
+        err: &mut [u8; 512],
+    ) -> Result<Compiler, Error> {
+        let f = load().ok_or(Error::NoGrammarLibrary)?;
+        err[0] = 0;
+        // SAFETY: the entry takes the tokenizer text, the vocabulary width, the
+        // stop ids and an error buffer it writes at most `err.len()` bytes to;
+        // every pointer is to a live slice for the call and `f` is the loaded table.
+        let h = unsafe {
+            (f.open)(
+                tokenizer_json.as_ptr(),
+                tokenizer_json.len(),
+                vocab as c_int,
+                stops.as_ptr().cast(),
+                stops.len() as c_int,
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        if h.is_null() {
+            return Err(Error::GrammarSetup);
+        }
+        // SAFETY: h is a live compiler handle from this library, and `words`
+        // only reads it.
+        let words = unsafe { (f.words)(h) };
+        let words = usize::try_from(words).map_err(|_| Error::GrammarSetup)?;
+        Ok(Compiler { f, h, words })
+    }
+
+    /// The compiled grammar, or [`Error::Grammar`] with xgrammar's words in
+    /// `err`; no lock: the library bounds the wait.
+    ///
+    /// Upstream: `grammar.zig:99  pub fn compile`.
+    ///
+    /// # Errors
+    /// [`Error::Grammar`] when the library refuses the text.
+    pub fn compile(&self, kind: Kind, text: &[u8], err: &mut [u8; 512]) -> Result<Compiled, Error> {
+        err[0] = 0;
+        // SAFETY: h is live; text is a borrowed slice valid for the call; err is
+        // a writable buffer of the length passed.
+        let g = unsafe {
+            (self.f.compile)(
+                self.h,
+                kind as c_int,
+                text.as_ptr(),
+                text.len(),
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        if g.is_null() {
+            return Err(Error::Grammar);
+        }
+        Ok(Compiled { f: self.f, h: g })
+    }
+
+    /// A fresh reply's grammar over `text`, starting after `after` when
+    /// thinking is on.
+    ///
+    /// Upstream: `grammar.zig:107  pub fn constraint`.
+    ///
+    /// # Errors
+    /// [`Error::Grammar`] when the library refuses the text.
+    pub fn constraint(
+        &self,
+        kind: Kind,
+        text: &[u8],
+        after: Option<u32>,
+    ) -> Result<Constraint, Error> {
+        let mut err = [0u8; 512];
+        let g = self.compile(kind, text, &mut err)?;
+        self.constrained(&g, after)
+    }
+
+    /// A fresh reply's grammar from one compiled already: no compile and no
+    /// lock; `g` stays the caller's.
+    ///
+    /// Upstream: `grammar.zig:115  pub fn constrained`.
+    ///
+    /// # Errors
+    /// [`Error::Grammar`] when the library cannot make a matcher.
+    pub fn constrained(&self, g: &Compiled, after: Option<u32>) -> Result<Constraint, Error> {
+        let m = g.matcher()?;
+        Ok(Constraint::init(Box::new(m), self.words, after))
+    }
+}
+
+impl Drop for Compiler {
+    fn drop(&mut self) {
+        // SAFETY: h is the live compiler handle this Compiler owns, closed once.
+        unsafe { (self.f.close)(self.h) }
+    }
+}
+
+/// One compiled grammar.
+///
+/// Upstream: `grammar.zig:124  pub const Compiled`. The handle frees on drop
+/// (upstream's `defer g.free()`).
+pub struct Compiled {
+    f: Fns,
+    h: *mut c_void,
+}
+
+impl Compiled {
+    /// A fresh matcher over this grammar.
+    ///
+    /// Upstream: `grammar.zig:135  pub fn matcher`.
+    ///
+    /// # Errors
+    /// [`Error::Grammar`] when the library cannot make one.
+    pub fn matcher(&self) -> Result<LibMatcher, Error> {
+        // SAFETY: h is a live compiled grammar; matcher returns a new handle or null.
+        let m = unsafe { (self.f.matcher)(self.h) };
+        if m.is_null() {
+            return Err(Error::Grammar);
+        }
+        Ok(LibMatcher { f: self.f, h: m })
+    }
+
+    /// grammar_budget's tables explored for this grammar (once, the library
+    /// keeps them): false where not covered.
+    ///
+    /// Upstream: `grammar.zig:140  pub fn budgetReady`.
+    ///
+    /// # Errors
+    /// [`Error::Grammar`] for an unknown readiness code.
+    pub fn budget_ready(&self) -> Result<bool, Error> {
+        Ok(self.budget_readiness()? == Status::Ready)
+    }
+
+    /// The same, retaining extended resource, deadline and slot causes when
+    /// the runtime supports them.
+    ///
+    /// Upstream: `grammar.zig:145  pub fn budgetReadiness`.
+    ///
+    /// # Errors
+    /// [`Error::Grammar`] for an unknown readiness code.
+    pub fn budget_readiness(&self) -> Result<Status, Error> {
+        let Some(status) = self.f.budget_status.or(self.f.budget_ready) else {
+            return Ok(Status::Uncovered);
+        };
+        // SAFETY: h is a live compiled grammar and `status` only reads it.
+        grammar_readiness::decode(unsafe { status(self.h) }).map_err(|_| Error::Grammar)
+    }
+}
+
+impl Drop for Compiled {
+    fn drop(&mut self) {
+        // SAFETY: h is the live compiled handle this Compiled owns, freed once.
+        unsafe { (self.f.free)(self.h) }
+    }
+}
+
+/// A library matcher as the round loop drives it.
+///
+/// Upstream: `grammar.zig:149  pub const Matcher`. The handle frees on drop.
+pub struct LibMatcher {
+    f: Fns,
+    h: *mut c_void,
+}
+
+impl Drop for LibMatcher {
+    fn drop(&mut self) {
+        // SAFETY: h is the live matcher handle this LibMatcher owns, freed once.
+        unsafe { (self.f.matcher_free)(self.h) }
+    }
+}
+
+impl Rules for LibMatcher {
+    fn accept(&mut self, token: u32) -> Result<bool, Error> {
+        // SAFETY: h is a live matcher handle; accept takes one token id.
+        match unsafe { (self.f.accept)(self.h, token as c_int) } {
+            1 => Ok(true),
+            0 => Ok(false),
+            _ => Err(Error::Grammar),
+        }
+    }
+
+    fn rollback(&mut self, n: usize) -> Result<(), Error> {
+        if n == 0 {
+            return Ok(());
+        }
+        let n = c_int::try_from(n).map_err(|_| Error::Grammar)?;
+        // SAFETY: h is a live matcher handle; rollback takes how many accepted tokens to undo.
+        if unsafe { (self.f.rollback)(self.h, n) } != 0 {
+            return Err(Error::Grammar);
+        }
+        Ok(())
+    }
+
+    fn terminated(&self) -> bool {
+        // SAFETY: h is a live matcher handle; terminated only reads it.
+        unsafe { (self.f.terminated)(self.h) == 1 }
+    }
+
+    fn fill(&mut self, words: &mut [u32]) -> Result<(), Error> {
+        let n = c_int::try_from(words.len()).map_err(|_| Error::Grammar)?;
+        // SAFETY: h is live and the library writes at most `n` i32 words into
+        // the buffer; the mask's words are u32 bit patterns of the same width.
+        if unsafe { (self.f.fill)(self.h, words.as_mut_ptr().cast(), n) } != 0 {
+            return Err(Error::Grammar);
+        }
+        Ok(())
+    }
+
+    fn drafts(&mut self, out: &mut [u32]) -> Result<usize, Error> {
+        let n = c_int::try_from(out.len()).map_err(|_| Error::Grammar)?;
+        // SAFETY: h is live and the library writes at most `n` i32 words into
+        // the buffer; the drafts are u32 ids of the same width.
+        let got = unsafe { (self.f.drafts)(self.h, out.as_mut_ptr().cast(), n) };
+        usize::try_from(got).map_err(|_| Error::Grammar)
+    }
+
+    fn budget(&mut self, words: &mut [u32], left: u32) -> Result<bool, Error> {
+        let Some(budget) = self.f.budget else {
+            return Ok(false);
+        };
+        let n = c_int::try_from(words.len()).map_err(|_| Error::Grammar)?;
+        let left = c_int::try_from(left).unwrap_or(c_int::MAX);
+        // SAFETY: h is live and the library writes at most `n` i32 words into
+        // the buffer; `left` is a bounded draw count.
+        match unsafe { budget(self.h, words.as_mut_ptr().cast(), n, left) } {
+            0 => Ok(true),
+            1 => Ok(false),
+            _ => Err(Error::Grammar),
+        }
+    }
+}
+
+#[cfg(test)]
+mod ffi_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    // The stand-in libtfgrammar (grammar_fake.zig): each grammar allows its own
+    // token pattern, and compiles and frees are counted. The tests that read the
+    // counters take FAKE_LOCK, since Rust runs tests in parallel while upstream's
+    // runner is sequential.
+    static FAKE_LOCK: Mutex<()> = Mutex::new(());
+    static COMPILES: AtomicUsize = AtomicUsize::new(0);
+    static FREES: AtomicUsize = AtomicUsize::new(0);
+
+    /// Grammar `g` at step `k` allows token t when (t + g + k) % 3 == 0.
+    #[derive(Clone, Copy)]
+    struct State {
+        g: usize,
+        k: usize,
+    }
+
+    unsafe extern "C" fn fake_compile(
+        _: *mut c_void,
+        kind: c_int,
+        text: *const u8,
+        len: usize,
+        err: *mut u8,
+        _: usize,
+    ) -> *mut c_void {
+        // SAFETY: the FFI contract passes `len` readable bytes and a writable error buffer.
+        let text = unsafe { std::slice::from_raw_parts(text, len) };
+        if text == b"bad" {
+            // SAFETY: the error buffer holds at least one byte.
+            unsafe { *err = 0 };
+            return std::ptr::null_mut();
+        }
+        COMPILES.fetch_add(1, Ordering::Relaxed);
+        (1 + kind as usize * 1000 + len) as *mut c_void
+    }
+
+    unsafe extern "C" fn fake_free(_: *mut c_void) {
+        FREES.fetch_add(1, Ordering::Relaxed);
+    }
+
+    unsafe extern "C" fn fake_matcher(g: *mut c_void) -> *mut c_void {
+        Box::into_raw(Box::new(State {
+            g: g as usize,
+            k: 0,
+        })) as *mut c_void
+    }
+
+    unsafe extern "C" fn fake_matcher_free(m: *mut c_void) {
+        // SAFETY: m came from fake_matcher's Box::into_raw and is freed once.
+        drop(unsafe { Box::from_raw(m as *mut State) });
+    }
+
+    unsafe extern "C" fn fake_accept(p: *mut c_void, token: i32) -> c_int {
+        // SAFETY: p is a live State from fake_matcher.
+        let m = unsafe { &mut *(p as *mut State) };
+        if (token as usize + m.g + m.k) % 3 != 0 {
+            return 0;
+        }
+        m.k += 1;
+        1
+    }
+
+    unsafe extern "C" fn fake_rollback(p: *mut c_void, n: c_int) -> c_int {
+        // SAFETY: p is a live State from fake_matcher.
+        let m = unsafe { &mut *(p as *mut State) };
+        m.k -= n as usize;
+        0
+    }
+
+    unsafe extern "C" fn fake_terminated(_: *mut c_void) -> c_int {
+        0
+    }
+
+    unsafe extern "C" fn fake_fill(p: *mut c_void, words: *mut i32, n: c_int) -> c_int {
+        // SAFETY: p is a live State and the library writes at most `n` words.
+        let m = unsafe { &*(p as *const State) };
+        for w in 0..n as usize {
+            let mut bits: u32 = 0;
+            for b in 0..32 {
+                if (w * 32 + b + m.g + m.k) % 3 == 0 {
+                    bits |= 1 << b;
+                }
+            }
+            // SAFETY: w is below the `n` words the caller passed.
+            unsafe { *words.add(w) = bits as i32 };
+        }
+        0
+    }
+
+    unsafe extern "C" fn fake_drafts(_: *mut c_void, _: *mut i32, _: c_int) -> c_int {
+        0
+    }
+
+    unsafe extern "C" fn fake_budget(_: *mut c_void, _: *mut i32, _: c_int, _: c_int) -> c_int {
+        0
+    }
+
+    unsafe extern "C" fn fake_budget_ready(_: *mut c_void) -> c_int {
+        1
+    }
+
+    unsafe extern "C" fn fake_unused(_: *mut c_void) {}
+
+    unsafe extern "C" fn fake_open(
+        _: *const u8,
+        _: usize,
+        _: c_int,
+        _: *const i32,
+        _: c_int,
+        _: *mut u8,
+        _: usize,
+    ) -> *mut c_void {
+        std::ptr::null_mut()
+    }
+
+    unsafe extern "C" fn fake_word_count(_: *mut c_void) -> c_int {
+        2
+    }
+
+    fn library() -> Fns {
+        Fns {
+            open: fake_open,
+            close: fake_unused,
+            words: fake_word_count,
+            compile: fake_compile,
+            free: fake_free,
+            matcher: fake_matcher,
+            matcher_free: fake_matcher_free,
+            accept: fake_accept,
+            rollback: fake_rollback,
+            terminated: fake_terminated,
+            fill: fake_fill,
+            drafts: fake_drafts,
+            budget: Some(fake_budget),
+            budget_ready: Some(fake_budget_ready),
+            budget_status: None,
+        }
+    }
+
+    /// A two-word compiler over the stand-in library (grammar_fake.zig:115).
+    fn compiler() -> Compiler {
+        Compiler {
+            f: library(),
+            h: 8 as *mut c_void,
+            words: 2,
+        }
+    }
+
+    fn reset() {
+        COMPILES.store(0, Ordering::Relaxed);
+        FREES.store(0, Ordering::Relaxed);
+    }
+
+    /// The masks of `steps` tokens, each step following the first token its
+    /// mask allows (grammar_handoff_test.zig:7).
+    fn walk(c: &mut Constraint, steps: usize) -> Vec<u32> {
+        let mut out = Vec::new();
+        for _ in 0..steps {
+            let bits = c.next().expect("bits").expect("a row");
+            let t = (0..64u32)
+                .find(|&t| bits[t as usize / 32] >> (t % 32) & 1 == 1)
+                .expect("an allowed token");
+            out.extend_from_slice(&bits);
+            assert!(c.follow(t).expect("followed"));
+        }
+        out
+    }
+
+    /// Mirrors grammar_compile_test.zig:41: a small request finishes while
+    /// another caller is still compiling. Each thread makes its own `Compiler`
+    /// value over the shared backend handle; the port does not claim the raw
+    /// handle is `Send`/`Sync`.
+    #[test]
+    fn a_small_request_finishes_while_another_caller_compiles() {
+        struct Backend {
+            entered: AtomicBool,
+            release: AtomicBool,
+        }
+        unsafe extern "C" fn backend_compile(
+            ctx: *mut c_void,
+            _: c_int,
+            text: *const u8,
+            len: usize,
+            _: *mut u8,
+            _: usize,
+        ) -> *mut c_void {
+            // SAFETY: the test passes &Backend as the compiler handle, and it outlives the threads.
+            let b = unsafe { &*(ctx as *const Backend) };
+            // SAFETY: the FFI contract passes `len` readable bytes.
+            let text = unsafe { std::slice::from_raw_parts(text, len) };
+            if text == b"slow" {
+                b.entered.store(true, Ordering::Release);
+                while !b.release.load(Ordering::Acquire) {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+            17 as *mut c_void
+        }
+        unsafe extern "C" fn backend_free(_: *mut c_void) {}
+        fn within(flag: &AtomicBool, ms: u64) -> bool {
+            for _ in 0..ms {
+                if flag.load(Ordering::Acquire) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            flag.load(Ordering::Acquire)
+        }
+        let run = |backend: &Backend, text: &[u8]| -> bool {
+            let mut c = Compiler {
+                f: library(),
+                h: backend as *const Backend as *mut c_void,
+                words: 2,
+            };
+            c.f.compile = backend_compile;
+            c.f.free = backend_free;
+            let mut err = [0u8; 512];
+            c.compile(Kind::JsonSchema, text, &mut err).is_ok()
+        };
+        let backend = Backend {
+            entered: AtomicBool::new(false),
+            release: AtomicBool::new(false),
+        };
+        let small_done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let large = scope.spawn(|| run(&backend, b"slow"));
+            assert!(within(&backend.entered, 2000));
+            let small = scope.spawn(|| {
+                let ok = run(&backend, b"small");
+                small_done.store(true, Ordering::Release);
+                ok
+            });
+            let passed = within(&small_done, 2000);
+            let running = !large.is_finished();
+            backend.release.store(true, Ordering::Release);
+            let small_result = small.join().expect("the small thread");
+            let large_result = large.join().expect("the large thread");
+            assert!(passed && small_result && running && large_result);
+        });
+    }
+
+    /// Mirrors grammar_error_test.zig:51: a failed or dead matcher fill releases
+    /// its whole mask on every attempt, and an inactive grammar allocates
+    /// nothing. (The allocator accounting is not portable: Rust allocation
+    /// failure aborts.)
+    #[test]
+    fn a_failed_or_dead_matcher_fill_releases_its_mask() {
+        #[derive(Clone, Copy)]
+        enum Mode {
+            Failure,
+            Empty,
+            Success,
+        }
+        struct FillRules(Mode);
+        impl Rules for FillRules {
+            fn accept(&mut self, _: u32) -> Result<bool, Error> {
+                Ok(false)
+            }
+            fn rollback(&mut self, _: usize) -> Result<(), Error> {
+                Ok(())
+            }
+            fn terminated(&self) -> bool {
+                false
+            }
+            fn fill(&mut self, bits: &mut [u32]) -> Result<(), Error> {
+                match self.0 {
+                    Mode::Failure => {
+                        bits.fill(1);
+                        Err(Error::Grammar)
+                    }
+                    Mode::Empty => {
+                        bits.fill(0);
+                        Ok(())
+                    }
+                    Mode::Success => {
+                        bits.fill(1);
+                        Ok(())
+                    }
+                }
+            }
+            fn drafts(&mut self, _: &mut [u32]) -> Result<usize, Error> {
+                Ok(0)
+            }
+        }
+        const WORDS: usize = 7760;
+        for mode in [Mode::Failure, Mode::Empty, Mode::Success] {
+            let mut c = Constraint::init(Box::new(FillRules(mode)), WORDS, None);
+            for _ in 0..4 {
+                match mode {
+                    Mode::Failure => assert_eq!(c.next(), Err(Error::Grammar)),
+                    Mode::Empty => assert_eq!(c.next(), Err(Error::GrammarDeadEnd)),
+                    Mode::Success => {
+                        let bits = c.next().expect("bits").expect("a row");
+                        assert_eq!(bits.len(), WORDS);
+                    }
+                }
+            }
+            c.active = false;
+            assert_eq!(c.next(), Ok(None));
+        }
+    }
+
+    /// Mirrors grammar_handoff_test.zig:20: a compiled grammar's constraint
+    /// compiles nothing and walks the same masks as a fresh compile.
+    #[test]
+    fn a_compiled_grammars_constraint_compiles_nothing_and_walks_the_same_masks() {
+        let _guard = FAKE_LOCK.lock().expect("the fake lock");
+        reset();
+        let c = compiler();
+        let mut err = [0u8; 512];
+        let g = c
+            .compile(Kind::JsonSchema, b"{\"type\":\"object\"}", &mut err)
+            .expect("compiled");
+        assert_eq!(COMPILES.load(Ordering::Relaxed), 1);
+        let mut handed = c.constrained(&g, None).expect("handed");
+        assert_eq!(COMPILES.load(Ordering::Relaxed), 1); // no second compile, so no lock either
+        let mut fresh = c
+            .constraint(Kind::JsonSchema, b"{\"type\":\"object\"}", None)
+            .expect("fresh");
+        assert_eq!(COMPILES.load(Ordering::Relaxed), 2);
+        assert_eq!(FREES.load(Ordering::Relaxed), 1); // the fresh compile is freed, the handed one stays the caller's
+        assert_eq!(walk(&mut fresh, 7), walk(&mut handed, 7));
+        drop(g);
+    }
+
+    /// Mirrors grammar_handoff_test.zig:41: another grammar's masks differ, so
+    /// equal walks are not vacuous.
+    #[test]
+    fn another_grammars_masks_differ() {
+        let _guard = FAKE_LOCK.lock().expect("the fake lock");
+        let c = compiler();
+        let mut x = c.constraint(Kind::Regex, b"a+", None).expect("x");
+        let mut y = c.constraint(Kind::Regex, b"ab+", None).expect("y");
+        assert_ne!(walk(&mut x, 3), walk(&mut y, 3));
+    }
+
+    /// A bad grammar text is the library's refusal.
+    #[test]
+    fn a_bad_text_is_refused() {
+        let c = compiler();
+        let mut err = [0u8; 512];
+        assert_eq!(
+            c.compile(Kind::Json, b"bad", &mut err).map(|_| ()),
+            Err(Error::Grammar)
+        );
     }
 }
