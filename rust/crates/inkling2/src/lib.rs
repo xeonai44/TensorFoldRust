@@ -6,4 +6,5 @@
 pub mod prefill_warm;
 pub mod attn;
 pub mod dflash2_plan;
+pub mod kept_state;
 pub mod q8_pack;
