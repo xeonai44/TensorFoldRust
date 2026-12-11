@@ -172,16 +172,13 @@ const PROMPT_NAMES: [&str; 8] = [
 
 /// The dense decode and prompt pipelines (tfq5_metal.zig:91 Pipelines).
 pub struct Pipelines {
-    #[cfg_attr(not(test), expect(dead_code, reason = "the prompt launch binds it next"))]
     fwht_x: Pipeline,
     reduce_sv: Pipeline,
     decode1: Vec<Pipeline>,
     decode4: Vec<Pipeline>,
-    #[cfg_attr(not(test), expect(dead_code, reason = "the prompt launch binds it next"))]
     prompt_nax: Vec<Pipeline>,
     decode1_mixed: Pipeline,
     decode4_mixed: Pipeline,
-    #[cfg_attr(not(test), expect(dead_code, reason = "the prompt launch binds it next"))]
     prompt_nax_mixed: Pipeline,
 }
 
@@ -481,6 +478,145 @@ pub fn encode_decode_mixed(
         e.set_value(&params, 3);
         e.dispatch_groups((u64::from(w.n >> 7), u64::from(rows), 1), (32, 1, 1));
     }
+    Ok(())
+}
+
+/// The input `su` rotation then the BM=64, BN=128 NAX prefill
+/// (tfq5_metal.zig:327 encodePromptNax).
+///
+/// # Errors
+/// A rate or geometry refusal.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_prompt_nax(
+    p: &Pipelines,
+    e: &Encoder<'_>,
+    w: &Weight,
+    x: &Ref,
+    x_rot: &Ref,
+    y: &Ref,
+    rows: u32,
+    ldx: u32,
+    ldo: u32,
+    in_f32: bool,
+    out_f32: bool,
+) -> Result<(), LaunchError> {
+    if w.is_mixed() {
+        return encode_prompt_nax_mixed(p, e, w, x, x_rot, y, rows, ldx, ldo, in_f32, out_f32);
+    }
+    if !crate::tfq5_format::valid_rate_x2(w.rate_x2) {
+        return Err(Error::InvalidTfq5Rate.into());
+    }
+    if rows == 0
+        || w.n == 0
+        || w.k == 0
+        || w.n % 128 != 0
+        || w.k % 128 != 0
+        || ldx < w.k
+        || ldo < w.n
+    {
+        return Err(Error::InvalidTfq5Geometry.into());
+    }
+    let idx = (w.rate_x2 - 3) as usize;
+    let su_ref = w.su.as_ref().unwrap_or(&w.lut_fp16);
+    let sv_ref = w.sv.as_ref().unwrap_or(&w.lut_fp16);
+    let params = Params {
+        m: rows,
+        n: w.n,
+        c: w.k,
+        ldx,
+        ldo,
+        rate_x2: w.rate_x2,
+        split_k: 1,
+        flags: flags_word(w.su.is_some(), w.sv.is_some(), in_f32, out_f32),
+    };
+    e.set_pipeline(&p.fwht_x);
+    e.set_buffer(&x.buf, x.off, 0);
+    e.set_buffer(&su_ref.buf, su_ref.off, 1);
+    e.set_buffer(&x_rot.buf, x_rot.off, 2);
+    e.set_value(&params, 3);
+    e.dispatch_groups((u64::from(w.k >> 7), u64::from(rows), 1), (32, 1, 1));
+    e.barrier();
+
+    e.set_pipeline(&p.prompt_nax[idx]);
+    e.set_buffer(&w.words.buf, w.words.off, 0);
+    e.set_buffer(&w.scales.buf, w.scales.off, 1);
+    e.set_buffer(&w.lut_fp16.buf, w.lut_fp16.off, 2);
+    e.set_buffer(&sv_ref.buf, sv_ref.off, 3);
+    e.set_buffer(&x_rot.buf, x_rot.off, 4);
+    e.set_buffer(&y.buf, y.off, 5);
+    e.set_value(&params, 6);
+    e.dispatch_groups(
+        (u64::from(w.n >> 7), u64::from(rows.div_ceil(64)), 1),
+        (256, 1, 1),
+    );
+    Ok(())
+}
+
+/// The BM=64, BN=128 NAX prefill for a mixed-rate tensor
+/// (tfq5_metal.zig:378 encodePromptNaxMixed).
+///
+/// # Errors
+/// A rate or geometry refusal.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_prompt_nax_mixed(
+    p: &Pipelines,
+    e: &Encoder<'_>,
+    w: &Weight,
+    x: &Ref,
+    x_rot: &Ref,
+    y: &Ref,
+    rows: u32,
+    ldx: u32,
+    ldo: u32,
+    in_f32: bool,
+    out_f32: bool,
+) -> Result<(), LaunchError> {
+    let rates_ref = w.rowblk_rates.as_ref().ok_or(Error::InvalidTfq5Rate)?;
+    let offs_ref = w.rowblk_word_offs.as_ref().ok_or(Error::InvalidTfq5Rate)?;
+    if rows == 0
+        || w.n == 0
+        || w.k == 0
+        || w.n % 128 != 0
+        || w.k % 128 != 0
+        || ldx < w.k
+        || ldo < w.n
+    {
+        return Err(Error::InvalidTfq5Geometry.into());
+    }
+    let su_ref = w.su.as_ref().unwrap_or(&w.lut_fp16);
+    let sv_ref = w.sv.as_ref().unwrap_or(&w.lut_fp16);
+    let params = Params {
+        m: rows,
+        n: w.n,
+        c: w.k,
+        ldx,
+        ldo,
+        rate_x2: 0,
+        split_k: 1,
+        flags: flags_word(w.su.is_some(), w.sv.is_some(), in_f32, out_f32),
+    };
+    e.set_pipeline(&p.fwht_x);
+    e.set_buffer(&x.buf, x.off, 0);
+    e.set_buffer(&su_ref.buf, su_ref.off, 1);
+    e.set_buffer(&x_rot.buf, x_rot.off, 2);
+    e.set_value(&params, 3);
+    e.dispatch_groups((u64::from(w.k >> 7), u64::from(rows), 1), (32, 1, 1));
+    e.barrier();
+
+    e.set_pipeline(&p.prompt_nax_mixed);
+    e.set_buffer(&w.words.buf, w.words.off, 0);
+    e.set_buffer(&w.scales.buf, w.scales.off, 1);
+    e.set_buffer(&w.lut_fp16.buf, w.lut_fp16.off, 2);
+    e.set_buffer(&sv_ref.buf, sv_ref.off, 3);
+    e.set_buffer(&x_rot.buf, x_rot.off, 4);
+    e.set_buffer(&y.buf, y.off, 5);
+    e.set_value(&params, 6);
+    e.set_buffer(&rates_ref.buf, rates_ref.off, 7);
+    e.set_buffer(&offs_ref.buf, offs_ref.off, 8);
+    e.dispatch_groups(
+        (u64::from(w.n >> 7), u64::from(rows.div_ceil(64)), 1),
+        (256, 1, 1),
+    );
     Ok(())
 }
 
@@ -787,6 +923,67 @@ mod tests {
         assert!(cb.failure().is_none());
         // a zero input through zero words is a zero output
         assert!(y.buf.bytes().iter().all(|b| *b == 0));
+    }
+
+    /// One prompt dispatch runs on the GPU (the FWHT rotation then the NAX
+    /// prefill), and its geometry gate refuses first. The buffers are
+    /// generously sized so an over-read by the 64-row block cannot escape.
+    #[test]
+    fn the_prompt_launch_runs_on_the_gpu() {
+        use crate::tfq5_format::{LUT_FP16_BYTES, LUT_FP16_OFFSET, build_canonical_pwv5};
+        let Some(gpu) = Gpu::open() else {
+            return;
+        };
+        let p = Pipelines::load(gpu.device()).unwrap();
+        let d = gpu.device();
+        let table = build_canonical_pwv5();
+        let w = Weight {
+            words: Ref {
+                buf: d.buffer_with_len(1536 * 4),
+                off: 0,
+            },
+            scales: Ref {
+                buf: d.buffer_with_len(2),
+                off: 0,
+            },
+            lut_fp16: Ref {
+                buf: d.buffer_with_data(&table[LUT_FP16_OFFSET..][..LUT_FP16_BYTES]),
+                off: 0,
+            },
+            su: None,
+            sv: None,
+            rowblk_rates: None,
+            rowblk_word_offs: None,
+            n: 128,
+            k: 128,
+            rate_x2: 6,
+        };
+        let x = Ref {
+            buf: d.buffer_with_len(64 * 128 * 2),
+            off: 0,
+        };
+        let x_rot = Ref {
+            buf: d.buffer_with_len(64 * 128 * 4),
+            off: 0,
+        };
+        let y = Ref {
+            buf: d.buffer_with_len(64 * 128 * 2),
+            off: 0,
+        };
+        let mut pass = Pass::open(CommandBuffer::from_queue(&gpu.queue()));
+        {
+            let e = pass.encoder().unwrap();
+            assert_eq!(
+                encode_prompt_nax(&p, &e, &w, &x, &x_rot, &y, 0, 128, 128, false, false),
+                Err(LaunchError::Tfq5(Error::InvalidTfq5Geometry))
+            );
+            encode_prompt_nax(&p, &e, &w, &x, &x_rot, &y, 1, 128, 128, false, false).unwrap();
+        }
+        pass.end();
+        let cb = pass.command().clone();
+        cb.commit();
+        cb.wait_within(5_000).unwrap();
+        assert!(cb.failure().is_none());
     }
 
     /// The MoE source compiles into its three pipelines on this Mac.
