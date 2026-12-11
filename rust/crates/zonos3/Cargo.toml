@@ -1,0 +1,9 @@
+[package]
+name = "tensorfold-zonos3"
+description = "Zonos 3: the host side (port of zig/src/families/zonos3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
