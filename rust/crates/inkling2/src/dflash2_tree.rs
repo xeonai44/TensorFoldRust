@@ -449,7 +449,7 @@ pub struct HeapEntry {
 /// The heap's capacity (dflash2_tree.zig:290).
 pub const MAX_HEAP: usize = MAX_CHILDREN * MAX_WIDTH;
 
-const NO_EDGE_IDX: u8 = 255;
+pub(crate) const NO_EDGE_IDX: u8 = 255;
 
 /// The heap order: score, then parent, position and index
 /// (dflash2_tree.zig:283 heapBetter).
@@ -880,6 +880,11 @@ pub fn build_tree(
 
 // The coupled re-exports (dflash2_tree.zig:532-541) follow with
 // dflash2_tree_coupled.zig.
+
+pub use crate::dflash2_tree_coupled::{
+    TreeMeta, build_coupled_tree, build_meta, commit_conv_indices, coupled_row_probs,
+    coupled_unary_conf, is_linear_prefix, linear_meta, validate_path,
+};
 
 #[cfg(test)]
 mod tests {
