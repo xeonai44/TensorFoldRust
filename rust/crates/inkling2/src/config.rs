@@ -289,7 +289,7 @@ fn fixed(
         return Ok(());
     }
     why.set(format!(
-        "{key} must {}: the engine runs no other layout",
+        "{key} must be {}: the engine runs no other layout",
         if want { "true" } else { "false" }
     ));
     Err(Error::Unsupported)
@@ -914,5 +914,28 @@ mod tests {
         assert_eq!(why.text(), "config.json is not an object");
         assert!(matches!(parse(b"{", &mut why), Err(Error::BadConfig)));
         assert_eq!(why.text(), "config.json is not JSON");
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+    const MINI: &[u8] = include_bytes!("../tests/fixtures/mini_config.json");
+    fn refused(from: &str, to: &str, says: &str) {
+        let text = std::str::from_utf8(MINI).unwrap();
+        assert_eq!(text.matches(from).count(), 1);
+        let mut why = Why::default();
+        assert!(parse(text.replace(from, to).as_bytes(), &mut why).is_err());
+        assert!(why.text().contains(says), "{}", why.text());
+    }
+    #[test]
+    fn the_loop_refusals_are_named() {
+        refused("\"is_varloop\": false", "\"is_varloop\": true", "is_varloop must be false");
+        refused("\"core_start\": 6", "\"core_start\": 0", "must start after layer 0");
+        refused("\"core_start\": 6", "\"core_start\": 7", "multiples of the 6-layer");
+        refused("\"core_end\": 18", "\"core_end\": 24", "multiples of the 6-layer");
+        refused("\"core_end\": 18,", "\"core_end\": 30,", "fit inside the 24 physical layers");
+        refused("Inkling2LoopForConditionalGeneration", "Inkling2ForConditionalGeneration", "model_type and architectures must match");
+        refused("\"model_type\": \"inkling2_loop\"", "\"model_type\": \"inkling2\"", "model_type and architectures must match");
     }
 }
