@@ -120,6 +120,38 @@ pub fn budget(max_tokens: u32) -> Result<u32, SizeError> {
     best.ok_or(SizeError::TooFewTokens)
 }
 
+/// A decoded RGB image (upstream `picture.Rgb`).
+#[derive(Clone, Copy, Debug)]
+pub struct Rgb<'a> {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: &'a [u8],
+}
+
+/// `convert_image_to_patches` after `np_rescale` at `side` px, in
+/// patches_merge's order: patch, then row, column and channel, values in
+/// `[0, 1]` (image.zig:80 patches).
+pub fn patches(src: Rgb<'_>, side: usize) -> Vec<f32> {
+    let gh = src.height / side;
+    let gw = src.width / side;
+    let width = 3 * side * side;
+    let mut out = vec![0f32; gh * gw * width];
+    for py in 0..gh {
+        for px in 0..gw {
+            for y in 0..side {
+                for x in 0..side {
+                    for c in 0..3 {
+                        let v = src.pixels[((py * side + y) * src.width + px * side + x) * 3 + c];
+                        out[(py * gw + px) * width + (y * side + x) * 3 + c] =
+                            (f64::from(v) * (1.0 / 255.0)) as f32;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,5 +185,29 @@ mod tests {
         assert_eq!(budget(256).unwrap(), 140);
         assert_eq!(budget(70).unwrap(), 70);
         assert_eq!(budget(69).err(), Some(SizeError::TooFewTokens));
+    }
+
+    /// The patch conversion is patch-major, row-major inside a patch, RGB,
+    /// in [0, 1] (upstream image.zig:80, no test in the file).
+    #[test]
+    fn the_patches_are_row_major_rgb_scaled() {
+        let px = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        let src = Rgb {
+            width: 2,
+            height: 2,
+            pixels: &px,
+        };
+        // side 1: four one-pixel patches in row order
+        let out = patches(src, 1);
+        assert_eq!(out.len(), 4 * 3);
+        assert_eq!(out[..3], [1.0 / 255.0, 2.0 / 255.0, 3.0 / 255.0]);
+        assert_eq!(out[3..6], [4.0 / 255.0, 5.0 / 255.0, 6.0 / 255.0]);
+        assert_eq!(out[6..9], [7.0 / 255.0, 8.0 / 255.0, 9.0 / 255.0]);
+        // side 2: one patch, the image's rows inside it
+        let out = patches(src, 2);
+        assert_eq!(out.len(), 3 * 4);
+        assert_eq!(out[0], 1.0 / 255.0);
+        assert_eq!(out[3], 4.0 / 255.0);
+        assert_eq!(out[6], 7.0 / 255.0);
     }
 }
