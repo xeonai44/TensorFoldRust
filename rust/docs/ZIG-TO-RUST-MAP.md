@@ -5827,3 +5827,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-twenty-second tranche of the synced census -- the GLM fit candidates)
 
 `families/glm/fit_candidates.zig`: the bounded host candidate dimensions -- the census (the exact endpoint then 256-token tiers, stream counts descending, bounded before iteration) and the advertised dimensions (reserve capacity, pooled block/pool usable rows, the tail, the zero-capacity refusal), with checked u32 arithmetic. All four upstream walks are mirrored (the unaligned endpoint walk, exact/fixed counts, the census bound and u32 extremes, the pooled and private advertisements). Glm 64/0, workspace 2058/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-twenty-third tranche of the synced census -- the GLM vision tower config)
+
+`families/glm/vision_config.zig`: the image tower's shape and config reading -- the fixed geometry (widths, heads, layers, merger, patch/temporal/merge and the patch width), the limits, and the `Config` parse: vision_config's ten checked integers and silu activation, the optional eps/swiglu limit, the root image token ids (and the video triple when all three read), then the processor's patch sizes, expand factor, mean/std and token bounds. Upstream has no walks; the port adds three (the full tower and processor with the optional-processor defaults, the tower-less None, and the wrong-shape/activation/processor/JSON refusals). Glm 67/0, workspace 2061/0, strict all-target clippy clean.
