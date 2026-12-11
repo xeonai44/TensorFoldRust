@@ -1010,3 +1010,21 @@ mod refusal_layers {
         refused(REAL, "\"n_layers_per_attn_res_block\":", "\"n_layers_per_block\":", "n_layers_per_attn_res_block");
     }
 }
+
+#[cfg(test)]
+mod refusal_geometry {
+    use super::*;
+
+    fn tiny(from: &str, to: &str, says: &str) {
+        let text = std::str::from_utf8(include_bytes!("../tests/fixtures/tiny_config.json")).unwrap();
+        let mut why = Why::default();
+        assert!(parse(text.replace(from, to).as_bytes(), &mut why).is_err());
+        assert!(why.text().contains(says), "{}", why.text());
+    }
+
+    #[test]
+    fn the_expert_geometry_refusals_are_named() {
+        tiny("\"hidden_size\": 128,\n    \"num_hidden_layers\": 12", "\"hidden_size\": 100,\n    \"num_hidden_layers\": 12", "hidden_size 100 is not a multiple of 32");
+        tiny("\"intermediate_size\": 128,\n    \"mlp_gate_softcap\"", "\"intermediate_size\": 100,\n    \"mlp_gate_softcap\"", "intermediate_size 100 is not a multiple of 32");
+    }
+}

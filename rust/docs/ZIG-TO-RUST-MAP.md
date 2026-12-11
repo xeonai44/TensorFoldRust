@@ -5727,3 +5727,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, six-hundred-ninety-eighth tranche of the synced census -- the Inkling 2 layer-list refusal)
 
 `families/inkling2/config_test.zig:136-138`'s layer-list walks: a `local_layer_ids` entry swapped to a global layer is refused as `Layout` ("global, repeated or missing layer"), and a renamed `n_layers_per_attn_res_block` key is `BadConfig` naming it. Inkling2 55/0, workspace 1980/0, strict all-target clippy clean.
+
+## Ported (Phase 3, six-hundred-ninety-ninth tranche of the synced census -- the Inkling 2 geometry refusals)
+
+`families/inkling2/config_test.zig:141-145`'s expert-geometry walks: a hidden width and an intermediate width off the 32-element quantized group are each refused as `Layout` with the width named. Inkling2 56/0, workspace 1981/0, strict all-target clippy clean.
