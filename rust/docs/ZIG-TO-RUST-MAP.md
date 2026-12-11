@@ -5699,3 +5699,7 @@ The shared config's `fixed` sentence now matches upstream ("must be false"), and
 ## Ported (Phase 3, six-hundred-ninety-first tranche of the synced census -- the Qwen4 device-weight model wrappers)
 
 `families/qwen4/device_weights.zig:79-90`'s `measureFor` and `openFor`: the model's placed bytes plus the embedding's device bytes when it rides the device (an overflow refused), and the model part opened at an explicit residency. The reconciliation's last two host-side names are now present. Qwen4 150/0, workspace 1975/0, strict all-target clippy clean.
+
+## Ported (Phase 3, six-hundred-ninety-second tranche of the synced census -- the CUDA TFQ5 Split-K decode launch)
+
+`cuda/tfq5.zig:221-272`'s `matvecDecode` over the ported `Kernels`: the decode plan (geometry, Split-K, partials), the partials pointer only when splitting, the packed GU arguments for the uniform or mixed kernel, the main launch at its planned grid, and the sv reduction at its planned grid when Split-K ran. Device-gated (no CUDA device here), compiled and gated only; the host plan it drives is already walked. Cuda 40/0, workspace 1975/0, strict all-target clippy clean.
