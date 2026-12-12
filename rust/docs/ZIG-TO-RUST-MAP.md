@@ -5967,3 +5967,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-fifty-seventh tranche of the synced census -- the Qwen 27B draft block)
 
 `native/qwen27_draft_block.zig`: the lone stream's adaptive DFlash2 block rows -- the wide/narrow widths, the calm-round and depth thresholds, the rule (start wide, reset on a deep round, hold on a middling one, narrow after eight calm ones), the lone stream's owner-bound rule with its narrow/wide round counts, reset and drop (keeping the enable), and the landed count over a kept path's tree rows. All five upstream walks are mirrored (the calm run, the depth-five hold and deep widen, off counting nothing, a new stream starting wide, and the tree-row count). Native 62/0, workspace 2182/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-fifty-eighth tranche of the synced census -- the zebin .ze_info reader)
+
+`core/contract/zebin.zig`: the Intel zebin's `.ze_info` section -- the ELF64 little-endian header checks, the section header walk finding the section by type (not name), the bounds check on its offset and size, the refusal for a plain ELF and for a missing or truncated section, and the test image builder. Upstream's walk is mirrored (found by type, a non-ELF refused, an empty section and a truncated one). Core 435/0, workspace 2183/0, strict all-target clippy clean.
