@@ -1893,6 +1893,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-ernie55"
+version = "0.1.0-phase0"
+
+[[package]]
 name = "tensorfold-fabric"
 version = "0.1.0-phase3"
 dependencies = [
