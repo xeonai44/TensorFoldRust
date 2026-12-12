@@ -1,0 +1,4 @@
+//! Idol: the host side (port of `zig/src/families/idol`).
+
+pub mod birefnet_erf;
+pub mod dino_config;

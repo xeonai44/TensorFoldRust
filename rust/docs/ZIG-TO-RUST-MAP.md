@@ -6067,3 +6067,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-eighty-second tranche of the synced census -- the Drama 3 common settings)
 
 `families/drama3/common.zig`: what both backends share -- the request options with their prefill capacity checks and chunk rows, the sampler with its greedy rule, the probe and audio sink callbacks, the streaming cadence, the statistics with their post-prefill rate, the monotonic clock (the workspace's fixed-epoch one), the millisecond difference and the probe row offset. The callback types are named aliases. All three upstream walks are mirrored (capacity, prefill rounds, probe rows), plus a sampler/stream walk. Drama3 8/0, workspace 2236/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-eighty-third tranche of the synced census -- the Idol host crate)
+
+`families/idol/dino_config.zig` + `birefnet_erf.zig` (a new `tensorfold-idol` crate): DINOv3 ViT-H+/16's geometry at 1024 square (width, heads, ffn, layers, patch grid, prefix rows, eps, rope, patch width, tensor count) and the timm snapshot check (architecture and feature width), plus the BiRefNet erf approximation (the Maclaurin series under one, the erfc tail fit past it, saturating and NaN-preserving). Both upstream walks are mirrored (the timm config with its refusals and counts, and the erf's 1.6-ulp bound against libm with oddness and saturation). Idol 2/0, workspace 2238/0, strict all-target clippy clean.
