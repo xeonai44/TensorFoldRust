@@ -14,6 +14,7 @@ pub mod context;
 pub mod cublaslt;
 pub mod driver;
 pub mod fp8;
+pub mod gpu_builds;
 pub mod graph;
 pub mod grouped;
 pub mod kernels;
