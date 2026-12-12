@@ -6299,3 +6299,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-fortieth tranche of the synced census -- the mHC CPU reference)
 
 `cuda/mhc_ref.zig` → `crates/cuda/src/mhc_ref.rs`: the CPU reference for two-stream mHC with explicit BF16 rounding -- `bf` (NaN kept as a quiet payload), the strict log-sum-exp, `sinkhorn` (alternating row/column passes then exponentials), `enter`/`leave` (the doubled residual round), `route` (inverse-norm scaling, eight logits, the pre/post sigmoids, the Sinkhorn mix and the collapsed branch), `collapse` (BF16-weighted streams with the optional pre-scale), the pairwise `reduce` and `merge` (the fused multiply-add and post-weighted branch). All eight upstream walks are mirrored (Sinkhorn's fixture and iteration count; pre-scale; enter/leave; the route/merge fixture; the four planted omissions; positive zero; the BF16 coefficients).
+
+## Ported (Phase 3, eight-hundred-forty-first tranche of the synced census -- the slide panel)
+
+`server/slide_panel.zig` → `crates/server/src/slide_panel.rs`: the fixed original held-out prompts for cumulative drift (none used to fit a lesson) -- 115 unrelated questions, 15 private-choice controls and 20 questions about fictional neighbours, copied by a generator from the upstream source and verified identical table by table. Upstream has no walk; the port adds one pinning the three sizes, non-emptiness, uniqueness across all tables, and the controls'/neighbours' registers.
