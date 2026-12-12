@@ -5955,3 +5955,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-fifty-fourth tranche of the synced census -- the MiniMax-M3 checkpoint names)
 
 `families/minimax_m3/names.zig`: both checkpoint trees' names in loader read order -- the MLX and EXL3 layouts, the module/tensor kinds, the 28 roles, the roots, layer stems and per-tree module names, the top-level entries (MLX before its layers, the pack after) and the per-layer attention, norm, dense-MLP or MoE entries (stacked for MLX, individual for the pack), plus the pack's per-expert leaf. The sink is a trait. The upstream walk is mirrored with the folded fixtures (byte-identical, header-pinned count and sha256): both trees' 22962 names unfold to exactly what the map emits.
+
+## Ported (Phase 3, seven-hundred-fifty-fifth tranche of the synced census -- the Qwen 27B verification window)
+
+`native/qwen27_window.zig`: the target verification width independent of the masked drafter block -- the 64-row capacity, the draft-node count, the proposal bound (a lone stream's full tree, shared grants capped at 15/31, zero-grant and one-room pauses), the checked 0/1 switches (copies, lanes) with their fallbacks and startup messages, the requested 16/32/64 window, the serial-tail and copy-match rules, and the startup line. All ten upstream walks are mirrored. Native 50/0, workspace 2170/0, strict all-target clippy clean.
