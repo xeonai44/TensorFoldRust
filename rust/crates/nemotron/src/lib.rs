@@ -15,6 +15,7 @@
 
 pub mod cuda_prompt_cuts;
 pub mod config;
+pub mod geo_source;
 pub mod xpu_config;
 pub mod config_bolt;
 pub mod limits;
