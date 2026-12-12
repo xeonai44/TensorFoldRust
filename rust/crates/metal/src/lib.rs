@@ -23,6 +23,7 @@ pub mod gpu_profile;
 pub mod icb;
 pub mod keepalive;
 pub mod library;
+pub mod mac_library;
 pub mod objc;
 pub mod owned_pass;
 pub mod pass_metrics;
