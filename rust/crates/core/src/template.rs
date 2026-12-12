@@ -9,7 +9,7 @@
 //! pinned checkpoint's 153-line template (macros, `namespace()`, `raise_exception`,
 //! `tojson`) exercises without modification (ADR-015).
 
-use minijinja::{context, Environment, ErrorKind, Value as JValue};
+use minijinja::{Environment, ErrorKind, Value as JValue, context};
 use serde_json::Value as Json;
 use std::path::Path;
 
@@ -25,9 +25,7 @@ pub enum TemplateError {
 impl std::fmt::Display for TemplateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            TemplateError::NoTemplate => {
-                f.write_str("the model folder ships no chat template")
-            }
+            TemplateError::NoTemplate => f.write_str("the model folder ships no chat template"),
             TemplateError::Render(message) => write!(f, "{}", message),
         }
     }
@@ -61,8 +59,7 @@ impl ChatTemplate {
     pub fn source(&self) -> &str {
         // The environment owns the template; its source is borrowed for the
         // environment's lifetime, which is the ChatTemplate's own.
-        let env: &minijinja::Environment<'static> =
-            unsafe { std::mem::transmute(&self.env) };
+        let env: &minijinja::Environment<'static> = unsafe { std::mem::transmute(&self.env) };
         env.get_template("chat")
             .map(|t| t.source().to_string())
             .unwrap_or_default()
@@ -76,14 +73,11 @@ impl ChatTemplate {
             .ok()
             .or_else(|| {
                 // The chat_template may live inline in tokenizer_config.json.
-                let config: Json =
-                    serde_json::from_str(&std::fs::read_to_string(dir.join("tokenizer_config.json")).ok()?)
-                        .ok()?;
-                config
-                    .get("chat_template")?
-                    .as_str()?
-                    .to_string()
-                    .into()
+                let config: Json = serde_json::from_str(
+                    &std::fs::read_to_string(dir.join("tokenizer_config.json")).ok()?,
+                )
+                .ok()?;
+                config.get("chat_template")?.as_str()?.to_string().into()
             });
         if source.is_none() {
             // The pinned Qwen3.5 ships the template as a file; some folders keep
@@ -106,20 +100,26 @@ impl ChatTemplate {
             ),
         );
         // The Python string methods the shim's filters stand in for (ADR-015).
-        env.add_filter("lstrip", |value: minijinja::value::Value, chars: Option<String>| -> String {
-            value
-                .as_str()
-                .unwrap_or_default()
-                .trim_start_matches(&chars.unwrap_or_default())
-                .to_string()
-        });
-        env.add_filter("rstrip", |value: minijinja::value::Value, chars: Option<String>| -> String {
-            value
-                .as_str()
-                .unwrap_or_default()
-                .trim_end_matches(&chars.unwrap_or_default())
-                .to_string()
-        });
+        env.add_filter(
+            "lstrip",
+            |value: minijinja::value::Value, chars: Option<String>| -> String {
+                value
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim_start_matches(&chars.unwrap_or_default())
+                    .to_string()
+            },
+        );
+        env.add_filter(
+            "rstrip",
+            |value: minijinja::value::Value, chars: Option<String>| -> String {
+                value
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim_end_matches(&chars.unwrap_or_default())
+                    .to_string()
+            },
+        );
         env.set_keep_trailing_newline(false);
         env.add_template_owned("chat", source)
             .map_err(|e| TemplateError::Render(e.to_string()))?;
@@ -157,7 +157,6 @@ impl ChatTemplate {
             .map_err(|e| TemplateError::Render(template_message(&e)))
     }
 }
-
 
 /// The Python string-method shim: minijinja has no `str.startswith`/`split`/
 /// `lstrip` methods, so the ones the HF templates call become the equivalent
@@ -384,7 +383,11 @@ mod tests {
         let on = template
             .render(
                 &messages,
-                RenderOptions { add_generation_prompt: true, enable_thinking: true, ..RenderOptions::default() },
+                RenderOptions {
+                    add_generation_prompt: true,
+                    enable_thinking: true,
+                    ..RenderOptions::default()
+                },
             )
             .unwrap();
         // The thinking tag's own newline is the literal's, kept past the
@@ -397,7 +400,10 @@ mod tests {
         let without = template
             .render(
                 &messages,
-                RenderOptions { add_generation_prompt: false, ..RenderOptions::default() },
+                RenderOptions {
+                    add_generation_prompt: false,
+                    ..RenderOptions::default()
+                },
             )
             .unwrap();
         assert_eq!(
@@ -427,7 +433,10 @@ mod tests {
     /// `raise_exception` surfaces the template's own refusal.
     #[test]
     fn a_templates_refusal_is_its_message() {
-        let dir = temp_template("refusal", "{{- raise_exception('No messages provided.') -}}");
+        let dir = temp_template(
+            "refusal",
+            "{{- raise_exception('No messages provided.') -}}",
+        );
         let template = ChatTemplate::open(&dir).unwrap();
         let err = template.render(&[], RenderOptions::default()).unwrap_err();
         assert!(err.to_string().contains("No messages provided."));
@@ -448,10 +457,17 @@ mod tests {
         let text = template
             .render(
                 &messages,
-                RenderOptions { add_generation_prompt: true, enable_thinking: false, ..RenderOptions::default() },
+                RenderOptions {
+                    add_generation_prompt: true,
+                    enable_thinking: false,
+                    ..RenderOptions::default()
+                },
             )
             .unwrap();
         assert!(text.contains("hi"), "{}", text);
         assert!(text.contains("<|im_start|>assistant"), "{}", text);
     }
 }
+
+/// Request byte ranges travel with strings (port of `zig/src/core/template/provenance.zig`).
+pub mod provenance;

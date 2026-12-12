@@ -6019,3 +6019,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-seventieth tranche of the synced census -- the variant identity)
 
 `native/variant_identity.zig`: the persisted serving namespace -- the variant hash (name order, each variant's text and binding lists with lengths and words, the loaded-variants tag) and the rotary policy (capacity, factor bits, fp32 flag, the tag), both over the ported Zig Wyhash. The variant record is a borrowed struct. Both upstream walks are mirrored (the identity moved by text and each binding list, independent of insertion order; the policy moving with capacity and precision). Native 71/0, workspace 2212/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-seventy-first tranche of the synced census -- the template provenance)
+
+`core/template/provenance.zig`: request byte ranges travelling with strings -- the sorted disjoint span pairs, the address-based substring offset, the string with its spans (whole-request derivation, binary-searched overlap, clipped slices and substring parts), the monotone cursor reusing visited ranges, and the render buffer that offsets appended spans. Rust's ownership replaces the render arena: a string owns its spans, so upstream's accumulator back-pointer and retain-before-append are not needed. Upstream has no walks; the port adds three (spans with slice/overlap/part, the cursor's reuse, and the buffer's offsets). Core 444/0, workspace 2215/0, strict all-target clippy clean.
