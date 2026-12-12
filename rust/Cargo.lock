@@ -2072,6 +2072,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-qwen3-asr"
+version = "0.1.0-phase0"
+
+[[package]]
 name = "tensorfold-qwen35"
 version = "0.1.0-phase0"
 dependencies = [

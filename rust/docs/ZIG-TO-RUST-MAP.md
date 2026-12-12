@@ -6095,3 +6095,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-eighty-ninth tranche of the synced census -- the Ernie 5.5 HCA)
 
 `families/ernie5_5/hca.zig`: the HCA compressor and attention -- the head/ratio/nope/rope widths, the compress shape check (grid, strides, i64 reach), the f32 angle, the softmax pool, the RMSNorm and GPT-J turn of a compressed row, the inverse turn, the inverse-rope and gate grid checks, the sliding window and compressed-row key counts, the chunked attention shape check and the sink-weighted attention, and VHA's post-mix with its shape checks, over the shared exact sum. Upstream has no walk; the port adds one (shapes, window math, the pool/compress row, attention and VHA on flat inputs, and the rope round trip). Ernie55 6/0, workspace 2247/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-ninetieth tranche of the synced census -- the Qwen3 ASR host crate)
+
+`families/qwen3_asr/wav.zig` (a new `tensorfold-qwen3-asr` crate): the RIFF WAV clip reader the package uses (16 kHz mono soundfile float32) -- chunk walking with the padded chunk lengths, the fmt fields, the mono and rate refusals, PCM16 as v/32768 and float32 bit casts, the encoding refusal and the malformed-chunk errors. Upstream's walk is mirrored (a PCM16 clip and a refused rate), plus a refusal walk. Qwen3_asr 2/0, workspace 2249/0, strict all-target clippy clean.
