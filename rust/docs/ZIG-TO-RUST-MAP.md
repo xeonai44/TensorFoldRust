@@ -6219,3 +6219,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-twentieth tranche of the synced census -- the CUDA startup rows)
 
 `native/cuda_startup.zig` → `crates/cli/src/cuda_startup.rs`: the startup text's pass-size policy -- the `Family` trait (the family's static `prompt_rows`) and the `Loaded` trait (an engine that may return its own), with `rows` taking the loaded value when returned and the family's declared value otherwise. Upstream's `format` string is deliberately not duplicated: the startup line is already built in `serve_cuda.rs` (map row for `native/cuda.zig`). The upstream walk's cases are mirrored (the Flash Next loaded chunk winning, Nemotron keeping 4096). Native 48/0, workspace 2298/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-twenty-first tranche of the synced census -- the GLM decode settings)
+
+`families/glm/cuda_decode_settings.zig` → `crates/glm/src/cuda_decode_settings.rs`: the exact decode paths' strict, default-on switches read before ranks agree and graphs capture -- `shared_expert` and `gather_post` over an injected getter, each on when unset, exact "0"/"1" overrides, and every other value refused with upstream's `problem` text (the Zig out-parameter becomes the error's `problem()`). Upstream has no walk; the port adds one pinning the default-on, the exact overrides, and each switch's own refusal. Glm 76/0, workspace 2299/0, strict all-target clippy clean.
