@@ -25,6 +25,7 @@ pub mod launch;
 pub mod memory;
 pub mod module;
 pub mod nccl;
+pub mod priority_copies;
 pub mod qlinear;
 pub mod qmmf_part_bytes;
 pub mod segments;
