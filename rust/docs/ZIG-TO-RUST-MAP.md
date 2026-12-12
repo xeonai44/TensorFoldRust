@@ -6311,3 +6311,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-forty-third tranche of the synced census -- the DFloat11 fixtures)
 
 `core/dfloat11_fixtures.zig` → `crates/core/src/dfloat11_fixtures.rs`: the small DFloat11 groups for the reader's tests (each encoded and decoded back before it was written upstream) -- the `Group` record (name, block shape, table/element/member counts, the LUT, exponent, sign-mantissa, output-position, gap, split-position and wanted buffers) and the four groups, every byte buffer generated from the upstream literals and verified byte-for-byte. Upstream has no walk (the fixtures are the test); the port adds one pinning the group count and that each carries its buffers.
+
+## Ported (Phase 3, eight-hundred-forty-fourth tranche of the synced census -- the reply code scanner)
+
+`server/reply_code.zig` → `crates/server/src/reply_code.rs`: the linear-time Markdown inline code-span and fenced code-block scanner so quoted call markup stays prose -- the `Status` (outside, skip to, pending), the `Scanner` state (position, open kind/length/scan, the run bit sets and the dead-region marks), `jump_to`, `check` (monotone positions, so O(N)), the fence-line/body and inline resumes, the run recording and deadness, and the private line/runs helpers. Upstream's 10,000-text differential walk is mirrored: a one-pass finished scan and an incremental streaming scan must agree, with the splitmix stand-in for `std.Random.DefaultPrng`.
