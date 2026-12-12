@@ -16,6 +16,7 @@ pub mod copy_source_sync;
 pub mod cublaslt;
 pub mod driver;
 pub mod experts_prompt_layout;
+pub mod fp64_probe_config;
 pub mod fp8;
 pub mod gpu_builds;
 pub mod graph;
