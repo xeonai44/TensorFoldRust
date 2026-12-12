@@ -6327,3 +6327,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-forty-seventh tranche of the synced census -- the flat TOML)
 
 `server/toml_flat.zig` → `crates/server/src/toml_flat.rs`: the strict TOML 1.0 subset for flat settings files -- the scalar/value/entry records, the line-and-message problem (upstream's out-parameter becomes the error), the reader over the text (blanks, the CRLF rule, comments with the control gate, bare and quoted keys, values with string-only arrays, the array gap, the scalar tokenizer with the decimal number grammar and the cleaned text, and the basic/literal string decoder with its escapes and Unicode scalar validation), and the BOM/UTF-8 gates. Upstream has no walk; the port adds four (flat settings in order, escape decoding and cleaned numbers, the refusal messages with their lines, and the UTF-8 gate).
+
+## Ported (Phase 3, eight-hundred-forty-eighth tranche of the synced census -- the macOS library names)
+
+`platform/mac_library.zig` → `crates/metal/src/mac_library.rs` (the macOS host crate, under ADR-044's fold-into-the-owner principle): dyld's working-directory search left out of a bare library name -- the `Api` trait (load and variable; upstream's `comptime` type), and `open`, which takes a path as given and otherwise tries only full-path folders from DYLD_LIBRARY_PATH then DYLD_FALLBACK_LIBRARY_PATH (default /usr/lib), never the working directory. Upstream's walk is mirrored (nothing set; relative and empty folders skipped; a given path handed over as-is).
