@@ -9,6 +9,7 @@
 pub mod gates;
 pub mod rows;
 pub mod text_pair;
+pub mod zebin;
 
 /// Where an accumulation rounds.
 ///
