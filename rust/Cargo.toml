@@ -33,6 +33,7 @@ members = [
     "crates/h3",
     "crates/ling",
     "crates/radio",
+    "crates/dory",
 ]
 
 [workspace.package]
