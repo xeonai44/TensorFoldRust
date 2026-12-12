@@ -8,6 +8,7 @@
 //! (`fake`, `link_fake`, `sendrecv_fake`) run the logic in-process, so
 //! every layer tests on one Mac before the link's hardware exists.
 
+pub mod alloc_cap;
 pub mod collective;
 pub mod cost;
 pub mod decoder;
