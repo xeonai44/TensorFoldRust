@@ -59,6 +59,7 @@ pub mod responses_translate;
 pub mod tool_json_close;
 pub mod tool_parse;
 pub mod tokens;
+pub mod speech_register;
 pub mod toml_flat;
 pub mod tool_params;
 pub mod tool_stream;
