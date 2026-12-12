@@ -6135,3 +6135,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-ninety-ninth tranche of the synced census -- the Ling host crate)
 
 `families/ling/cpu_gguf_lanes.zig` + `gguf_names.zig` (a new `tensorfold-ling` crate): the exact GGUF block kernels' lane helpers (the little-endian u16 and f16 loads, the eight-wide f32 load, the low/high halves of u8 and i8 vectors, the u8/i8 widening and the bit expansion) as fixed-size array operations, and the tiny bailingmoe3 GGUF's source layout plan (the role record, the per-layer dense/MoE attention mappings, the shared MLA key/value tensor under distinct roles, the routed-expert and shared-expert projections, the per-entry rank and padded dims). Upstream's plan walk is mirrored (526 unique source identities with the role counts) and the lane helpers get a walk upstream lacks. Ling 2/0, workspace 2268/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundredth tranche of the synced census -- the RADIO host crate)
+
+`families/radio/position.zig` (a new `tensorfold-radio` crate): the position-add kernel's host reference -- the bilinear tap with half-pixel centres, edge clamping and the neighbour guard, and the rows that resize the table to the longer grid side and crop the first rows and columns. Upstream's walk is mirrored (the identity at the table's own size, the crop agreeing with the square's resize, and the quarter-way interpolation). Radio 1/0, workspace 2269/0, strict all-target clippy clean.
