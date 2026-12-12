@@ -5995,3 +5995,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-sixty-fourth tranche of the synced census -- the Drama 3 budgets)
 
 `native/drama_budget.zig`: Drama 3's frame and prompt budgets and Metal shape refusals -- the context window (1025..8192), the explicit frame bound and its prompt-room check, the stock low-context clamp, the prompt cap, and the shape problems (window, one device per engine, no speed-up, 1..8 speech frame lanes). All four upstream walks are mirrored (every context's defaults, every boundary's exact frames, the bounded explicit budgets, and the shape refusals). Native 66/0, workspace 2198/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-sixty-fifth tranche of the synced census -- the RoCE multi-HCA guard)
+
+`fabric/tp/roce_multi_guard.zig`: every RoCE post's bounds before the verb -- the HCA, flag-stride, world and slot limits, the 1 MiB write ceiling, the peer order, the per-rank region layout (offsets for send/receive slots and per-source flags, canonicalized) with its accessors, and the stripe split that tiles a slot over the HCAs and proves each stripe and flag inside its slot and the registered region before any verb. All three upstream walks are mirrored (the two-HCA tiling, the malformed-post refusals, and four ranks landing in source order). Fabric 121/0, workspace 2201/0, strict all-target clippy clean.
