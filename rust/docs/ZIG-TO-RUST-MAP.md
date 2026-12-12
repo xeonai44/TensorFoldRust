@@ -6251,3 +6251,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-twenty-eighth tranche of the synced census -- the Inkling2 reset batch)
 
 `families/inkling2/metal/reset_batch.zig` → `crates/inkling2/src/reset_batch.rs`: the opt-in reset batching arguments, strides in elements and never changing chunking -- the hidden width, block slots and row maximum; the `CopyArgs` for a row count; the `CachedARRows` strides with their upstream defaults and the `output_offset` arithmetic; and `cached_ar_rows`. Upstream has no walk; the port adds one pinning the arguments, the strides, the default and the offsets, plus the range assertions. Inkling2 122/0, workspace 2310/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-twenty-ninth tranche of the synced census -- the DFlash absorb batch)
+
+`families/dflash/absorb_batch.zig` → `crates/dflash/src/absorb_batch.rs`: which streams' new taps share one absorb pass and where each stream's rows sit in it -- the `Span` record, the 128-row maximum, and `plan`, which walks the streams in order (zero streams skipped), refuses a round past the maximum or with fewer than two absorbing streams, and writes each span's first row and count. Both upstream walks are mirrored (stream order with uneven rows; the one-stream and over-128 refusals). Dflash 3/0, workspace 2312/0, strict all-target clippy clean.
