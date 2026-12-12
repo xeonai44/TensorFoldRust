@@ -191,6 +191,7 @@ pub mod snapshot_file;
 pub mod template;
 pub mod test_rng;
 pub mod tfq3_format;
+pub mod torch_zip;
 pub mod tfq5_format;
 #[cfg(test)]
 pub mod tfq5_fixtures;

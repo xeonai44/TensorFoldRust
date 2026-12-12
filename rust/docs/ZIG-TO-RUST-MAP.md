@@ -6103,3 +6103,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-ninety-first tranche of the synced census -- the Qwen3 ASR reference ops)
 
 `families/qwen3_asr/ref_ops.zig`: the tower reference's float64 operators -- the bf16 widen and nearest-even round with its rounding points, the bf16 tensor reader, the row-parallel worker, torch's Linear (bias optional) and LayerNorm, exact GELU with the series/continued-fraction erf, and bidirectional multi-head attention over a window with its 2048-row bound. Threads are scoped in the port; the rows divide the same way. All three upstream walks are mirrored (the bf16 ties, erf's known values and oddness, and the hand-sized linear/LayerNorm), plus an attention walk. Qwen3_asr 6/0, workspace 2253/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-ninety-second tranche of the synced census -- the torch zip archive)
+
+`core/torch_zip.zig`: a torch.save archive's zip container -- the member record, the little-endian word readers, the stored member read through its local header with a CRC-32 check, and the central directory: the EOCD tail search, the zip64 record when a count or offset is saturated, the 64 MiB bound, the per-entry walk with its extra-field zip64 overrides, the stored-only refusal and the member map. Upstream has no walks; the port adds one (a stored member round trip, a wrong CRC, a compressed member and a short file). Core 447/0, workspace 2254/0, strict all-target clippy clean.
