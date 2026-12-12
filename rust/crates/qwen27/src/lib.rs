@@ -25,6 +25,7 @@ pub mod projection;
 pub mod prompt_glue;
 pub mod prompt_gpu;
 pub mod prompt_state;
+pub mod prompt_taps;
 pub mod prompt_state_gpu;
 pub mod quant_gpu;
 pub mod runtime_sources;
