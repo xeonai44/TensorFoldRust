@@ -5991,3 +5991,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-sixty-third tranche of the synced census -- the Qwen 3.5 MTP prompt)
 
 `families/qwen3_5/cuda_mtp_prompt.zig`: the MTP prompt's tap scope -- the four modes, the tap state (mode, boundary, target epoch), the scope that sets the mode from the boundary and prompt end (or the taps/direct flags without one) and returns the previous config, the restore that leaves the epoch, and the local tap row that exists only when the boundary crosses the chunk. Both upstream walks are mirrored (the chunk-crossing boundary and the restore without an epoch rewind), plus the no-boundary modes. Qwen35 58/0, workspace 2194/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-sixty-fourth tranche of the synced census -- the Drama 3 budgets)
+
+`native/drama_budget.zig`: Drama 3's frame and prompt budgets and Metal shape refusals -- the context window (1025..8192), the explicit frame bound and its prompt-room check, the stock low-context clamp, the prompt cap, and the shape problems (window, one device per engine, no speed-up, 1..8 speech frame lanes). All four upstream walks are mirrored (every context's defaults, every boundary's exact frames, the bounded explicit budgets, and the shape refusals). Native 66/0, workspace 2198/0, strict all-target clippy clean.
