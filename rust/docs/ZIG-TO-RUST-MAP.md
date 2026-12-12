@@ -6039,3 +6039,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-seventy-fifth tranche of the synced census -- the KV progress lines)
 
 `families/deepseek_v41/kv/progress.zig`: when the round planner's log lines are due -- the thirty-second cadence and the long-prompt threshold, the queued waits (first wait at now, then a line every cadence carrying the total waited, and the admission's one-shot total), and the long prefills (a run's length and start, a restart when a damaged entry goes backwards, the token threshold, the since-last rate, and the whole prefill's closing line). Upstream's walk is mirrored (the wait cadence, a long prompt's repeated lines and close, a short prompt's silence, and a restart). Deepseekv41 25/0, workspace 2220/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-seventy-sixth tranche of the synced census -- the draft calibration)
+
+`families/deepseek_v41/draft/calib.zig`: the confidence head's correction per draft position (decayed kept drafts and summed confidence with a prior, clamped), the calibrated chance that never reaches one, the recording of a verified window, the siblings' per-rank version with its own bounds, and the acceptance report (reached/kept per position, first drafts by q bin, joint counters). Rust's `Vec` owns the position tables. Upstream's factor walk is mirrored, plus a sibling/report walk. Deepseekv41 27/0, workspace 2222/0, strict all-target clippy clean.
