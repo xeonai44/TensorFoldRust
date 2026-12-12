@@ -6059,3 +6059,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-eightieth tranche of the synced census -- the Drama 3 host crate)
 
 `families/drama3/speech_decode.zig` + `completion.zig` (a new `tensorfold-drama3` crate): the speech decode scheduling (a streamed reply flushes each range as it comes, a whole one only at the end or the limit) and the completion gate (every readback wait called, the first error returned after all, admission closed on failure, and storage released only once completion is proved). The decoder and owner seams are Rust traits. Both upstream walks are mirrored (whole speech matching streamed PCM, and a failed drain closing admission while retaining storage). Drama3 2/0, workspace 2230/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-eighty-first tranche of the synced census -- the Drama 3 codec schema)
+
+`families/drama3/codec_schema.zig`: the fixed FP32 codec geometry -- the vq table, the pre/post transformer stacks, the up/down convolutions, the decoder/encoder blocks with their channel halving/doubling and per-block strides, the residual units, and the upload check against the name's count. The name grammar is a bounded split with a parse per numeric field. Upstream's upload walk is mirrored, plus a table walk. Drama3 4/0, workspace 2232/0, strict all-target clippy clean.
