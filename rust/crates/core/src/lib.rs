@@ -83,6 +83,7 @@ pub mod nvfp4_round;
 pub mod rows_peak_allocator;
 pub mod rows_image;
 pub mod tfq5_vectors;
+pub mod train_mode;
 pub mod runtime_lora_config;
 #[cfg(target_os = "macos")]
 pub mod fsr_commands_metal;

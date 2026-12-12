@@ -6335,3 +6335,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-forty-ninth tranche of the synced census -- the drafter attention)
 
 `xpu/drafter_attention.zig` → `crates/lanes/src/drafter_attention.rs` (the lane core, under ADR-044's fold-into-the-owner principle): drafter key-window planning and the ordered score replay of its split-grid contract -- the window, rows, capacity and score stride; the `Window`; `keys` (rows in range, context start no later than the block, position inside it, the checked end, the ring-truncated first, the stride bound); and `replay` (the online softmax keeping the running maximum, in serial key order). All three upstream walks are mirrored (ring wrap and every block row with the refusals; the partial-sum merge losing serial bits; any grid staging preserving serial bits).
+
+## Ported (Phase 3, eight-hundred-fiftieth tranche of the synced census -- the training mode)
+
+`living/train_mode.zig` → `crates/core/src/train_mode.rs` (the shared crate, under ADR-044's fold-into-the-owner principle): what a training step does for both backends' trainers -- the `Mode` enum, `reads` (the input-only modes), the `Nudge` (three rows after their masks' layers), the answer `Result` (mean loss and recall), the `Seq` record with its defaults, the `Span` with its pass-row arithmetic, the `Answer` record, and `answers` packing each sequence's answer rows for the head.
