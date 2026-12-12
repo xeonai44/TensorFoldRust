@@ -5903,3 +5903,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-forty-first tranche of the synced census -- the FlashNext pair source)
 
 `families/flashnext/tp_source.zig`: the existing pair kernels as Metal source -- the post word, the post/poll helper, the argmax partial over a rank's vocabulary columns, the pick from both halves, the MTP id map, the wait word, the plain and merge stream updates, and the branch kernel; plus the host-synchronized prefix. Extracted mechanically from the upstream multiline literal, byte-identical (8876 bytes). Upstream has no walk; the port pins the eight kernels, the balanced braces, the exact byte count and the host prefix. Flashnext 223/0, workspace 2136/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-forty-second tranche of the synced census -- the FlashNext replay glue source)
+
+`families/flashnext/replay_glue_source.zig`: the unchanged embedded shader source the replay compilation uses -- the KV write and the prefetch touch kernels among its glue. Extracted mechanically from the upstream multiline literal, byte-identical (9387 bytes). Upstream has no walk; the port pins the kernels, the balanced braces, the trailing newline and the exact byte count. Flashnext 224/0, workspace 2137/0, strict all-target clippy clean.
