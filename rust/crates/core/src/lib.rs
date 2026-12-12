@@ -203,6 +203,7 @@ pub mod tfq5_metal_store;
 pub mod tfq5_tables;
 pub mod tfq3_row_signs;
 pub mod tokenizer;
+pub mod tokenizer_qwen2_slow;
 #[cfg(target_os = "macos")]
 pub mod tree_commit_gpu;
 pub mod tree_round;
