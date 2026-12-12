@@ -1,0 +1,7 @@
+[package]
+name = "tensorfold-hip"
+description = "HIP/ROCm host pieces (port of zig/src/hip)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
