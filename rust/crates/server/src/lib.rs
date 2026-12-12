@@ -65,6 +65,7 @@ pub mod tool_specs;
 pub mod messages;
 pub mod metrics;
 pub mod reply_code;
+pub mod multipart;
 pub mod reply_text;
 pub mod routes;
 pub mod warm;
