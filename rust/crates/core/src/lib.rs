@@ -71,6 +71,7 @@ pub mod fsr_arena;
 pub mod fsr_cache;
 pub mod fsr_catalog;
 pub mod fsr_commands;
+pub mod gguf_value;
 #[cfg(target_os = "macos")]
 pub mod fsr_commands_metal;
 #[cfg(target_os = "macos")]
