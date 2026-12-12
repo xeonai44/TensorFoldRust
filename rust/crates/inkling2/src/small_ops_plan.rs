@@ -212,7 +212,7 @@ fn round_f16(v: f64) -> f64 {
     }
 }
 
-fn ar_round(v: f64, accum: ArAccum) -> f64 {
+pub(crate) fn ar_round(v: f64, accum: ArAccum) -> f64 {
     match accum {
         ArAccum::None => v,
         ArAccum::F32 => f64::from(v as f32),
@@ -221,7 +221,7 @@ fn ar_round(v: f64, accum: ArAccum) -> f64 {
     }
 }
 
-fn ar_chain(terms: &[f64], sim: ArSum, stride: usize, first: usize) -> f64 {
+pub(crate) fn ar_chain(terms: &[f64], sim: ArSum, stride: usize, first: usize) -> f64 {
     let mut total: f64 = 0.0;
     let mut i = first;
     while i < terms.len() {
@@ -231,7 +231,7 @@ fn ar_chain(terms: &[f64], sim: ArSum, stride: usize, first: usize) -> f64 {
     total
 }
 
-fn ar_halves(terms: &[f64], sim: ArSum) -> f64 {
+pub(crate) fn ar_halves(terms: &[f64], sim: ArSum) -> f64 {
     if terms.is_empty() {
         return 0.0;
     }
@@ -245,7 +245,7 @@ fn ar_halves(terms: &[f64], sim: ArSum) -> f64 {
     )
 }
 
-fn ar_sum_in(terms: &[f64], sim: Option<ArSum>) -> f64 {
+pub(crate) fn ar_sum_in(terms: &[f64], sim: Option<ArSum>) -> f64 {
     if let Some(s) = sim {
         return match s.order {
             ArOrder::Sequential => ar_chain(terms, s, 1, 0),
