@@ -6259,3 +6259,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-thirtieth tranche of the synced census -- the HIP code object)
 
 `hip/code_object.zig` → `crates/hip/src/code_object.rs`: exact architecture selection that never substitutes a nearby GPU generation -- the `Image` (arch and bytes; upstream's type-level `align(8)` is a runtime property in Rust, noted), the selection `Error` enum, and `select`, which refuses an empty or unmatched architecture as unsupported, a second match as a duplicate, and an empty image as invalid. Both upstream walks are mirrored (the exact match with the three unsupported cases; the duplicate and empty refusals). Hip 8/0, workspace 2314/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-thirty-first tranche of the synced census -- the mHC signatures)
+
+`cuda/mhc_sig.zig` → `crates/cuda/src/mhc_sig.rs`: the SenseNova two-stream mHC CUDA launch argument kinds in source order -- the four signatures (enter, route, merge, leave) and `check`, a const assertion comparing a tuple's kinds against a signature (the argument-kind machinery is shared with `loop_sig`). Upstream's comptime test is mirrored (enter, route and leave check) plus a table walk; a mismatched tuple is a compile error, not a runtime test. Cuda 54/0, workspace 2315/0, strict all-target clippy clean.
