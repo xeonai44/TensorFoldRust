@@ -5927,3 +5927,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-forty-seventh tranche of the synced census -- the no-backend refusal)
 
 `native/no_backend.zig`: the refusal when no native backend serves a model type -- the ten types Python 0.6.6 serves, the serves check, and the two messages (the 0.6.6 install hint for a served type, the recipe-book/runbook pointer otherwise). Both upstream walks are mirrored (every served type's hint word for word, and an unserved type's message without 0.6.6). The message text also exists at three call sites; this is the module itself and routing them through it is a separate cleanup. Native 40/0, workspace 2147/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-forty-eighth tranche of the synced census -- the capped test allocator)
+
+`fabric/tp/alloc_cap.zig`: the test allocator that refuses past a byte cap and records it -- the remaining-bytes and over state, charging with a compare-exchange, the alloc refusal past the cap, the dealloc refund, and the realloc that refuses a growth past the cap, charges a successful one and refunds a shrink. The Zig `Allocator` vtable is Rust's `GlobalAlloc` over `System`, so an instance is usable in a test without being the global allocator. Upstream has no walk; the port adds one (the refusal and the free/shrink/refused-growth refunds). Fabric 118/0, workspace 2148/0, strict all-target clippy clean. Miri is unavailable on the pinned toolchain.
