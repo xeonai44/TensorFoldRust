@@ -6015,3 +6015,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-sixty-ninth tranche of the synced census -- the runtime LoRA config)
 
 `core/runtime_lora_config.zig`: the strict scalar-rank PEFT LoRA adapter config -- the rank/alpha/scale record with its target-module list, the validation (a positive rank below 2^usize, a finite non-negative alpha, scale exactly alpha/rank and finite, and a non-empty duplicate-free list without "all-linear"), the exact-or-dot-suffixed target matching, and the parser that refuses every unsupported PEFT variant (DoRA, rsLoRA, fan-in/fan-out, rank/alpha patterns, modules to save, a non-none bias) and derives the scale from the JSON. Upstream has no walks; the port adds two (the admitted adapter with its matching and the refusal matrix). Core 441/0, workspace 2210/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-seventieth tranche of the synced census -- the variant identity)
+
+`native/variant_identity.zig`: the persisted serving namespace -- the variant hash (name order, each variant's text and binding lists with lengths and words, the loaded-variants tag) and the rotary policy (capacity, factor bits, fp32 flag, the tag), both over the ported Zig Wyhash. The variant record is a borrowed struct. Both upstream walks are mirrored (the identity moved by text and each binding list, independent of insertion order; the policy moving with capacity and precision). Native 71/0, workspace 2212/0, strict all-target clippy clean.
