@@ -6343,3 +6343,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-fifty-first tranche of the synced census -- the Vulkan hazards)
 
 `vulkan/hazard.zig` (a new `tensorfold-vulkan` crate): the byte ranges dispatches in the open command buffer have read or written since the last barrier -- the `Range` by buffer handle, the fixed written (256) and read (1024) lists with the overflow flag, `clear`, `empty`, `conflicts` (a read of earlier writes, a write over earlier reads or writes, everything when full) and `add` (copying the ranges, marking full past the caps), with the private overlap test. Both upstream walks are mirrored (waiting overlaps versus disjoint ranges; the barrier clearing and a full list waiting).
+
+## Ported (Phase 3, eight-hundred-fifty-second tranche of the synced census -- the speech register)
+
+`server/speech_register.zig` → `crates/server/src/speech_register.rs`: the register guard deciding whether a phrase after the first opens far above the reply's other phrases -- Praat's parameter defaults, the `Rule` (semitones, high share, high cutoff) with `on` and `validate`, `jump` (the peak and finiteness gate, the averaged windows at the hop, the phrase runs with the rest split, each opening's median and high share, and the semitone excess over the other openings' median), the run's close, the median, the autocorrelation `pitch` (its parabolic peaks under the octave cost) and the eight-lane `dot`.
