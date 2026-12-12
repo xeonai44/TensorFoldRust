@@ -23,6 +23,7 @@ pub mod dense;
 pub mod drafts;
 pub mod drafts_cost;
 pub mod tp_seq;
+pub mod tp_source;
 pub mod verdict;
 pub mod xpu_shape;
 pub mod cuda_draft_affine;
