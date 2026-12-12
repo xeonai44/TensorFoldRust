@@ -6279,3 +6279,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-thirty-fifth tranche of the synced census -- the RoCE pair rule)
 
 `cuda/roce_pair_rule.zig` → `crates/cuda/src/roce_pair_rule.rs`: the /24 rule both RoCE paths pair HCAs by -- `same_net` (the GID's a.b.c compared), the `Pairs` and `Plan` records as const-generic types (Zig's comptime parameters), `pairs_of` (our k-th HCA on a /24 with the peer's k-th, a miss past the peer's count), and `plan` (equal non-zero stripes to every peer, each HCA used, this rank's record skipped). Both upstream walks are mirrored (the switch, the rails listed in reverse, the three-ring and its other side's view; the refusal matrix and the accepted plans).
+
+## Ported (Phase 3, eight-hundred-thirty-sixth tranche of the synced census -- the HIP agreement)
+
+`hip/agree.zig` → `crates/hip/src/agree.rs`: what a tensor-parallel group's ranks agree on -- the `Identity` hashes, the `Field` refusal words, the `Fault`, the wire records `Step` (ok/refuse with the 96-byte text) and `Verdict` (reason), `How`, `combine` (the first refusal by rank, else rank 0's values or the least), and the round `Vote`/`tally` (a failure stops all, a decline runs eagerly, an unknown word fails). All three upstream walks are mirrored (the verdict cases and the long refusal's truncation; the vote words; the C layouts' 96/120/128 sizes).
