@@ -5915,3 +5915,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-forty-fourth tranche of the synced census -- the launch text pair)
 
 `core/contract/text_pair.zig`: two allocated launch texts made in order -- both come back, or the first is released before the second's error returns (Rust's ownership is the upstream `errdefer`). The maker is a trait with its text and error types. Upstream's allocator-accounting walk is mirrored with a drop counter (Rust allocation failure aborts), plus the success pair. Core 434/0, workspace 2139/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-forty-fifth tranche of the synced census -- the XPU stream admission)
+
+`native/xpu_admit.zig`: how many streams a card's free memory holds without a device -- the memory facts, the free capped by size less what the engine allocated, the margin and reserve gate with the first stream's refusal, the slot division bounded by the engine maximum, and the wanted cap. All four upstream walks are mirrored (the refusal, free-memory following, the over-reported free, and the wanted/maximum caps). Native 38/0, workspace 2143/0, strict all-target clippy clean.
