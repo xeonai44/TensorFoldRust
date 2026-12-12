@@ -6307,3 +6307,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-forty-second tranche of the synced census -- the TFQ5 vectors)
 
 `core/tfq5_vectors_test.zig` → `crates/core/src/tfq5_vectors.rs`: the frozen TFQ5 bit-exact vectors (all 8 rates 1.5..5.0 bpw and the 128x128 block matvec) -- the three xxh64 constants, the `RateVector` record, the eight rate word tables and the `rate_vectors` table, and the block128 scale/input/weight arrays, all copied by a generator from the upstream source and verified numerically identical table by table. Upstream has no walk (the vectors are the test); the port adds one pinning the table's shape and each rate's word count.
+
+## Ported (Phase 3, eight-hundred-forty-third tranche of the synced census -- the DFloat11 fixtures)
+
+`core/dfloat11_fixtures.zig` → `crates/core/src/dfloat11_fixtures.rs`: the small DFloat11 groups for the reader's tests (each encoded and decoded back before it was written upstream) -- the `Group` record (name, block shape, table/element/member counts, the LUT, exponent, sign-mantissa, output-position, gap, split-position and wanted buffers) and the four groups, every byte buffer generated from the upstream literals and verified byte-for-byte. Upstream has no walk (the fixtures are the test); the port adds one pinning the group count and that each carries its buffers.
