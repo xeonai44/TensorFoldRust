@@ -71,6 +71,7 @@ pub mod fsr_arena;
 pub mod fsr_cache;
 pub mod fsr_catalog;
 pub mod fsr_commands;
+pub mod engine_status;
 pub mod gguf_value;
 pub mod memory_api;
 pub mod runtime_lora_config;
