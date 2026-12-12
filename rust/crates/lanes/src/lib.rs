@@ -76,6 +76,7 @@ pub mod sampling_selection;
 #[cfg(test)]
 pub(crate) mod sampling_reference;
 pub mod serial_host;
+pub mod solo_chunk;
 pub mod shape;
 pub mod stagger;
 pub mod stream;
