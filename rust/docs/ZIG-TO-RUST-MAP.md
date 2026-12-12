@@ -6099,3 +6099,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-ninetieth tranche of the synced census -- the Qwen3 ASR host crate)
 
 `families/qwen3_asr/wav.zig` (a new `tensorfold-qwen3-asr` crate): the RIFF WAV clip reader the package uses (16 kHz mono soundfile float32) -- chunk walking with the padded chunk lengths, the fmt fields, the mono and rate refusals, PCM16 as v/32768 and float32 bit casts, the encoding refusal and the malformed-chunk errors. Upstream's walk is mirrored (a PCM16 clip and a refused rate), plus a refusal walk. Qwen3_asr 2/0, workspace 2249/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-ninety-first tranche of the synced census -- the Qwen3 ASR reference ops)
+
+`families/qwen3_asr/ref_ops.zig`: the tower reference's float64 operators -- the bf16 widen and nearest-even round with its rounding points, the bf16 tensor reader, the row-parallel worker, torch's Linear (bias optional) and LayerNorm, exact GELU with the series/continued-fraction erf, and bidirectional multi-head attention over a window with its 2048-row bound. Threads are scoped in the port; the rows divide the same way. All three upstream walks are mirrored (the bf16 ties, erf's known values and oddness, and the hand-sized linear/LayerNorm), plus an attention walk. Qwen3_asr 6/0, workspace 2253/0, strict all-target clippy clean.
