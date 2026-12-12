@@ -6007,3 +6007,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-sixty-seventh tranche of the synced census -- the OCR region outline)
 
 `server/ocr/draw.zig`: region outlines on a page's RGB pixels for the visualisation images -- the outline colour, the closed four-point polygon drawn edge by edge, the Bresenham segment clipped first to the image grown by the line width, the square dot (an `n` x `n` block centred one back, clipped to the page) and the Liang-Barsky clipper. Upstream has no walks; the port adds three (the edges and interior with a far-off polygon and zero width, the two-pixel square, and the clipper's trims). Server 257/0, workspace 2207/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-sixty-eighth tranche of the synced census -- the memory engine API)
+
+`core/memory_api.zig`: the memory engine's API types -- the snapshot handle, the operation union (init, teach a chunk with its optional title/cue/flags, publish, find conflicts, supersede, consolidate, save, forget, clear, stats) with each payload's defaults as its own struct, the result record (units, affected, tokens, bytes, pruned, clusters, deltas, conflict ids, version, error) and the controller trait a native host owns (has units, route and compose, drop a snapshot, exec, the optional version). The Rust vtable is a trait with a defaulted version. Upstream has no walks; the port adds one (the payload defaults and a controller round-trip). Core 439/0, workspace 2208/0, strict all-target clippy clean.
