@@ -74,6 +74,7 @@ pub mod fsr_commands;
 pub mod engine_status;
 pub mod gguf_value;
 pub mod memory_api;
+pub mod myelin_api;
 pub mod runtime_lora_config;
 #[cfg(target_os = "macos")]
 pub mod fsr_commands_metal;
