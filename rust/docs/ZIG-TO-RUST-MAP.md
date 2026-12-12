@@ -6271,3 +6271,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-thirty-third tranche of the synced census -- the mul1 oracle)
 
 `families/glm/cuda_mul1_oracle_test.zig` → `crates/glm/src/cuda_mul1_oracle.rs`: the independent scalar reading of the mul1 circular stream, fragment placement and 128-wide Hadamard rotations -- `block` (a 128x128 weight block from the K-major trellis, the two original scale slices applied between the vertical and horizontal transforms) and the private half read and normalized Hadamard transform. The pinned toolchain has no stable f16, so the port decodes f16 bits itself and rounds to f16 (nearest, ties to even) from the f64 significand, exact over f16's normal range. Upstream has no walk; the port adds two (the half reads and rounding cases plus the transform's involution; a zeroed scale leaving the block zero).
+
+## Ported (Phase 3, eight-hundred-thirty-fourth tranche of the synced census -- the cache budget)
+
+`native/cache_budget.zig` → `crates/core/src/cache_budget.rs` (the shared crate, under ADR-044: callers span qwen27, flashnext and xpu): the shared single-host cache rule independent of OS readings and GPU modules -- the GiB, the `Fit` decision and `Policy` margin/ceiling, and `fit_under` (the room by saturating subtraction, a given GiB value winning over the ceiling, the over-the-room refusal with its override). Upstream has no walk; the port adds one pinning the room, the ceiling, a given budget and the refusal/override.
