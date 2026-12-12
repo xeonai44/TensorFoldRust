@@ -6355,3 +6355,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-fifty-fourth tranche of the synced census -- the FP64 probe config)
 
 `xpu/fp64_probe_config.zig` → `crates/cuda/src/fp64_probe_config.rs` (the GPU runtime crate, under ADR-044's fold-into-the-owner principle): the FP64 probe row selectors -- the comma-list parser into a 64-row bit set (defaults when unset; empty, non-numeric or past-63 entries refused), the GEMM and GDN layer gates with their defaults, the head switch (on unless 0/false/no) and the thread count (fallback when unset, nonzero capped at 64). Upstream has no walk; the port adds one pinning the parser (the getenv wrappers are thin).
+
+## Ported (Phase 3, eight-hundred-fifty-fifth tranche of the synced census -- the Vulkan TFQ6 ABI)
+
+`vulkan/tfq6_abi.zig` → `crates/vulkan/src/tfq6_abi.rs`: the element offsets for the Vulkan TFP6 pipeline (descriptor offsets having a separate device alignment) -- the C-layout `Prepare` (36 bytes) and `Project` (52 bytes) records with their named plans (dispatch groups; input/quant/scale and words/weight-scales/quant-scales/output), the checked `count`, the tensor-flag rule, and `window` (the aligned byte range around an element slice, with its shader-unit element offset and power-of-two alignment checks). Upstream's walk is mirrored (the native shapes, the odd FP16 calibration descriptor offsets, and the bad flag/rate refusals) plus the comptime size assertion as a walk.
