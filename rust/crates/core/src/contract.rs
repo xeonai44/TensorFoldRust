@@ -7,6 +7,7 @@
 //! the modules that reference it land.
 
 pub mod gates;
+pub mod registry_union;
 pub mod rows;
 pub mod text_pair;
 pub mod zebin;
