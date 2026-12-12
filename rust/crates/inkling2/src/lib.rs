@@ -14,6 +14,7 @@ pub mod glue_plan;
 pub mod loop_plan;
 pub mod prefill_steps;
 pub mod relbias_plan;
+pub mod small_fuse_plan;
 pub mod small_ops_plan;
 pub mod tree_plan;
 pub mod drafter_sidecar;
