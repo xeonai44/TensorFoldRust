@@ -1903,6 +1903,9 @@ dependencies = [
 [[package]]
 name = "tensorfold-ernie55"
 version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "tensorfold-fabric"

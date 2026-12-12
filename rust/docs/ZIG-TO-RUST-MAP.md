@@ -6263,3 +6263,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-thirty-first tranche of the synced census -- the mHC signatures)
 
 `cuda/mhc_sig.zig` → `crates/cuda/src/mhc_sig.rs`: the SenseNova two-stream mHC CUDA launch argument kinds in source order -- the four signatures (enter, route, merge, leave) and `check`, a const assertion comparing a tuple's kinds against a signature (the argument-kind machinery is shared with `loop_sig`). Upstream's comptime test is mirrored (enter, route and leave check) plus a table walk; a mismatched tuple is a compile error, not a runtime test. Cuda 54/0, workspace 2315/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-thirty-second tranche of the synced census -- the Ernie release config edits)
+
+`families/ernie5_5/config_edit.zig` → `crates/ernie55/src/config_edit.rs`: the release config.json embedded byte-identically from upstream's fixture, the key-edits (set to parsed JSON text, or removed when none), `edited` (the release document re-serialized after the edits, `preserve_order` keeping key order as Zig's ordered object does), and the 31-entry `small` shape (four layers, HCA/DSA mix, two draft taps) copied by a generator rather than retyped. Upstream has no walk; the port adds one pinning the no-edit round trip, replacement and removal, the small shape's edited values, and a bad edit's refusal. Ernie55 7/0, workspace 2316/0, strict all-target clippy clean.
