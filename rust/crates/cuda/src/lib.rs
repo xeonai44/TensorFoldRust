@@ -12,6 +12,7 @@ pub mod aot;
 pub mod aot_pdl;
 pub mod carveout;
 pub mod context;
+pub mod copy_source_sync;
 pub mod cublaslt;
 pub mod driver;
 pub mod fp8;

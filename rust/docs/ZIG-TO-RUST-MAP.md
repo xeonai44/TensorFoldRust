@@ -6211,3 +6211,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-eighteenth tranche of the synced census -- the GLM prompt order)
 
 `native/glm_order.zig` → `crates/glm/src/glm_order.rs`: GLM's default prompt order on the lane host -- shortest-remaining-first exactly when the host is one Mac (`pair` false), has no decode share, and its prompt share is at least 1. The `native/` area policy is recorded as ADR-044 (fold into the behaviour's crate; no `native` crate; build stubs not ported). Upstream has no walk; the port adds one pinning each conjunct and their combination. Glm 75/0, workspace 2296/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-nineteenth tranche of the synced census -- the custody synchronization)
+
+`cuda/copy_source_sync.zig` → `crates/cuda/src/copy_source_sync.rs`: blocking custody synchronization independent of the caller's cancelable I/O or worker pool -- the `Mutex` and its `Guard` (upstream's explicit unlock is the guard's `Drop`), the `Condition`'s wait (releasing the lock while it blocks) and broadcast, all over plain std futex-backed primitives with no workers or owned resources. Upstream has no walk; the port adds one pinning the guard's unlock and a waiter waking on the broadcast without a missed wakeup. Cuda 50/0, workspace 2297/0, strict all-target clippy clean.
