@@ -6171,3 +6171,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-eighth tranche of the synced census -- the H3 Euler step)
 
 `families/h3/euler.zig` → `crates/h3/src/euler.rs`: the reference's Euler step over latent rows shared by tf-h3-dit (Metal) and tf-h3-dit-cuda -- `x0` from the sigma the model saw, then the grid's ratio, row by row over the mutable latent and its velocity. Upstream has no walk; the port adds one pinning a hand-worked step and the two ratio endpoints (0 is the seen-sigma shift, 1 leaves the rows unchanged). H3 4/0, workspace 2284/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-ninth tranche of the synced census -- the MiniMax-M3 expert choice)
+
+`families/minimax_m3/expert_choice.zig` → `crates/minimax_m3/src/expert_choice.rs`: Metal's decode expert path independent of pipeline loading and launch encoding -- the grouped pipeline slot for a width (3 → 0, 4 → 1, 8 → 2 only with its explicit opt-in, everything else indexed decode). Upstream has no walk; the port adds a table walk pinning the widths, Q8's opt-in and the refusal of every other width. Minimax_m3 10/0, workspace 2285/0, strict all-target clippy clean.
