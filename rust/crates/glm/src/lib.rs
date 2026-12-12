@@ -3,6 +3,7 @@
 //! follow tranche by tranche).
 
 pub mod cuda_mtp_chance;
+pub mod cuda_qpack;
 pub mod cuda_shared_schedule;
 pub mod cuda_warm_deadline;
 pub mod config;
