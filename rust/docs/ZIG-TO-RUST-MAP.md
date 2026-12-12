@@ -5911,3 +5911,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-forty-third tranche of the synced census -- the FlashNext replay expert source)
 
 `families/flashnext/replay_expert_source.zig`: the unchanged embedded expert shader source used by replay compilation -- the 6-bit code unpacker, the xgu/xdown and their SX variants, the fused dense 8/16, the fused expert, the routing, and the grouped gu/down/router kernels. Extracted mechanically from the upstream multiline literal, byte-identical (28358 bytes). Upstream has no walk; the port pins the eleven kernels, the balanced braces, the trailing newline and the exact byte count. Flashnext 225/0, workspace 2138/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-forty-fourth tranche of the synced census -- the launch text pair)
+
+`core/contract/text_pair.zig`: two allocated launch texts made in order -- both come back, or the first is released before the second's error returns (Rust's ownership is the upstream `errdefer`). The maker is a trait with its text and error types. Upstream's allocator-accounting walk is mirrored with a drop counter (Rust allocation failure aborts), plus the success pair. Core 434/0, workspace 2139/0, strict all-target clippy clean.
