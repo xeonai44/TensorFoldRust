@@ -6123,3 +6123,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-ninety-sixth tranche of the synced census -- the Drama 3 quant reference)
 
 `families/drama3/metal/quant_reference.zig`: the independent FP64 references for the quantized Metal gate -- the fp8 code decode (exponent/fraction with the power-of-two shift and the NaN), the fp4 table with its sign, the bf16 widen, the nearest-bf16 by neighboring values, the quantized projection (nibbles, fp8 scales each 16, bf16 input, the global scale) and the bf16 SwiGLU. Upstream has no walk; the port adds one (the decoders, the tie rounding and the projection). Drama3 9/0, workspace 2260/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-ninety-seventh tranche of the synced census -- the Llama host crate)
+
+`families/llama/exact.zig` + `pricing.zig` (a new `tensorfold-llama` crate): the exactness comparison (differing rows of bf16 logits with the first indices, and the planted low-bit flip) and the draft pricing (the running average, the rows-to-milliseconds line fit with its spread fallback and slope floor, the drafting depth maximizing tokens a millisecond, the plain-round comparison, and the shared-stream depth). Both upstream walks are mirrored (the planted row and the pricing scenarios), plus the EMA cases. Llama 3/0, workspace 2263/0, strict all-target clippy clean.
