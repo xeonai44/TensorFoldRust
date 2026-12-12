@@ -6239,3 +6239,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-twenty-fifth tranche of the synced census -- the Idol run noise)
 
 `families/idol/run_noise.zig` → `crates/idol/src/run_noise.rs`: where a tf-idol-generate run's VAE posterior noise came from as its JSON record reports it -- the `VaeNoise` enum (native/given/unused) and `of`, where a features-given run is unused, a noise tensor is given, and a `--noise` file without one leaves the posterior native. Upstream's walk is mirrored (the four flag combinations). Idol 6/0, workspace 2303/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-twenty-sixth tranche of the synced census -- the NVFP4 prompt staging)
+
+`cuda/experts_prompt_layout.zig` → `crates/cuda/src/experts_prompt_layout.rs`: the NVFP4 prompt staging geometry -- 64 regular pairs or 128 paired-chunk pairs an item, staged into as many 48 KiB-fitting stages as the per-stage bytes allow (4, else 3, else 2), with `prompt_smem` and the WM=2 `pair_prompt_smem`. Upstream's walk is mirrored (the five staging-byte cases). Cuda 51/0, workspace 2304/0, strict all-target clippy clean.
