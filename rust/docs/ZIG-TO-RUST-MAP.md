@@ -6199,3 +6199,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-fifteenth tranche of the synced census -- the registry union)
 
 `core/contract/registry_union.zig` → `crates/core/src/contract/registry_union.rs`: a family adds records only for symbols the common registry does not already own -- the `Record` trait (image and symbol; the port's spelling of upstream's comptime struct shape), the private ownership test, and `extra`, which keeps the additional records whose image+symbol pair is absent, in order (upstream's comptime array length becomes a `Vec`). Upstream has no walk; the port adds one pinning the pair test, the order, and the empty sides. Core 452/0, workspace 2292/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-sixteenth tranche of the synced census -- the Metal residency policy)
+
+`metal/residency_policy.zig` → `crates/metal/src/residency_policy.rs`: the explicit residency policy shared by load validation and host controls -- `flag` (unset keeps eligible buffers resident, only the exact strings "0" and "1" override, everything else is `BadResidency`) and the refusal message. Both upstream walks are mirrored (the unset default with the two exact overrides, and every other value refused). Metal 38/0, workspace 2294/0, strict all-target clippy clean.
