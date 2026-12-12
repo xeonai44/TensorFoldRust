@@ -6111,3 +6111,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-ninety-third tranche of the synced census -- the Qwen2 slow tokenizer)
 
 `core/tokenizer/qwen2_slow.zig`: the tokenizer.json a Qwen2 checkpoint ships when it only has a slow tokenizer's files -- the class check, the vocab object with every id validated, the BPE model block with its escaped vocab, the merges lines (version and blank skipped, one space split, both tokens required), the added tokens with their flags, and the fixed normalizer/pre-tokenizer/post-processor/decoder tail. Upstream has no walks; the port adds two (a converted document parsed back and the refusal matrix). Core 449/0, workspace 2256/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-ninety-fourth tranche of the synced census -- the rows peak allocator)
+
+`core/rows_peak_allocator.zig`: the allocator wrapper counting requested live/peak bytes -- the atomic live/peak counters changed in one compare-exchange (so a snapshot is coherent), the snapshot read, and the `GlobalAlloc` forwarding that records only successful allocations, reallocations and frees (with the zeroed allocation). Upstream's threaded walk is mirrored (a worker holding a payload seen by a snapshot, then the free returning to zero and the peak kept), plus a failed-allocation case. Core 450/0, workspace 2257/0, strict all-target clippy clean.
