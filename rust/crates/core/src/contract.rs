@@ -8,6 +8,7 @@
 
 pub mod gates;
 pub mod rows;
+pub mod text_pair;
 
 /// Where an accumulation rounds.
 ///
