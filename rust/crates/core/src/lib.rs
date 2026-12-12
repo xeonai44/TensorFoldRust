@@ -75,6 +75,7 @@ pub mod fsr_commands;
 pub mod engine_status;
 pub mod gguf_value;
 pub mod gpu_memory;
+pub mod hybrid_offload;
 pub mod memory_api;
 pub mod myelin_api;
 pub mod nvfp4_round;
