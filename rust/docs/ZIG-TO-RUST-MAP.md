@@ -6187,3 +6187,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-twelfth tranche of the synced census -- the Qwen27 prompt taps)
 
 `native/qwen27_prompt_taps.zig` → `crates/qwen27/src/prompt_taps.rs`: secondary slots gathering target taps in bounded drafter-sized pieces -- the `Gather` trait (the port's spelling of upstream's `anytype` context) and `absorb`, which walks the rows in pieces of at most 128 and stops on the first gather error. Upstream has no walk; the port adds one pinning the 300-row piece split, the empty and exact cases, and the error stopping the remaining pieces. Qwen27 146/0, workspace 2289/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-thirteenth tranche of the synced census -- the AOT PDL check)
+
+`cuda/aot_pdl.zig` → `crates/cuda/src/aot_pdl.rs`: a captured launch may overlap only with the synchronization its compiled variant expects -- the `Const` record (an integer value or an f32 bit pattern) and `validate`, where an integer PDL constexpr must equal the launch flag, a kernel without one keeps ordinary stream ordering (only a non-PDL launch accepts it), and an f32 or absent constexpr is a `PdlMismatch` with upstream's warning line. Upstream has no walk; the port adds one pinning the absent-constexpr rule, the integer match, and the f32 constexpr that never validates. Cuda 49/0, workspace 2290/0, strict all-target clippy clean.
