@@ -6107,3 +6107,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-ninety-second tranche of the synced census -- the torch zip archive)
 
 `core/torch_zip.zig`: a torch.save archive's zip container -- the member record, the little-endian word readers, the stored member read through its local header with a CRC-32 check, and the central directory: the EOCD tail search, the zip64 record when a count or offset is saturated, the 64 MiB bound, the per-entry walk with its extra-field zip64 overrides, the stored-only refusal and the member map. Upstream has no walks; the port adds one (a stored member round trip, a wrong CRC, a compressed member and a short file). Core 447/0, workspace 2254/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-ninety-third tranche of the synced census -- the Qwen2 slow tokenizer)
+
+`core/tokenizer/qwen2_slow.zig`: the tokenizer.json a Qwen2 checkpoint ships when it only has a slow tokenizer's files -- the class check, the vocab object with every id validated, the BPE model block with its escaped vocab, the merges lines (version and blank skipped, one space split, both tokens required), the added tokens with their flags, and the fixed normalizer/pre-tokenizer/post-processor/decoder tail. Upstream has no walks; the port adds two (a converted document parsed back and the refusal matrix). Core 449/0, workspace 2256/0, strict all-target clippy clean.
