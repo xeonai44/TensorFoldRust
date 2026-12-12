@@ -6247,3 +6247,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-twenty-seventh tranche of the synced census -- the priority copies)
 
 `cuda/priority_copies.zig` → `crates/cuda/src/priority_copies.rs`: the load-time opt-in for unqualified root/context copies -- `enabled` (unset and "0" off, "1" follows the serving drafts switch, anything else `BadCopyPolicy`) and `read` (the variable through `enabled`, upstream's error line on a bad policy). Upstream's walk is mirrored (both drafts values against unset, "0", "1" and five bad values), plus the unset-variable read. Cuda 53/0, workspace 2306/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-twenty-eighth tranche of the synced census -- the Inkling2 reset batch)
+
+`families/inkling2/metal/reset_batch.zig` → `crates/inkling2/src/reset_batch.rs`: the opt-in reset batching arguments, strides in elements and never changing chunking -- the hidden width, block slots and row maximum; the `CopyArgs` for a row count; the `CachedARRows` strides with their upstream defaults and the `output_offset` arithmetic; and `cached_ar_rows`. Upstream has no walk; the port adds one pinning the arguments, the strides, the default and the offsets, plus the range assertions. Inkling2 122/0, workspace 2310/0, strict all-target clippy clean.

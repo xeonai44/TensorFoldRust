@@ -17,6 +17,7 @@ pub mod glue_plan;
 pub mod loop_plan;
 pub mod prefill_steps;
 pub mod prefill_rows;
+pub mod reset_batch;
 pub mod relbias_plan;
 pub mod small_fuse_plan;
 pub mod small_ops_plan;
