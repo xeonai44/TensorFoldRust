@@ -6283,3 +6283,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-thirty-sixth tranche of the synced census -- the HIP agreement)
 
 `hip/agree.zig` → `crates/hip/src/agree.rs`: what a tensor-parallel group's ranks agree on -- the `Identity` hashes, the `Field` refusal words, the `Fault`, the wire records `Step` (ok/refuse with the 96-byte text) and `Verdict` (reason), `How`, `combine` (the first refusal by rank, else rank 0's values or the least), and the round `Vote`/`tally` (a failure stops all, a decline runs eagerly, an unknown word fails). All three upstream walks are mirrored (the verdict cases and the long refusal's truncation; the vote words; the C layouts' 96/120/128 sizes).
+
+## Ported (Phase 3, eight-hundred-thirty-seventh tranche of the synced census -- the graph registry)
+
+`cuda/graph_registry.zig` → `crates/cuda/src/graph_registry.rs`: the graph caches' counts as other threads read them -- eight fixed slots under one lock (the port's `OnceLock<Mutex<[Slot; 8]>>` for upstream's global atomic mutex), each `Snapshot` owning a copied name cut to 32 bytes plus its `Counts`; `claim`/`publish`/`release`/`snapshots`, with upstream's reading seam a private closure parameter (the test-only function-pointer globals are not ported). Both upstream walks are mirrored (a reader overlapping its slot's release and reuse copies one cache's name and counts; a long name cut and the copy outliving the buffer).

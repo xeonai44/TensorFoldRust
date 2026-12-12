@@ -19,6 +19,7 @@ pub mod experts_prompt_layout;
 pub mod fp8;
 pub mod gpu_builds;
 pub mod graph;
+pub mod graph_registry;
 pub mod grouped;
 pub mod kernels;
 pub mod launch;
