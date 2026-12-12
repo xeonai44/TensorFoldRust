@@ -5935,3 +5935,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-forty-ninth tranche of the synced census -- the round receipt)
 
 `core/lanes/round_receipt.zig`: the opt-in round trace -- the one-time environment read cached in an atomic, the receipt line (stream, kind, window, sampled, accepted path and committed tokens as brace lists), and the fixed stack buffer that drops an over-long receipt with a warning. The environment read reuses the ported registry reader. Upstream's walk is mirrored (the exact receipt line), and the bounded writer is the upstream stack buffer. Lanes 149/0, workspace 2149/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-fiftieth tranche of the synced census -- the solo prompt chunk)
+
+`core/lanes/solo_chunk.zig`: the wider solo prompt pass -- the family limits (busy chunk, widest solo, grid), the value parse (unset is busy, busy to most on the grid, the rest refused), the environment row read through the ported registry reader with blank as unset, and the pass width that takes solo only while no other stream is past its prompt (the lane's fill field None), the own lane excluded. Both upstream walks are mirrored (the value table and the decode-others rule). Lanes 151/0, workspace 2151/0, strict all-target clippy clean.
