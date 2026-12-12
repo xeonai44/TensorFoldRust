@@ -6275,3 +6275,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-thirty-fourth tranche of the synced census -- the cache budget)
 
 `native/cache_budget.zig` → `crates/core/src/cache_budget.rs` (the shared crate, under ADR-044: callers span qwen27, flashnext and xpu): the shared single-host cache rule independent of OS readings and GPU modules -- the GiB, the `Fit` decision and `Policy` margin/ceiling, and `fit_under` (the room by saturating subtraction, a given GiB value winning over the ceiling, the over-the-room refusal with its override). Upstream has no walk; the port adds one pinning the room, the ceiling, a given budget and the refusal/override.
+
+## Ported (Phase 3, eight-hundred-thirty-fifth tranche of the synced census -- the RoCE pair rule)
+
+`cuda/roce_pair_rule.zig` → `crates/cuda/src/roce_pair_rule.rs`: the /24 rule both RoCE paths pair HCAs by -- `same_net` (the GID's a.b.c compared), the `Pairs` and `Plan` records as const-generic types (Zig's comptime parameters), `pairs_of` (our k-th HCA on a /24 with the peer's k-th, a miss past the peer's count), and `plan` (equal non-zero stripes to every peer, each HCA used, this rank's record skipped). Both upstream walks are mirrored (the switch, the rails listed in reverse, the three-ring and its other side's view; the refusal matrix and the accepted plans).
