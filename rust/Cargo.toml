@@ -31,6 +31,7 @@ members = [
     "crates/qwen3_asr",
     "crates/llama",
     "crates/h3",
+    "crates/ling",
 ]
 
 [workspace.package]
