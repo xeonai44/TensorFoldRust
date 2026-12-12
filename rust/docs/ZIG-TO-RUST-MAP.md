@@ -5907,3 +5907,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-forty-second tranche of the synced census -- the FlashNext replay glue source)
 
 `families/flashnext/replay_glue_source.zig`: the unchanged embedded shader source the replay compilation uses -- the KV write and the prefetch touch kernels among its glue. Extracted mechanically from the upstream multiline literal, byte-identical (9387 bytes). Upstream has no walk; the port pins the kernels, the balanced braces, the trailing newline and the exact byte count. Flashnext 224/0, workspace 2137/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-forty-third tranche of the synced census -- the FlashNext replay expert source)
+
+`families/flashnext/replay_expert_source.zig`: the unchanged embedded expert shader source used by replay compilation -- the 6-bit code unpacker, the xgu/xdown and their SX variants, the fused dense 8/16, the fused expert, the routing, and the grouped gu/down/router kernels. Extracted mechanically from the upstream multiline literal, byte-identical (28358 bytes). Upstream has no walk; the port pins the eleven kernels, the balanced braces, the trailing newline and the exact byte count. Flashnext 225/0, workspace 2138/0, strict all-target clippy clean.

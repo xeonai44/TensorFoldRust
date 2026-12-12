@@ -51,6 +51,7 @@ pub mod index;
 pub mod lane_w;
 pub mod load_admission;
 pub mod load_prefix;
+pub mod replay_expert_source;
 pub mod replay_glue_source;
 pub mod load_weights;
 #[cfg(target_os = "macos")]
