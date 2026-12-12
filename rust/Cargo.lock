@@ -1955,6 +1955,10 @@ name = "tensorfold-h3"
 version = "0.1.0-phase0"
 
 [[package]]
+name = "tensorfold-hip"
+version = "0.1.0-phase0"
+
+[[package]]
 name = "tensorfold-hy4flash"
 version = "0.1.0-phase0"
 dependencies = [
