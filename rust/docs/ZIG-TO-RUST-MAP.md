@@ -5923,3 +5923,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-forty-sixth tranche of the synced census -- the Qwen 27B landing counts)
 
 `native/qwen27_landing.zig`: how often the 27B's drafted nodes land by their own log-probability -- the two 16-bucket tables (greedy rounds and every round) of offered/landed counts, the half-nat bucket with its 15 cap, the observation that a sampled round updates both tables while greedy updates only its own, the shared-tail observations that train nothing, and the chance from a bucket's counts with e^own as the prior (or the prior alone for a shared node). Both upstream walks are mirrored (the sampled-only movement and the shared-tail isolation). Qwen27 134/0, workspace 2145/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-forty-seventh tranche of the synced census -- the no-backend refusal)
+
+`native/no_backend.zig`: the refusal when no native backend serves a model type -- the ten types Python 0.6.6 serves, the serves check, and the two messages (the 0.6.6 install hint for a served type, the recipe-book/runbook pointer otherwise). Both upstream walks are mirrored (every served type's hint word for word, and an unserved type's message without 0.6.6). The message text also exists at three call sites; this is the module itself and routing them through it is a separate cleanup. Native 40/0, workspace 2147/0, strict all-target clippy clean.
