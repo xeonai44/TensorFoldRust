@@ -27,6 +27,7 @@ members = [
     "crates/minimax_m3",
     "crates/drama3",
     "crates/idol",
+    "crates/ernie55",
 ]
 
 [workspace.package]

@@ -1,0 +1,7 @@
+[package]
+name = "tensorfold-ernie55"
+description = "ERNIE 5.5: the host side (port of zig/src/families/ernie5_5)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
