@@ -6155,3 +6155,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-fourth tranche of the synced census -- the GPU memory admission)
 
 `gpu_memory.zig` → `crates/core/src/gpu_memory.rs`: the shared admission equation for optional CUDA instances and resource qualification -- the static allocation is admitted first and the dynamic one only against what it leaves. Upstream has no walk; the port adds one pinning the boundary and the short-circuit that keeps the subtraction from underflowing. Core 451/0, workspace 2280/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-fifth tranche of the synced census -- the QMMF partial bytes)
+
+`cuda/qmmf_part_bytes.zig` → `crates/cuda/src/qmmf_part_bytes.rs`: the scratch bytes a slice-reduction plan needs -- `sk * m * n` fp32 partials when reducing, none otherwise. Upstream has no walk; the port adds one pinning the partial product and the no-reduce zero. Cuda 47/0, workspace 2281/0, strict all-target clippy clean.

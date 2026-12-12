@@ -22,6 +22,7 @@ pub mod memory;
 pub mod module;
 pub mod nccl;
 pub mod qlinear;
+pub mod qmmf_part_bytes;
 pub mod segments;
 pub mod stream;
 pub mod tfq5;
