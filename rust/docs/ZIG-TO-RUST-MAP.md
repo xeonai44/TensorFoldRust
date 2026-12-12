@@ -6195,3 +6195,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-fourteenth tranche of the synced census -- the Drama 3 lane state)
 
 `families/drama3/kv_state.zig` → `crates/drama3/src/kv_state.rs`: per-lane logical position, reset at admission and advanced only by committed prompt rows and audio frames -- the `State` record (prompt rows, audio frames, started) and `reset`. Upstream's walk is mirrored (a reused lane starts at the same logical state as a fresh lane). Drama3 10/0, workspace 2291/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-fifteenth tranche of the synced census -- the registry union)
+
+`core/contract/registry_union.zig` → `crates/core/src/contract/registry_union.rs`: a family adds records only for symbols the common registry does not already own -- the `Record` trait (image and symbol; the port's spelling of upstream's comptime struct shape), the private ownership test, and `extra`, which keeps the additional records whose image+symbol pair is absent, in order (upstream's comptime array length becomes a `Vec`). Upstream has no walk; the port adds one pinning the pair test, the order, and the empty sides. Core 452/0, workspace 2292/0, strict all-target clippy clean.
