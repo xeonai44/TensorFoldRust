@@ -6215,3 +6215,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-nineteenth tranche of the synced census -- the custody synchronization)
 
 `cuda/copy_source_sync.zig` → `crates/cuda/src/copy_source_sync.rs`: blocking custody synchronization independent of the caller's cancelable I/O or worker pool -- the `Mutex` and its `Guard` (upstream's explicit unlock is the guard's `Drop`), the `Condition`'s wait (releasing the lock while it blocks) and broadcast, all over plain std futex-backed primitives with no workers or owned resources. Upstream has no walk; the port adds one pinning the guard's unlock and a waiter waking on the broadcast without a missed wakeup. Cuda 50/0, workspace 2297/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-twentieth tranche of the synced census -- the CUDA startup rows)
+
+`native/cuda_startup.zig` → `crates/cli/src/cuda_startup.rs`: the startup text's pass-size policy -- the `Family` trait (the family's static `prompt_rows`) and the `Loaded` trait (an engine that may return its own), with `rows` taking the loaded value when returned and the family's declared value otherwise. Upstream's `format` string is deliberately not duplicated: the startup line is already built in `serve_cuda.rs` (map row for `native/cuda.zig`). The upstream walk's cases are mirrored (the Flash Next loaded chunk winning, Nemotron keeping 4096). Native 48/0, workspace 2298/0, strict all-target clippy clean.
