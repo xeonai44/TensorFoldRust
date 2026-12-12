@@ -6243,3 +6243,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-twenty-sixth tranche of the synced census -- the NVFP4 prompt staging)
 
 `cuda/experts_prompt_layout.zig` → `crates/cuda/src/experts_prompt_layout.rs`: the NVFP4 prompt staging geometry -- 64 regular pairs or 128 paired-chunk pairs an item, staged into as many 48 KiB-fitting stages as the per-stage bytes allow (4, else 3, else 2), with `prompt_smem` and the WM=2 `pair_prompt_smem`. Upstream's walk is mirrored (the five staging-byte cases). Cuda 51/0, workspace 2304/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-twenty-seventh tranche of the synced census -- the priority copies)
+
+`cuda/priority_copies.zig` → `crates/cuda/src/priority_copies.rs`: the load-time opt-in for unqualified root/context copies -- `enabled` (unset and "0" off, "1" follows the serving drafts switch, anything else `BadCopyPolicy`) and `read` (the variable through `enabled`, upstream's error line on a bad policy). Upstream's walk is mirrored (both drafts values against unset, "0", "1" and five bad values), plus the unset-variable read. Cuda 53/0, workspace 2306/0, strict all-target clippy clean.
