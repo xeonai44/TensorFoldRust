@@ -8,6 +8,7 @@ pub mod plan;
 pub mod prefill_warm;
 pub mod attn;
 pub mod dflash2_plan;
+pub mod dense_plan;
 pub mod dflash2_fuse_plan;
 pub mod experts_plan;
 pub mod exl3_experts_plan;
