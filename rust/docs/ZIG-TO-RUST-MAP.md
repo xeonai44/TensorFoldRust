@@ -5959,3 +5959,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-fifty-fifth tranche of the synced census -- the Qwen 27B verification window)
 
 `native/qwen27_window.zig`: the target verification width independent of the masked drafter block -- the 64-row capacity, the draft-node count, the proposal bound (a lone stream's full tree, shared grants capped at 15/31, zero-grant and one-room pauses), the checked 0/1 switches (copies, lanes) with their fallbacks and startup messages, the requested 16/32/64 window, the serial-tail and copy-match rules, and the startup line. All ten upstream walks are mirrored. Native 50/0, workspace 2170/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-fifty-sixth tranche of the synced census -- the Qwen 27B keep submit)
+
+`native/qwen27_keep_submit.zig`: submitting an owned keep before publishing its tap rows -- the prefix test, the authoritative head-row restore (with its row checks), and the submission that commits the encoded buffer, holds it on the ready path or otherwise encodes and holds the keep behind the drafter, waits the taps, checks, drains on failure and publishes (draining on a publication failure). The recording fake is a trait in the port. All seven upstream walks are mirrored (the ready path, a failed check, the keep path, a keep that cannot encode, a failed publication, the prefix table and the head restore). Native 57/0, workspace 2177/0, strict all-target clippy clean.
