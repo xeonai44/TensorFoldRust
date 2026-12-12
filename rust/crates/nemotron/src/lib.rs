@@ -42,6 +42,7 @@ pub mod state;
 pub mod native_decisions;
 pub mod cuda_reuse;
 pub mod cuda_mtp;
+pub mod cuda_mtp_projection;
 pub mod cuda_segments;
 pub mod cuda_source;
 pub mod cuda_state;
