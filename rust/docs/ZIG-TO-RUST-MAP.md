@@ -6255,3 +6255,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-twenty-ninth tranche of the synced census -- the DFlash absorb batch)
 
 `families/dflash/absorb_batch.zig` → `crates/dflash/src/absorb_batch.rs`: which streams' new taps share one absorb pass and where each stream's rows sit in it -- the `Span` record, the 128-row maximum, and `plan`, which walks the streams in order (zero streams skipped), refuses a round past the maximum or with fewer than two absorbing streams, and writes each span's first row and count. Both upstream walks are mirrored (stream order with uneven rows; the one-stream and over-128 refusals). Dflash 3/0, workspace 2312/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-thirtieth tranche of the synced census -- the HIP code object)
+
+`hip/code_object.zig` → `crates/hip/src/code_object.rs`: exact architecture selection that never substitutes a nearby GPU generation -- the `Image` (arch and bytes; upstream's type-level `align(8)` is a runtime property in Rust, noted), the selection `Error` enum, and `select`, which refuses an empty or unmatched architecture as unsupported, a second match as a duplicate, and an empty image as invalid. Both upstream walks are mirrored (the exact match with the three unsupported cases; the duplicate and empty refusals). Hip 8/0, workspace 2314/0, strict all-target clippy clean.
