@@ -25,6 +25,7 @@ pub mod kernels;
 pub mod launch;
 pub mod memory;
 pub mod mhc_sig;
+pub mod mhc_ref;
 pub mod module;
 pub mod nccl;
 pub mod priority_copies;
