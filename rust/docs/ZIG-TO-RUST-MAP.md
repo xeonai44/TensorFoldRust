@@ -5971,3 +5971,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-fifty-eighth tranche of the synced census -- the zebin .ze_info reader)
 
 `core/contract/zebin.zig`: the Intel zebin's `.ze_info` section -- the ELF64 little-endian header checks, the section header walk finding the section by type (not name), the bounds check on its offset and size, the refusal for a plain ELF and for a missing or truncated section, and the test image builder. Upstream's walk is mirrored (found by type, a non-ELF refused, an empty section and a truncated one). Core 435/0, workspace 2183/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-fifty-ninth tranche of the synced census -- the GGUF metadata values)
+
+`core/gguf_value.zig`: GGUF v3 metadata values that borrow their bytes -- the limits, the thirteen kinds with their minimum sizes, the borrowed value union with its unsigned/float narrowing, the array (element kind, length, payload, limits) with its allocating iterator and indexed walk, and the bounded cursor (take against the document and the ceiling, little-endian integers, length-prefixed strings, kind ids, and recursive values with array nesting, element-count and byte bounds). The std Iterator impl sits beside upstream's fallible `next`. Upstream has no walks; the port adds three (every kind and the array walk, each refusal, and the accessors). Core 438/0, workspace 2186/0, strict all-target clippy clean.
