@@ -6203,3 +6203,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-sixteenth tranche of the synced census -- the Metal residency policy)
 
 `metal/residency_policy.zig` → `crates/metal/src/residency_policy.rs`: the explicit residency policy shared by load validation and host controls -- `flag` (unset keeps eligible buffers resident, only the exact strings "0" and "1" override, everything else is `BadResidency`) and the refusal message. Both upstream walks are mirrored (the unset default with the two exact overrides, and every other value refused). Metal 38/0, workspace 2294/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-seventeenth tranche of the synced census -- the Inkling2 prefill rows)
+
+`families/inkling2/metal/prefill_rows.zig` → `crates/inkling2/src/prefill_rows.rs`: the Metal prompt chunk rows -- main's 256-row chunk and prompt-cache grid unless the `TF_INK2_PREFILL_1024` opt-in takes the 1024-row scratch capacity, with the env name, both constants and `step`. Upstream's walk is mirrored (the 256 default, the 1024 opt-in, and the capacity being a multiple of the default, as a compile-time check clippy requires). Inkling2 118/0, workspace 2295/0, strict all-target clippy clean.
