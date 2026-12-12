@@ -6235,3 +6235,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-twenty-fourth tranche of the synced census -- the DFlash catch-up range)
 
 `families/dflash/catchup.zig` (a new `tensorfold-dflash` crate): the bounded incremental tap path -- the `Range` record (slot, rows, first, begin) and `fresh`, which refuses (needing the full-context flush) when the taps are not ready, nothing new is committed, the window is zero, the backlog passes 128 rows, the slot span passes the window, or the end is older than the window's reach; the begin is clamped to the window's reach. Upstream's walk is mirrored (the 128-row backlog, the over-128 refusal, the slot-span refusal, and the not-ready refusal). Dflash 1/0, workspace 2302/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-twenty-fifth tranche of the synced census -- the Idol run noise)
+
+`families/idol/run_noise.zig` → `crates/idol/src/run_noise.rs`: where a tf-idol-generate run's VAE posterior noise came from as its JSON record reports it -- the `VaeNoise` enum (native/given/unused) and `of`, where a features-given run is unused, a noise tensor is given, and a `--noise` file without one leaves the posterior native. Upstream's walk is mirrored (the four flag combinations). Idol 6/0, workspace 2303/0, strict all-target clippy clean.
