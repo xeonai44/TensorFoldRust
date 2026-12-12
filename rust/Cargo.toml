@@ -35,6 +35,7 @@ members = [
     "crates/radio",
     "crates/dory",
     "crates/dflash",
+    "crates/vulkan",
     "crates/hip",
 ]
 

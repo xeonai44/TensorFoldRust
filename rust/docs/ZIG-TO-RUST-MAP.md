@@ -6339,3 +6339,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-fiftieth tranche of the synced census -- the training mode)
 
 `living/train_mode.zig` → `crates/core/src/train_mode.rs` (the shared crate, under ADR-044's fold-into-the-owner principle): what a training step does for both backends' trainers -- the `Mode` enum, `reads` (the input-only modes), the `Nudge` (three rows after their masks' layers), the answer `Result` (mean loss and recall), the `Seq` record with its defaults, the `Span` with its pass-row arithmetic, the `Answer` record, and `answers` packing each sequence's answer rows for the head.
+
+## Ported (Phase 3, eight-hundred-fifty-first tranche of the synced census -- the Vulkan hazards)
+
+`vulkan/hazard.zig` (a new `tensorfold-vulkan` crate): the byte ranges dispatches in the open command buffer have read or written since the last barrier -- the `Range` by buffer handle, the fixed written (256) and read (1024) lists with the overflow flag, `clear`, `empty`, `conflicts` (a read of earlier writes, a write over earlier reads or writes, everything when full) and `add` (copying the ranges, marking full past the caps), with the private overlap test. Both upstream walks are mirrored (waiting overlaps versus disjoint ranges; the barrier clearing and a full list waiting).
