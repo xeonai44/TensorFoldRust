@@ -3,3 +3,4 @@ pub mod plan_options;
 pub mod tfq3_cli_output;
 pub mod pull_progress;
 pub mod qwen35_slope;
+pub mod xpu_admit;
