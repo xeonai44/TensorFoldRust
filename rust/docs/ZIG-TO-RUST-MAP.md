@@ -6115,3 +6115,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-ninety-fourth tranche of the synced census -- the rows peak allocator)
 
 `core/rows_peak_allocator.zig`: the allocator wrapper counting requested live/peak bytes -- the atomic live/peak counters changed in one compare-exchange (so a snapshot is coherent), the snapshot read, and the `GlobalAlloc` forwarding that records only successful allocations, reallocations and frees (with the zeroed allocation). Upstream's threaded walk is mirrored (a worker holding a payload seen by a snapshot, then the free returning to zero and the peak kept), plus a failed-allocation case. Core 450/0, workspace 2257/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-ninety-fifth tranche of the synced census -- the CUDA rope frequencies and loop signatures)
+
+`cuda_dense/rope.zig` + `cuda/loop_sig.zig`: the 1-D rotary inverse frequencies (a pair a frequency, the f32 exponent quotient and the f64 power rounded once to f32) and the looped adapter-glue launch signatures (the argument kinds, the six kernels' symbols and ordered params, and the compile-time argument check). The signature check uses `Arg`/`Args` traits, so `check` is a const assertion. Both upstream walks are mirrored (the exact frequency bits with the theta^(1/2) and monotonicity checks, and the six tuples checked at compile time). Cuda 44/0, workspace 2259/0, strict all-target clippy clean.

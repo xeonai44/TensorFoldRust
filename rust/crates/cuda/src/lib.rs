@@ -5,6 +5,8 @@
 
 #![allow(non_snake_case)]
 pub mod abi;
+pub mod loop_sig;
+pub mod rope;
 pub mod aot;
 pub mod carveout;
 pub mod context;
