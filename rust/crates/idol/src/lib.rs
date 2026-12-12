@@ -2,3 +2,4 @@
 
 pub mod birefnet_erf;
 pub mod dino_config;
+pub mod torch_rng;

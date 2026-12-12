@@ -6071,3 +6071,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-eighty-third tranche of the synced census -- the Idol host crate)
 
 `families/idol/dino_config.zig` + `birefnet_erf.zig` (a new `tensorfold-idol` crate): DINOv3 ViT-H+/16's geometry at 1024 square (width, heads, ffn, layers, patch grid, prefix rows, eps, rope, patch width, tensor count) and the timm snapshot check (architecture and feature width), plus the BiRefNet erf approximation (the Maclaurin series under one, the erfc tail fit past it, saturating and NaN-preserving). Both upstream walks are mirrored (the timm config with its refusals and counts, and the erf's 1.6-ulp bound against libm with oddness and saturation). Idol 2/0, workspace 2238/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-eighty-fourth tranche of the synced census -- the Idol torch RNG)
+
+`families/idol/torch_rng.zig`: torch's CPU generator and float32 randn -- MT19937 seeded as CPUGeneratorImpl seeds it, the uniform draw from the top 24 bits, the 16-wide normal fill (Box-Muller on eight pairs with the theta rounded to f32), the dispatch that fills from 16 values on with the tail refilled in place and falls back to the double normal below, and the double normal with its cached spare and 53-bit uniform. The upstream walk is mirrored against torch 2.5.1's recorded draws: the five camera values bit-equal and the latent ends within three ulps with the summed tolerance. Idol 3/0, workspace 2239/0, strict all-target clippy clean.
