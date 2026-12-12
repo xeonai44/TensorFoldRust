@@ -6207,3 +6207,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-seventeenth tranche of the synced census -- the Inkling2 prefill rows)
 
 `families/inkling2/metal/prefill_rows.zig` → `crates/inkling2/src/prefill_rows.rs`: the Metal prompt chunk rows -- main's 256-row chunk and prompt-cache grid unless the `TF_INK2_PREFILL_1024` opt-in takes the 1024-row scratch capacity, with the env name, both constants and `step`. Upstream's walk is mirrored (the 256 default, the 1024 opt-in, and the capacity being a multiple of the default, as a compile-time check clippy requires). Inkling2 118/0, workspace 2295/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-eighteenth tranche of the synced census -- the GLM prompt order)
+
+`native/glm_order.zig` → `crates/glm/src/glm_order.rs`: GLM's default prompt order on the lane host -- shortest-remaining-first exactly when the host is one Mac (`pair` false), has no decode share, and its prompt share is at least 1. The `native/` area policy is recorded as ADR-044 (fold into the behaviour's crate; no `native` crate; build stubs not ported). Upstream has no walk; the port adds one pinning each conjunct and their combination. Glm 75/0, workspace 2296/0, strict all-target clippy clean.
