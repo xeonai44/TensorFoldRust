@@ -73,6 +73,7 @@ pub mod fsr_catalog;
 pub mod fsr_commands;
 pub mod gguf_value;
 pub mod memory_api;
+pub mod runtime_lora_config;
 #[cfg(target_os = "macos")]
 pub mod fsr_commands_metal;
 #[cfg(target_os = "macos")]
