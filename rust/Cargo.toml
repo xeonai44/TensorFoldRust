@@ -28,6 +28,7 @@ members = [
     "crates/drama3",
     "crates/idol",
     "crates/ernie55",
+    "crates/qwen3_asr",
 ]
 
 [workspace.package]
