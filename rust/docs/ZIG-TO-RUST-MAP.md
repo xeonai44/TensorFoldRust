@@ -6151,3 +6151,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-third tranche of the synced census -- the HIP host crate)
 
 `hip/args.zig` + `hip/caps.zig` (a new `tensorfold-hip` crate): the C argument pack for `hipModuleLaunchKernel` (the 16-aligned 2048-byte storage, per-argument offsets and pointer slots, alignment-aware packing that leaves the pack unchanged on capacity failure, and the pointers rebuilt for the pack's location after a move) and the RDNA capabilities read from a gfx name (wave, dot2 f16/bf16, sdot4/8, matrix, activation, the signed-zero dot2 flag, and the generation; the `:xnack-`-style suffix is stripped before the table lookup, and each generation lists its names). All six upstream walks are mirrored (the mixed C values' alignment and moved-pack pointers, both overflow refusals without mutation, each generation's instructions, names outside the table, and every name in exactly one generation). Hip 6/0, workspace 2279/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-fourth tranche of the synced census -- the GPU memory admission)
+
+`gpu_memory.zig` → `crates/core/src/gpu_memory.rs`: the shared admission equation for optional CUDA instances and resource qualification -- the static allocation is admitted first and the dynamic one only against what it leaves. Upstream has no walk; the port adds one pinning the boundary and the short-circuit that keeps the subtraction from underflowing. Core 451/0, workspace 2280/0, strict all-target clippy clean.

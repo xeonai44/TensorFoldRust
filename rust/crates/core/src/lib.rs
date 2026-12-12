@@ -73,6 +73,7 @@ pub mod fsr_catalog;
 pub mod fsr_commands;
 pub mod engine_status;
 pub mod gguf_value;
+pub mod gpu_memory;
 pub mod memory_api;
 pub mod myelin_api;
 pub mod rows_peak_allocator;
