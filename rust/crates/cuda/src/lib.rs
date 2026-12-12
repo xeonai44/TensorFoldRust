@@ -29,6 +29,7 @@ pub mod nccl;
 pub mod priority_copies;
 pub mod qlinear;
 pub mod qmmf_part_bytes;
+pub mod roce_pair_rule;
 pub mod segments;
 pub mod stream;
 pub mod tfq5;
