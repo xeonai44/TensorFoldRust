@@ -6183,3 +6183,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-eleventh tranche of the synced census -- the Inkling2 forward final geometry)
 
 `families/inkling2/metal/forward_final.zig` → `crates/inkling2/src/forward_final.rs`: the unchanged final normalization, feature capture and last-row unembedding geometry -- the `Plan` record and the four flag combinations (every row worked when all or taps, every row's logits when all, the last row's unembedding when taps alone, the capture span following taps), with the zero-rows assertion kept in every profile. Upstream has no walk; the port adds one pinning the combinations and the assertion. Inkling2 117/0, workspace 2288/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-twelfth tranche of the synced census -- the Qwen27 prompt taps)
+
+`native/qwen27_prompt_taps.zig` → `crates/qwen27/src/prompt_taps.rs`: secondary slots gathering target taps in bounded drafter-sized pieces -- the `Gather` trait (the port's spelling of upstream's `anytype` context) and `absorb`, which walks the rows in pieces of at most 128 and stops on the first gather error. Upstream has no walk; the port adds one pinning the 300-row piece split, the empty and exact cases, and the error stopping the remaining pieces. Qwen27 146/0, workspace 2289/0, strict all-target clippy clean.
