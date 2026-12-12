@@ -6091,3 +6091,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-eighty-eighth tranche of the synced census -- the Ernie 5.5 mHC)
 
 `families/ernie5_5/mhc.zig`: the mHC pre/post/head math -- the streams, width, mixes and wide row, the parameters, the row/broadcast/post/head shapes with their reach and alignment checks, the row outputs, the mix RMS, the 24-mix row, pre (and its broadcast first layer), the Sinkhorn comb with row/column normalization, the post blend and the head collapse, with the exact in-order sum reused from the key module. Upstream has no walk; the port adds one (the all-ones row through pre, post and head with the exact sum). Ernie55 5/0, workspace 2246/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-eighty-ninth tranche of the synced census -- the Ernie 5.5 HCA)
+
+`families/ernie5_5/hca.zig`: the HCA compressor and attention -- the head/ratio/nope/rope widths, the compress shape check (grid, strides, i64 reach), the f32 angle, the softmax pool, the RMSNorm and GPT-J turn of a compressed row, the inverse turn, the inverse-rope and gate grid checks, the sliding window and compressed-row key counts, the chunked attention shape check and the sink-weighted attention, and VHA's post-mix with its shape checks, over the shared exact sum. Upstream has no walk; the port adds one (shapes, window math, the pool/compress row, attention and VHA on flat inputs, and the rope round trip). Ernie55 6/0, workspace 2247/0, strict all-target clippy clean.

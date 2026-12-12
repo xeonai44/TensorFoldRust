@@ -1,5 +1,6 @@
 //! ERNIE 5.5: the host side (port of `zig/src/families/ernie5_5`).
 
+pub mod hca;
 pub mod key;
 pub mod mhc;
 pub mod multimax;
