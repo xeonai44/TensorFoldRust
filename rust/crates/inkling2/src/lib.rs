@@ -11,6 +11,7 @@ pub mod dflash2_plan;
 pub mod dense_plan;
 pub mod dflash2_fuse_plan;
 pub mod experts_plan;
+pub mod forward_final;
 pub mod exl3_experts_plan;
 pub mod glue_plan;
 pub mod loop_plan;

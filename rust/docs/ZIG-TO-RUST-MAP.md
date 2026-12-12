@@ -6179,3 +6179,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-tenth tranche of the synced census -- the Inkling2 dense plan)
 
 `families/inkling2/metal/dense_plan.zig` → `crates/inkling2/src/dense_plan.rs`: the host-only validity and row thresholds for the actual Metal dense pipelines -- the `Call` geometry, the matrix and tiled row thresholds, and the gates (nonzero rows, `n` a multiple of 8, `k` a multiple of 256, `ldy >= n`; the matrix path from 16 rows, the tiled path from 8). Upstream has no walk; the port adds one pinning the geometry gate and both thresholds. Inkling2 115/0, workspace 2286/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-eleventh tranche of the synced census -- the Inkling2 forward final geometry)
+
+`families/inkling2/metal/forward_final.zig` → `crates/inkling2/src/forward_final.rs`: the unchanged final normalization, feature capture and last-row unembedding geometry -- the `Plan` record and the four flag combinations (every row worked when all or taps, every row's logits when all, the last row's unembedding when taps alone, the capture span following taps), with the zero-rows assertion kept in every profile. Upstream has no walk; the port adds one pinning the combinations and the assertion. Inkling2 117/0, workspace 2288/0, strict all-target clippy clean.
