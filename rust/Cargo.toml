@@ -30,6 +30,7 @@ members = [
     "crates/ernie55",
     "crates/qwen3_asr",
     "crates/llama",
+    "crates/h3",
 ]
 
 [workspace.package]
