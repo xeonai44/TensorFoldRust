@@ -25,6 +25,7 @@ members = [
     "crates/moss_image",
     "crates/zonos3",
     "crates/minimax_m3",
+    "crates/drama3",
 ]
 
 [workspace.package]
