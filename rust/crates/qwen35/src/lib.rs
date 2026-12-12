@@ -25,6 +25,7 @@ pub mod loader;
 pub mod kernels;
 pub mod loop_arith;
 pub mod loop_config;
+pub mod looped_config;
 pub mod round_shape;
 pub mod model;
 pub mod qualify;
