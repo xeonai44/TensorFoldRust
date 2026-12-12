@@ -37,6 +37,7 @@ pub mod slide_words;
 pub mod slide;
 pub mod slide_graph;
 pub mod slide_lesson;
+pub mod slide_panel;
 pub mod completions;
 pub mod compact_mem;
 pub mod errors;
