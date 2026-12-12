@@ -1937,6 +1937,9 @@ dependencies = [
 [[package]]
 name = "tensorfold-hy4flash"
 version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "tensorfold-inkling2"
