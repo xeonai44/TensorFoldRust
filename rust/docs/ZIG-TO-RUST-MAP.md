@@ -6003,3 +6003,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-sixty-sixth tranche of the synced census -- the Qwen 27B masks)
 
 `native/qwen27_masks.zig`: grammar admission, host sampling and proposal pruning over one lane constraint -- the mask-width check before a draw, and the draft-tree prune that walks every node's path from the root through the constraint (opening token first), keeps only accepted paths, compacts the tree into the survivors' mapped parents, and restores the constraint's active state and rolls back every speculative token. The constraint seam is a trait implemented for the ported grammar constraint (which gained its active accessors and rollback). Upstream has no walks; the port adds three (the mask width, the accepted path, and the malformed trees). Native 69/0, workspace 2204/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-sixty-seventh tranche of the synced census -- the OCR region outline)
+
+`server/ocr/draw.zig`: region outlines on a page's RGB pixels for the visualisation images -- the outline colour, the closed four-point polygon drawn edge by edge, the Bresenham segment clipped first to the image grown by the line width, the square dot (an `n` x `n` block centred one back, clipped to the page) and the Liang-Barsky clipper. Upstream has no walks; the port adds three (the edges and interior with a far-off polygon and zero width, the two-pixel square, and the clipper's trims). Server 257/0, workspace 2207/0, strict all-target clippy clean.

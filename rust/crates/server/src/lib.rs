@@ -15,6 +15,7 @@
 //! mapped in docs/ZIG-TO-RUST-MAP.md.
 
 pub mod eos_phase;
+pub mod ocr_draw;
 pub mod public_address;
 pub mod phrase;
 pub mod anthropic;
