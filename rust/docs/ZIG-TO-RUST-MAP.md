@@ -6303,3 +6303,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-forty-first tranche of the synced census -- the slide panel)
 
 `server/slide_panel.zig` → `crates/server/src/slide_panel.rs`: the fixed original held-out prompts for cumulative drift (none used to fit a lesson) -- 115 unrelated questions, 15 private-choice controls and 20 questions about fictional neighbours, copied by a generator from the upstream source and verified identical table by table. Upstream has no walk; the port adds one pinning the three sizes, non-emptiness, uniqueness across all tables, and the controls'/neighbours' registers.
+
+## Ported (Phase 3, eight-hundred-forty-second tranche of the synced census -- the TFQ5 vectors)
+
+`core/tfq5_vectors_test.zig` → `crates/core/src/tfq5_vectors.rs`: the frozen TFQ5 bit-exact vectors (all 8 rates 1.5..5.0 bpw and the 128x128 block matvec) -- the three xxh64 constants, the `RateVector` record, the eight rate word tables and the `rate_vectors` table, and the block128 scale/input/weight arrays, all copied by a generator from the upstream source and verified numerically identical table by table. Upstream has no walk (the vectors are the test); the port adds one pinning the table's shape and each rate's word count.
