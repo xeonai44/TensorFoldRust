@@ -24,6 +24,7 @@ tensorfold-nemotron = { path = "../nemotron" }
 tensorfold-cuda = { path = "../cuda" }
 clap.workspace = true
 tokio.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 ureq = { version = "2", features = ["native-tls"] }
 sha1.workspace = true

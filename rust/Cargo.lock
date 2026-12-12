@@ -2003,6 +2003,7 @@ name = "tensorfold-native"
 version = "0.1.0-phase0"
 dependencies = [
  "clap",
+ "serde",
  "serde_json",
  "sha1",
  "sha2",
