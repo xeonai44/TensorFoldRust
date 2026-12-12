@@ -1950,6 +1950,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-idol"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "tensorfold-inkling2"
 version = "0.1.0-phase0"
 dependencies = [

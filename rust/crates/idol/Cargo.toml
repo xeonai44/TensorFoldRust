@@ -1,0 +1,10 @@
+[package]
+name = "tensorfold-idol"
+description = "Idol: the host side (port of zig/src/families/idol)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
