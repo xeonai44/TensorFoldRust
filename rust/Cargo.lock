@@ -1977,6 +1977,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-minimax-m3"
+version = "0.1.0-phase0"
+dependencies = [
+ "tensorfold-lanes",
+]
+
+[[package]]
 name = "tensorfold-moss-image"
 version = "0.1.0-phase0"
 dependencies = [

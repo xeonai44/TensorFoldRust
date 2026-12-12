@@ -24,6 +24,7 @@ members = [
     "crates/deepseekv41",
     "crates/moss_image",
     "crates/zonos3",
+    "crates/minimax_m3",
 ]
 
 [workspace.package]
