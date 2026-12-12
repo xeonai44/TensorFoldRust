@@ -6143,3 +6143,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-first tranche of the synced census -- the Dory reference fixture)
 
 `families/dory/ref_fixture.zig` (a new `tensorfold-dory` crate): the dev-time oracle's numbers -- the seed and the three cases (loop counts 1/2/4, rows 0/3/11 and 96 float64 logits each), copied by value from the upstream source by a generator rather than retyped. The upstream file has no logic; the port adds a walk pinning the shape and each case's summed logits. Dory 1/0, workspace 2270/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-second tranche of the synced census -- the SM120 test override)
+
+`cuda/sm120_test_override.zig`: the experimental SM120 tile gate -- the measured 82-SM class, MT2's 82/170 classes, the architecture gate with the 0/1 override, the strict override check and the environment-driven select with its log lines. All three upstream walks are mirrored (automatic selection and architecture refusal, MT2's classes with the forcing override, and the refused override values). Cuda 47/0, workspace 2273/0, strict all-target clippy clean.
