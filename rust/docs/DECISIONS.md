@@ -817,3 +817,11 @@ upstream's absolute clock.
 
 **Consequences:** The keepalive walks pass in any order and in isolation. The value still has
 no absolute meaning for callers; only its differences do.
+
+## ADR-044: `native/` folds into the crate owning its behaviour; no `native` crate
+
+**Context:** Upstream's `zig/src/native/` is the native binary's glue (hosts, startup lines, build stubs), 256 files spanning every family. The port's binary is `tensorfold-native`, and the map already ports `native/none.zig` to `crates/engine`, `native/qwen27_*` to `crates/qwen27`, `native/metal.zig` to `crates/cli` + `crates/nemotron`, and `native/glm_host.zig` to `crates/cli` + `crates/glm`.
+
+**Decision:** A `native/*.zig` module goes into the crate that owns the behaviour it implements, chosen from its callers and subject (a GLM ordering policy → `crates/glm`, a CUDA startup line → the CUDA host's crate). No `tensorfold-native` library crate is opened: the name belongs to the binary, and a crate that only mirrors a Zig directory would invert ADR-001's "a crate a subsystem" rule. Build-time stubs with no behaviour (`native/no_family*.zig`, empty registries) are not ported.
+
+**Consequences:** Each `native/` port cites its upstream file like any other and lands in an existing crate; the map records the destination. The judgment is per file, so a file whose behaviour spans crates can split (as `native/metal.zig` did).

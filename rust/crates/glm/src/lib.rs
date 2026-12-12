@@ -12,6 +12,7 @@ pub mod dflash_candidates;
 pub mod fit_candidates;
 pub mod vision_config;
 pub mod prompt_input;
+pub mod glm_order;
 pub mod ep_control;
 pub mod learned_pair;
 pub mod load_plan;
