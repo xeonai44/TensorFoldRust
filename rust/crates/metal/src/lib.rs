@@ -31,6 +31,7 @@ pub mod purgeable;
 pub mod pipeline;
 pub mod queue_epoch;
 pub mod residency;
+pub mod residency_policy;
 pub mod sync;
 
 pub use checkpoint::{Checkpoint, Error as CheckpointError, Tensor};
