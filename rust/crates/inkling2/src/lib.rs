@@ -10,6 +10,7 @@ pub mod attn;
 pub mod dflash2_plan;
 pub mod dflash2_fuse_plan;
 pub mod experts_plan;
+pub mod exl3_experts_plan;
 pub mod glue_plan;
 pub mod loop_plan;
 pub mod prefill_steps;
