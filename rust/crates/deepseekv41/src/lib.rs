@@ -5,6 +5,7 @@
 
 pub mod checkpoint_metadata;
 pub mod calib;
+pub mod engram_hash;
 pub mod progress;
 pub mod config_number;
 pub mod target_masks;
