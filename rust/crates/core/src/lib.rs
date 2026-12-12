@@ -77,6 +77,7 @@ pub mod gguf_value;
 pub mod gpu_memory;
 pub mod memory_api;
 pub mod myelin_api;
+pub mod nvfp4_round;
 pub mod rows_peak_allocator;
 pub mod runtime_lora_config;
 #[cfg(target_os = "macos")]
