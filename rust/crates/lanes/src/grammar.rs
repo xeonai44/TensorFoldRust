@@ -172,6 +172,25 @@ impl Constraint {
         }
     }
 
+    /// Whether the grammar is following tokens (upstream's public `active`
+    /// field).
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
+    /// Set the active state (upstream's public `active` field).
+    pub fn set_active(&mut self, active: bool) {
+        self.active = active;
+    }
+
+    /// Undo the last `n` accepted tokens (the matcher's rollback).
+    ///
+    /// # Errors
+    /// The matcher's refusal.
+    pub fn rollback(&mut self, n: usize) -> Result<(), Error> {
+        self.rules.rollback(n)
+    }
+
     /// The grammar has taken its stop token: the reply is complete.
     ///
     /// Upstream: `grammar.zig:287  pub fn finished`.
