@@ -6231,3 +6231,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-twenty-third tranche of the synced census -- the Qwen35 launch trace)
 
 `families/qwen3_5/cuda_launch_trace.zig` → `crates/qwen35/src/cuda_launch_trace.rs`: host tests of a forward's launches recording tags instead of issuing kernels -- the `Tag` union (norm, kv, o, attn, a numbered launch) and the `Trace` (a tag list with `note`; `init`/`deinit` are `Default`/`Drop`). The mutable global `active` pointer is deliberately not ported (it aliases a caller-owned trace, which the workspace's unsafe policy rules out; the port's tests pass the trace). Upstream has no walk; the port adds one pinning the noted order. Qwen35 59/0, workspace 2301/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-twenty-fourth tranche of the synced census -- the DFlash catch-up range)
+
+`families/dflash/catchup.zig` (a new `tensorfold-dflash` crate): the bounded incremental tap path -- the `Range` record (slot, rows, first, begin) and `fresh`, which refuses (needing the full-context flush) when the taps are not ready, nothing new is committed, the window is zero, the backlog passes 128 rows, the slot span passes the window, or the end is older than the window's reach; the begin is clamped to the window's reach. Upstream's walk is mirrored (the 128-row backlog, the over-128 refusal, the slot-span refusal, and the not-ready refusal). Dflash 1/0, workspace 2302/0, strict all-target clippy clean.
