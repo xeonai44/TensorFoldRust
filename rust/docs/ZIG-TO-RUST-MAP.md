@@ -6331,3 +6331,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-forty-eighth tranche of the synced census -- the macOS library names)
 
 `platform/mac_library.zig` → `crates/metal/src/mac_library.rs` (the macOS host crate, under ADR-044's fold-into-the-owner principle): dyld's working-directory search left out of a bare library name -- the `Api` trait (load and variable; upstream's `comptime` type), and `open`, which takes a path as given and otherwise tries only full-path folders from DYLD_LIBRARY_PATH then DYLD_FALLBACK_LIBRARY_PATH (default /usr/lib), never the working directory. Upstream's walk is mirrored (nothing set; relative and empty folders skipped; a given path handed over as-is).
+
+## Ported (Phase 3, eight-hundred-forty-ninth tranche of the synced census -- the drafter attention)
+
+`xpu/drafter_attention.zig` → `crates/lanes/src/drafter_attention.rs` (the lane core, under ADR-044's fold-into-the-owner principle): drafter key-window planning and the ordered score replay of its split-grid contract -- the window, rows, capacity and score stride; the `Window`; `keys` (rows in range, context start no later than the block, position inside it, the checked end, the ring-truncated first, the stride bound); and `replay` (the online softmax keeping the running maximum, in serial key order). All three upstream walks are mirrored (ring wrap and every block row with the refusals; the partial-sum merge losing serial bits; any grid staging preserving serial bits).
