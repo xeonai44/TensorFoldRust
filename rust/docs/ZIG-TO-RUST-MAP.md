@@ -5931,3 +5931,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-forty-eighth tranche of the synced census -- the capped test allocator)
 
 `fabric/tp/alloc_cap.zig`: the test allocator that refuses past a byte cap and records it -- the remaining-bytes and over state, charging with a compare-exchange, the alloc refusal past the cap, the dealloc refund, and the realloc that refuses a growth past the cap, charges a successful one and refunds a shrink. The Zig `Allocator` vtable is Rust's `GlobalAlloc` over `System`, so an instance is usable in a test without being the global allocator. Upstream has no walk; the port adds one (the refusal and the free/shrink/refused-growth refunds). Fabric 118/0, workspace 2148/0, strict all-target clippy clean. Miri is unavailable on the pinned toolchain.
+
+## Ported (Phase 3, seven-hundred-forty-ninth tranche of the synced census -- the round receipt)
+
+`core/lanes/round_receipt.zig`: the opt-in round trace -- the one-time environment read cached in an atomic, the receipt line (stream, kind, window, sampled, accepted path and committed tokens as brace lists), and the fixed stack buffer that drops an over-long receipt with a warning. The environment read reuses the ported registry reader. Upstream's walk is mirrored (the exact receipt line), and the bounded writer is the upstream stack buffer. Lanes 149/0, workspace 2149/0, strict all-target clippy clean.
