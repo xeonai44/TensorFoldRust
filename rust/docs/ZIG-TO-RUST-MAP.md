@@ -6119,3 +6119,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-ninety-fifth tranche of the synced census -- the CUDA rope frequencies and loop signatures)
 
 `cuda_dense/rope.zig` + `cuda/loop_sig.zig`: the 1-D rotary inverse frequencies (a pair a frequency, the f32 exponent quotient and the f64 power rounded once to f32) and the looped adapter-glue launch signatures (the argument kinds, the six kernels' symbols and ordered params, and the compile-time argument check). The signature check uses `Arg`/`Args` traits, so `check` is a const assertion. Both upstream walks are mirrored (the exact frequency bits with the theta^(1/2) and monotonicity checks, and the six tuples checked at compile time). Cuda 44/0, workspace 2259/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-ninety-sixth tranche of the synced census -- the Drama 3 quant reference)
+
+`families/drama3/metal/quant_reference.zig`: the independent FP64 references for the quantized Metal gate -- the fp8 code decode (exponent/fraction with the power-of-two shift and the NaN), the fp4 table with its sign, the bf16 widen, the nearest-bf16 by neighboring values, the quantized projection (nibbles, fp8 scales each 16, bf16 input, the global scale) and the bf16 SwiGLU. Upstream has no walk; the port adds one (the decoders, the tie rounding and the projection). Drama3 9/0, workspace 2260/0, strict all-target clippy clean.
