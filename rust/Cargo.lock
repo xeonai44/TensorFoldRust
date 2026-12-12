@@ -1880,6 +1880,9 @@ dependencies = [
 [[package]]
 name = "tensorfold-drama3"
 version = "0.1.0-phase0"
+dependencies = [
+ "tensorfold-core",
+]
 
 [[package]]
 name = "tensorfold-engine"

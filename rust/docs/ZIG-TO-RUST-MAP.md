@@ -6063,3 +6063,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-eighty-first tranche of the synced census -- the Drama 3 codec schema)
 
 `families/drama3/codec_schema.zig`: the fixed FP32 codec geometry -- the vq table, the pre/post transformer stacks, the up/down convolutions, the decoder/encoder blocks with their channel halving/doubling and per-block strides, the residual units, and the upload check against the name's count. The name grammar is a bounded split with a parse per numeric field. Upstream's upload walk is mirrored, plus a table walk. Drama3 4/0, workspace 2232/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-eighty-second tranche of the synced census -- the Drama 3 common settings)
+
+`families/drama3/common.zig`: what both backends share -- the request options with their prefill capacity checks and chunk rows, the sampler with its greedy rule, the probe and audio sink callbacks, the streaming cadence, the statistics with their post-prefill rate, the monotonic clock (the workspace's fixed-epoch one), the millisecond difference and the probe row offset. The callback types are named aliases. All three upstream walks are mirrored (capacity, prefill rounds, probe rows), plus a sampler/stream walk. Drama3 8/0, workspace 2236/0, strict all-target clippy clean.
