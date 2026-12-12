@@ -6163,3 +6163,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-sixth tranche of the synced census -- the built CUDA SMs)
 
 `cuda/gpu_builds.zig` → `crates/cuda/src/gpu_builds.rs`: the CUDA SMs `zig build -Dgpu` builds a server for, encoded as `10 * major + minor` the way `Context.capability` reports them (80, 86, 89, 110, 120, 121) -- a refusal names only these. Upstream has no walk; the port adds one pinning the list as sorted, unique capabilities in that notation. Cuda 48/0, workspace 2282/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-seventh tranche of the synced census -- the prompt-piece handoff)
+
+`families/deepseek_v41/piece_handoff.zig` → `crates/deepseekv41/src/piece_handoff.rs`: prompt-piece completion shared by the target and its host ordering control -- the `End` trait (handoff and snapshot, with an associated error; the port's spelling of upstream's `anytype` duck type) and `finish` (hand off when full, snapshot when save, the first error stopping the second step). Upstream's walk in `review_handoff_test.zig` is mirrored (a full-mode piece hands off before taking its snapshot), plus the flag cases and the handoff error's short-circuit. Deepseekv41 31/0, workspace 2283/0, strict all-target clippy clean.
