@@ -6191,3 +6191,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-thirteenth tranche of the synced census -- the AOT PDL check)
 
 `cuda/aot_pdl.zig` → `crates/cuda/src/aot_pdl.rs`: a captured launch may overlap only with the synchronization its compiled variant expects -- the `Const` record (an integer value or an f32 bit pattern) and `validate`, where an integer PDL constexpr must equal the launch flag, a kernel without one keeps ordinary stream ordering (only a non-PDL launch accepts it), and an f32 or absent constexpr is a `PdlMismatch` with upstream's warning line. Upstream has no walk; the port adds one pinning the absent-constexpr rule, the integer match, and the f32 constexpr that never validates. Cuda 49/0, workspace 2290/0, strict all-target clippy clean.
+
+## Ported (Phase 3, eight-hundred-fourteenth tranche of the synced census -- the Drama 3 lane state)
+
+`families/drama3/kv_state.zig` → `crates/drama3/src/kv_state.rs`: per-lane logical position, reset at admission and advanced only by committed prompt rows and audio frames -- the `State` record (prompt rows, audio frames, started) and `reset`. Upstream's walk is mirrored (a reused lane starts at the same logical state as a fresh lane). Drama3 10/0, workspace 2291/0, strict all-target clippy clean.
