@@ -6087,3 +6087,7 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, seven-hundred-eighty-seventh tranche of the synced census -- the Ernie 5.5 router and MultiMax)
 
 `families/ernie5_5/route.zig` + `multimax.zig`: the router (512 experts scored from two sigmoid logits, the shape check for k and logit width, the NaN-as-lowest rank with a correction bias, the top-k picks with ties to the lower id, ascending sort, and the scaled normalized weights) and MultiMax (the bf16-widened range/weight coefficients, the vendor's relu, the five-term fp32 kernel steps and the f64 reference with its magnitude bound). Upstream has no walks; the port adds two (the router's shape/pick/weight/NaN cases and the MultiMax steps). Ernie55 4/0, workspace 2245/0, strict all-target clippy clean.
+
+## Ported (Phase 3, seven-hundred-eighty-eighth tranche of the synced census -- the Ernie 5.5 mHC)
+
+`families/ernie5_5/mhc.zig`: the mHC pre/post/head math -- the streams, width, mixes and wide row, the parameters, the row/broadcast/post/head shapes with their reach and alignment checks, the row outputs, the mix RMS, the 24-mix row, pre (and its broadcast first layer), the Sinkhorn comb with row/column normalization, the post blend and the head collapse, with the exact in-order sum reused from the key module. Upstream has no walk; the port adds one (the all-ones row through pre, post and head with the exact sum). Ernie55 5/0, workspace 2246/0, strict all-target clippy clean.
