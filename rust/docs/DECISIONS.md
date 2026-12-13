@@ -849,3 +849,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** `Str.s` becomes `Cow<'a, [u8]>`: request strings and source slices stay borrowed, derived text is owned. `slice` of a borrowed string stays borrowed, of an owned one copies; `derived` accepts anything `Into<Cow>`.
 
 **Consequences:** `as_str` and the other derived-text paths become expressible without an arena or leaks. The rare owned slice pays a copy; spans remain owned `Vec`s either way.
+
+## ADR-048: The template value map is IndexMap
+
+**Context:** Upstream's `value.Map` is `std.array_hash_map.String(Value)`, an insertion-ordered map; dict iteration and repr depend on that order. Rust's `std::collections::HashMap` does not preserve insertion order.
+
+**Decision:** `template::value::Map` is `indexmap::IndexMap<String, Value>`; `tensorfold-core` depends on `indexmap = "2"` (already in the lock through serde_json's `preserve_order`).
+
+**Consequences:** Insertion order matches upstream and iteration is deterministic. The dependency is already in the graph at the same version, so no new crate is fetched.

@@ -462,5 +462,7 @@ pub mod lexer;
 pub mod parser;
 pub mod provenance;
 pub mod scope;
+pub mod sequence;
 pub mod unicode;
 pub mod unicode_data;
+pub mod value;
