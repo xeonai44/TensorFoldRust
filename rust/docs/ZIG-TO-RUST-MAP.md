@@ -6622,3 +6622,9 @@ Gate: fabric 124 / 0, workspace 2515 / 0, strict all-target clippy clean, check 
 `core/picture/resample.zig` → `crates/core/src/picture_resample.rs`: 8-bit RGB(A) resizes, width first -- the kind (Pillow's 22-bit fixed point, torch's int16 at the most bits the largest allows), the filter (Keys' cubic, the triangle, Lanczos-3) with its support and kernel, the sinc, the view (packed or strided rows, 3 or more channels), `resize`/`resize_with`/`into`/`into_with` (the width pass into a wide buffer when both axes change, the height pass, the equal-size row copy), the taps (normalized float weights, then fixed-point with a rounding half), the cubic kernel, `bicubic_planes` (torch's fused float path: the widened float taps, the per-plane width and height passes), the sample widening, the float cubic and the float taps. All six upstream walks are mirrored, with the expected arrays copied by generator from the Zig source; the Pillow goldens caught one port bug (the reciprocal scale was applied to the weight instead of the kernel argument).
 
 Gate: core 581 / 0, workspace 2521 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-sixth tranche of the synced census -- the Qwen vision weights log)
+
+`vision/qwen_cuda_weights_logs.zig` → `crates/qwen27/src/vision_weights_logs.rs` (the Qwen family crate; the vision CUDA host it serves is not ported yet): the expected-diagnostics counter -- the error level, the known format texts (a missing checkpoint tensor, a mismatched tensor, an unused one, a non-ModelOpt vision linear), the scope gate, the printed line, and `expect` (take the counts, reset them, refuse an unexpected diagnostic). The Zig globals become atomics because Rust tests run in parallel. Upstream has no walk; the port adds one (known and unknown lines, the scope rule, and the reset).
+
+Gate: qwen27 140 / 0, workspace 2522 / 0, strict all-target clippy clean, check clean, doc clean.
