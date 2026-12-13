@@ -6742,3 +6742,9 @@ Gate: qwen27 142 / 0, workspace 2577 / 0, strict all-target clippy clean, check 
 `vulkan/params.zig` → `crates/vulkan/src/params.rs`: the 120-byte push-constant block shared by every stage 1 Vulkan shader -- the std430 fields (the sizes, offsets, matrix dimensions, flags, alpha/beta, dims, and the shape and stride arrays) with their defaults, the full push byte count, the cast pipeline's prefix, and the layout assertions (each scalar field at 4 * its index, the arrays at 72/88/104, the whole 120). Upstream's walk is mirrored (the cast prefix); the layout assertions are const assertions.
 
 Gate: vulkan 8 / 0, workspace 2578 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-twenty-seventh tranche of the synced census -- the Qwen-VL grid)
+
+`core/qwen_vl/grid.zig` → `crates/qwen27/src/qwen_vl/grid.rs` (the new `qwen_vl` module): a Qwen-VL tower's host tables for one image -- the patch place in merge order (two-by-two blocks, row by row), the taps (a patch's four learned positions and fp32 weights from bilinear align_corners interpolation), the two axis-tap arithmetic choices (the shared towers' and Torch's CPU linspace/lerp, the latter's head counting up and tail fused from the end), the axial theta, the inverse frequencies (`1 / theta^(2i / half)`), and the rotary (each patch's cos and sin over row and column frequencies, repeated for the two halves). All five upstream walks are mirrored.
+
+Gate: qwen27 147 / 0, workspace 2583 / 0, strict all-target clippy clean, check clean, doc clean.
