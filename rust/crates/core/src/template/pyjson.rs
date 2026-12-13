@@ -295,7 +295,7 @@ mod tests {
             r#""h\u00e9\"\n\u0001\u007f\ud83d\ude00""#
         );
 
-        let range = Value::List(Rc::new(crate::template::sequence::List::range(0, 3, 1)));
+        let range = Value::List(Rc::new(crate::template::sequence::List::range(Vec::new(), 0, 3, 1)));
         assert!(dumps(&mut rt, &range, &Options::default()).is_err());
         assert_eq!(rt.msg, "Object of type range is not JSON serializable");
         let method = Value::Method(Rc::new(Method {
