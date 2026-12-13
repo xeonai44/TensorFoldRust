@@ -8,7 +8,7 @@ use super::sequence::List;
 use super::unicode as uni;
 use indexmap::IndexMap;
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -77,7 +77,7 @@ pub struct Dict<'a> {
 /// Upstream: `value.zig:21  pub const Namespace`.
 #[derive(Clone, Debug, Default)]
 pub struct Namespace<'a> {
-    pub map: Map<'a>,
+    pub map: RefCell<Map<'a>>,
     pub request_keys: bool,
 }
 
@@ -130,16 +130,19 @@ pub enum Func {
 #[derive(Clone, Debug)]
 pub struct Loop<'a> {
     pub items: Vec<Value<'a>>,
-    pub index0: usize,
+    pub index0: Cell<usize>,
     pub changed: RefCell<Option<Vec<Value<'a>>>>,
 }
 
-/// A macro: its name. Upstream also keeps an opaque node and closure
-/// pointer, which have no safe Rust counterpart and are not ported.
+/// A macro: its arena node, the activation it closes over and its name.
 ///
 /// Upstream: `value.zig:44  pub const Macro`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Macro {
+    pub node: super::ast::MacroId,
+    /// The defining activation, an index into the evaluator's activation
+    /// arena.
+    pub closure: usize,
     pub name: String,
 }
 
@@ -557,7 +560,7 @@ fn request_at(x: &Value<'_>, depth: usize) -> bool {
                 || !d.key_provenance.is_empty()
                 || d.map.values().any(|item| request_at(item, depth + 1))
         }
-        Value::Ns(n) => n.request_keys || n.map.values().any(|item| request_at(item, depth + 1)),
+        Value::Ns(n) => n.request_keys || n.map.borrow().values().any(|item| request_at(item, depth + 1)),
         Value::List(l) => (0..l.count()).any(|i| request_at(&l.at(i), depth + 1)),
         Value::Iter(it) => it.items.iter().any(|item| request_at(item, depth + 1)),
         _ => false,
@@ -705,7 +708,7 @@ fn write(rt: &mut Rt, out: &mut Vec<u8>, v: &Value<'_>, quoted: bool) -> Result<
         Value::Dict(d) => write_map(rt, out, &d.map)?,
         Value::Ns(n) => {
             out.extend_from_slice(b"<Namespace ");
-            write_map(rt, out, &n.map)?;
+            write_map(rt, out, &n.map.borrow())?;
             out.push(b'>');
         }
         Value::Macro(m) => {
@@ -715,7 +718,7 @@ fn write(rt: &mut Rt, out: &mut Vec<u8>, v: &Value<'_>, quoted: bool) -> Result<
         }
         Value::Loop(l) => {
             out.extend_from_slice(
-                format!("<LoopContext {}/{}>", l.index0 + 1, l.items.len()).as_bytes(),
+                format!("<LoopContext {}/{}>", l.index0.get() + 1, l.items.len()).as_bytes(),
             );
         }
         Value::Method(_) | Value::Func(_) | Value::Iter(_) => {

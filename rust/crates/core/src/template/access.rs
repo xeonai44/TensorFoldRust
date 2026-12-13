@@ -182,7 +182,7 @@ fn attribute<'a>(rt: &mut Rt, obj: &Value<'a>, name: &str) -> Result<Option<Valu
             }
             _ => {}
         },
-        Value::Ns(n) => return Ok(n.map.get(name).cloned()),
+        Value::Ns(n) => return Ok(n.map.borrow().get(name).cloned()),
         Value::Loop(l) => return loop_attr(rt, l, name),
         Value::Int(_) | Value::Big(_) | Value::Boolean(_) => {
             let this = match obj {
@@ -220,7 +220,7 @@ fn attribute<'a>(rt: &mut Rt, obj: &Value<'a>, name: &str) -> Result<Option<Valu
 
 /// Upstream: `access.zig:75  fn loopAttr`.
 fn loop_attr<'a>(rt: &mut Rt, l: &Rc<Loop<'a>>, name: &str) -> Result<Option<Value<'a>>, Error> {
-    let i = l.index0 as i64;
+    let i = l.index0.get() as i64;
     let n = l.items.len() as i64;
     Ok(match name {
         "index0" => Some(Value::Int(i)),
@@ -233,12 +233,12 @@ fn loop_attr<'a>(rt: &mut Rt, l: &Rc<Loop<'a>>, name: &str) -> Result<Option<Val
         "depth" => Some(Value::Int(1)),
         "depth0" => Some(Value::Int(0)),
         "previtem" => Some(if i > 0 {
-            l.items[l.index0 - 1].clone()
+            l.items[l.index0.get() - 1].clone()
         } else {
             rt.undef("there is no previous item".to_string())?
         }),
         "nextitem" => Some(if i + 1 < n {
-            l.items[l.index0 + 1].clone()
+            l.items[l.index0.get() + 1].clone()
         } else {
             rt.undef("there is no next item".to_string())?
         }),
@@ -676,7 +676,7 @@ mod tests {
         ));
 
         let ns = Value::Ns(Rc::new(crate::template::value::Namespace {
-            map: Map::from_iter([("a".to_string(), Value::Int(1))]),
+            map: std::cell::RefCell::new(Map::from_iter([("a".to_string(), Value::Int(1))])),
             request_keys: false,
         }));
         assert!(matches!(getattr(&mut rt, &ns, "a").unwrap(), Value::Int(1)));
@@ -699,7 +699,7 @@ mod tests {
 
         let loop_value = Value::Loop(Rc::new(Loop {
             items: vec![Value::Int(10), Value::Int(20)],
-            index0: 1,
+            index0: std::cell::Cell::new(1),
             changed: std::cell::RefCell::new(None),
         }));
         assert!(matches!(
