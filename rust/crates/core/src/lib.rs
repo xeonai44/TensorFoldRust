@@ -47,6 +47,7 @@ pub mod exlr8_dense_decode;
 pub mod exlr8_dense_files;
 pub mod exlr8_descriptions;
 pub mod exlr8_profile_file;
+pub mod exlr8_shapes;
 pub mod exlr8_slices;
 pub mod exlr8_profiles;
 pub mod exlr8_qheal;
