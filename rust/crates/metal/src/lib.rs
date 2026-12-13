@@ -32,6 +32,7 @@ pub mod purgeable;
 pub mod pipeline;
 pub mod queue_epoch;
 pub mod residency;
+pub mod resident_fields;
 pub mod residency_policy;
 pub mod sync;
 
