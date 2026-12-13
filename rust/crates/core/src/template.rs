@@ -477,4 +477,6 @@ pub mod unicode_data;
 pub mod value;
 
 #[cfg(test)]
+mod concat_test;
+#[cfg(test)]
 mod probes;
