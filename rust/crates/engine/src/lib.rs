@@ -4,8 +4,9 @@
 //! the `main` branch of TensorFold 1.0.4). Every type here carries a comment naming the Zig
 //! declaration it mirrors; when porting more subsystems, keep the two in step.
 //!
-//! The crate has no dependencies beyond std and sha2 (for `sampling::seed_for`), exactly like
-//! the upstream module, which depends only on std.crypto and the lanes types it re-exports.
+//! The crate has no dependencies beyond std, sha2 (for `sampling::seed_for`) and serde_json
+//! (for `vision::declared`), close to the upstream module, which depends only on std and the
+//! lanes types it re-exports.
 
 pub mod backend;
 pub mod engine;
@@ -14,6 +15,7 @@ pub mod learn;
 pub mod logprob;
 pub mod request;
 pub mod sampling;
+pub mod vision;
 
 pub use backend::{Backend, NoneBackend, Open, Opened};
 pub use engine::{
