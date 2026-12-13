@@ -6389,3 +6389,7 @@ Also recorded: `platform/environment_deepseek.zig`'s 119 rules are already prese
 ## Ported (Phase 3, eight-hundred-sixty-second tranche of the synced census -- the slide prompts)
 
 `server/slide_prompts.zig` → `crates/server/src/slide_prompts.rs`: a lesson's prompts -- the kept-answer prompts, the personal prompts, the two-turn client/system exchanges, the system messages, the personal bank, the router prompts and the long format templates (questions, renames, notes, judges, the fact finder and its plain retry, the reverses). All 36 declarations were copied by a generator from the upstream source and verified string for string rather than retyped; upstream has no walk, so the port adds one pinning that every table is present and no entry empty.
+
+## Ported (Phase 3, eight-hundred-sixty-third tranche of the synced census -- the template Unicode data)
+
+`core/template/unicode_data.zig` → `crates/core/src/template/unicode_data.rs`: the generated Unicode 16.0.0 tables the template engine needs -- the version, the nonprintable, cased and case-ignorable inclusive range pairs, and the lower/upper mappings with their special (multi-code-point) entries. Every table was copied by a generator from the generated Zig source and verified numerically identical; Zig's `u21` is `u32` in Rust. Upstream has no walk; the port adds one pinning the version, the pair tables' even lengths and ordering, a known nonprintable range and cased code point, and the mapping rows' non-zero sources.
