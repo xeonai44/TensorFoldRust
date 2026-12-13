@@ -6397,3 +6397,7 @@ Also recorded: `platform/environment_deepseek.zig`'s 119 rules are already prese
 ## Ported (Phase 3, eight-hundred-sixty-fourth tranche of the synced census -- the Myelin MGT1 codegen)
 
 `core/myelin/codegen_mgt1.zig` → `crates/core/src/myelin/codegen_mgt1.rs`: the high-arithmetic-intensity M>1 Metal 4 Tensor-Core tile sources (SGM2/4·TN2 cooperative and RM1·TN4 wide-N) as two `&str` kernel constants, copied by a generator from the upstream multiline literals and verified byte-identically (6,268 and 5,428 bytes) rather than retyped. Upstream has no walk; the port adds one pinning each source's attribute opener, entry point and trailing line.
+
+## Ported (Phase 3, eight-hundred-sixty-fifth tranche of the synced census -- the Myelin M1 codegen)
+
+`core/myelin/codegen_m1.zig` → `crates/core/src/myelin/codegen_m1.rs`: the M=1 Metal 4 Tensor-Core tile sources (the base tile and its TN2/TN4 variants) as three `&str` kernel constants, copied by a generator from the upstream multiline literals and verified byte-identically (5,755 / 5,607 / 4,013 bytes) rather than retyped. Upstream has no walk; the port adds one pinning each source's non-emptiness and entry point.
