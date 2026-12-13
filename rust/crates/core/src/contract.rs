@@ -13,6 +13,7 @@ pub mod registry_learning;
 pub mod registry_media;
 pub mod registry_prompt;
 pub mod registry_shared_attention;
+pub mod registry_sparse_index;
 pub mod registry_target;
 pub mod registry_union;
 pub mod rows;
