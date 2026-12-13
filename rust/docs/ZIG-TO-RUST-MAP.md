@@ -6421,3 +6421,7 @@ Also recorded: `platform/environment_deepseek.zig`'s 119 rules are already prese
 ## Ported (Phase 3, eight-hundred-seventieth tranche of the synced census -- the H3 load barrier)
 
 `families/h3/load_barrier_test.zig` → `crates/h3/src/load_barrier.rs`: deterministic scheduling at the registry's detached-list boundary -- the arrived/released flags with `reset`, `pause` (announce then wait), `wait` and `release`, the Zig global atomics as safe Rust statics. Upstream has no walk (the module is test support); the port adds one pinning the pause/release handoff across a spawned thread.
+
+## Ported (Phase 3, eight-hundred-seventy-first tranche of the synced census -- the native load barrier)
+
+`native/load_barrier_test.zig` → `crates/cli/src/load_barrier.rs` (the native binary's crate, under ADR-044's fold-into-the-owner principle): the same detached-list scheduling barrier as the h3 copy (they are byte-identical upstream) -- arrived/released flags with `reset`, `pause`, `wait` and `release` as safe Rust statics. Upstream has no walk (test support); the port adds one pinning the handoff across a spawned thread.
