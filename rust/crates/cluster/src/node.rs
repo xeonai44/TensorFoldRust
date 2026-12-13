@@ -30,7 +30,7 @@ pub enum LinkKind {
     Cx7 = 3,
 }
 
-/// A GID as the verbs library reports it; on Thunderbolt GID[0] is the
+/// A GID as the verbs library reports it; on Thunderbolt GID`[0]` is the
 /// bus's domain UUID (upstream node.zig:13 Gid).
 pub type Gid = [u8; 16];
 
@@ -69,7 +69,7 @@ pub struct Port {
     pub up: bool,
     pub gbps: u32,
     pub gid: Gid,
-    /// The far end's GID[0] (zero while the port is down or the cable's
+    /// The far end's GID`[0]` (zero while the port is down or the cable's
     /// peer is unknown).
     pub peer_gid: Gid,
 }

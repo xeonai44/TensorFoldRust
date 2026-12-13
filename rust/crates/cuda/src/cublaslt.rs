@@ -268,7 +268,7 @@ impl Drop for Library {
     }
 }
 
-/// One row-major bf16 product D[m,n] = X[m,k] . W[n,k]^T (a torch
+/// One row-major bf16 product D`[m,n]` = X`[m,k]` . W`[n,k]`^T (a torch
 /// Linear), fp32 accumulate, bf16 or fp32 out. Upstream: `Linear`
 /// (cublaslt.zig:98).
 pub struct Linear<'a> {

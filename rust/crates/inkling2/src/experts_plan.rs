@@ -354,7 +354,7 @@ pub struct GroupedMatrixArgs {
     pub experts: u32,
 }
 
-/// Deterministic host grouping: counts[e] = min(n, cap), members[e * cap ..] in
+/// Deterministic host grouping: counts`[e]` = min(n, cap), members[e * cap ..] in
 /// ascending pair order.
 ///
 /// Upstream: `experts_plan.zig:154  pub fn groupReference`.

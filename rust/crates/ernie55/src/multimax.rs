@@ -4,7 +4,7 @@
 //! Port of `zig/src/families/ernie5_5/multimax.zig` (57 lines).
 
 /// The head's learned ranges and weights (`multimax_ranges`, `multimax_ts`),
-/// stored bf16 [4] and widened exactly.
+/// stored bf16 `[4]` and widened exactly.
 ///
 /// Upstream: `multimax.zig:5  pub const Coeffs`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -466,7 +466,7 @@ impl<'d> Head<'d> {
     }
 
     /// MTPHead.level: queue level j of this round (0: absorb only) into
-    /// the engine's ids[j]. Upstream: `launch` (cuda_mtp.zig:235).
+    /// the engine's ids`[j]`. Upstream: `launch` (cuda_mtp.zig:235).
     pub fn launch(&mut self, e: &mut Engine<'_, 'd>, j: usize) -> Result<(), Error> {
         let m = e.sampling.is_some() as usize;
         let g: Option<&Exec<'d>> = if !e.graphs_bound() {

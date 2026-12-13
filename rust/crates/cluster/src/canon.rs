@@ -130,7 +130,7 @@ pub fn reduce(units: u32, parts: &[Part], out: &mut [f32]) {
 }
 
 /// Element `i` of aligned interval [lo, hi) from single slices
-/// (slices[k] is slice base + k), summed in the tree's order (upstream
+/// (slices`[k]` is slice base + k), summed in the tree's order (upstream
 /// canon.zig:76 subtree).
 pub fn subtree(slices: &[&[f32]], base: u32, lo: u32, hi: u32, i: usize) -> f32 {
     if hi - lo == 1 {

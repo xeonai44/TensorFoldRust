@@ -3,7 +3,7 @@
 //!
 //! Port of `zig/src/cluster/probe.zig` (302 lines). The parsers walk
 //! the tools' exact "key: value" lines; the ports join their
-//! Thunderbolt bus by GID[0] == the bus's domain UUID.
+//! Thunderbolt bus by GID`[0]` == the bus's domain UUID.
 
 use crate::node;
 use tensorfold_core::wyhash::Wyhash;
@@ -166,7 +166,7 @@ pub struct Device {
     pub atomics: bool,
 }
 
-/// `ibv_devinfo -v`: each device's port state, GID[0] and limits
+/// `ibv_devinfo -v`: each device's port state, GID`[0]` and limits
 /// (upstream probe.zig:106 devinfo).
 pub fn devinfo(text: &[u8], out: &mut [Device]) -> usize {
     let mut n = 0usize;
@@ -256,7 +256,7 @@ pub struct Texts<'a> {
 }
 
 /// A Mac's inventory from its tools' text; ports join their Thunderbolt
-/// bus by GID[0] == the bus's domain UUID (upstream probe.zig:162
+/// bus by GID`[0]` == the bus's domain UUID (upstream probe.zig:162
 /// inventory — the id is the Wyhash over the buses' domain UUIDs, or the
 /// name's when no bus shows).
 pub fn inventory(t: &Texts) -> node::Inventory {

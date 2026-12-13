@@ -25,7 +25,7 @@ pub trait Runner {
     fn run(&mut self, name: &str, argv: &[&str]) -> Result<Output, std::io::Error>;
 }
 
-/// Fake hosts: each node's probe output read from DIR/NAME/<tool>.txt,
+/// Fake hosts: each node's probe output read from DIR/NAME/`<tool>`.txt,
 /// and node launches appended to DIR/launches.log (upstream launch.zig:19
 /// Saved).
 pub struct Saved {

@@ -1583,7 +1583,7 @@ pub const POOL_BLOCKS: usize = (MAXR + 3).div_ceil(4);
 /// The same in GPU-side rounds (upstream replay.zig:1633  GSelect).
 #[derive(Clone)]
 pub struct GSelect {
-    /// complete[16] ends[16] counts[16] sparse[16] start count pooled
+    /// complete`[16]` ends`[16]` counts`[16]` sparse`[16]` start count pooled
     pub sel: Buf,
     pub sc: Buf,
     pub keys: Buf,

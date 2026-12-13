@@ -1,5 +1,5 @@
 //! A request's prompt rows in the training layout:
-//! [reference prefix | speaker row] [condition rows] text [silence].
+//! [reference prefix | speaker row] [condition rows] text `[silence]`.
 //!
 //! Port of `zig/src/families/zonos3/prompt.zig` (166 lines).
 

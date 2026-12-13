@@ -90,7 +90,7 @@ impl<'l> Exchange<'l> {
         }
     }
 
-    /// Release the last step's messages, then send chunks[p] to each
+    /// Release the last step's messages, then send chunks`[p]` to each
     /// rank p; returns the step (upstream sendrecv.zig:62 post).
     pub fn post(&mut self, chunks: &[&[u8]]) -> Result<u64, SendRecvError> {
         if self.completed != self.step {
@@ -116,7 +116,7 @@ impl<'l> Exchange<'l> {
         Ok(self.step)
     }
 
-    /// Wait for every peer's message of `step`; out[p] holds it until
+    /// Wait for every peer's message of `step`; out`[p]` holds it until
     /// the next post (upstream sendrecv.zig:79 complete — the port's
     /// out owns the copies).
     pub fn complete(&mut self, step: u64, out: &mut [Vec<u8>]) -> Result<(), SendRecvError> {

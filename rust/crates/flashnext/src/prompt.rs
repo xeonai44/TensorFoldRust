@@ -461,7 +461,7 @@ impl Prompt {
         }
     }
 
-    /// y[pairs, n] = x[slot] W_e^T over the sorted slots, the experts'
+    /// y[pairs, n] = x`[slot]` W_e^T over the sorted slots, the experts'
     /// first slots in b.off (upstream replay.zig:2533  gather).
     #[allow(clippy::too_many_arguments)] // upstream gather's own shape
     pub fn gather(
@@ -512,7 +512,7 @@ impl Prompt {
         }
     }
 
-    /// a[pairs, n] = act(x[slot] Wg_e^T, x[slot] Wu_e^T) over the sorted
+    /// a[pairs, n] = act(x`[slot]` Wg_e^T, x`[slot]` Wu_e^T) over the sorted
     /// slots in one pass (gather's tiles and sums; upstream replay.zig:2552
     /// gatherGU).
     #[allow(clippy::too_many_arguments)] // upstream gatherGU's own shape
@@ -1329,7 +1329,7 @@ impl std::error::Error for ChunkError {}
 /// A chunk as one to MAX staggered segments, one queue each: segment k runs
 /// each layer's mixer after segment k-1's, so one segment's scan and glue
 /// run beside another's matrix work. Each segment does what a serial chunk
-/// of its rows does, so the output equals chunk calls in order. ps[0] is
+/// of its rows does, so the output equals chunk calls in order. ps`[0]` is
 /// this prompt, on the run's queue; the others are siblings. Returns the
 /// greedy token after the chunk (upstream replay.zig:3091  chunkN +
 /// chunkMarked).

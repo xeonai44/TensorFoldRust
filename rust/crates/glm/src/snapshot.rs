@@ -183,7 +183,7 @@ impl Restore {
     }
 }
 
-/// A learned state's file for one rank of the pair: <dir>/<key>.r<rank>.bin.
+/// A learned state's file for one rank of the pair: `<dir>`/`<key>`.r`<rank>`.bin.
 ///
 /// Upstream: snapshot.zig:84  path.
 pub fn path(dir: &str, key: u64, rank: u32) -> String {

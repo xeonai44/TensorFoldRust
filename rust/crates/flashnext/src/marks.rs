@@ -20,7 +20,7 @@ pub const MARKS: usize = 4;
 pub type Error = crate::replay::Error;
 
 /// Each DeltaNet layer's conv windows and states at up to MARKS rows of
-/// one prompt call ([linear layer][mark]), and each mark's n-gram tail
+/// one prompt call ([linear layer]`[mark]`), and each mark's n-gram tail
 /// (upstream marks.zig:13  Slots).
 pub struct Slots {
     pub cs: Buf,

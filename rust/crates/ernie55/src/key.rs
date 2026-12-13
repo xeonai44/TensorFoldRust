@@ -62,7 +62,7 @@ pub fn check(sh: Shape) -> Result<(), KeyShape> {
     Ok(())
 }
 
-/// Pair i's angle as the kernel and vLLM form it: the f32 product of inv[i]
+/// Pair i's angle as the kernel and vLLM form it: the f32 product of inv`[i]`
 /// and the f32 position.
 ///
 /// Upstream: `key.zig:19  pub fn angle`.

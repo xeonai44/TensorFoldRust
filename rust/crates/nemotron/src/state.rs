@@ -184,7 +184,7 @@ pub struct Pending {
 }
 
 /// A kept tree path whose key and value rows still sit at the window's
-/// rows (len + path[j], moving to len + j) (upstream state.zig:98
+/// rows (len + path`[j]`, moving to len + j) (upstream state.zig:98
 /// Compaction).
 #[derive(Clone, Copy, Debug)]
 pub struct Compaction {
@@ -218,7 +218,7 @@ pub struct Cache {
     /// a kept tree path's cache rows, moved by the stream's next command
     /// buffer
     pub compact: Option<Compaction>,
-    /// u32 [max_rows]: a window's ids, the pending token then the held
+    /// u32 `[max_rows]`: a window's ids, the pending token then the held
     /// drafts
     pub windows: [Buffer; 2],
     pub wcur: u8,
@@ -226,7 +226,7 @@ pub struct Cache {
     pub start: usize,
     /// and its rows there
     pub rows: usize,
-    /// u32 [max_rows]: the tokens after a round's kept rows, for the head
+    /// u32 `[max_rows]`: the tokens after a round's kept rows, for the head
     pub follow: Buffer,
     /// the head's last drafts' best 4 by level: u32 ids [max_levels, 4],
     /// then f32 probabilities
@@ -326,7 +326,7 @@ pub(crate) fn iota<const N: usize>() -> [u8; N] {
 /// 16), and the head's logits (upstream state.zig:148  Scratch).
 pub struct Scratch {
     pub rows: usize,
-    /// u32 [rows]: a shared round's window ids
+    /// u32 `[rows]`: a shared round's window ids
     pub ids: Buffer,
     /// residual [rows, D]
     pub h: Buffer,
@@ -388,7 +388,7 @@ pub struct Scratch {
     pub part: Buffer,
     /// i32 [max_rows, tree.max_depth]: a tree's rows' ancestors by depth
     pub tpaths: Buffer,
-    /// i32 [max_rows]
+    /// i32 `[max_rows]`
     pub tdepths: Buffer,
     /// f32 [KVH, 2, rows, 16, HD]: tree rows' tail partials
     pub tpo: Buffer,

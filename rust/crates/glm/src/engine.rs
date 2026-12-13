@@ -59,7 +59,7 @@ pub struct Result {
     /// their drafts kept
     pub copy_rounds: u64,
     pub copy_accepted: u64,
-    /// GLM_RANKS=1: rounds by drafts kept m: [m][0] all kept, else the
+    /// GLM_RANKS=1: rounds by drafts kept m: `[m]``[0]` all kept, else the
     /// target's place among the head's choices at the miss
     pub draft_ranks: [[u32; 4]; MAX_ROWS],
 }

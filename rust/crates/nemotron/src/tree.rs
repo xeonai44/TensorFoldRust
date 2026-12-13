@@ -251,7 +251,7 @@ pub fn attention_gpu(f: &Forward, e: &mut Enc, kv: &Kv, rows: usize, partial: &P
 }
 
 /// A kept tree path's key and value rows moved to the cache's next rows
-/// (row len + path[j] to len + j) (upstream tree.zig:155 compact).
+/// (row len + path`[j]` to len + j) (upstream tree.zig:155 compact).
 pub fn compact(f: &Forward, e: &mut Enc, kv: &Kv, len: usize, path: &[u32]) {
     let mut rows = [0i32; MAX_ROWS];
     for (j, &r) in path.iter().enumerate() {
@@ -274,7 +274,7 @@ pub fn compact(f: &Forward, e: &mut Enc, kv: &Kv, len: usize, path: &[u32]) {
 }
 
 /// Rows of D bf16 gathered by index into `dst` (dst row j = src row from
-/// + rows[j]) (upstream tree.zig:167 gather).
+/// + rows`[j]`) (upstream tree.zig:167 gather).
 pub fn gather(f: &Forward, e: &mut Enc, src: &Buffer, from: usize, rows: &[u32], dst: &Buffer) {
     let mut idx = [0i32; MAX_ROWS];
     for (j, &r) in rows.iter().enumerate() {

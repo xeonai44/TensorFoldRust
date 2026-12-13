@@ -1043,7 +1043,7 @@ fn fact_lesson(
     Ok((true, kept))
 }
 
-/// One lesson for all the facts `told` (kept[f]: fact f brought back
+/// One lesson for all the facts `told` (kept`[f]`: fact f brought back
 /// enough clean answers to be in it), or None (upstream slide_lesson
 /// .zig:215 lesson).
 pub fn lesson(

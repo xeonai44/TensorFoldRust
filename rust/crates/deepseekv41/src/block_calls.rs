@@ -48,7 +48,7 @@ impl Dt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role<'a> {
     Weight(&'a str),
-    /// Scope by prefix: "s." across windows (slot state, tables), "L<i>." its
+    /// Scope by prefix: "s." across windows (slot state, tables), "L`<i>`." its
     /// layer, anything else the window.
     Buf(&'a str),
     Empty,

@@ -2,7 +2,7 @@
 //! scheduler.
 //!
 //! Port of `zig/src/families/qwen4/graph.zig` (27 lines) over
-//! [`crate::forward_graph`] (upstream's `hybrid_graph` module).
+//! `[`crate::forward_graph`]` (upstream's `hybrid_graph` module).
 
 use crate::config::{Config, Kind};
 use tensorfold_flashnext::forward_graph::{self, FeedForward, Geometry, Layer};

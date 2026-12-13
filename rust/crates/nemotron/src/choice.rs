@@ -27,11 +27,11 @@ pub struct Choice {
     pub steady_heads: Vec<usize>,
     /// [layers, block, n]: each layer's new directions in the candidates' terms
     pub coef: Vec<f32>,
-    /// [layers]: each layer's gate, or shut
+    /// `[layers]`: each layer's gate, or shut
     pub tau: Vec<f32>,
-    /// [layers]: the fact's answer rows that clear it
+    /// `[layers]`: the fact's answer rows that clear it
     pub hits: Vec<u32>,
-    /// [layers]: the fact examples whose first answer row clears it
+    /// `[layers]`: the fact examples whose first answer row clears it
     pub opens: Vec<u32>,
 }
 

@@ -59,7 +59,7 @@ pub fn step(
 
 /// The kept-state step: `ins` as q4_gdn's with its state read and written
 /// in place, outputs and conv windows in `outs`, the previous window's
-/// record `prev` (its first ar[0] rows replayed) and this window's `cur`
+/// record `prev` (its first ar`[0]` rows replayed) and this window's `cur`
 /// (upstream gdn.zig:34  stepKept).
 #[allow(clippy::too_many_arguments)] // upstream stepKept's own shape
 pub fn step_kept(

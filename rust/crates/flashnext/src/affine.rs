@@ -45,7 +45,7 @@ impl Spec {
         Ok(Spec { bits: bits as u8, group })
     }
 
-    /// Upstream: affine.zig:16  words — the packed words a [k] row takes.
+    /// Upstream: affine.zig:16  words — the packed words a `[k]` row takes.
     pub fn words(&self, k: usize) -> Result<usize, Error> {
         if k == 0 || k % self.group != 0 {
             return Err(Error::InvalidAffineWidth);

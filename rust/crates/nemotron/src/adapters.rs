@@ -84,7 +84,7 @@ pub struct Site {
     pub a: Buffer,
     /// every block's outputs; only the open block's still learn
     pub b: Buffer,
-    /// [max_blocks]: each block's gate, the share of a row's input it
+    /// `[max_blocks]`: each block's gate, the share of a row's input it
     /// needs to act on that row
     pub tau: Buffer,
     /// [block, out]: the open block's gradient
@@ -137,7 +137,7 @@ pub struct Sites {
     pub list: Vec<Site>,
     /// [rows, max_rank]: the forward's scratch, used by one site at a time
     pub xa: Buffer,
-    /// [rows]: each row's squared input length, the same way
+    /// `[rows]`: each row's squared input length, the same way
     pub xn: Buffer,
     /// [rows, max_blocks]: which blocks are open on each row, the same way
     pub gates: Buffer,

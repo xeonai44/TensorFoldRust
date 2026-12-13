@@ -3,7 +3,7 @@
 //!
 //! Port of `zig/src/families/glm/backend.zig` (340 lines). The vtables
 //! become the port's two traits: [`lanes::Backend`] for the rounds and
-//! [`lanes::Snapshots`] for the prompt cache. The mirror sends are no-ops
+//! `[`lanes::Snapshots`]` for the prompt cache. The mirror sends are no-ops
 //! here by construction — upstream's `send` returns early when the engine
 //! has no peer, and the port's engine never has one (the two-Mac link
 //! refuses at load until the fabric tranche), so every `mirror_send` below

@@ -3,7 +3,7 @@
 //!
 //! Port of `zig/src/families/flashnext/cuda_gradient_gate.zig` (20 lines).
 
-/// [path][step][sample]'s error.
+/// `[path]``[step]``[sample]`'s error.
 pub type Stats = [[[f64; 2]; 2]; 2];
 
 /// The 0.15 tolerance: every sample finite and below it

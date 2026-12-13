@@ -342,7 +342,7 @@ impl<'a> Ops<'a> {
     }
 
     /// The routed experts' output gradients in sorted pair order:
-    /// wt[p] g[p / top_k] at each slot of order (upstream
+    /// wt`[p]` g[p / top_k] at each slot of order (upstream
     /// train_ops.zig:165 pairsIn).
     #[allow(clippy::too_many_arguments)]
     pub fn pairs_in(

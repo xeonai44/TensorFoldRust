@@ -375,7 +375,7 @@ impl Kernels {
         })
     }
 
-    /// y[r, n] = x[r] . w[n] for rows r (bf16 rounded, or fp32 when
+    /// y[r, n] = x`[r]` . w`[n]` for rows r (bf16 rounded, or fp32 when
     /// `f32_out`); `w` slice-interleaved, `part` scratch (upstream
     /// kernels.zig:114  rows).
     #[allow(clippy::too_many_arguments)]
@@ -424,7 +424,7 @@ impl Kernels {
         e.dispatch_groups((a.n.div_ceil(16) as u64, 1, 1), (128, 1, 1));
     }
 
-    /// act[r, n] = situ(bf16(x . g[n]), bf16(x . u[n])), bf16; `g` and `u`
+    /// act[r, n] = situ(bf16(x . g`[n]`), bf16(x . u`[n]`)), bf16; `g` and `u`
     /// slice-interleaved, `part` scratch (upstream kernels.zig:130  glu).
     #[allow(clippy::too_many_arguments)]
     pub fn glu(&self, e: &Encoder<'_>, x: &Ref, g: &Ref, u: &Ref, y: &Ref, part: &Ref, args: &RowsArgs) {
@@ -459,7 +459,7 @@ impl Kernels {
     }
 
     /// Slices [slice0, slice0 + n) of a row-split projection as fp32
-    /// partials P[s][r][n] (a rank's share of the canon) (upstream
+    /// partials P`[s]``[r]``[n]` (a rank's share of the canon) (upstream
     /// kernels.zig:146  slicePartials).
     #[allow(clippy::too_many_arguments)]
     pub fn slice_partials(

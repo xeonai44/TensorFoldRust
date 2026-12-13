@@ -312,8 +312,8 @@ pub fn to_bf16(v: f32) -> u16 {
     ((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16) as u16
 }
 
-/// Expert-parallel exchange: chunks[p] (any row count, maybe none) goes
-/// to rank p; out[p] is what p sent here (upstream collective.zig:139
+/// Expert-parallel exchange: chunks`[p]` (any row count, maybe none) goes
+/// to rank p; out`[p]` is what p sent here (upstream collective.zig:139
 /// allToAll).
 pub fn all_to_all<E: Rdma>(
     ch: &mut Channel<'_, E>,
