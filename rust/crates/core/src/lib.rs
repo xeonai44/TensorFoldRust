@@ -37,6 +37,7 @@ pub mod engine_slide;
 pub mod engine_witness;
 pub mod exlr8_native_vectors;
 pub mod exlr8_release;
+pub mod exl3_prepare;
 pub mod exlr8_codebooks;
 pub mod exlr8_codec;
 pub mod exlr8_experts;

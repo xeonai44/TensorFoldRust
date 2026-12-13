@@ -6598,3 +6598,9 @@ Gate: fabric 121 / 0, workspace 2503 / 0, strict all-target clippy clean, check 
 `families/glm/cuda_pair_layout.zig` → `crates/glm/src/cuda_pair_layout.rs`: joint prompt-pair scratch ownership, separate from the regular prompt-twin fields -- the joint twin's slot record (weights 50, routed expert activation 56, expert output 57), its `holds` predicate, and `twin_holds` (a regular twin's slots, then the joint ones when joint). Zig's comptime field reflection becomes explicit field access and a slot slice. Upstream's walk is mirrored.
 
 Gate: glm 79 / 0, workspace 2504 / 0, strict all-target clippy clean, check clean, doc builds (its pre-existing `ep_control` link warnings unchanged).
+
+## Ported (Phase 3, nine-hundred-second tranche of the synced census -- the EXL3 runtime forms)
+
+`core/exl3_prepare.zig` → `crates/core/src/exl3_prepare.rs`: the run-time weight forms built at load from named host tensors -- `strips` (trellis int16 to int32 with each 128-column block's tiles in K order, the geometry and length checks), `lanes` (the dense3 `to_lanes` layout with its G-step groups, lane and word arithmetic, the width checks), the expert record (trellis address, K2, `suh`/`svh`), the projection tables (addresses, K2s, stacked scales, the width range) and `tables` (the shape checks and the range). The 16-byte aligned allocations become plain `Vec`s (noted in the module). Four of the five upstream walks are mirrored (strips, lanes against the byte-identical fixture, tables, zero/overflow geometry); the allocation-failure walk has no Rust counterpart and is noted.
+
+Gate: core 571 / 0, workspace 2508 / 0, strict all-target clippy clean, check clean, doc clean.
