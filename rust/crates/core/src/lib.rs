@@ -192,6 +192,7 @@ pub mod checkpoint;
 pub mod config;
 pub mod contract;
 pub mod copy_index;
+pub mod credential;
 pub mod direct_io;
 pub mod draft_depth;
 #[cfg(target_os = "macos")]
