@@ -6425,3 +6425,7 @@ Also recorded: `platform/environment_deepseek.zig`'s 119 rules are already prese
 ## Ported (Phase 3, eight-hundred-seventy-first tranche of the synced census -- the native load barrier)
 
 `native/load_barrier_test.zig` → `crates/cli/src/load_barrier.rs` (the native binary's crate, under ADR-044's fold-into-the-owner principle): the same detached-list scheduling barrier as the h3 copy (they are byte-identical upstream) -- arrived/released flags with `reset`, `pause`, `wait` and `release` as safe Rust statics. Upstream has no walk (test support); the port adds one pinning the handoff across a spawned thread.
+
+## Ported (Phase 3, eight-hundred-seventy-second tranche of the synced census -- the template AST)
+
+`core/template/ast.zig` → `crates/core/src/template/ast.rs`, as the index arena of ADR-045: the template syntax tree -- the constant, context, comparison and binary operator enums, the operand/pair/keyword-argument/argument records, the Copy id newtypes, the `Name` (its frame and slot filled later), the `Expr` node set, the `Target`, `Piece`, `Stmt` (with inline statement bodies), the `For`/`If`/`BlockSet`/`Macro`/`Scoped` nodes, the `Init` and `Frame`, the `Template`, and the `Ast` arena with its `add_*` constructors and the `each_child` visitor resolving ids in source order (the private argument helper included). Upstream has no walk; the port adds one pinning the visitor's order over the recursive shapes.

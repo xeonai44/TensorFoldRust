@@ -825,3 +825,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** A `native/*.zig` module goes into the crate that owns the behaviour it implements, chosen from its callers and subject (a GLM ordering policy → `crates/glm`, a CUDA startup line → the CUDA host's crate). No `tensorfold-native` library crate is opened: the name belongs to the binary, and a crate that only mirrors a Zig directory would invert ADR-001's "a crate a subsystem" rule. Build-time stubs with no behaviour (`native/no_family*.zig`, empty registries) are not ported.
 
 **Consequences:** Each `native/` port cites its upstream file like any other and lands in an existing crate; the map records the destination. The judgment is per file, so a file whose behaviour spans crates can split (as `native/metal.zig` did).
+
+## ADR-045: The template AST is an index arena
+
+**Context:** Upstream's `core/template/ast.zig` is a pointer graph over an arena allocator (`*Expr`, `*Name`, `*Frame`, with frames back-referenced by names and loop nodes and set later by `scope.zig`). Rust cannot own that graph with plain references, and `Rc<RefCell<_>>` would add runtime checks and cycles for a tree that is only ever built once.
+
+**Decision:** The port keeps one `Ast` arena of typed vectors (`exprs`, `names`, `frames`, `fors`, `ifs`, `block_sets`, `macros`, `scopeds`) addressed by `Copy` id newtypes (`ExprId`, `NameId`, ...). Recursive references are ids; non-recursive collections (a statement body, a call's arguments) stay inline `Vec`s. Later-filled back-references (`Name.frame`, a loop's frames) are `Option<FrameId>`. The generic `eachChild` visitor becomes an `Ast` method resolving ids, and the arena offers `add_*` constructors for the parser tranche.
+
+**Consequences:** No unsafe and no reference cycles; ids are stable and cheap; the parser must fill nodes through the arena rather than by pointer. The visitor keeps upstream's source-order contract.
