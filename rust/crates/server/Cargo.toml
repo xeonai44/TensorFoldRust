@@ -24,3 +24,7 @@ tower = { version = "0.5", features = ["util"] }
 tokenizers.workspace = true
 # the byte fixture's vocab map (the tokenizers crate's own map type)
 ahash = "0.8"
+
+# The stop flag's signal handlers are Unix's.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
