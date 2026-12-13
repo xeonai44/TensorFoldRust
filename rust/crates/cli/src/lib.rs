@@ -15,3 +15,4 @@ pub mod qwen27_keep_submit;
 pub mod xpu_admit;
 pub mod load_barrier;
 pub mod win_path;
+pub mod setup_agents;

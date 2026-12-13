@@ -6664,3 +6664,9 @@ Gate: core 597 / 0, workspace 2541 / 0, strict all-target clippy clean, check cl
 `core/engine_vision.zig` → `crates/engine/src/vision.rs`: image and video input an engine serves -- the size, piece, prepared image (patches, grid, tokens, content size, hash, pieces, frame), the image share, the `Vision` trait (prepare, image token, markers, part type, wrap, token and image limits, share, video, explain), the video source and frame sink, the prepared video, the video offer (prepare, tokens, text, group tokens, time-first, markers, limits), the prepared audio, the audio offer and the `--vision` limits with their defaults. The gate (`--vision` without a tower refused by name, a tower unread without it), `declared` (a non-null vision_config, invalid JSON counting as one) and `words` (the two named errors). serde_json joins the engine crate for `declared`. Both upstream walks are mirrored.
 
 Gate: engine 8 / 0, workspace 2543 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-thirteenth tranche of the synced census -- the setup agent generator)
+
+`cli/setup_agents.zig` → `crates/cli/src/setup_agents.rs`: the `tensorfold setup <agent>` generator -- the six agents and their names (`claude-code`, `cursor`, `codex`, `opencode`, `aider`, `cline`), the options, the usage, the control-character check, the http(s) URL check, the argument parser, the POSIX single-quoted writer (and its concatenating form), the JSON string and inner writers, the TOML string, the per-agent renders (Claude Code's exports, Cursor's UI steps, Codex's TOML, OpenCode's JSON, Aider's exports and command, Cline's UI and CLI), the JSON record (agent, base URL, wire, model) and `run` (usage, the parse refusal at 2, the render at 0). The `Io.Writer` becomes a `String`. Both upstream walks are mirrored.
+
+Gate: native 55 / 0, workspace 2545 / 0, strict all-target clippy clean, check clean, doc clean.
