@@ -6736,3 +6736,9 @@ Gate: qwen4 133 / 0, workspace 2575 / 0, strict all-target clippy clean, check c
 `vision/qwen_cuda_weights_fixture.zig` → `crates/qwen27/src/vision_weights_fixture.rs` (the Qwen family crate; the vision CUDA host it serves is not ported yet): the tower config, the 33 tensor suffixes and shapes (copied by script), the write options, the distinct bf16 value pattern, the element count, the tensor writer (the header entry with its data offsets, the HF patch reordering), the shard writer (the options' plants: a missing tensor, a wrong dtype or patch shape, the extra and mixed tensors, the unrelated tensor, the parity split), and `write` (one file, or two shards plus the index map). The caller's `TmpDir` becomes a path; the Zig test-runner `directory` formatter has no counterpart. Upstream is test support with no walk; the port adds two (the plain and indexed checkpoints, and the options' shards).
 
 Gate: qwen27 142 / 0, workspace 2577 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-twenty-sixth tranche of the synced census -- the Vulkan push constants)
+
+`vulkan/params.zig` → `crates/vulkan/src/params.rs`: the 120-byte push-constant block shared by every stage 1 Vulkan shader -- the std430 fields (the sizes, offsets, matrix dimensions, flags, alpha/beta, dims, and the shape and stride arrays) with their defaults, the full push byte count, the cast pipeline's prefix, and the layout assertions (each scalar field at 4 * its index, the arrays at 72/88/104, the whole 120). Upstream's walk is mirrored (the cast prefix); the layout assertions are const assertions.
+
+Gate: vulkan 8 / 0, workspace 2578 / 0, strict all-target clippy clean, check clean, doc clean.
