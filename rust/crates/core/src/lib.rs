@@ -84,6 +84,7 @@ pub mod memory_api;
 pub mod myelin;
 pub mod myelin_api;
 pub mod nvfp4_csf32;
+pub mod ocr_html;
 pub mod nvfp4_round;
 pub mod rows_peak_allocator;
 pub mod rows_image;
