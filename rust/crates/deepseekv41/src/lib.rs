@@ -12,6 +12,7 @@ pub mod config_number;
 pub mod target_masks;
 pub mod engram_discovery;
 pub mod greedy;
+pub mod kernels_shapes;
 pub mod lockstep;
 pub mod draft_costs;
 pub mod round_prof;
