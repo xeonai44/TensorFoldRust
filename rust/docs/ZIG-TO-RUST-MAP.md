@@ -6484,3 +6484,9 @@ Gate: core 502 / 0, workspace 2435 / 0, strict all-target clippy clean, check cl
 `families/deepseek_v41/close_or_exit.zig` → `crates/cuda/src/close_or_exit.rs`: a command-line gate must not free stack-owned drivers after a failed completion wait -- the `Close` trait standing in for Zig's `anytype` owner (an associated error that displays), the refusal line, and `finish` (close, else log and exit 1 with no destructor run). Upstream has no walk; the port adds one pinning the single close and the refusal text.
 
 Gate: cuda 68 / 0, workspace 2436 / 0, strict all-target clippy clean, check clean.
+
+## Ported (Phase 3, eight-hundred-eighty-fourth tranche of the synced census -- the template str.format)
+
+`core/template/str_format.zig` → `crates/core/src/template/str_format.rs`: `str.format()` for templates -- the numbering state (unset, automatic, manual), the brace scan (escaped `{{`/`}}` pairs emitted once, a lone brace refused with upstream's doubled-brace wording), the field (empty for automatic numbering; decimal digits alone for manual, since `+0`/`-0`/`0_0` are keyword names), the numbering-switch refusals, the index range check, and each field rendered through `as_str` (so provenance travels); the output buffer becomes owned text (ADR-047). Upstream has no walk; the port adds three (fields and escapes, every refusal's message, request spans surviving).
+
+Gate: core 505 / 0, workspace 2439 / 0, strict all-target clippy clean, check clean, doc clean.
