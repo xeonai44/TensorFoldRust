@@ -38,6 +38,7 @@ members = [
     "crates/vulkan",
     "crates/uocr",
     "crates/living",
+    "crates/sensenova",
     "crates/hip",
 ]
 

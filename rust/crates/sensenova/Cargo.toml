@@ -1,0 +1,11 @@
+[package]
+name = "tensorfold-sensenova"
+description = "The SenseNova Loop family's host formats (port of zig/src/families/sensenova_loop)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+serde_json.workspace = true
