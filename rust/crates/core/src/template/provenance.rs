@@ -5,6 +5,8 @@
 //! `accumulator` back-pointer and the retain-before-append trick are not
 //! needed.
 
+use std::borrow::Cow;
+
 /// Half-open byte offsets, sorted and disjoint. Adjacent ranges may remain
 /// separate.
 pub type Span = [usize; 2];
@@ -29,7 +31,7 @@ fn substring_offset(source: &[u8], bytes: &[u8]) -> Option<usize> {
 /// Upstream: `provenance.zig:17  pub const Str`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Str<'a> {
-    pub s: &'a [u8],
+    pub s: Cow<'a, [u8]>,
     pub safe: bool,
     pub spans: Vec<Span>,
 }
@@ -45,7 +47,8 @@ impl<'a> Str<'a> {
     /// A string's provenance: the whole range when it is request bytes.
     ///
     /// Upstream: `provenance.zig:28  pub fn derived`.
-    pub fn derived(s: &'a [u8], request_bytes: bool) -> Str<'a> {
+    pub fn derived(s: impl Into<Cow<'a, [u8]>>, request_bytes: bool) -> Str<'a> {
+        let s = s.into();
         if !request_bytes || s.is_empty() {
             return Str {
                 s,
@@ -53,10 +56,11 @@ impl<'a> Str<'a> {
                 spans: Vec::new(),
             };
         }
+        let len = s.len();
         Str {
             s,
             safe: false,
-            spans: vec![[0, s.len()]],
+            spans: vec![[0, len]],
         }
     }
 
@@ -94,10 +98,12 @@ impl<'a> Str<'a> {
     /// Upstream: `provenance.zig:50  pub fn slice`.
     pub fn slice(&self, start: usize, end: usize) -> Str<'a> {
         assert!(start <= end && end <= self.s.len());
-        let s = self.s;
         if start == end {
             return Str {
-                s: &s[start..end],
+                s: match &self.s {
+                    Cow::Borrowed(b) => Cow::Borrowed(&b[start..end]),
+                    Cow::Owned(o) => Cow::Owned(o[start..end].to_vec()),
+                },
                 safe: self.safe,
                 spans: Vec::new(),
             };
@@ -122,7 +128,10 @@ impl<'a> Str<'a> {
             }
         }
         Str {
-            s: &s[start..end],
+            s: match &self.s {
+                Cow::Borrowed(b) => Cow::Borrowed(&b[start..end]),
+                Cow::Owned(o) => Cow::Owned(o[start..end].to_vec()),
+            },
             safe: self.safe,
             spans,
         }
@@ -133,7 +142,7 @@ impl<'a> Str<'a> {
     ///
     /// Upstream: `provenance.zig:68  pub fn part`.
     pub fn part(&self, bytes: &'a [u8]) -> Str<'a> {
-        match substring_offset(self.s, bytes) {
+        match substring_offset(&self.s, bytes) {
             None => Str::request(bytes),
             Some(start) => self.slice(start, start + bytes.len()),
         }
@@ -155,13 +164,13 @@ impl<'a> Cursor<'a> {
     ///
     /// Upstream: `provenance.zig:79  pub fn part`.
     pub fn part(&mut self, bytes: &'a [u8]) -> Str<'a> {
-        let Some(start) = substring_offset(self.source.s, bytes) else {
+        let Some(start) = substring_offset(&self.source.s, bytes) else {
             return Str::request(bytes);
         };
         let end = start + bytes.len();
         if start == end {
             return Str {
-                s: bytes,
+                s: Cow::Borrowed(bytes),
                 safe: self.source.safe,
                 spans: Vec::new(),
             };
@@ -179,7 +188,7 @@ impl<'a> Cursor<'a> {
             }
         }
         Str {
-            s: bytes,
+            s: Cow::Borrowed(bytes),
             safe: self.source.safe,
             spans,
         }
@@ -209,7 +218,7 @@ impl Buffer {
     /// Upstream: `provenance.zig:103  pub fn append`.
     pub fn append(&mut self, s: &Str<'_>) {
         let offset = self.text.len();
-        self.text.extend_from_slice(s.s);
+        self.text.extend_from_slice(&s.s);
         for p in &s.spans {
             // Never mutate an earlier range: an accumulator's prior value may
             // still refer to it.
@@ -231,7 +240,7 @@ impl Buffer {
     /// Upstream: `provenance.zig:126  pub fn str`.
     pub fn str(&self) -> Str<'_> {
         Str {
-            s: &self.text,
+            s: Cow::Borrowed(&self.text),
             safe: false,
             spans: self.spans.clone(),
         }
@@ -251,7 +260,7 @@ mod tests {
         assert_eq!(whole.spans, [[0, 11]]);
         assert_eq!(Str::request(b"").spans, Vec::<Span>::new());
         let s = Str {
-            s: text,
+            s: text.into(),
             safe: false,
             spans: vec![[0, 3], [5, 8]],
         };
@@ -276,7 +285,7 @@ mod tests {
     fn the_cursor_visits_ranges_once() {
         let text = b"0123456789";
         let source = Str {
-            s: text,
+            s: text.into(),
             safe: true,
             spans: vec![[0, 2], [3, 5], [7, 9]],
         };
@@ -298,7 +307,7 @@ mod tests {
         let mut b = Buffer::default();
         b.literal(b"ab");
         b.append(&Str {
-            s: b"cd",
+            s: b"cd"[..].into(),
             safe: false,
             spans: vec![[0, 1]],
         });
@@ -306,13 +315,13 @@ mod tests {
         assert_eq!(b.spans, [[2, 3]]);
         assert_eq!(b.span_steps, 1);
         b.append_retained(&Str {
-            s: b"ef",
+            s: b"ef"[..].into(),
             safe: false,
             spans: vec![[1, 2]],
         });
         assert_eq!(b.spans, [[2, 3], [5, 6]]);
         let view = b.str();
-        assert_eq!(view.s, b"abcdef");
+        assert_eq!(view.s.as_ref(), b"abcdef");
         assert_eq!(view.spans, b.spans);
     }
 }

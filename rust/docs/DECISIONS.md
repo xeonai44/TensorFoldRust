@@ -833,3 +833,19 @@ no absolute meaning for callers; only its differences do.
 **Decision:** The port keeps one `Ast` arena of typed vectors (`exprs`, `names`, `frames`, `fors`, `ifs`, `block_sets`, `macros`, `scopeds`) addressed by `Copy` id newtypes (`ExprId`, `NameId`, ...). Recursive references are ids; non-recursive collections (a statement body, a call's arguments) stay inline `Vec`s. Later-filled back-references (`Name.frame`, a loop's frames) are `Option<FrameId>`. The generic `eachChild` visitor becomes an `Ast` method resolving ids, and the arena offers `add_*` constructors for the parser tranche.
 
 **Consequences:** No unsafe and no reference cycles; ids are stable and cheap; the parser must fill nodes through the arena rather than by pointer. The visitor keeps upstream's source-order contract.
+
+## ADR-046: The template value graph is Rc-shared heap nodes
+
+**Context:** Upstream's `core/template/value.zig` is a tagged union whose heap variants (`List`, `Dict`, `Namespace`, `Macro`, `Loop`, `Method`, `Iter`, `Undef`) are pointers into a render arena, and `Value` is copied constantly; equality compares those pointers for identity. `sequence.zig` builds `List` nodes that point at earlier lists, so the graph is shared, not a tree.
+
+**Decision:** `Value<'a>` is a `Clone` enum of scalar variants plus `Rc` handles to the heap nodes (`Rc<List<'a>>`, `Rc<Dict<'a>>`, ...); `Str<'a>` stays inline. Heap nodes are immutable after construction except `List.flat`, a memo in a `RefCell`. `eql` compares heap nodes with `Rc::ptr_eq`, exactly as upstream compares pointers. `sequence::List` keeps upstream's shared concatenation and slicing over `Rc` links.
+
+**Consequences:** No unsafe, no lifetime gymnastics at call sites, and identity semantics preserved. The cost is reference counting and one interior-mutability cell; a thread-shared value would need `Arc` instead, which upstream does not allow either.
+
+## ADR-047: Str's bytes are Cow
+
+**Context:** `provenance::Str<'a>` was ported with `s: &'a [u8]`, but `value.as_str` derives new bytes (`to_str` over a container) that upstream keeps alive in the render arena. Rust cannot return a `Str<'a>` over a local buffer, and leaking it would be a lie about ownership.
+
+**Decision:** `Str.s` becomes `Cow<'a, [u8]>`: request strings and source slices stay borrowed, derived text is owned. `slice` of a borrowed string stays borrowed, of an owned one copies; `derived` accepts anything `Into<Cow>`.
+
+**Consequences:** `as_str` and the other derived-text paths become expressible without an arena or leaks. The rare owned slice pays a copy; spans remain owned `Vec`s either way.
