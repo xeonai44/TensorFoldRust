@@ -3,3 +3,4 @@
 pub mod cuda_validation;
 pub mod edit_options;
 pub mod euler;
+pub mod load_barrier;
