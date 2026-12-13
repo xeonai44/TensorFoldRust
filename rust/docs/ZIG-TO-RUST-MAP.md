@@ -6550,3 +6550,9 @@ Gate: core 532 / 0, workspace 2466 / 0, strict all-target clippy clean, check cl
 `xpu/stop.zig` → `crates/server/src/stop.rs` (Unix-gated; the XPU backend has no crate, so ADR-044 folds the behaviour into the server): graceful stop -- the signal flag (an atomic, the SIGINT/SIGTERM handlers installed once), `requested` (the signal, else the stop file, then the flag), the stop file (`$ARC_STOP_FILE`, else `/tmp/arc_stop`) and its existence check (upstream's `access(path, 0)`). Upstream has no walk; the port adds one for the stop file's presence.
 
 Gate: server 278 / 0, workspace 2467 / 0, strict all-target clippy clean, check clean, doc builds (its pre-existing `slide_lesson` link warning unchanged).
+
+## Ported (Phase 3, eight-hundred-ninety-fourth tranche of the synced census -- the template limits)
+
+`core/template/limits_test.zig` → `crates/core/src/template/limits_test.rs`: the limits a chat template is held to -- the `nested` builder, the compile refusal (its message holds a part), the render expectation (text under limits, or a failure whose message holds one of the `|`-separated parts), the twelve nesting shapes refused at the parser's depth before recursing, the legal nested renders (100 parens, 199 additions, 40 ifs), the step limit on the nested loops and its passing case, the self-calling macro stopped by the macro or stack limit, five shapes proving the 256 KiB stack limit, the 16 KiB string under the byte limit (the 8 MiB doubling walk is ADR-050's unenforceable cap and is not ported) and the empty-sequence repeat. The legal deep renders run on a roomier test stack because the port's debug frames are larger than Zig's for the same depth limit.
+
+Gate: core 535 / 0, workspace 2470 / 0, strict all-target clippy clean, check clean, doc clean.
