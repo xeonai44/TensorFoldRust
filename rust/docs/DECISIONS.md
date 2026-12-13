@@ -881,3 +881,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** `tensorfold-core` depends on `ruzstd = "0.9"`, a pure-Rust zstd decoder (no C toolchain, no `zstd-sys`). The port reads the frame with `FrameDecoder`, bounds its window by the hard image cap (as upstream passes `max_image` to the frame), checks the advertised content size before decoding, stages one block at a time against the caller's cap, allows at most seven zero alignment bytes after the frame, and keeps upstream's manual content-checksum check with the ported XXH64.
 
 **Consequences:** no new C dependency and the same cap semantics as upstream. ruzstd is maintained separately, so a zstd feature it lacks would be refused as `BadZstdFatbin`; its own window maximum also bounds what a payload may use.
+
+## ADR-052: Blake2b comes from the blake2 crate
+
+**Context:** `sessions/prefix.zig` chains page digests with Blake2b-128. The workspace already takes RustCrypto's `sha2` for SHA-256; writing Blake2b by hand (its sigma permutations and round function) is avoidable surface.
+
+**Decision:** `tensorfold-core` depends on `blake2 = "0.10"` and uses `Blake2b<U16>` for the 128-bit digest.
+
+**Consequences:** one more small pure-Rust dependency, no C toolchain; the digest is the standard Blake2b-128 the upstream `std.crypto.hash.blake2.Blake2b128` computes.
