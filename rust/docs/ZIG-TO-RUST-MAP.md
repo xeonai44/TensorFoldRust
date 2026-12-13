@@ -6676,3 +6676,9 @@ Gate: native 55 / 0, workspace 2545 / 0, strict all-target clippy clean, check c
 `living/lesson_examples.zig` → `crates/living/src/lesson_examples.rs`: a lesson's examples, the lists they come in, how a round deals them, and the copies a learner keeps -- the example record (ids, answer start, decision row, subject and value rows, conversation context), the lesson (eight edited lists plus kept, the flags, steps, shrink choice, retire/forget pairs), `key` (Wyhash over the rows through the decision), `total`, `pick`, the deck (a shuffled pass, drawn through a uniform-index closure), `own` (a vector copy; the ids stay shared), the trainer tap trait, `reads_conversations`, the readable check and its four filtered lists, the too-long refusal, `own_lesson` (the edited lists plus the reuse flag) and `of_learner` (the learner facts as arguments). The manual own/disown frees become `Vec` ownership and `Drop`. All three upstream walks are mirrored; the port adds one (the counts, turn, key and deck).
 
 Gate: living 7 / 0, workspace 2549 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-fifteenth tranche of the synced census -- the video library discovery)
+
+`platform/video_library.zig` → `crates/server/src/video_library.rs`: Linux video loading and capability discovery over the same executable-relative candidates -- the soname, the loader trait (`Sys.open`), the executable directory (the `/proc/self/exe` link's parent, the caller's buffer becoming an owned path), and `open` (`../lib` first, then beside the executable, then the loader's search path, the first success kept). The comptime `Sys` type and its globals become a trait with a value receiver, so the recorder owns its paths. Three of the four upstream walks are mirrored; the allocation-failure walk has no Rust counterpart and is noted.
+
+Gate: server 281 / 0, workspace 2552 / 0, strict all-target clippy clean, check clean, doc clean.
