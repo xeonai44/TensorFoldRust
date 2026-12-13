@@ -265,7 +265,7 @@ impl<'a, 'd> Ops<'a, 'd> {
         }
     }
 
-    /// sample.cu: row r of bf16 logits drawn at position meta[0] + r +
+    /// sample.cu: row r of bf16 logits drawn at position meta`[0]` + r +
     /// 1 + offset, columns as `ids` token ids if given. Upstream:
     /// `draw` (cuda_kernels.zig:141).
     pub fn draw(&self, logits: u64, vocab: usize, rule: u64, meta: u64, offset: usize, out: u64, rows: usize, ids: Option<u64>, prob: Option<u64>) -> Result<(), Error> {

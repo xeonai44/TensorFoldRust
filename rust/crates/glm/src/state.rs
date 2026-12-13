@@ -179,9 +179,9 @@ impl State<'_> {
 /// the prompt chunks, which point its stream fields at prompt-sized ones).
 #[derive(Clone, Copy)]
 pub struct Scratch<'a> {
-    /// u32 [rows]: the window's tokens
+    /// u32 `[rows]`: the window's tokens
     pub ids: Ref<'a>,
-    /// u32 [rows]: tokens after each row (the MTP head's inputs)
+    /// u32 `[rows]`: tokens after each row (the MTP head's inputs)
     pub next: Ref<'a>,
     /// bf16 [rows, 4, D] streams, alternating at each write-back
     pub x: [Ref<'a>; 2],
@@ -215,7 +215,7 @@ pub struct Scratch<'a> {
     pub sscore: Ref<'a>,
     /// i32 [rows, key width]
     pub indices: Ref<'a>,
-    /// GlmSelectArgs [rows]
+    /// GlmSelectArgs `[rows]`
     pub sel: Ref<'a>,
     pub xf: Ref<'a>,
     /// router fp32 [rows, experts]
@@ -237,7 +237,7 @@ pub struct Scratch<'a> {
     pub hidden: Ref<'a>,
     /// bf16 [rows, vocab]
     pub logits: Ref<'a>,
-    /// u32 [rows]
+    /// u32 `[rows]`
     pub picks: Ref<'a>,
     // the MTP head
     pub m_emb: Ref<'a>,

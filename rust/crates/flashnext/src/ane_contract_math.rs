@@ -417,8 +417,8 @@ pub fn act_source(prompt: &str) -> Result<String, &'static str> {
     ))
 }
 
-/// One call's inputs: x bf16 [rows][H] (pack); fp16 planes [slices][2C][128]
-/// and ACT's prior bf16 [slices*128][LD] (upstream ane_contract_math.zig:141
+/// One call's inputs: x bf16 `[rows]``[H]` (pack); fp16 planes `[slices]``[2C]``[128]`
+/// and ACT's prior bf16 `[slices*128]``[LD]` (upstream ane_contract_math.zig:141
 /// Fixture).
 #[derive(Clone, Debug)]
 pub struct Fixture {
@@ -582,7 +582,7 @@ impl Fixture {
     }
 
     /// pf_act's operands for the identical-input baseline: bf16 gate and
-    /// up [rows][C] (upstream ane_contract_math.zig:234 actInputs).
+    /// up `[rows]``[C]` (upstream ane_contract_math.zig:234 actInputs).
     pub fn act_inputs(&self, gate: &mut [u16], up: &mut [u16]) {
         let c = self.variant.geometry.columns;
         for r in 0..self.rows {
@@ -594,7 +594,7 @@ impl Fixture {
         }
     }
 
-    /// The merge's expected ACT: its prior bytes with pf_act's [rows][C]
+    /// The merge's expected ACT: its prior bytes with pf_act's `[rows]``[C]`
     /// values in columns [0, C) (upstream ane_contract_math.zig:244
     /// image).
     pub fn image(&self, act: &[u16], out: &mut [u16]) {

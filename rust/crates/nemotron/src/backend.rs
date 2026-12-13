@@ -109,9 +109,9 @@ pub struct Metal<'m> {
     /// each stream's cache, keyed by its pointer (the qwen35
     /// backend.rs discipline; the snapshot's save reads it)
     pub(crate) caches: HashMap<usize, Box<Cache>>,
-    /// u32 [ring]: drawn tokens and host-fed ones
+    /// u32 `[ring]`: drawn tokens and host-fed ones
     pub tokens: Buffer,
-    /// u32 [capacity]
+    /// u32 `[capacity]`
     pub prompt: Buffer,
     pub fence: Fence,
     pub next: u64,

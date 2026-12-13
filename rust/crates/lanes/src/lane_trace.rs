@@ -1,4 +1,4 @@
-//! TF_LANE_TRACE=<file>: one JSON line per lane-host action (submit, fill
+//! TF_LANE_TRACE=`<file>`: one JSON line per lane-host action (submit, fill
 //! call, decode round, completion, cancel).
 //!
 //! Port of `zig/src/core/lanes/lane_trace.zig` (120 lines).

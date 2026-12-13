@@ -413,7 +413,7 @@ impl Control {
     /// Rank 0: a lane command (kind > 0) in the request region, once
     /// rank 1 has copied out the one before (upstream
     /// ep_control.zig:147 sendCommand — the words ride the tokens'
-    /// region; head[15] is the kind, head[2] the word count).
+    /// region; head`[15]` is the kind, head`[2]` the word count).
     pub fn send_command(&mut self, kind: u32, words: &[u32]) -> Result<()> {
         if kind == 0 || words.len() > REQ_TOKENS {
             return Err(ControlError::RequestTooLarge);

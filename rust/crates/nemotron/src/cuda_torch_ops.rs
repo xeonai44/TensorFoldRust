@@ -205,7 +205,7 @@ impl Torch<'_, '_> {
         self.go(&self.f.compact, [n, rows], TOPK_THREADS, &mut w)
     }
 
-    /// id_map[local]: draft-head columns to token ids; an out-of-range
+    /// id_map`[local]`: draft-head columns to token ids; an out-of-range
     /// column sets `invalid`. Upstream: `lookup`
     /// (cuda_torch_ops.zig:118).
     pub fn lookup(

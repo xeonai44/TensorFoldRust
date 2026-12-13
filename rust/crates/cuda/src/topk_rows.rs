@@ -11,7 +11,7 @@ pub const WIDE_ROWS: usize = 48;
 /// ... over this many scores or more.
 pub const WIDE_SCORES: usize = 4096;
 
-/// rows of scores `ld` apart; row r takes its first counts[r] (all `ld`
+/// rows of scores `ld` apart; row r takes its first counts`[r]` (all `ld`
 /// when counts is 0); k picks a row at most (upstream topk_rows.zig:16
 /// Shape).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

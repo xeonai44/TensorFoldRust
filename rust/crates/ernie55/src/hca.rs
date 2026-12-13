@@ -72,7 +72,7 @@ pub fn check(sh: Shape) -> Result<(), HcaShape> {
 }
 
 /// Pair l's angle as the kernel and vLLM's cos_sin_cache form it: the f32
-/// product of freq[l] and the f32 position.
+/// product of freq`[l]` and the f32 position.
 ///
 /// Upstream: `hca.zig:27  pub fn angle`.
 pub fn angle(freq: f32, pos: i64) -> f64 {

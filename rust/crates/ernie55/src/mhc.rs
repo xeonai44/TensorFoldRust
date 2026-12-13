@@ -126,7 +126,7 @@ pub fn mix_rms(ss: f64, eps: f64) -> f64 {
     1.0 / ((ss / WIDE as f64).sqrt() + eps)
 }
 
-/// The 24 mixes of row x (4 streams of bf16 values) with fn [24][wide], times
+/// The 24 mixes of row x (4 streams of bf16 values) with fn `[24]``[wide]`, times
 /// mixRms; t: scratch, sums by `sum.of`.
 ///
 /// Upstream: `mhc.zig:52  pub fn mixRow`.
@@ -223,7 +223,7 @@ pub fn check_bcast(sh: BcastShape, p: Params) -> Result<(), MhcShape> {
 }
 
 /// The first layer's pre (vLLM-ERNIE's broadcast): pre of e's 4 copies x,
-/// mixes with fnb [24][width] and e's own RMS.
+/// mixes with fnb `[24]``[width]` and e's own RMS.
 ///
 /// Upstream: `mhc.zig:89  pub fn preBroadcast`.
 #[allow(clippy::too_many_arguments)] // mirrors upstream's buffer list

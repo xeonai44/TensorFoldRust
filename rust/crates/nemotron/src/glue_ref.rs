@@ -232,7 +232,7 @@ pub fn group_rmsnorm(
     }
 }
 
-/// tf_nemo_router: PART[s][row][e], one fma chain over the slice's
+/// tf_nemo_router: PART`[s]``[row]``[e]`, one fma chain over the slice's
 /// inputs in order. Upstream: `router` (glue_ref.zig:129).
 pub fn router(x: &[u16], w: &[u16], part: &mut [f32], rows: usize, d: usize, e: usize, sk: usize) {
     let per = d / sk;

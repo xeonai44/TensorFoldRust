@@ -26,7 +26,7 @@ pub trait Exchange {
     fn rank(&self) -> u32;
     fn size(&self) -> u32;
 
-    /// chunks[p] goes to rank p; out[p] holds what rank p sent here
+    /// chunks`[p]` goes to rank p; out`[p]` holds what rank p sent here
     /// until this rank's next exchange (upstream's views become the
     /// port's owned copies).
     fn exchange(
@@ -266,7 +266,7 @@ fn decode_parts(
 }
 
 /// The canonical sum over `units` slices of rows x width floats
-/// (slices[k] is slice mine.begin + k): same bits on every rank
+/// (slices`[k]` is slice mine.begin + k): same bits on every rank
 /// (upstream exchange.zig:180 allReduce).
 // the trait's exchange takes the receiver mutably, so every collective
 // does too (clippy's wrong_self_convention reads the `all_` prefix as

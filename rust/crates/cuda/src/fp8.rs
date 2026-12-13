@@ -64,7 +64,7 @@ fn kin(lane: usize, byte: usize) -> usize {
     16 * (p / 16) + 2 * ((p % 16) / 4) + p % 2 + 8 * ((p % 4) / 2)
 }
 
-/// e4m3 codes [n, k] in the kernel's order [npad/64][k/64][8][32][2][8],
+/// e4m3 codes [n, k] in the kernel's order `[npad/64][k/64][8][32][2][8]`,
 /// rows past n zero (linear._fragment_order). Upstream: `packCodes`
 /// (fp8.zig:54).
 pub fn pack_codes(out: &mut [u8], codes: &[u8], n: usize, k: usize) {
@@ -90,7 +90,7 @@ pub fn pack_codes(out: &mut [u8], codes: &[u8], n: usize, k: usize) {
 }
 
 /// Block scales [ceil(n/128), k/128] as the kernel's tiles
-/// [npad/64][k/64][64] of fp32, rows past n one (from_rows). Upstream:
+/// [npad/64]`[k/64]``[64]` of fp32, rows past n one (from_rows). Upstream:
 /// `packScales` (fp8.zig:67).
 pub fn pack_scales(out: &mut [f32], scale_inv: &[f32], n: usize, k: usize) {
     let npad = padded(n);
@@ -211,7 +211,7 @@ impl<'d> Lane<'d> {
         })
     }
 
-    /// Slice partials a call needs (fp32 [sk][m][n]) when it reduces
+    /// Slice partials a call needs (fp32 `[sk]``[m]``[n]`) when it reduces
     /// them, else 0. Upstream: `partBytes` (fp8.zig:122).
     pub fn part_bytes(&self, m: usize, w: Weight) -> usize {
         let p = plan(m, w.n as usize, w.k as usize, self.clusters);

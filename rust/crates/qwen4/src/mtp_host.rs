@@ -59,7 +59,7 @@ pub fn route(logits: &[u16], picks: &mut [usize], weights: &mut [f32]) {
     }
 }
 
-/// y = sum of weights[i] * experts[i] + sigmoid(gate) * shared, rounded
+/// y = sum of weights`[i]` * experts`[i]` + sigmoid(gate) * shared, rounded
 /// once per element (upstream mtp_host.zig:39 combine).
 pub fn combine(
     experts: &[&[u16]],

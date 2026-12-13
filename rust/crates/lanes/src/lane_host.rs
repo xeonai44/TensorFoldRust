@@ -139,7 +139,7 @@ pub struct LaneHost {
     open_sink: Mutex<Option<SinkRef>>,
     /// the learner holds a begun job (engine thread only; upstream
     /// lane_host.zig:46's `lesson_open` — an atomic so the host stays
-    /// Sync for the Arc<dyn Engine>)
+    /// Sync for the Arc`<dyn Engine>`)
     lesson_open: std::sync::atomic::AtomicBool,
 }
 

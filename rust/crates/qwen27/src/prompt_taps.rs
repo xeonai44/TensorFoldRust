@@ -18,7 +18,7 @@ pub trait Gather {
     fn gather(&mut self, first: usize, count: usize) -> Result<(), Self::Error>;
 }
 
-/// Absorbs `rows` rows into the context in pieces of at most [`CHUNK_ROWS`].
+/// Absorbs `rows` rows into the context in pieces of at most `[`CHUNK_ROWS`]`.
 ///
 /// Upstream: `qwen27_prompt_taps.zig:2  pub fn absorb`.
 ///

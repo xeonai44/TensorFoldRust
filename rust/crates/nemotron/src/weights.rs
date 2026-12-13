@@ -57,17 +57,17 @@ pub struct Mamba {
     /// bf16 [D, inner]: out_proj's weight read from the shards minus its
     /// codes, added after it
     pub slide: Option<Buffer>,
-    /// f32 [KC][CD]
+    /// f32 `[KC]``[CD]`
     pub conv_w: Buffer,
-    /// f32 [CD]
+    /// f32 `[CD]`
     pub conv_b: Buffer,
-    /// f32 [H]
+    /// f32 `[H]`
     pub a_log: Buffer,
-    /// f32 [H]
+    /// f32 `[H]`
     pub d_skip: Buffer,
-    /// f32 [H]
+    /// f32 `[H]`
     pub dt_bias: Buffer,
-    /// gated group norm weight [XD]
+    /// gated group norm weight `[XD]`
     pub norm: CkTensor,
 }
 
@@ -75,7 +75,7 @@ pub struct Mamba {
 pub struct Moe {
     /// bf16 [E, D]
     pub gate: CkTensor,
-    /// f32 [E]
+    /// f32 `[E]`
     pub gate_bias: CkTensor,
     /// weight, scales, biases: [E, W, D/8], [E, W, D/64] x2
     pub fc1: [CkTensor; 3],
@@ -204,7 +204,7 @@ fn options() -> MTLResourceOptions {
 }
 
 /// One source linear's rows written into the tiled destination: words
-/// [n][g][8] -> [n/64][g][n%64][8] (upstream weights.zig:330  Tile).
+/// `[n]``[g]``[8]` -> [n/64]`[g]`[n%64]`[8]` (upstream weights.zig:330  Tile).
 pub struct Tile {
     pub src: [CkTensor; 3],
     /// the destination's buffers (owned: the run writes them; each job's

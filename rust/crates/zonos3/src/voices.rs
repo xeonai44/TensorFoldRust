@@ -1,4 +1,4 @@
-//! A release's default voices (gguf/voices/<language>/<clip>.codes.npy and
+//! A release's default voices (gguf/voices/`<language>`/`<clip>`.codes.npy and
 //! .embedding.npy), ready without an encoder.
 //!
 //! Port of `zig/src/families/zonos3/voices.zig` (87 lines). Upstream works in

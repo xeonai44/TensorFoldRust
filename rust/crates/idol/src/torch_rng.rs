@@ -9,7 +9,7 @@
 pub struct TorchCpu {
     s: [u32; 624],
     i: usize,
-    /// normal_distribution<double>'s cached second sample
+    /// normal_distribution`<double>`'s cached second sample
     spare: Option<f64>,
 }
 
@@ -65,7 +65,7 @@ impl TorchCpu {
     }
 
     /// `torch.randn(out.len(), generator=g)` for float32: normal_fill from 16
-    /// values on, else normal_distribution<double>.
+    /// values on, else normal_distribution`<double>`.
     ///
     /// Upstream: `torch_rng.zig:49  pub fn randn`.
     pub fn randn(&mut self, out: &mut [f32]) {

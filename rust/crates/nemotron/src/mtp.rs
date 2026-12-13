@@ -35,7 +35,7 @@ pub struct Head<'a> {
     /// [rows, D]: a tree depth's hidden inputs
     #[allow(dead_code)] // head_tree.zig:87-102's depth walks (a later tranche)
     pub pass_h: Buffer,
-    /// u32 [rows]: stepped lanes' tokens
+    /// u32 `[rows]`: stepped lanes' tokens
     #[allow(dead_code)] // head_tree.zig:74's depth walks (a later tranche)
     pub pass_ids: Buffer,
     pub c: Config,

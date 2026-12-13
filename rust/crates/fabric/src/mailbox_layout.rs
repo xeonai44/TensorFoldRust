@@ -9,7 +9,7 @@ pub const MAX_WORLD: u32 = 8;
 pub const MAX_BLOCKS: u32 = 16;
 /// One flag a cache line, so pollers of different flags never share one.
 pub const LINE_BYTES: usize = 128;
-/// Shared control words at the start: [0] abort, a failure record a rank
+/// Shared control words at the start: `[0]` abort, a failure record a rank
 /// at word 16 + 8 r.
 pub const CTRL_BYTES: usize = 4096;
 /// Slots are whole pages: 16-byte vector copies and page-sized host

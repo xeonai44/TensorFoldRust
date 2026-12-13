@@ -297,7 +297,7 @@ impl Kernels {
         self.quant_impl(e, p, x, xs, dims, y, rows, 0, [0, 0])
     }
 
-    /// `quant` over input groups [cut[0], cut[0] + cut[1]) only, into fp32
+    /// `quant` over input groups [cut`[0]`, cut`[0]` + cut`[1]`) only, into fp32
     /// partial sums (upstream quant_gpu.zig:74  quantCut).
     #[allow(clippy::too_many_arguments)]
     pub fn quant_cut(
@@ -484,7 +484,7 @@ impl Kernels {
         Ok(())
     }
 
-    /// Prompt rows into the Neural Engine's fp16 input planes [hidden][128]
+    /// Prompt rows into the Neural Engine's fp16 input planes `[hidden]``[128]`
     /// (upstream quant_gpu.zig:188  aneInput).
     #[allow(clippy::too_many_arguments)]
     pub fn ane_input(
@@ -542,7 +542,7 @@ impl Kernels {
     }
 
     /// The down projection: bf16(fp32 partial + the Neural Engine's fp16
-    /// partial planes [hidden][128]) for `rows` rows (upstream quant_gpu.zig
+    /// partial planes `[hidden]``[128]`) for `rows` rows (upstream quant_gpu.zig
     /// :210  addAne).
     #[allow(clippy::too_many_arguments)]
     pub fn add_ane(

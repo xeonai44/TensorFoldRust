@@ -374,7 +374,7 @@ impl Tri<'_, '_> {
     }
 
     /// sampler._keyed, one program a row: row r draws position
-    /// META[0] + r + 1 + offset (without `prob`, PROB is OUT, as
+    /// META`[0]` + r + 1 + offset (without `prob`, PROB is OUT, as
     /// Python passes it). Upstream: `keyed` (cuda_triton.zig:107).
     pub fn keyed(&self, vals: u64, ids: u64, meta: u64, out: u64, seed: u64, fp: u64, prob: Option<u64>, offset: usize, rows: usize, count: usize, k: Keyed) -> Result<(), Error> {
         let share = match prob {

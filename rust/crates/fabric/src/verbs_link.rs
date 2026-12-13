@@ -340,7 +340,7 @@ impl<'v> Peer<'v> {
     }
 }
 
-/// This rank's sendrecv.Link: peers[r] is None for itself; every peer is
+/// This rank's sendrecv.Link: peers`[r]` is None for itself; every peer is
 /// reached over its own queue pair (upstream verbs_link.zig:126
 /// Fabric).
 pub struct Fabric<'v> {

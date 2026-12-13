@@ -24,7 +24,7 @@ pub enum Pick {
 }
 
 /// `explicit` (folder or native), else the binary's
-/// share/tensorfold/cuda/sm<capability> when it has aot.json. Upstream:
+/// share/tensorfold/cuda/sm`<capability>` when it has aot.json. Upstream:
 /// `pick` (aot.zig:15).
 pub fn pick(explicit: Option<&str>, capability: u32) -> Pick {
     if let Some(dir) = explicit {
