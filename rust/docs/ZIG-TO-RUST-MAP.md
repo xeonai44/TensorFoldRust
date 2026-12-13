@@ -6532,3 +6532,9 @@ Gate: core 520 / 0, workspace 2454 / 0, strict all-target clippy clean, check cl
 `core/template/parity.zig` → `crates/core/src/template/parity.rs`: the corpus runner -- the outcome record (serialized in upstream's field order, `error` renamed) and `run` (compile each template, keep the errors, render each case's message/tools/context triple, compare the text or the raised error, count mismatches), with `run_files` doing the argument and file I/O that the `template-parity` binary in the cli crate performs.
 
 Gate: core 524 / 0, workspace 2458 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, eight-hundred-ninety-first tranche of the synced census -- the template probes)
+
+`core/template/tests.zig` → `crates/core/src/template/probes.rs`: the upstream feature probes rendered by the ported engine -- the shared variables, the 59 probe triples (source, expected text, expected raised message), the `str.format` cases that render and the ten Python or engine refusals, and the `expect` helper (render through `render_chat`, then the text or the raised message compared). The probe table is copied by a generator from the upstream source and round-trip verified, never retyped. Both upstream walks are mirrored; the two allocator-budget tests (linear memory for a long namespace append, the caller's allocator left with only text and spans) have no Rust counterpart because Rust's ownership has no arena to measure.
+
+Gate: core 526 / 0, workspace 2460 / 0, strict all-target clippy clean, check clean, doc clean.
