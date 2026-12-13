@@ -5,8 +5,8 @@
 
 #![cfg(target_os = "macos")]
 
-use objc::{msg_send, sel, sel_impl};
 use objc::runtime::Object;
+use objc::{msg_send, sel, sel_impl};
 
 use crate::device::Buffer;
 
@@ -75,4 +75,16 @@ impl Drop for ResidencySet {
             let _: () = msg_send![self.id, release];
         }
     }
+}
+
+/// Where buffers a model makes or frees after its set was built report, so
+/// the set follows them.
+///
+/// Upstream: `residency.zig:78  pub const Follow`.
+pub trait Follow {
+    /// A buffer was made.
+    fn join(&mut self, buffer: &Buffer);
+
+    /// A buffer is freed.
+    fn leave(&mut self, buffer: &Buffer);
 }

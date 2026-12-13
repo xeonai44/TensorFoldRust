@@ -6718,3 +6718,9 @@ Gate: core 600 / 0, workspace 2571 / 0, strict all-target clippy clean, check cl
 `core/contract/fatbin_zstd.zig` → `crates/core/src/contract/fatbin_zstd.rs`: decoding one zstd ELF payload without changing the fatbins the driver loads -- the image cap, `unpack` and `unpack_limit` (the magic check, the bounded window, the advertised-content-size refusal, the one-block-at-a-time staging with the cap checked before keeping, the trailing seven zero alignment bytes, and the manual XXH64 content checksum), over ruzstd (ADR-051). All three upstream walks are mirrored (the compressed block expansion refused cleanly, the exact cap with an empty last block, and the oversize witness's refusal; the witness's injected allocation failure has no Rust counterpart).
 
 Gate: core 603 / 0, workspace 2574 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-twenty-second tranche of the synced census -- the resident fields)
+
+`metal/resident_fields.zig` → `crates/metal/src/resident_fields.rs` (plus the `Follow` callback in `residency.rs`): direct buffer fields sharing one inventory for initial enrollment and paired lifetime callbacks -- the `Follow` trait (join a made buffer, leave a freed one) standing in for Zig's context and function pointers, the `Fields` trait (append every direct buffer field, apply the hook to them joining or leaving) standing in for the comptime reflection, and `one` (join or leave a single buffer). Each owner's reflection becomes its own `Fields` impl; none is ported yet, so there is no walk (a `Buffer` needs a live Metal device).
+
+Gate: metal unchanged (no new tests), workspace 2574 / 0, strict all-target clippy clean, check clean, doc clean.
