@@ -25,6 +25,7 @@ pub mod chunked_write;
 pub mod cuda_pool_sizing;
 #[cfg(target_os = "macos")]
 pub mod dfloat11_fixtures;
+pub mod day0_loader;
 pub mod deltanet_kernels;
 pub mod dense_ref;
 pub mod dflash_affine;
