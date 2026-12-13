@@ -21,6 +21,7 @@ pub mod mailbox_layout;
 pub mod mcdma;
 pub mod mcdma_abi;
 pub mod manifest;
+pub mod metal_link;
 pub mod packet;
 pub mod prefill_source;
 pub mod producer;
