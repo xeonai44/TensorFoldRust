@@ -6417,3 +6417,7 @@ Also recorded: `platform/environment_deepseek.zig`'s 119 rules are already prese
 ## Ported (Phase 3, eight-hundred-sixty-ninth tranche of the synced census -- the Day-0 loader)
 
 `core/day0_loader.zig` → `crates/core/src/day0_loader.rs`: the Hugging Face config.json architecture parser and exact GGUF block dequantizers -- the architecture names, the block kinds, the blueprint with its u128 weight and K/V estimates and defaults, `parse_hf_config` (model_type then architectures, required sizes, the intermediate and head-dim fallbacks with their overflow refusal, the optional fields, the block-kind rules, serde_json in place of std.json), the GGUF quant table with its block shapes and average bits, the exact f16 widening decoded by hand (the f16 primitive is unstable), the bf16 widening, and the Q8_0/Q4_0 block dequantizers. Both upstream walks are mirrored (the HF configs with the Q/O width and the overflow/negative refusals; the dequantized blocks and the average bits).
+
+## Ported (Phase 3, eight-hundred-seventieth tranche of the synced census -- the H3 load barrier)
+
+`families/h3/load_barrier_test.zig` → `crates/h3/src/load_barrier.rs`: deterministic scheduling at the registry's detached-list boundary -- the arrived/released flags with `reset`, `pause` (announce then wait), `wait` and `release`, the Zig global atomics as safe Rust statics. Upstream has no walk (the module is test support); the port adds one pinning the pause/release handoff across a spawned thread.
