@@ -475,3 +475,6 @@ pub mod str_format;
 pub mod unicode;
 pub mod unicode_data;
 pub mod value;
+
+#[cfg(test)]
+mod probes;
