@@ -6592,3 +6592,9 @@ Gate: core 567 / 0, workspace 2502 / 0, strict all-target clippy clean, check cl
 `native/metal_link.zig` → `crates/fabric/src/metal_link.rs` (ADR-044 folds `native/` into the behaviour's crate): what a two-Mac link that failed to connect asks of whoever starts the servers -- `problem`, the Local Network advice for a `ConnectFailed`, nothing for any other error. Zig's `anyerror` becomes the fabric link's `McdmaError`. Upstream's walk is mirrored (the advice names Local Network; another error gets none, with the port's `UnsupportedLink` standing in for the unportable `OutOfMemory`).
 
 Gate: fabric 121 / 0, workspace 2503 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-first tranche of the synced census -- the GLM joint pair layout)
+
+`families/glm/cuda_pair_layout.zig` → `crates/glm/src/cuda_pair_layout.rs`: joint prompt-pair scratch ownership, separate from the regular prompt-twin fields -- the joint twin's slot record (weights 50, routed expert activation 56, expert output 57), its `holds` predicate, and `twin_holds` (a regular twin's slots, then the joint ones when joint). Zig's comptime field reflection becomes explicit field access and a slot slice. Upstream's walk is mirrored.
+
+Gate: glm 79 / 0, workspace 2504 / 0, strict all-target clippy clean, check clean, doc builds (its pre-existing `ep_control` link warnings unchanged).
