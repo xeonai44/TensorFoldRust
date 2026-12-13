@@ -482,3 +482,5 @@ mod concat_test;
 mod limits_test;
 #[cfg(test)]
 mod probes;
+#[cfg(test)]
+mod provenance_test;
