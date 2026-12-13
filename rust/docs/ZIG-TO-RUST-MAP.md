@@ -6682,3 +6682,9 @@ Gate: living 7 / 0, workspace 2549 / 0, strict all-target clippy clean, check cl
 `platform/video_library.zig` → `crates/server/src/video_library.rs`: Linux video loading and capability discovery over the same executable-relative candidates -- the soname, the loader trait (`Sys.open`), the executable directory (the `/proc/self/exe` link's parent, the caller's buffer becoming an owned path), and `open` (`../lib` first, then beside the executable, then the loader's search path, the first success kept). The comptime `Sys` type and its globals become a trait with a value receiver, so the recorder owns its paths. Three of the four upstream walks are mirrored; the allocation-failure walk has no Rust counterpart and is noted.
 
 Gate: server 281 / 0, workspace 2552 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-sixteenth tranche of the synced census -- the speech tempo)
+
+`server/speech_tempo.zig` → `crates/server/src/speech_tempo.rs`: a speech take's tempo -- WSOLA on finished mono f32 PCM with the pitch kept: the speed bounds, the error set, `stretch` (the speed/rate/sample checks, the exact copy at 1.0, the target length, the Hann window sized from the sample rate and capped by the input and target, the hop/tolerance/search stride, the f64 overlap and norm accumulators, the initial and capped endpoint frames, the nominal analysis position and its natural continuation, the best offset, the normalized output), the Hann fill, the weighted overlap-add, the coarse-then-fine best offset (the reference energy gate, the scoring, the fine pass), the normalized cross-correlation with the distance penalty, and the zero-crossing f0 measure. All seven upstream walks are mirrored.
+
+Gate: server 288 / 0, workspace 2559 / 0, strict all-target clippy clean, check clean, doc clean.
