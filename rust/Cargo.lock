@@ -2017,6 +2017,9 @@ version = "0.1.0-phase0"
 [[package]]
 name = "tensorfold-living"
 version = "0.1.0-phase0"
+dependencies = [
+ "tensorfold-core",
+]
 
 [[package]]
 name = "tensorfold-llama"
