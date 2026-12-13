@@ -6802,3 +6802,9 @@ Gate: core 615 / 0, workspace 2599 / 0, strict all-target clippy clean, check cl
 `core/contract/exl3_prompt_pending.zig` and `qwen_prompt_stages2_records.zig` → `crates/core/src/contract/registry_prompt.rs`: the prompt launches whose compiler records are pending or measured -- the ten EXL3 prompt records (shared-id kernels, every usage pending) with `exl3_prompt_owns`, and the two-stage Qwen prompt launch (its measured sm121 receipt in the fifth SM, dynamic shared memory, minimum SM 121). The tables are functions because Rust's `Default` is not const. The upstream EXL3 walk needs `registry.usageFor`/`checkCuda` (unported); the port adds one walk over the records and the owner lookup.
 
 Gate: core 616 / 0, workspace 2600 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-thirty-seventh tranche of the synced census -- the sparse index records)
+
+`core/contract/sparse_index_records.zig` → `crates/core/src/contract/registry_sparse_index.rs`: `topk_rows.cu`'s, `sparse_index.cu`'s and `sparse_rows.cu`'s launches -- the seven records (indexer scores with 64 heads' shared memory, blocks and open blocks, scores rows, lists, top-k rows narrow and wide) with the five-SM usage helper, and nvcc 13.2's two overrides. The tables are functions because Rust's `Default` is not const. The upstream walk runs `registry.checkCuda` (unported); the port adds one over the tables and the overrides' difference from their bases.
+
+Gate: core 617 / 0, workspace 2601 / 0, strict all-target clippy clean, check clean, doc clean.
