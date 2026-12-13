@@ -4,6 +4,7 @@
 
 pub mod cuda_mtp_chance;
 pub mod cuda_mul1_oracle;
+pub mod cuda_pair_layout;
 pub mod cuda_decode_settings;
 pub mod cuda_qpack;
 pub mod cuda_shared_schedule;
