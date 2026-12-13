@@ -459,4 +459,5 @@ mod tests {
 /// Request byte ranges travel with strings (port of `zig/src/core/template/provenance.zig`).
 pub mod ast;
 pub mod provenance;
+pub mod unicode;
 pub mod unicode_data;
