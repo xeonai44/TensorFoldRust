@@ -862,6 +862,6 @@ no absolute meaning for callers; only its differences do.
 
 **Context:** Python's `loop.changed(x)` mutates the loop context, and a Jinja template holds the same loop value through clones; upstream's `Loop` is a mutable arena node. Rust's `Value::Loop` is an `Rc<Loop>`, so a plain field could not be updated through clones (ADR-046 called the heap nodes immutable before this method was ported).
 
-**Decision:** `Loop.changed` is a `RefCell<Option<Vec<Value>>>`. `methods::loop_method` borrows it for the comparison and replaces it on a change.
+**Decision:** `Loop.changed` is a `RefCell<Option<Vec<Value>>>` and `Loop.index0` a `Cell<usize>` (the evaluator advances it every iteration through the shared value). `methods::loop_method` borrows `changed` for the comparison and replaces it on a change.
 
 **Consequences:** `loop.changed` keeps Python's shared-state semantics; the borrow is short and never held across a call. Other interior-mutable nodes (a namespace under `{% set ns.x = ... %}`) get the same treatment when their methods land.

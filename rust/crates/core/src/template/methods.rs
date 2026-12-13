@@ -12,6 +12,7 @@ use super::str_format;
 use super::unicode as uni;
 use super::value::{self as v, Dict, Error, Func, Loop, Map, Method, Namespace, Rt, Seq, Value};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -758,7 +759,7 @@ fn loop_method<'a>(
         if pos.is_empty() {
             return Err(rt.fail("no items for cycling given".to_string()));
         }
-        return Ok(pos[l.index0 % pos.len()].clone());
+        return Ok(pos[l.index0.get() % pos.len()].clone());
     }
     let now = pos.to_vec();
     if let Some(prev) = l.changed.borrow().as_ref() {
@@ -907,7 +908,7 @@ pub fn call_func<'a>(
             let fields = mapping(rt, "Namespace", pos, kw)?;
             let request_keys = !fields.key_provenance.is_empty();
             Ok(Value::Ns(Rc::new(Namespace {
-                map: fields.map,
+                map: RefCell::new(fields.map),
                 request_keys,
             })))
         }
@@ -1295,7 +1296,7 @@ mod tests {
 
         let loop_value = Rc::new(Loop {
             items: vec![Value::Int(1), Value::Int(2)],
-            index0: 1,
+            index0: std::cell::Cell::new(1),
             changed: RefCell::new(None),
         });
         let self_value = Value::Loop(loop_value.clone());
@@ -1364,7 +1365,7 @@ mod tests {
         )
         .unwrap()
         {
-            Value::Ns(n) => assert_eq!(n.map.len(), 1),
+            Value::Ns(n) => assert_eq!(n.map.borrow().len(), 1),
             _ => panic!("a namespace"),
         }
         match call_func(
