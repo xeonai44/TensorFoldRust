@@ -41,9 +41,11 @@ impl<'a> List<'a> {
         }
     }
 
-    /// A range view carrying Python's `range(start, end, step)`.
-    pub fn range(start: i64, end: i64, step: i64) -> List<'a> {
+    /// A range view carrying Python's `range(start, end, step)` and its
+    /// materialized items.
+    pub fn range(items: Vec<Value<'a>>, start: i64, end: i64, step: i64) -> List<'a> {
         List {
+            items,
             seq: Seq::Range,
             range: [start, end, step],
             ..List::default()

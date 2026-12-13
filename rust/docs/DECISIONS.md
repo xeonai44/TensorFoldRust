@@ -857,3 +857,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** `template::value::Map` is `indexmap::IndexMap<String, Value>`; `tensorfold-core` depends on `indexmap = "2"` (already in the lock through serde_json's `preserve_order`).
 
 **Consequences:** Insertion order matches upstream and iteration is deterministic. The dependency is already in the graph at the same version, so no new crate is fetched.
+
+## ADR-049: The loop context's `changed` list is interior-mutable
+
+**Context:** Python's `loop.changed(x)` mutates the loop context, and a Jinja template holds the same loop value through clones; upstream's `Loop` is a mutable arena node. Rust's `Value::Loop` is an `Rc<Loop>`, so a plain field could not be updated through clones (ADR-046 called the heap nodes immutable before this method was ported).
+
+**Decision:** `Loop.changed` is a `RefCell<Option<Vec<Value>>>`. `methods::loop_method` borrows it for the comparison and replaces it on a change.
+
+**Consequences:** `loop.changed` keeps Python's shared-state semantics; the borrow is short and never held across a call. Other interior-mutable nodes (a namespace under `{% set ns.x = ... %}`) get the same treatment when their methods land.

@@ -8,6 +8,7 @@ use super::sequence::List;
 use super::unicode as uni;
 use indexmap::IndexMap;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -130,7 +131,7 @@ pub enum Func {
 pub struct Loop<'a> {
     pub items: Vec<Value<'a>>,
     pub index0: usize,
-    pub changed: Option<Vec<Value<'a>>>,
+    pub changed: RefCell<Option<Vec<Value<'a>>>>,
 }
 
 /// A macro: its name. Upstream also keeps an opaque node and closure
@@ -816,7 +817,7 @@ mod tests {
             String::from_utf8(repr(&mut rt, &one).unwrap()).unwrap(),
             "(7,)"
         );
-        let range = Value::List(Rc::new(List::range(1, 5, 2)));
+        let range = Value::List(Rc::new(List::range(Vec::new(), 1, 5, 2)));
         assert_eq!(
             String::from_utf8(repr(&mut rt, &range).unwrap()).unwrap(),
             "range(1, 5, 2)"

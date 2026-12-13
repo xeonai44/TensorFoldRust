@@ -700,7 +700,7 @@ mod tests {
         let loop_value = Value::Loop(Rc::new(Loop {
             items: vec![Value::Int(10), Value::Int(20)],
             index0: 1,
-            changed: None,
+            changed: std::cell::RefCell::new(None),
         }));
         assert!(matches!(
             getattr(&mut rt, &loop_value, "index").unwrap(),
