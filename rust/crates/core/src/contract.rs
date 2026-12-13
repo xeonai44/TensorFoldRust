@@ -17,6 +17,7 @@ pub mod registry_prompt;
 pub mod registry_shared_attention;
 pub mod registry_sparse_index;
 pub mod registry_target;
+pub mod registry_tfq3;
 pub mod registry_zonos3;
 pub mod registry_union;
 pub mod rows;
