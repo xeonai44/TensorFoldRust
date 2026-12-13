@@ -2,3 +2,4 @@
 
 pub mod hazard;
 pub mod tfq6_abi;
+pub mod tile;
