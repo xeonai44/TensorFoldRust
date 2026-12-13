@@ -6433,3 +6433,9 @@ Also recorded: `platform/environment_deepseek.zig`'s 119 rules are already prese
 ## Ported (Phase 3, eight-hundred-seventy-third tranche of the synced census -- the template Unicode helpers)
 
 `core/template/unicode.zig` → `crates/core/src/template/unicode.rs` (its data dependency landed in this tranche's predecessor, t863): code point helpers with Python str semantics -- the code point step and count, the byte offset, whitespace, the table membership over sorted pair ranges, printability, the Final_Sigma context, UTF-8 encoding with the replacement character, the case-mapping table walk, `lower`/`upper`/`capitalize` (SpecialCasing's titlecase table and the context rule), and the private converter. Both upstream walks are mirrored (the capitalize table; whitespace, printability, case tables and sigma contexts, the code point count and offset).
+
+## Ported (Phase 3, eight-hundred-seventy-fourth tranche of the synced census -- the template scope analysis)
+
+`core/template/scope.zig` → `crates/core/src/template/scope.rs` over the ADR-045 arena: Jinja2's frame analysis (idtracking) -- the `Analyzer` with its failure message, the symbol tables as an index arena (upstream's pointer chain is a parent index), the insertion-ordered map and set (upstream's `StringArrayHashMap`, kept ordered so slots stay deterministic), `slot`/`load`/`store`/`param`/`copy`/`branch_update`, the first pass (`visit_stmts`/`visit_if`/`visit_target`/`visit_expr` through the arena's `each_child`), `finish` and `child`, the binding pass (`bind`, `bind_target`, `bind_stmts` for block sets, macros and scoped bodies, `bind_if`, `for_frames` with the loop name and test/else frames), the loop-control checks (`run`'s entry), `run`, and the private `stores_loop` and public `loads_name` walks.
+
+The port's own walks pin the frame analysis (a stored name aliasing to its owner frame and a loaded one resolving from the context) and a loop's child frames.
