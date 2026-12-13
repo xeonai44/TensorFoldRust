@@ -6814,3 +6814,9 @@ Gate: core 617 / 0, workspace 2601 / 0, strict all-target clippy clean, check cl
 `core/contract/zonos3_cuda_records.zig` → `crates/core/src/contract/registry_zonos3.rs`: ZONOS3 Mini's CUDA launches (the backbone, the codec decoder, the codec encoder and its SSL teacher) -- the 40 nvcc 13.0 records and the 7 nvcc 13.2 overrides. The tables are functions because Rust's `Default` is not const. Upstream has no walk; the port adds one (both tables, and every override's base and difference).
 
 Gate: core 618 / 0, workspace 2602 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-thirty-ninth tranche of the synced census -- more media records)
+
+`sparse_attention_records.zig`, `gemma_cuda_records.zig`, `spark_cuda_records.zig`, `mhc_cuda_records.zig` and `nemotron_prompt_records.zig` → `crates/core/src/contract/registry_extra.rs`: more CUDA launch records -- sparse attention's opt-in launch, Gemma 4's twelve (vit, act_rows, tree round, gemma4_ple), Spark2.5's four head-gate/exact-GELU launches, mHC's four launches with their 13.4 overrides, and Nemotron's eight prompt/router/ck launches with their 13.2 overrides. The named usage constants are resolved by generator; the tables are functions because Rust's `Default` is not const. The upstream walks run `registry.checkCuda` (unported); the port adds one over the tables and the overrides.
+
+Gate: core 619 / 0, workspace 2603 / 0, strict all-target clippy clean, check clean, doc clean.
