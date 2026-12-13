@@ -6832,3 +6832,9 @@ Gate: core 620 / 0, workspace 2604 / 0, strict all-target clippy clean, check cl
 `core/contract/tfq3_records.zig` → `crates/core/src/contract/registry_tfq3.rs`: TFQ3 launch geometry and nvcc 13.0's usage on sm_80/86/89/120/121 -- the 28 measured usages (the tfq3/tfq4 fwht, MoE and dense kernels), the 19 fixed launches (tfq3/tfq3_moe/tfq4 images at their thread counts), and the 9 generated wmma launches (sk8 at 128 threads, fused and prefill64 at 256), every one at min_sm 80 and later-pending. The comptime `measured`/`fixed` expansion is materialized by generator; the table is a function because Rust's `Default` is not const. Upstream has no walk; the port adds one.
 
 Gate: core 621 / 0, workspace 2605 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-forty-second tranche of the synced census -- the registry check)
+
+`core/contract/registry.zig` (the release selection and the check) → `crates/core/src/contract/registry.rs`: the release the records come from, the later compiler's set, `newer`, `set_for` (the newest set at or below a release, with the sets as a parameter until `registry_cuda_sets` lands), the planted CUDA controls, and `check_cuda` (per record and SM: the target decision with its optional-shared N/A line, the pending geometry and missing usage counts, else the launch's problems). `usage_for` follows with its pending-record tables. The diagnostic list is a string. The port adds two walks (each named problem and the release selection).
+
+Gate: core 623 / 0, workspace 2607 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -9,6 +9,7 @@
 pub mod fatbin_zstd;
 pub mod gates;
 pub mod limits;
+pub mod registry;
 pub mod registry_extra;
 pub mod registry_glm;
 pub mod registry_learning;
