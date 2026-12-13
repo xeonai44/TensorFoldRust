@@ -13,3 +13,4 @@ pub mod qwen27_draft_block;
 pub mod qwen27_masks;
 pub mod qwen27_keep_submit;
 pub mod xpu_admit;
+pub mod win_path;
