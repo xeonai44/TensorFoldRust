@@ -194,6 +194,7 @@ pub mod contract;
 pub mod copy_index;
 pub mod credential;
 pub mod direct_io;
+pub mod disk_namespace;
 pub mod draft_depth;
 #[cfg(target_os = "macos")]
 pub mod draft_ops;
