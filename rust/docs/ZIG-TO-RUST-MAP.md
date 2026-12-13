@@ -6724,3 +6724,9 @@ Gate: core 603 / 0, workspace 2574 / 0, strict all-target clippy clean, check cl
 `metal/resident_fields.zig` → `crates/metal/src/resident_fields.rs` (plus the `Follow` callback in `residency.rs`): direct buffer fields sharing one inventory for initial enrollment and paired lifetime callbacks -- the `Follow` trait (join a made buffer, leave a freed one) standing in for Zig's context and function pointers, the `Fields` trait (append every direct buffer field, apply the hook to them joining or leaving) standing in for the comptime reflection, and `one` (join or leave a single buffer). Each owner's reflection becomes its own `Fields` impl; none is ported yet, so there is no walk (a `Buffer` needs a live Metal device).
 
 Gate: metal unchanged (no new tests), workspace 2574 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-twenty-third tranche of the synced census -- the EXL8 host values)
+
+`families/qwen_shared/exlr8_host_values.zig` → `crates/qwen4/src/exlr8_host_values.rs`: the tables both served adapters upload -- the shape check against the trellis, each job's width from its tag (the codebook's trellis built and its GPU tag compared), each 128-output block (the eight by eight tiles decoded into the 128x128 value block, the `S_u` from the shared scale or the signs times the input scale and the `S_v` from the output scales, the ordered FP32 reconstruction, the scatter into the column-major output), and the error (shape, book, width). The comptime module bundle becomes the concrete `exlr8_pack`/`exlr8_codebooks`/`exlr8_codec` types; the f16 widening is the shared `tfq4_format::half_to_f32`. Upstream has no walk; the port adds one (the shape refusal).
+
+Gate: qwen4 133 / 0, workspace 2575 / 0, strict all-target clippy clean, check clean, doc clean.
