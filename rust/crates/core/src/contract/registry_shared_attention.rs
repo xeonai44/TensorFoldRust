@@ -40,6 +40,16 @@ impl Default for CudaRecord {
     }
 }
 
+/// No recorded usage: every SM zero.
+///
+/// Upstream: `registry.zig:20  pub const none`.
+pub const NONE: [Usage; SMS.len()] = [Usage {
+    regs: 0,
+    static_: 0,
+    bound: 0,
+    local: 0,
+}; SMS.len()];
+
 /// A later nvcc's usage for one kernel.
 ///
 /// Upstream: `registry.zig:213  pub const Override`.
