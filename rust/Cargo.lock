@@ -1848,6 +1848,7 @@ dependencies = [
 name = "tensorfold-core"
 version = "0.1.0-phase0"
 dependencies = [
+ "indexmap",
  "libc",
  "memmap2",
  "minijinja",
