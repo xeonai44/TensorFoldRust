@@ -2014,6 +2014,10 @@ name = "tensorfold-ling"
 version = "0.1.0-phase0"
 
 [[package]]
+name = "tensorfold-living"
+version = "0.1.0-phase0"
+
+[[package]]
 name = "tensorfold-llama"
 version = "0.1.0-phase0"
 
