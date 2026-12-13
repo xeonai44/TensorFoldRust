@@ -460,6 +460,7 @@ mod tests {
 pub mod access;
 pub mod ast;
 pub mod lexer;
+pub mod marks;
 pub mod methods;
 pub mod parser;
 pub mod provenance;
