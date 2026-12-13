@@ -6538,3 +6538,9 @@ Gate: core 524 / 0, workspace 2458 / 0, strict all-target clippy clean, check cl
 `core/template/tests.zig` → `crates/core/src/template/probes.rs`: the upstream feature probes rendered by the ported engine -- the shared variables, the 59 probe triples (source, expected text, expected raised message), the `str.format` cases that render and the ten Python or engine refusals, and the `expect` helper (render through `render_chat`, then the text or the raised message compared). The probe table is copied by a generator from the upstream source and round-trip verified, never retyped. Both upstream walks are mirrored; the two allocator-budget tests (linear memory for a long namespace append, the caller's allocator left with only text and spans) have no Rust counterpart because Rust's ownership has no arena to measure.
 
 Gate: core 526 / 0, workspace 2460 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, eight-hundred-ninety-second tranche of the synced census -- the template concatenation walks)
+
+`core/template/concat_test.zig` → `crates/core/src/template/concat_test.rs`: interleaved string growth preserving immutable values and request byte ranges -- the namespace append's 600,000 bytes, the independent namespace strings (600 chunks of `<xxx>`), the forked aliases' text and provenance (every seed byte marked), the list append and prefix replacement (512,000 bytes each), the list concatenation/slice forks with their provenance and the doubled list's slices, and the 20,000-deep sequence concatenation flattening iteratively (on a roomier thread stack, because Rust's `Rc` drop of the link chain is recursive). The Zig fixed-buffer budgets are ADR-050's unenforceable byte cap; the walks pin the same text and spans.
+
+Gate: core 532 / 0, workspace 2466 / 0, strict all-target clippy clean, check clean, doc clean.
