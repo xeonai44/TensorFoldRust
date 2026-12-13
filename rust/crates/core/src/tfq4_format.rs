@@ -404,7 +404,7 @@ pub fn mat_scales(r: u32, c: u32) -> u64 {
 }
 
 /// IEEE half to f32, exact (Rust's f16 is unstable).
-pub(crate) fn half_to_f32(bits: u16) -> f32 {
+pub fn half_to_f32(bits: u16) -> f32 {
     let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
     let exp = i32::from((bits >> 10) & 0x1f);
     let man = f32::from(bits & 0x3ff);
