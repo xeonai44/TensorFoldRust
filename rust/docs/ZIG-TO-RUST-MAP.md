@@ -6385,3 +6385,7 @@ Also recorded: `platform/environment_deepseek.zig`'s 119 rules are already prese
 ## Ported (Phase 3, eight-hundred-sixty-first tranche of the synced census -- the Vulkan Q4 tiling)
 
 `vulkan/tile.zig` → `crates/vulkan/src/tile.rs`: the host repack of Q4 group-64 weights into 32-column tiles for `qmm_q4_tile`, whole vectors and scales unchanged -- the tile width, `fits` (nonzero and whole groups of k), `padded` (n up to whole tiles), `tile_words` and `tile_params` (zeroed destination, each row's vector or 2-byte scale at the shader's address), their size assertions kept in every profile. All three upstream walks are mirrored (fits/padded; the vector address with zero padding and no lost bytes; the scale address likewise).
+
+## Ported (Phase 3, eight-hundred-sixty-second tranche of the synced census -- the slide prompts)
+
+`server/slide_prompts.zig` → `crates/server/src/slide_prompts.rs`: a lesson's prompts -- the kept-answer prompts, the personal prompts, the two-turn client/system exchanges, the system messages, the personal bank, the router prompts and the long format templates (questions, renames, notes, judges, the fact finder and its plain retry, the reverses). All 36 declarations were copied by a generator from the upstream source and verified string for string rather than retyped; upstream has no walk, so the port adds one pinning that every table is present and no entry empty.
