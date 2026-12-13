@@ -141,6 +141,7 @@ pub mod paced_read;
 pub mod page_disk_manifest;
 pub mod picture_identity;
 pub mod picture_normalize;
+pub mod picture_resample;
 pub mod picture_tags;
 pub mod platform;
 pub mod profile;
