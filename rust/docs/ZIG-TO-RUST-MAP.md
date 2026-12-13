@@ -6405,3 +6405,7 @@ Also recorded: `platform/environment_deepseek.zig`'s 119 rules are already prese
 ## Ported (Phase 3, eight-hundred-sixty-sixth tranche of the synced census -- the Myelin tile codegen)
 
 `core/myelin/codegen_tiles.zig` → `crates/core/src/myelin/codegen_tiles.rs`: the multi-tile and cooperative-simdgroup Metal 4 kernel templates (RM multi, TN2, SG-M and RM2·TN2) as four `&str` kernel constants, copied by a generator from the upstream multiline literals and verified byte-identically (4,380 / 6,734 / 4,384 / 6,402 bytes) rather than retyped. Upstream has no walk; the port adds one pinning each source's non-emptiness and entry point.
+
+## Ported (Phase 3, eight-hundred-sixty-seventh tranche of the synced census -- the Myelin exactness gate)
+
+`core/myelin/exact.zig` → `crates/core/src/myelin/exact.rs`: what a candidate is fed, at which row counts it is checked, and what it may then serve -- the gate and open row limits, `checked_rows`, `open_serves`, the block and wide row constants, `wide_slot`, `serves`, the check-error rule (`after_error`), the block bit and `next_block` walk, the BF16 generator over an LCG (`wide_bf16`, `bf16`), and the private int8 generator and order-sensitivity check. All four upstream walks are mirrored (the served rows; the slot split; the dispatch rule; the retry and timing walk; and the order test that the wide activations expose what int8/256 hid).
