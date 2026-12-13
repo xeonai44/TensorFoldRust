@@ -6712,3 +6712,9 @@ Gate: core 599 / 0, workspace 2570 / 0, strict all-target clippy clean, check cl
 `sessions/disk_namespace.zig` → `crates/core/src/disk_namespace.rs`: an exclusively owned compatibility/rank directory -- the owner-only mode, the `Namespace` (the opened directory kept for its advisory lock, with its path and handle), `prepare` (the non-blocking exclusive `flock`, the best-effort mode change, the fresh-or-`.tmp` discard over the entries) and `discard` (only `.tfs`/`.tmp` regular files, never following symlinks). `Io.Dir` is `std::fs` and the lock is libc's. Upstream has no walk; the port adds one (the lock refused twice, the fresh cleanup, the mode, the names left alone).
 
 Gate: core 600 / 0, workspace 2571 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-twenty-first tranche of the synced census -- the fatbin zstd payload)
+
+`core/contract/fatbin_zstd.zig` → `crates/core/src/contract/fatbin_zstd.rs`: decoding one zstd ELF payload without changing the fatbins the driver loads -- the image cap, `unpack` and `unpack_limit` (the magic check, the bounded window, the advertised-content-size refusal, the one-block-at-a-time staging with the cap checked before keeping, the trailing seven zero alignment bytes, and the manual XXH64 content checksum), over ruzstd (ADR-051). All three upstream walks are mirrored (the compressed block expansion refused cleanly, the exact cap with an empty last block, and the oversize witness's refusal; the witness's injected allocation failure has no Rust counterpart).
+
+Gate: core 603 / 0, workspace 2574 / 0, strict all-target clippy clean, check clean, doc clean.

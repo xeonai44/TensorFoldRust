@@ -873,3 +873,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** `Limits.bytes` is carried (the field keeps its upstream default) but no allocation path consults it. The step and stack limits of `eval::Ctx` remain the enforced sandbox; allocation failure aborts as Rust's allocator does.
 
 **Consequences:** A template that allocates without stepping is not stopped by the byte cap (range materialization is separately bounded at 100,000 items). `limits_test.zig`'s byte-cap walk is noted as unportable in the map; its step and stack walks port.
+
+## ADR-051: zstd decoding uses ruzstd
+
+**Context:** `core/contract/fatbin_zstd.zig` decodes a zstd-compressed ELF payload with the standard library's zstd decompressor. Rust's standard library has none, and writing one (FSE/Huffman tables, sequences, block types) is a project of its own; the workspace already depends only on small focused crates.
+
+**Decision:** `tensorfold-core` depends on `ruzstd = "0.9"`, a pure-Rust zstd decoder (no C toolchain, no `zstd-sys`). The port reads the frame with `FrameDecoder`, bounds its window by the hard image cap (as upstream passes `max_image` to the frame), checks the advertised content size before decoding, stages one block at a time against the caller's cap, allows at most seven zero alignment bytes after the frame, and keeps upstream's manual content-checksum check with the ported XXH64.
+
+**Consequences:** no new C dependency and the same cap semantics as upstream. ruzstd is maintained separately, so a zstd feature it lacks would be refused as `BadZstdFatbin`; its own window maximum also bounds what a payload may use.
