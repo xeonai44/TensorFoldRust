@@ -865,3 +865,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** `Loop.changed` is a `RefCell<Option<Vec<Value>>>` and `Loop.index0` a `Cell<usize>` (the evaluator advances it every iteration through the shared value). `methods::loop_method` borrows `changed` for the comparison and replaces it on a change.
 
 **Consequences:** `loop.changed` keeps Python's shared-state semantics; the borrow is short and never held across a call. Other interior-mutable nodes (a namespace under `{% set ns.x = ... %}`) get the same treatment when their methods land.
+
+## ADR-050: The render byte cap is not enforced
+
+**Context:** Upstream's `template.renderWith` installs a `Capped` allocator over the render arena so a template can spend at most `Limits.bytes` (1 GiB by default) before the allocator refuses, and reports "the chat template needs more than N MiB". Rust has no scoped allocator: `GlobalAlloc` is per process, set once, and a library cannot install one.
+
+**Decision:** `Limits.bytes` is carried (the field keeps its upstream default) but no allocation path consults it. The step and stack limits of `eval::Ctx` remain the enforced sandbox; allocation failure aborts as Rust's allocator does.
+
+**Consequences:** A template that allocates without stepping is not stopped by the byte cap (range materialization is separately bounded at 100,000 items). `limits_test.zig`'s byte-cap walk is noted as unportable in the map; its step and stack walks port.
