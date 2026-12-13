@@ -53,6 +53,7 @@ pub mod session;
 pub mod simd_attention;
 pub mod taps;
 pub mod state;
+pub mod vision_weights_logs;
 pub mod weights;
 
 #[cfg(test)]
