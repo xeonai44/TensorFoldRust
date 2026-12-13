@@ -37,6 +37,7 @@ members = [
     "crates/dflash",
     "crates/vulkan",
     "crates/uocr",
+    "crates/living",
     "crates/hip",
 ]
 

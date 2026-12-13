@@ -1,0 +1,9 @@
+[package]
+name = "tensorfold-living"
+description = "The living-memory text pipeline (port of zig/src/living)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
