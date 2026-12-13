@@ -10,6 +10,7 @@
 pub mod prompt_marks;
 pub mod attention_input;
 pub mod startup_line;
+pub mod mtp_flags;
 pub mod mtp_widths;
 pub mod landing;
 pub mod affine;
