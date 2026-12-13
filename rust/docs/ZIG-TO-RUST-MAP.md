@@ -6808,3 +6808,9 @@ Gate: core 616 / 0, workspace 2600 / 0, strict all-target clippy clean, check cl
 `core/contract/sparse_index_records.zig` → `crates/core/src/contract/registry_sparse_index.rs`: `topk_rows.cu`'s, `sparse_index.cu`'s and `sparse_rows.cu`'s launches -- the seven records (indexer scores with 64 heads' shared memory, blocks and open blocks, scores rows, lists, top-k rows narrow and wide) with the five-SM usage helper, and nvcc 13.2's two overrides. The tables are functions because Rust's `Default` is not const. The upstream walk runs `registry.checkCuda` (unported); the port adds one over the tables and the overrides' difference from their bases.
 
 Gate: core 617 / 0, workspace 2601 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-thirty-eighth tranche of the synced census -- the ZONOS3 records)
+
+`core/contract/zonos3_cuda_records.zig` → `crates/core/src/contract/registry_zonos3.rs`: ZONOS3 Mini's CUDA launches (the backbone, the codec decoder, the codec encoder and its SSL teacher) -- the 40 nvcc 13.0 records and the 7 nvcc 13.2 overrides. The tables are functions because Rust's `Default` is not const. Upstream has no walk; the port adds one (both tables, and every override's base and difference).
+
+Gate: core 618 / 0, workspace 2602 / 0, strict all-target clippy clean, check clean, doc clean.
