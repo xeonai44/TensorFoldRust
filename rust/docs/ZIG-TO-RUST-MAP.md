@@ -6465,3 +6465,8 @@ The port's own walks pin the precedence, the nested statements in the arena, the
 ## Ported (Phase 3, eight-hundred-eightieth tranche of the synced census -- the block calls)
 
 `families/deepseek_v41/block_calls.zig` → `crates/deepseekv41/src/block_calls.rs`: a block's launches as the forward issues them, tensors named by role, and the check of each against a captured op -- the element-type and role records, the tensor, the argument (tensor, int, float, bool, none, list, opaque table), the named argument, the scope-start enum, the call record, the deferred-launch reordering, the exchange test, the launch filtering with the scope-start carry, contiguous strides, the role-binding registry (keys and sizes, scope ends), and the captured-op check (name, grid, argument count, per-argument kinds, tensor dtype/shape/stride/role/offset, within-op buffer aliasing, storage keys and sizes) with the integer comparison. serde_json stands in for std.json; the port adds four walks (launch filtering, deferred reordering, the role check with a moved storage, and the small helpers).
+
+
+## Ported (Phase 3, eight-hundred-eighty-first tranche of the synced census -- Str owns derived bytes)
+
+`core/template/provenance.zig` (ownership half, ADR-047): `Str.s` is now a `Cow` so derived text is owned while request strings and source slices stay borrowed; `derived` takes anything `Into<Cow>`, `slice` stays borrowed from a borrowed string and copies from an owned one. The existing three provenance walks still pass.
