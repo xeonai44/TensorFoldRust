@@ -77,6 +77,7 @@ pub mod fsr_catalog;
 pub mod fsr_commands;
 pub mod engine_status;
 pub mod gguf_value;
+pub mod glp_container;
 pub mod freeset;
 pub mod gpu_memory;
 pub mod hybrid_offload;
