@@ -6359,3 +6359,9 @@ count, reduces by their own) with the next reduce slot, the `ownRows` half split
 ## Ported (Phase 3, eight-hundred-fifty-fifth tranche of the synced census -- the Vulkan TFQ6 ABI)
 
 `vulkan/tfq6_abi.zig` → `crates/vulkan/src/tfq6_abi.rs`: the element offsets for the Vulkan TFP6 pipeline (descriptor offsets having a separate device alignment) -- the C-layout `Prepare` (36 bytes) and `Project` (52 bytes) records with their named plans (dispatch groups; input/quant/scale and words/weight-scales/quant-scales/output), the checked `count`, the tensor-flag rule, and `window` (the aligned byte range around an element slice, with its shader-unit element offset and power-of-two alignment checks). Upstream's walk is mirrored (the native shapes, the odd FP16 calibration descriptor offsets, and the bad flag/rate refusals) plus the comptime size assertion as a walk.
+
+## Ported (Phase 3, eight-hundred-fifty-sixth tranche of the synced census -- the free set)
+
+`sessions/freeset.zig` → `crates/core/src/freeset.rs` (the shared crate, under ADR-044's fold-into-the-owner principle): a set of free page indices, lowest first in O(log64 n) -- the bit-a-page levels (a bit a non-empty word a level up, six levels deep), `new` (all of 0..n free), `count`, `contains`, `take_lowest` (the ctz descent), `take`, `give` (a double free refused) and the private set/clear walks that stop once a word's emptiness settles the levels above. Upstream's walk is mirrored (lowest first, give back, double free refused, across three levels).
+
+Also recorded: `platform/environment_deepseek.zig`'s 119 rules are already present in `crates/core/src/environment_rules.rs`'s `STOCK_RULES` (verified name by name), so that module is covered rather than newly ported.
