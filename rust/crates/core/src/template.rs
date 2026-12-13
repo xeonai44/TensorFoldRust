@@ -459,11 +459,13 @@ mod tests {
 /// Request byte ranges travel with strings (port of `zig/src/core/template/provenance.zig`).
 pub mod access;
 pub mod ast;
+pub mod engine;
 pub mod eval;
 pub mod filters;
 pub mod lexer;
 pub mod marks;
 pub mod methods;
+pub mod parity;
 pub mod parser;
 pub mod provenance;
 pub mod pyjson;

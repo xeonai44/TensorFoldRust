@@ -10,6 +10,10 @@ rust-version.workspace = true
 name = "tensorfold-native"
 path = "src/main.rs"
 
+[[bin]]
+name = "template-parity"
+path = "src/bin/template_parity.rs"
+
 [dependencies]
 tensorfold-engine = { path = "../engine" }
 tensorfold-core = { path = "../core" }

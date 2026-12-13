@@ -6524,3 +6524,11 @@ Gate: core 516 / 0, workspace 2450 / 0, strict all-target clippy clean, check cl
 The evaluator's four walks render the probes through the whole ported pipeline (expressions, statements/loops/macros, filters/tests/namespace, the step limit). The value and access changes they needed: `Loop.index0` is a `Cell` and `Namespace.map` a `RefCell` (ADR-049), string parts slice by offset, and `Macro` carries its arena node and closure activation.
 
 Gate: core 520 / 0, workspace 2454 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, eight-hundred-ninetieth tranche of the synced census -- the template engine top level)
+
+`core/template/template.zig` → `crates/core/src/template/engine.rs` (renamed: `template::template` would be a module inception): the engine's top level -- the error, the diag (`msg`, `raised`), the compiled template (the AST, the tree, the limits; the arena is Rust's ownership), the `Check` walk over names (unsupported filters and tests in the expression arena, the height budget), `report`, `compile` (normalize, lex, parse, the height check, scope, the unsupported-name check), `render` (the text), `render_provenance`, `render_provenance_globals`, `render_marked` (the sorted message starts), the variable population in upstream's order (checkpoint globals without provenance, messages/tools, documents, add_generation_prompt, request context), `render_with` (the context, the marks, the evaluator, the diag) and `render_chat`. The capped allocator is ADR-050: the byte limit is carried, not enforced.
+
+`core/template/parity.zig` → `crates/core/src/template/parity.rs`: the corpus runner -- the outcome record (serialized in upstream's field order, `error` renamed) and `run` (compile each template, keep the errors, render each case's message/tools/context triple, compare the text or the raised error, count mismatches), with `run_files` doing the argument and file I/O that the `template-parity` binary in the cli crate performs.
+
+Gate: core 524 / 0, workspace 2458 / 0, strict all-target clippy clean, check clean, doc clean.
