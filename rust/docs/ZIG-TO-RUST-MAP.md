@@ -6393,3 +6393,7 @@ Also recorded: `platform/environment_deepseek.zig`'s 119 rules are already prese
 ## Ported (Phase 3, eight-hundred-sixty-third tranche of the synced census -- the template Unicode data)
 
 `core/template/unicode_data.zig` → `crates/core/src/template/unicode_data.rs`: the generated Unicode 16.0.0 tables the template engine needs -- the version, the nonprintable, cased and case-ignorable inclusive range pairs, and the lower/upper mappings with their special (multi-code-point) entries. Every table was copied by a generator from the generated Zig source and verified numerically identical; Zig's `u21` is `u32` in Rust. Upstream has no walk; the port adds one pinning the version, the pair tables' even lengths and ordering, a known nonprintable range and cased code point, and the mapping rows' non-zero sources.
+
+## Ported (Phase 3, eight-hundred-sixty-fourth tranche of the synced census -- the Myelin MGT1 codegen)
+
+`core/myelin/codegen_mgt1.zig` → `crates/core/src/myelin/codegen_mgt1.rs`: the high-arithmetic-intensity M>1 Metal 4 Tensor-Core tile sources (SGM2/4·TN2 cooperative and RM1·TN4 wide-N) as two `&str` kernel constants, copied by a generator from the upstream multiline literals and verified byte-identically (6,268 and 5,428 bytes) rather than retyped. Upstream has no walk; the port adds one pinning each source's attribute opener, entry point and trailing line.

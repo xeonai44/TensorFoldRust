@@ -80,6 +80,7 @@ pub mod freeset;
 pub mod gpu_memory;
 pub mod hybrid_offload;
 pub mod memory_api;
+pub mod myelin;
 pub mod myelin_api;
 pub mod nvfp4_round;
 pub mod rows_peak_allocator;
