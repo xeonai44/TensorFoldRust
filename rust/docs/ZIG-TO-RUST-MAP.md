@@ -6778,3 +6778,9 @@ Gate: core 611 / 0, workspace 2595 / 0, strict all-target clippy clean, check cl
 `core/contract/registry_shared_attention.zig` → `crates/core/src/contract/registry_shared_attention.rs`: the shared attention, sigmoid routing and dense-row CUDA launch records -- the record (a launch, its five SM usages, the geometry-pending/optional-shared/later-pending flags) and override shapes (defined here with the table until registry.zig's own tranche), the 42 records (copied by generator from the Zig table), the wattn symbol template with both widths expanded, and nvcc 13.2's two overrides for the head-dim 128 one-warp shared `_pg` kernels. The port adds one walk (the table is whole, the template expanded, the flags clear, the overrides differ).
 
 Gate: core 612 / 0, workspace 2596 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-thirty-third tranche of the synced census -- the registry target admission)
+
+`core/contract/registry_target.zig` → `crates/core/src/contract/registry_target.rs`: per-target admission for optional CUDA variants -- the decision (applicable, below the minimum SM, optional shared memory past the target's opt-in limit) and `target_decision` (the minimum-SM gate, then the optional-shared check through `gpu_memory::fits`). Upstream has no walk; the port adds one (the minimum and the shared-memory boundary).
+
+Gate: core 613 / 0, workspace 2597 / 0, strict all-target clippy clean, check clean, doc clean.
