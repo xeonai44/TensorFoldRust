@@ -461,6 +461,7 @@ pub mod ast;
 pub mod lexer;
 pub mod parser;
 pub mod provenance;
+pub mod pyjson;
 pub mod scope;
 pub mod sequence;
 pub mod str_format;
