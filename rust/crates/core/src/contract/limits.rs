@@ -20,7 +20,7 @@ pub struct Apple {
 /// The Apple families served.
 ///
 /// Upstream: `limits.zig:7  pub const apple`.
-pub const APPLE: &[Apple] = &[
+pub const APPLE: [Apple; 5] = [
     Apple {
         name: "M1",
         generation: 13,
@@ -121,7 +121,7 @@ pub struct Sm {
 /// The SM targets with pinned records.
 ///
 /// Upstream: `limits.zig:46  pub const sms`.
-pub const SMS: &[Sm] = &[
+pub const SMS: [Sm; 5] = [
     Sm {
         sm: 80,
         threads: 1024,
@@ -437,7 +437,7 @@ pub struct Rdna {
 /// The RDNA chips served.
 ///
 /// Upstream: `limits.zig:179  pub const rdna`.
-pub const RDNA: &[Rdna] = &[
+pub const RDNA: [Rdna; 4] = [
     Rdna {
         name: "gfx1030",
         threads: 1024,
@@ -769,7 +769,7 @@ mod tests {
             ..MetalLaunch::default()
         };
         for f in APPLE {
-            assert_eq!(metal(&ok, f, &mut out), 0);
+            assert_eq!(metal(&ok, &f, &mut out), 0);
         }
         let big = MetalLaunch {
             name: "big",
@@ -780,7 +780,7 @@ mod tests {
             ..MetalLaunch::default()
         };
         for f in APPLE {
-            assert_eq!(metal(&big, f, &mut out), 1);
+            assert_eq!(metal(&big, &f, &mut out), 1);
         }
         let set = MetalLaunch {
             name: "set",
@@ -792,7 +792,7 @@ mod tests {
             ..MetalLaunch::default()
         };
         for f in APPLE {
-            assert_eq!(metal(&set, f, &mut out), 1);
+            assert_eq!(metal(&set, &f, &mut out), 1);
         }
         let heavy = MetalLaunch {
             name: "heavy",
@@ -1053,7 +1053,7 @@ mod tests {
                         vgprs: 128,
                         ..HipUsage::default()
                     },
-                    t,
+                    &t,
                     &mut out
                 ),
                 0

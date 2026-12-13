@@ -9,6 +9,7 @@
 pub mod fatbin_zstd;
 pub mod gates;
 pub mod limits;
+pub mod registry_shared_attention;
 pub mod registry_union;
 pub mod rows;
 pub mod text_pair;
