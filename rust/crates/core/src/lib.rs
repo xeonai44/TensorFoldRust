@@ -201,6 +201,7 @@ pub mod ids_json;
 pub mod keepalive;
 pub mod npy;
 pub mod recurrent_forks;
+pub mod recurrent_workspace;
 pub mod shard_edit;
 #[cfg(target_os = "macos")]
 pub mod shared_attention;
