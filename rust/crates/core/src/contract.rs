@@ -10,6 +10,7 @@ pub mod gates;
 pub mod registry_union;
 pub mod rows;
 pub mod text_pair;
+pub mod xpu_limits;
 pub mod zebin;
 
 /// Where an accumulation rounds.
