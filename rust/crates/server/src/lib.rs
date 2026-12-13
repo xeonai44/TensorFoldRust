@@ -29,6 +29,7 @@ pub mod compact;
 pub mod seen;
 #[cfg(unix)]
 pub mod stop;
+pub mod device;
 pub mod speech_tempo;
 pub mod video_library;
 pub mod slide_input;
