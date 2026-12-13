@@ -6544,3 +6544,9 @@ Gate: core 526 / 0, workspace 2460 / 0, strict all-target clippy clean, check cl
 `core/template/concat_test.zig` → `crates/core/src/template/concat_test.rs`: interleaved string growth preserving immutable values and request byte ranges -- the namespace append's 600,000 bytes, the independent namespace strings (600 chunks of `<xxx>`), the forked aliases' text and provenance (every seed byte marked), the list append and prefix replacement (512,000 bytes each), the list concatenation/slice forks with their provenance and the doubled list's slices, and the 20,000-deep sequence concatenation flattening iteratively (on a roomier thread stack, because Rust's `Rc` drop of the link chain is recursive). The Zig fixed-buffer budgets are ADR-050's unenforceable byte cap; the walks pin the same text and spans.
 
 Gate: core 532 / 0, workspace 2466 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, eight-hundred-ninety-third tranche of the synced census -- the graceful stop)
+
+`xpu/stop.zig` → `crates/server/src/stop.rs` (Unix-gated; the XPU backend has no crate, so ADR-044 folds the behaviour into the server): graceful stop -- the signal flag (an atomic, the SIGINT/SIGTERM handlers installed once), `requested` (the signal, else the stop file, then the flag), the stop file (`$ARC_STOP_FILE`, else `/tmp/arc_stop`) and its existence check (upstream's `access(path, 0)`). Upstream has no walk; the port adds one for the stop file's presence.
+
+Gate: server 278 / 0, workspace 2467 / 0, strict all-target clippy clean, check clean, doc builds (its pre-existing `slide_lesson` link warning unchanged).

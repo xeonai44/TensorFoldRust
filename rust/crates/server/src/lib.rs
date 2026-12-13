@@ -27,6 +27,8 @@ pub mod decisions;
 pub mod chunk_plan;
 pub mod compact;
 pub mod seen;
+#[cfg(unix)]
+pub mod stop;
 pub mod slide_input;
 pub mod slide_pick;
 pub mod slide_span;
