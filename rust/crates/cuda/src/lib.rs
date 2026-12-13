@@ -11,6 +11,7 @@ pub mod sm120_test_override;
 pub mod aot;
 pub mod aot_pdl;
 pub mod carveout;
+pub mod close_or_exit;
 pub mod context;
 pub mod copy_source_sync;
 pub mod cublaslt;

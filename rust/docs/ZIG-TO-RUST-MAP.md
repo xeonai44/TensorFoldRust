@@ -6478,3 +6478,9 @@ The port's own walks pin the precedence, the nested statements in the arena, the
 `core/template/value.zig` → `crates/core/src/template/value.rs`: template values with the Python semantics Jinja2 inherits -- the error, the insertion-ordered map (ADR-048), the sequence kinds, the dict/namespace/undefined/iterator/method/function/loop/macro records, the value union (ADR-046), `literal`, the runtime helpers (fail, undefined, list, iter, tuple2), `type_name`, `is_undef`, `truthy`, `len`, the number comparison (`num`, `float_eq_int`), `eql` (heap nodes by `Rc` identity), `seq_eql`, `dict_eql`, `order` (numbers, strings, same-kind lists, the TypeError message), `undef_msg`, `write_float` (Python's shortest round-trip repr, fixed notation between the exponent bounds), `to_str`, `as_str`, `has_request`/`request_at` (the depth-limited provenance walk), `key`, `repr`, and the writer (quoted strings, items, maps, every value kind's Python rendering). Upstream's float-repr walk is mirrored; the port adds two (the Python semantics, and provenance through values).
 
 Gate: core 502 / 0, workspace 2435 / 0, strict all-target clippy clean, check clean, doc builds (its pre-existing unrelated warnings unchanged).
+
+## Ported (Phase 3, eight-hundred-eighty-third tranche of the synced census -- the CUDA close gate)
+
+`families/deepseek_v41/close_or_exit.zig` → `crates/cuda/src/close_or_exit.rs`: a command-line gate must not free stack-owned drivers after a failed completion wait -- the `Close` trait standing in for Zig's `anytype` owner (an associated error that displays), the refusal line, and `finish` (close, else log and exit 1 with no destructor run). Upstream has no walk; the port adds one pinning the single close and the refusal text.
+
+Gate: cuda 68 / 0, workspace 2436 / 0, strict all-target clippy clean, check clean.
