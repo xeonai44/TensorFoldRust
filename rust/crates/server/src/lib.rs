@@ -29,6 +29,7 @@ pub mod compact;
 pub mod seen;
 #[cfg(unix)]
 pub mod stop;
+pub mod video_library;
 pub mod slide_input;
 pub mod slide_pick;
 pub mod slide_span;
