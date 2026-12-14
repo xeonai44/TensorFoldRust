@@ -10354,3 +10354,715 @@ pub mod row_wide_records {
         }
     }
 }
+
+
+/// Explicit precision-mode records for the shared attention product.
+///
+/// Upstream: `attention_pv_records.zig`.
+pub mod attention_pv_records {
+    use super::*;
+
+    /// Upstream: `attention_pv_records.zig:6  pub const records`.
+    pub fn records() -> [MetalLaunch; 6] {
+        [
+        MetalLaunch {
+            name: "attention pv cut tf_attention_pv_contract",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "attention pv fp32 tf_attention_pv_contract",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "attention pv fp32 custom_kernel_tf_attention_nax_bf16_n_n_t_bfloat16_t_bfloat16_t_bfloat16_t_int32_t_float_bfloat16_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "attention pv fp32 custom_kernel_tf_attention_nax_bf16_n_t_t_bfloat16_t_bfloat16_t_bfloat16_t_int32_t_float_bfloat16_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "attention pv fp32 custom_kernel_tf_attention_nax_bf16_t_n_t_bfloat16_t_bfloat16_t_bfloat16_t_int32_t_float_bfloat16_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "attention pv fp32 custom_kernel_tf_attention_nax_bf16_t_t_t_bfloat16_t_bfloat16_t_bfloat16_t_int32_t_float_bfloat16_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Nemotron's SSD steps on the f32 NAX gemm kernels.
+///
+/// Upstream: `nemotron_ssd_records.zig`.
+pub mod nemotron_ssd_records {
+    use super::*;
+
+    /// Upstream: `nemotron_ssd_records.zig:9  pub const records`.
+    pub fn records() -> [MetalLaunch; 5] {
+        [
+        MetalLaunch {
+            name: "nemotron ssd gemm custom_kernel_tf_gemm_nax_f32_n_n_n_n_n_64_128_256_2_4_float_float_int32_t_float",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron ssd gemm custom_kernel_tf_gemm_nax_f32_n_n_t_n_n_64_128_256_2_4_float_float_int32_t_float",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron ssd gemm custom_kernel_tf_gemm_nax_f32_n_n_t_n_t_64_128_256_2_4_float_float_int32_t_float",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron ssd gemm custom_kernel_tf_gemm_nax_f32_t_t_t_t_n_64_128_256_2_4_float_float_int32_t_float",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron ssd gemm custom_kernel_tf_gemm_nax_f32_t_t_t_t_t_64_128_256_2_4_float_float_int32_t_float",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream: `nemotron_ssd_records.zig:14  test "Nemotron's SSD gemm
+        /// launches fit every Apple family"` needs `checkMetal` (unported);
+        /// this pins the count and the tensor-op reservations.
+        #[test]
+        fn the_ssd_records_are_whole() {
+            let records = records();
+            assert_eq!(records.len(), 5);
+            assert!(records.iter().all(|r| r.threads == 256 && r.reserved == 256));
+        }
+    }
+}
+
+/// Nemotron's masked prompt pipelines and the selector's launches.
+///
+/// Upstream: `nemotron_prompt_mask_records.zig`.
+pub mod nemotron_prompt_mask_records {
+    use super::*;
+
+    /// Upstream: `nemotron_prompt_mask_records.zig:5  pub const records`.
+    pub fn records() -> [MetalLaunch; 19] {
+        [
+        MetalLaunch {
+            name: "nemotron masked prompt cut nemotron_attention_masked_n_n_t_bfloat16_t_bfloat16_t_bfloat16_t_int32_t_float_bfloat16_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt cut nemotron_attention_masked_n_t_t_bfloat16_t_bfloat16_t_bfloat16_t_int32_t_float_bfloat16_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt cut nemotron_attention_masked_t_n_t_bfloat16_t_bfloat16_t_bfloat16_t_int32_t_float_bfloat16_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt cut nemotron_attention_masked_t_t_t_bfloat16_t_bfloat16_t_bfloat16_t_int32_t_float_bfloat16_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt cut nemotron_attention_masked_paged_n_n",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt cut nemotron_attention_masked_paged_n_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt cut nemotron_attention_masked_paged_t_n",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt cut nemotron_attention_masked_paged_t_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt fp32 nemotron_attention_masked_n_n_t_bfloat16_t_bfloat16_t_bfloat16_t_int32_t_float_bfloat16_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt fp32 nemotron_attention_masked_n_t_t_bfloat16_t_bfloat16_t_bfloat16_t_int32_t_float_bfloat16_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt fp32 nemotron_attention_masked_t_n_t_bfloat16_t_bfloat16_t_bfloat16_t_int32_t_float_bfloat16_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt fp32 nemotron_attention_masked_t_t_t_bfloat16_t_bfloat16_t_bfloat16_t_int32_t_float_bfloat16_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt fp32 nemotron_attention_masked_paged_n_n",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt fp32 nemotron_attention_masked_paged_n_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt fp32 nemotron_attention_masked_paged_t_n",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt fp32 nemotron_attention_masked_paged_t_t",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt scan nemotron_prompt_scan",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt scan paged nemotron_prompt_scan_paged",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "nemotron masked prompt pick nemotron_prompt_pick",
+            threads: 1,
+            tg_memory: 0,
+            reserved: 1,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream: `nemotron_prompt_mask_records.zig:22  test "Nemotron
+        /// masked prompts..."`; its `checkMetal` half is unported, the count
+        /// is mirrored.
+        #[test]
+        fn the_masked_prompts_cover_every_variant() {
+            assert_eq!(records().len(), 19);
+        }
+    }
+}
+
+/// Qwen27 stack launches: source reservations for flat glue, tensor-op qk at
+/// most 256 threads.
+///
+/// Upstream: `q27_stack_records.zig`.
+pub mod q27_stack_records {
+    use super::*;
+
+    /// Upstream: `q27_stack_records.zig:4  pub const records`.
+    pub fn records() -> [MetalLaunch; 48] {
+        [
+        MetalLaunch {
+            name: "q27 stack qk sk1 rows8 tf_qk",
+            threads: 32,
+            tg_memory: 0,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk1 rows16 tf_qk",
+            threads: 32,
+            tg_memory: 0,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk1 rows24 tf_qk",
+            threads: 32,
+            tg_memory: 0,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk1 rows32 tf_qk",
+            threads: 32,
+            tg_memory: 0,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk1 rows40 tf_qk",
+            threads: 32,
+            tg_memory: 0,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk1 rows48 tf_qk",
+            threads: 32,
+            tg_memory: 0,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk2 rows8 tf_qk",
+            threads: 64,
+            tg_memory: 0,
+            dynamic: 1024,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk2 rows16 tf_qk",
+            threads: 64,
+            tg_memory: 0,
+            dynamic: 2048,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk2 rows24 tf_qk",
+            threads: 64,
+            tg_memory: 0,
+            dynamic: 3072,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk2 rows32 tf_qk",
+            threads: 64,
+            tg_memory: 0,
+            dynamic: 4096,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk2 rows40 tf_qk",
+            threads: 64,
+            tg_memory: 0,
+            dynamic: 5120,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk2 rows48 tf_qk",
+            threads: 64,
+            tg_memory: 0,
+            dynamic: 6144,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk3 rows8 tf_qk",
+            threads: 96,
+            tg_memory: 0,
+            dynamic: 2048,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk3 rows16 tf_qk",
+            threads: 96,
+            tg_memory: 0,
+            dynamic: 4096,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk3 rows24 tf_qk",
+            threads: 96,
+            tg_memory: 0,
+            dynamic: 6144,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk3 rows32 tf_qk",
+            threads: 96,
+            tg_memory: 0,
+            dynamic: 8192,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk3 rows40 tf_qk",
+            threads: 96,
+            tg_memory: 0,
+            dynamic: 10240,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk3 rows48 tf_qk",
+            threads: 96,
+            tg_memory: 0,
+            dynamic: 12288,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk4 rows8 tf_qk",
+            threads: 128,
+            tg_memory: 0,
+            dynamic: 3072,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk4 rows16 tf_qk",
+            threads: 128,
+            tg_memory: 0,
+            dynamic: 6144,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk4 rows24 tf_qk",
+            threads: 128,
+            tg_memory: 0,
+            dynamic: 9216,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk4 rows32 tf_qk",
+            threads: 128,
+            tg_memory: 0,
+            dynamic: 12288,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk4 rows40 tf_qk",
+            threads: 128,
+            tg_memory: 0,
+            dynamic: 15360,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk4 rows48 tf_qk",
+            threads: 128,
+            tg_memory: 0,
+            dynamic: 18432,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk5 rows8 tf_qk",
+            threads: 160,
+            tg_memory: 0,
+            dynamic: 4096,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk5 rows16 tf_qk",
+            threads: 160,
+            tg_memory: 0,
+            dynamic: 8192,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk5 rows24 tf_qk",
+            threads: 160,
+            tg_memory: 0,
+            dynamic: 12288,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk5 rows32 tf_qk",
+            threads: 160,
+            tg_memory: 0,
+            dynamic: 16384,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk5 rows40 tf_qk",
+            threads: 160,
+            tg_memory: 0,
+            dynamic: 20480,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk5 rows48 tf_qk",
+            threads: 160,
+            tg_memory: 0,
+            dynamic: 24576,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk6 rows8 tf_qk",
+            threads: 192,
+            tg_memory: 0,
+            dynamic: 5120,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk6 rows16 tf_qk",
+            threads: 192,
+            tg_memory: 0,
+            dynamic: 10240,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk6 rows24 tf_qk",
+            threads: 192,
+            tg_memory: 0,
+            dynamic: 15360,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk6 rows32 tf_qk",
+            threads: 192,
+            tg_memory: 0,
+            dynamic: 20480,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk6 rows40 tf_qk",
+            threads: 192,
+            tg_memory: 0,
+            dynamic: 25600,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk6 rows48 tf_qk",
+            threads: 192,
+            tg_memory: 0,
+            dynamic: 30720,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk7 rows8 tf_qk",
+            threads: 224,
+            tg_memory: 0,
+            dynamic: 6144,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk7 rows16 tf_qk",
+            threads: 224,
+            tg_memory: 0,
+            dynamic: 12288,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk7 rows24 tf_qk",
+            threads: 224,
+            tg_memory: 0,
+            dynamic: 18432,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk7 rows32 tf_qk",
+            threads: 224,
+            tg_memory: 0,
+            dynamic: 24576,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk7 rows40 tf_qk",
+            threads: 224,
+            tg_memory: 0,
+            dynamic: 30720,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk8 rows8 tf_qk",
+            threads: 256,
+            tg_memory: 0,
+            dynamic: 7168,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk8 rows16 tf_qk",
+            threads: 256,
+            tg_memory: 0,
+            dynamic: 14336,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk8 rows24 tf_qk",
+            threads: 256,
+            tg_memory: 0,
+            dynamic: 21504,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack qk sk8 rows32 tf_qk",
+            threads: 256,
+            tg_memory: 0,
+            dynamic: 28672,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "core deltanet tf_delta_gdn_pre_vectors",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack mlp xs0 q27_mlp_rows",
+            threads: 256,
+            tg_memory: 2048,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "q27 stack mlp xs1 q27_mlp_rows",
+            threads: 256,
+            tg_memory: 2048,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream: `q27_stack_records.zig:31  test "q27 stack: all launch
+        /// records are active once..."` walks `registry.all_metal` and
+        /// `checkMetal` (both unported); this pins the qk envelope instead.
+        #[test]
+        fn the_stack_stays_within_the_qk_envelope() {
+            let records = records();
+            assert_eq!(records.len(), 48);
+            for r in &records {
+                if r.name.ends_with("tf_qk") {
+                    assert!(r.threads <= 256);
+                    assert!(r.dynamic <= 32768);
+                }
+            }
+        }
+    }
+}
