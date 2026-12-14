@@ -905,3 +905,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** The generator keys its table by the upstream `(file stem, declaration)` pair. A ported table registers under its module name; a top-level function registers under the file named by the `Upstream:` doc immediately above it; a `Vec` return is a component with no known length. Components are normalized before matching (the generic `.records(registry.CudaRecord)` argument is dropped), and a join is emitted only when every component resolves and all share one element type. Its Rust return is `Vec<T>`.
 
 **Consequences:** The resolver follows the Zig source rather than the Rust layout, so moving a table between Rust files does not change which joins resolve, and an unported table simply blocks its join. The length walk still proves a join holds exactly its components even when a component's length is only known at runtime.
+
+## ADR-055: The compiler sets are static LazyLocks
+
+**Context:** `CudaSet` holds a borrowed slice of overrides, and upstream's `cuda_sets` is a comptime array borrowing other comptime arrays. The port's override tables are functions (Rust's `Default` is not const), so a set cannot be a plain `static` initializer.
+
+**Decision:** Each release's records live in a `LazyLock` (a `Vec<Override>` for 13.2 and 13.3, the five-element array for 13.4), and the `CudaSet` list is a `LazyLock<Vec<CudaSet<'static>>>` handed out by `cuda_sets()` as a slice. `set_for`/`usage_for` read it; the selection logic stays in private `set_for_in`/`usage_for_in` helpers over an explicit set list so the walks keep synthetic cases.
+
+**Consequences:** The borrow is genuinely static, no leaking or unsafe, and one initialization happens on first use. Callers cannot mutate the sets; a test that needs a different set list calls the private helper.

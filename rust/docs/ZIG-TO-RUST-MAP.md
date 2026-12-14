@@ -7050,3 +7050,11 @@ Gate: core 653 / 0, workspace 2642 / 0, strict all-target clippy clean, check cl
 `nvfp4_fact_records.zig`'s nvcc 13.2 overrides and `paging_pending.zig`'s 13.2/13.3 overrides → `crates/core/src/contract/registry_family_records.rs`, appended to their modules by script. `registry_joins.zig`'s `nvcc_132_after`, `nvcc_133_after` and `metal_before` → `crates/core/src/contract/registry_joins.rs`, regenerated after teaching the resolver three things: a component may be a `Vec`-returning join rather than a fixed table, `.records(registry.CudaRecord)` is the same table as `.records` (Zig's type argument has no Rust counterpart), and a top-level ported function is named by the `Upstream:` doc above it (`registry_learning`'s `cuda_132`, `registry_int4`'s `cuda_133`). The `hy4_records` join is emitted alongside. Every join's walk still asserts it holds exactly its components.
 
 Gate: core 653 / 0, workspace 2642 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-seventy-eighth tranche of the synced census -- the compiler sets)
+
+`core/contract/registry_cuda_sets.zig` → `crates/core/src/contract/registry_cuda_sets.rs`: the later nvcc releases' usage records, by release -- 13.2's set (the shared attention's two overrides, ZONOS3's seven, the sparse index's two, 98 inline overrides and the joined `nvcc_132_after`), 13.3's (one inline override and `nvcc_133_after`), and 13.4's (mHC's five). The inline rows are extracted by script. The sets borrow static tables, so each release's records are a `LazyLock` and `cuda_sets()` hands out `&'static [CudaSet]`.
+
+`core/contract/registry.zig`'s selection now reads the global set: `set_for` and `usage_for` drop their temporary parameter and keep private `*_in` helpers over an explicit list (upstream's functions read the global directly; the seam keeps the selection walks testable). The two upstream walks that need `registry.all_cuda` (the per-set registered-launch check and the compiler-record table) are unported; the port mirrors the rising-release walk and the mHC receipts walk (13.0's own records, 13.1 to 13.3 pending, 13.4's override), the latter finding the record in the mHC table instead of `all_cuda`.
+
+Gate: core 655 / 0, workspace 2644 / 0, strict all-target clippy clean, check clean, doc clean.

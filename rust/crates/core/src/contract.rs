@@ -11,6 +11,7 @@ pub mod gates;
 pub mod limits;
 pub mod measurements;
 pub mod registry;
+pub mod registry_cuda_sets;
 pub mod registry_extra;
 pub mod registry_family_records;
 pub mod registry_glm;
