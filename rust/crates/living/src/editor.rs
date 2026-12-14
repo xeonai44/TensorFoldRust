@@ -73,6 +73,48 @@ pub struct Site<'a> {
     pub out_dim: usize,
 }
 
+/// One layer's quantized codes and their scales and biases.
+pub struct Codes<'a> {
+    pub words: &'a mut [u32],
+    pub scales: &'a [u16],
+    pub biases: &'a [u16],
+}
+
+/// The shard host an editor writes its change through.
+pub trait EditorHost {
+    /// The host's refusal.
+    type Error;
+
+    /// Layer `layer`'s codes.
+    ///
+    /// # Errors
+    /// The host's refusal.
+    fn codes(&mut self, layer: usize) -> Result<Codes<'_>, Self::Error>;
+
+    /// Rounds the change into `fresh`; returns how many codes changed.
+    ///
+    /// # Errors
+    /// The host's refusal.
+    #[allow(clippy::too_many_arguments)]
+    fn add_rounded(
+        &mut self,
+        fresh: &mut [u32],
+        scales: &[u16],
+        biases: &[u16],
+        d: usize,
+        w: usize,
+        delta: &[f32],
+        h: &[f32],
+        add: f32,
+    ) -> Result<usize, Self::Error>;
+
+    /// Publishes layer `layer`.
+    ///
+    /// # Errors
+    /// The host's refusal.
+    fn commit(&mut self, layer: usize) -> Result<(), Self::Error>;
+}
+
 /// The trainer surface the editor drives.
 pub trait EditorTrainer {
     /// The trainer's refusal.
@@ -384,6 +426,56 @@ impl Editor {
                 self.history[j].extend_from_slice(&rows);
             }
         }
+    }
+
+    /// The kept edit rounded into each layer's codes, all before any write.
+    ///
+    /// Upstream: `editor.zig:94  pub fn fold`.
+    ///
+    /// # Errors
+    /// The trainer's or the host's refusal.
+    pub fn fold<T, H>(&mut self, t: &mut T, host: &mut H) -> Result<(), <T as EditorTrainer>::Error>
+    where
+        T: EditorTrainer,
+        H: EditorHost<Error = <T as EditorTrainer>::Error>,
+    {
+        let c = t.config();
+        let w = c.shared_width;
+        let d = c.hidden;
+        let mut h = vec![0f32; w * w];
+        let mut delta = vec![0f32; d * w];
+        let mut fresh: Vec<Vec<u32>> = Vec::with_capacity(LAYERS.len());
+        let first = t.sites_first();
+        for (j, l) in LAYERS.iter().enumerate() {
+            let site = t.site(*l);
+            let a = &site.a[first * site.in_dim..][..site.in_dim];
+            let b = &site.b[first * site.out_dim..][..site.out_dim];
+            for o in 0..d {
+                for (x, ai) in delta[o * w..][..w].iter_mut().zip(a.iter()) {
+                    *x = crate::learn_shape::SCALE * b[o] * ai;
+                }
+            }
+            let add = second_moment(&self.kept[j], &self.history[j], w, &mut h);
+            let (mut words, scales, biases) = {
+                let codes = host.codes(*l)?;
+                (
+                    codes.words.to_vec(),
+                    codes.scales.to_vec(),
+                    codes.biases.to_vec(),
+                )
+            };
+            let changed = host.add_rounded(&mut words, &scales, &biases, d, w, &delta, &h, add)?;
+            fresh.push(words);
+            eprintln!(
+                "slide: layer {l}'s down projection takes the change in {changed} of its {} codes",
+                d * w
+            );
+        }
+        for (j, l) in LAYERS.iter().enumerate() {
+            host.codes(*l)?.words.copy_from_slice(&fresh[j]);
+            host.commit(*l)?;
+        }
+        Ok(())
     }
 
     fn key_width(&self) -> usize {
@@ -873,5 +965,49 @@ mod tests {
         assert_eq!(t.attached, LAYERS.len());
         e.settle();
         assert!(e.history.iter().all(|h| !h.is_empty()));
+
+        struct Host {
+            words: Vec<u32>,
+            scales: Vec<u16>,
+            biases: Vec<u16>,
+            commits: usize,
+        }
+        impl EditorHost for Host {
+            type Error = ();
+            fn codes(&mut self, _layer: usize) -> Result<Codes<'_>, ()> {
+                Ok(Codes {
+                    words: &mut self.words,
+                    scales: &self.scales,
+                    biases: &self.biases,
+                })
+            }
+            fn add_rounded(
+                &mut self,
+                fresh: &mut [u32],
+                _scales: &[u16],
+                _biases: &[u16],
+                _d: usize,
+                _w: usize,
+                _delta: &[f32],
+                _h: &[f32],
+                _add: f32,
+            ) -> Result<usize, ()> {
+                fresh.fill(7);
+                Ok(3)
+            }
+            fn commit(&mut self, _layer: usize) -> Result<(), ()> {
+                self.commits += 1;
+                Ok(())
+            }
+        }
+        let mut host = Host {
+            words: vec![0; 16],
+            scales: vec![1; 16],
+            biases: vec![0; 16],
+            commits: 0,
+        };
+        e.fold(&mut t, &mut host).expect("folded");
+        assert_eq!(host.commits, LAYERS.len());
+        assert!(host.words.iter().all(|w| *w == 7));
     }
 }
