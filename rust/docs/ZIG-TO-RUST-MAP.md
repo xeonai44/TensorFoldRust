@@ -7058,3 +7058,11 @@ Gate: core 653 / 0, workspace 2642 / 0, strict all-target clippy clean, check cl
 `core/contract/registry.zig`'s selection now reads the global set: `set_for` and `usage_for` drop their temporary parameter and keep private `*_in` helpers over an explicit list (upstream's functions read the global directly; the seam keeps the selection walks testable). The two upstream walks that need `registry.all_cuda` (the per-set registered-launch check and the compiler-record table) are unported; the port mirrors the rising-release walk and the mHC receipts walk (13.0's own records, 13.1 to 13.3 pending, 13.4's override), the latter finding the record in the mHC table instead of `all_cuda`.
 
 Gate: core 655 / 0, workspace 2644 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-seventy-ninth tranche of the synced census -- the record flags and two join inputs)
+
+Seventeen already-ported record modules carried no `later_pending` flag where the Zig rows set it (inkling2's three kernel groups, row_cuda, exl3 finish/grouped/dense, glm cuda/l2pf/kv, ricursive tp2 and its draft, dory, mla, inc4_pending, qwen_served): 149 flags were restored in `crates/core/src/contract/registry_family_records.rs` after the generator was taught to emit a record's non-launch flags. `usage_for` reads the flag, so the omission changed every later compiler's answer for those launches.
+
+`qwen_whole_records.zig` → `registry_family_records.rs` (`qwen_whole_records`): the 14 whole-window, paged prompt and join rows ABIs; upstream's release walk is mirrored (each record fits, 13.0's measured override for the rows8 launch, 13.2 none, 13.3's sm_120 receipts, 14.0 none, and an unmeasured record failing per applicable SM). The walk's first half, symbol uniqueness over `registry.all_cuda`, is noted as unported. `moss_image_decoder_records.zig` → the same file: the 13 decoder launches (whole-tensor kernels, the per-channel GroupNorm statistics and norm, the finish and the softmax) with a count/name walk.
+
+Gate: core 657 / 0, workspace 2646 / 0, strict all-target clippy clean, check clean, doc clean.
