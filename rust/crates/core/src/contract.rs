@@ -17,6 +17,7 @@ pub mod registry_glm;
 pub mod registry_int4;
 pub mod registry_learning;
 pub mod registry_media;
+pub mod registry_metal;
 pub mod registry_prompt;
 pub mod registry_shared_attention;
 pub mod registry_sparse_index;
