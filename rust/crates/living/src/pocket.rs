@@ -89,6 +89,16 @@ pub struct Learned {
     pub lesson: u32,
 }
 
+/// An earlier neuron the open fact fitted again; its input weights from
+/// before are kept for an undo.
+///
+/// Upstream: `pocket.zig:51  const Refit`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refit {
+    pub slot: usize,
+    pub neuron: usize,
+}
+
 /// The subject's last token row, when it names one.
 ///
 /// Upstream: `pocket.zig:36  pub fn subjectRow`.
@@ -204,6 +214,12 @@ pub struct Buffers {
     pub silencing: bool,
     /// [read, slots, D]: each read row's inputs at every slot.
     pub rows: Vec<u16>,
+    /// Earlier neurons the open fact fitted again.
+    pub refits: Vec<Refit>,
+    /// [refits, D]: their input weights from before.
+    pub refit_up: Vec<f32>,
+    /// SwiGLU: [refits, D], their gate rows from before.
+    pub refit_gate: Vec<f32>,
     /// What the last read phase read.
     pub read: crate::pocket_read::Seen,
     /// Where the lesson is.
@@ -256,6 +272,9 @@ impl Buffers {
             strict: true,
             silencing: false,
             rows: Vec::new(),
+            refits: Vec::new(),
+            refit_up: Vec::new(),
+            refit_gate: Vec::new(),
             read: crate::pocket_read::Seen::default(),
             phase: Phase::Done,
             mode: Mode::Auto,
@@ -276,6 +295,36 @@ impl Buffers {
     pub fn down_row(&self, slot: usize) -> &[f32] {
         let n = self.neurons * self.hidden;
         &self.down[slot * n..][..n]
+    }
+
+    /// Neuron `n` of `slot`'s up row.
+    pub fn up_at(&self, slot: usize, n: usize) -> &[f32] {
+        let d = self.hidden;
+        &self.up[(slot * self.neurons + n) * d..][..d]
+    }
+
+    /// Neuron `n` of `slot`'s up row, mutably.
+    pub fn up_at_mut(&mut self, slot: usize, n: usize) -> &mut [f32] {
+        let d = self.hidden;
+        &mut self.up[(slot * self.neurons + n) * d..][..d]
+    }
+
+    /// Neuron `n` of `slot`'s gate row.
+    pub fn gate_at(&self, slot: usize, n: usize) -> &[f32] {
+        let d = self.hidden;
+        &self.gate[(slot * self.neurons + n) * d..][..d]
+    }
+
+    /// A SwiGLU neuron's gate row set from its input weights as they are now.
+    ///
+    /// Upstream: `pocket.zig:228  pub fn gateFrom`.
+    pub fn gate_from(&mut self, slot: usize, n: usize, family: &crate::family::Family) {
+        if family.neuron.inputs() != 2 {
+            return;
+        }
+        let d = self.hidden;
+        let at = (slot * self.neurons + n) * d;
+        crate::neuron::gate_row(family.neuron.sharp, &self.up[at..][..d], &mut self.gate[at..][..d]);
     }
 
     /// Slot `slot`'s gate row.
