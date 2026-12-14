@@ -81075,3 +81075,400 @@ pub mod dsv41_pending_2 {
         ]
     }
 }
+
+
+/// Shared-down launch geometry and nvcc 13.0 receipts.
+///
+/// Upstream: `moetile_records.zig`.
+pub mod moetile_records {
+    use super::*;
+
+    /// A five-SM usage from registers, with no static bytes and a 128-thread bound.
+    ///
+    /// Upstream: `moetile_records.zig:7  fn usage`.
+    fn usage(regs: [u32; 5]) -> [Usage; SMS.len()] {
+        let mut out = [Usage::default(); SMS.len()];
+        for (u, regs) in out.iter_mut().zip(regs) {
+            *u = Usage {
+                regs,
+                bound: 128,
+                ..Usage::default()
+            };
+        }
+        out
+    }
+
+    /// Upstream: `moetile_records.zig:12  pub const records`.
+    pub fn records() -> [CudaRecord; 4] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qmmf shared down half16 stride",
+            symbol: "tf_qmmf_shared16_half",
+            image: "qmmf",
+            threads: 128,
+            dynamic: 24576,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: usage([64, 64, 64, 40, 40]),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qmmf shared down 16 stride",
+            symbol: "tf_qmmf_shared16",
+            image: "qmmf",
+            threads: 128,
+            dynamic: 40960,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: usage([79, 79, 79, 38, 38]),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qmmf shared down 32 stride",
+            symbol: "tf_qmmf_shared32",
+            image: "qmmf",
+            threads: 128,
+            dynamic: 49152,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: usage([93, 93, 93, 56, 56]),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qmmf shared down 64 stride",
+            symbol: "tf_qmmf_shared64",
+            image: "qmmf",
+            threads: 128,
+            dynamic: 65536,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: usage([118, 118, 118, 72, 72]),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::contract::limits::Nvcc;
+        use crate::contract::registry::{check_cuda, usage_for};
+        use crate::contract::registry_shared_attention::NONE;
+
+        /// Upstream: `moetile_records.zig:18  test "shared down records hold
+        /// nvcc 13.0 resources and keep later compilers pending"`.
+        #[test]
+        fn the_shared_down_records_keep_later_compilers_pending() {
+            for record in records() {
+                assert_eq!(check_cuda(&[record], true), 0);
+                assert_eq!(usage_for(&record, Some(Nvcc { major: 13, minor: 0 })), record.usage);
+                for u in record.usage {
+                    assert!(u.regs > 0);
+                    assert_eq!(u.static_, 0);
+                    assert_eq!(u.bound, 128);
+                }
+                for minor in [2, 3] {
+                    assert_eq!(usage_for(&record, Some(Nvcc { major: 13, minor })), NONE);
+                }
+            }
+        }
+    }
+}
+
+/// Exact K32 launch geometry; unmeasured compiler resources fail
+/// qualification until supplied.
+///
+/// Upstream: `nvfp4_tile_pending.zig`.
+pub mod nvfp4_tile_pending {
+    use super::*;
+
+    /// Upstream: `nvfp4_tile_pending.zig:4  pub const records`.
+    pub fn records() -> [CudaRecord; 2] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "nvfp4_experts_tile tf_nvfp4_tile_swiglu",
+            symbol: "tf_nvfp4_tile_swiglu",
+            image: "nvfp4_experts_tile",
+            threads: 128,
+            dynamic: 34816,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "nvfp4_experts_tile tf_nvfp4_tile_down_f32",
+            symbol: "tf_nvfp4_tile_down_f32",
+            image: "nvfp4_experts_tile",
+            threads: 128,
+            dynamic: 19200,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        ..CudaRecord::default()
+    },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::contract::registry::check_cuda;
+
+        /// Upstream: `nvfp4_tile_pending.zig:7  test "K32 expert tile records
+        /// require independent compiler measurements on every served SM"`.
+        #[test]
+        fn the_k32_records_fail_until_measured() {
+            for record in records() {
+                assert_eq!(check_cuda(&[record], true), 5);
+            }
+        }
+    }
+}
+
+/// Grouped NVFP4 geometry and its registers on the five release SMs.
+///
+/// Upstream: `qmmf_many_records.zig`.
+pub mod qmmf_many_records {
+    use super::*;
+
+    /// Upstream: `qmmf_many_records.zig:4  pub const records`.
+    pub fn records() -> [CudaRecord; 6] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qmmf grouped NVFP4 16 rows",
+            symbol: "tf_qmmf_many16",
+            image: "qmmf",
+            threads: 128,
+            dynamic: 17408,
+            cluster: 1,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [Usage { regs: 96, bound: 128, ..Usage::default() }, Usage { regs: 96, bound: 128, ..Usage::default() }, Usage { regs: 117, bound: 128, ..Usage::default() }, Usage { regs: 56, bound: 128, ..Usage::default() }, Usage { regs: 56, bound: 128, ..Usage::default() }],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qmmf grouped NVFP4 16 rows, cluster of 8",
+            symbol: "tf_qmmf_many16c",
+            image: "qmmf",
+            threads: 128,
+            dynamic: 17408,
+            cluster: 8,
+            min_sm: 90,
+            ..CudaLaunch::default()
+        },
+        usage: [Usage::default(), Usage::default(), Usage::default(), Usage { regs: 56, bound: 128, ..Usage::default() }, Usage { regs: 56, bound: 128, ..Usage::default() }],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qmmf grouped NVFP4 32 rows",
+            symbol: "tf_qmmf_many32",
+            image: "qmmf",
+            threads: 128,
+            dynamic: 25600,
+            cluster: 1,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [Usage { regs: 113, bound: 128, ..Usage::default() }, Usage { regs: 113, bound: 128, ..Usage::default() }, Usage { regs: 128, bound: 128, ..Usage::default() }, Usage { regs: 80, bound: 128, ..Usage::default() }, Usage { regs: 80, bound: 128, ..Usage::default() }],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qmmf grouped NVFP4 32 rows, cluster of 8",
+            symbol: "tf_qmmf_many32c",
+            image: "qmmf",
+            threads: 128,
+            dynamic: 25600,
+            cluster: 8,
+            min_sm: 90,
+            ..CudaLaunch::default()
+        },
+        usage: [Usage::default(), Usage::default(), Usage::default(), Usage { regs: 65, bound: 128, ..Usage::default() }, Usage { regs: 65, bound: 128, ..Usage::default() }],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qmmf grouped NVFP4 64 rows",
+            symbol: "tf_qmmf_many64",
+            image: "qmmf",
+            threads: 128,
+            dynamic: 41984,
+            cluster: 1,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [Usage { regs: 155, bound: 128, ..Usage::default() }, Usage { regs: 155, bound: 128, ..Usage::default() }, Usage { regs: 178, bound: 128, ..Usage::default() }, Usage { regs: 88, bound: 128, ..Usage::default() }, Usage { regs: 88, bound: 128, ..Usage::default() }],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qmmf grouped NVFP4 64 rows, cluster of 8",
+            symbol: "tf_qmmf_many64c",
+            image: "qmmf",
+            threads: 128,
+            dynamic: 41984,
+            cluster: 8,
+            min_sm: 90,
+            ..CudaLaunch::default()
+        },
+        usage: [Usage::default(), Usage::default(), Usage::default(), Usage { regs: 88, bound: 128, ..Usage::default() }, Usage { regs: 88, bound: 128, ..Usage::default() }],
+        ..CudaRecord::default()
+    },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::contract::registry::check_cuda;
+
+        /// Upstream: `qmmf_many_records.zig:36  test "grouped NVFP4 records
+        /// keep each release SM's measured registers"`. The qmmf tile bytes
+        /// are the upstream `qmmf.sharedBytes(.fp4, ...)` values.
+        #[test]
+        fn the_grouped_records_keep_each_release_sms_registers() {
+            let qmmf_tile = [17408u32, 17408, 25600, 25600, 41984, 41984];
+            let sm121 = [56u32, 56, 80, 65, 88, 88];
+            for (record, dynamic, r) in records().into_iter().zip(qmmf_tile).zip(sm121).map(|((a, b), c)| (a, b, c)) {
+                assert_eq!(record.launch.dynamic, dynamic);
+                assert_eq!(record.usage[4].regs, r);
+                assert_eq!(check_cuda(&[record], true), 0);
+                let kept = if record.launch.cluster > 1 { 2 } else { 5 };
+                assert_eq!(record.usage.iter().filter(|u| u.regs > 0).count(), kept);
+                assert!(record.usage.iter().all(|u| u.static_ == 0));
+            }
+        }
+    }
+}
+
+/// BF16 K64 and unfused K32 prompt receipts from nvcc 13.0 on sm_12x.
+///
+/// Upstream: `qmmf_prompt_records.zig`.
+pub mod qmmf_prompt_records {
+    use super::*;
+
+    /// Upstream: `qmmf_prompt_records.zig:4  fn usage`.
+    fn usage(regs: u32) -> [Usage; SMS.len()] {
+        let off = Usage::default();
+        let on = Usage {
+            regs,
+            bound: 256,
+            ..Usage::default()
+        };
+        [off, off, off, on, on]
+    }
+
+    /// Upstream: `qmmf_prompt_records.zig:10  fn record`.
+    fn record(wide: bool, fused: bool) -> CudaRecord {
+        CudaRecord {
+            launch: CudaLaunch {
+                name: if wide && fused { "qmmf BF16 prompt 128x128 fp32 fused slices" } else if wide { "qmmf BF16 prompt 128x128 fp32 unsplit" } else if fused { "qmmf BF16 prompt 128x128 bf16 fused slices" } else { "qmmf BF16 prompt 128x128 bf16 unsplit" },
+                symbol: if wide && fused { "_ZN7tf_qmmf11qmmf_kernelILi4ELi128ELi128ELi2ELi4ELi3ELb1ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii" } else if wide { "_ZN7tf_qmmf11qmmf_kernelILi4ELi128ELi128ELi2ELi4ELi3ELb1ELb0ELb0EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii" } else if fused { "_ZN7tf_qmmf11qmmf_kernelILi4ELi128ELi128ELi2ELi4ELi3ELb0ELb0ELb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii" } else { "_ZN7tf_qmmf11qmmf_kernelILi4ELi128ELi128ELi2ELi4ELi3ELb0ELb0ELb0EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii" },
+                image: "qmmf",
+                threads: 256,
+                dynamic: 98432,
+                opt_in: true,
+                min_sm: 120,
+                ..CudaLaunch::default()
+            },
+            usage: usage(if fused { 255 } else { 95 }),
+            later_pending: true,
+            ..CudaRecord::default()
+        }
+    }
+
+    /// Upstream: `qmmf_prompt_records.zig:25  fn k32`.
+    fn k32(wide: bool) -> CudaRecord {
+        CudaRecord {
+            launch: CudaLaunch {
+                name: if wide { "qmmf BF16 prompt K32 128x128 fp32 unsplit" } else { "qmmf BF16 prompt K32 128x128 bf16 unsplit" },
+                symbol: if wide { "_ZN7tf_qmmf22qmmf_prompt_k32_kernelILb1EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii" } else { "_ZN7tf_qmmf22qmmf_prompt_k32_kernelILb0EEEvPK13__nv_bfloat16PKhS5_fPvPfiiiiiii" },
+                image: "qmmf",
+                threads: 256,
+                dynamic: 49152,
+                opt_in: true,
+                min_sm: 120,
+                ..CudaLaunch::default()
+            },
+            usage: usage(120),
+            later_pending: true,
+            ..CudaRecord::default()
+        }
+    }
+
+    /// Upstream: `qmmf_prompt_records.zig:33  pub const records`.
+    pub fn records() -> [CudaRecord; 6] {
+        [record(false, false), record(false, true), record(true, false), record(true, true), k32(false), k32(true)]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::contract::limits::Nvcc;
+        use crate::contract::registry::{check_cuda, usage_for};
+        use crate::contract::registry_shared_attention::NONE;
+
+        /// Upstream: `qmmf_prompt_records.zig:35  test "qmmf prompt launch
+        /// records hold nvcc 13.0's usage on sm_12x, later releases pending"`.
+        #[test]
+        fn the_prompt_records_keep_later_releases_pending() {
+            let records = records();
+            assert_eq!(check_cuda(&records[0..4], true), 0);
+            for r in &records[0..4] {
+                assert_eq!(r.launch.threads, 256);
+                assert_eq!(r.launch.dynamic, 98432);
+                assert!(r.launch.opt_in && !r.geometry_pending);
+                assert!(usage_for(r, Some(Nvcc { major: 13, minor: 0 }))[4].regs > 0);
+                for rel in [Nvcc { major: 13, minor: 2 }, Nvcc { major: 13, minor: 3 }] {
+                    assert_eq!(usage_for(r, Some(rel)), NONE);
+                }
+            }
+        }
+
+        /// Upstream: `qmmf_prompt_records.zig:46  test "qmmf prompt K32
+        /// records hold nvcc 13.0 usage and keep later compilers pending"`.
+        #[test]
+        fn the_k32_records_keep_later_compilers_pending() {
+            for r in &records()[4..] {
+                assert_eq!(r.launch.threads, 256);
+                assert_eq!(r.launch.dynamic, 49152);
+                assert!(r.launch.opt_in && !r.geometry_pending);
+                assert_eq!(check_cuda(&[*r], true), 0);
+                let measured = usage_for(r, Some(Nvcc { major: 13, minor: 0 }));
+                for u in &measured[0..3] {
+                    assert_eq!(u.regs, 0);
+                }
+                for u in &measured[3..] {
+                    assert_eq!(u.regs, 120);
+                    assert_eq!(u.static_, 0);
+                    assert_eq!(u.bound, 256);
+                }
+                for minor in [2, 3] {
+                    assert_eq!(usage_for(r, Some(Nvcc { major: 13, minor })), NONE);
+                }
+            }
+        }
+    }
+}
