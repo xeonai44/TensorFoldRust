@@ -55,6 +55,17 @@ pub const PER_FACT: usize = 10;
 /// Upstream: `pocket.zig:27  const value_neurons`.
 pub const VALUE_NEURONS: usize = 4;
 
+/// The fitted rows `take` writes: input weights, fit summary, row kinds,
+/// hidden width and family.
+#[derive(Clone, Copy, Debug)]
+pub struct FitInput<'a> {
+    pub u: &'a [f32],
+    pub f: crate::pocket_fit::Fit,
+    pub kinds: &'a [crate::pocket_fit::Kind],
+    pub d: usize,
+    pub family: &'a crate::family::Family,
+}
+
 /// One lesson's examples, as [`Buffers::begin`] takes them.
 #[derive(Clone, Copy, Debug)]
 pub struct Lesson<'a> {
@@ -276,6 +287,8 @@ pub struct Buffers {
     pub clock: crate::pocket_clock::Clock,
     /// Where the lesson is.
     pub phase: Phase,
+    /// Other prompts naming the subject as its questions do stay silent too.
+    pub keeping: bool,
     /// The key mode as asked.
     pub mode: Mode,
     /// Some neurons before the answer's value.
@@ -345,6 +358,7 @@ impl Buffers {
             joint_down: Vec::new(),
             clock: crate::pocket_clock::Clock::default(),
             phase: Phase::Done,
+            keeping: true,
             mode: Mode::Auto,
             valuing: false,
             save_pending: false,
@@ -777,6 +791,126 @@ impl Buffers {
             legacy_candidate(l, self.layers, key)
         }
     }
+
+    /// Takes neuron `k` of slot `j` for `key` with input weights `u`, the
+    /// fit summary, and the row kinds.
+    ///
+    /// Upstream: `pocket.zig:446  pub fn take`.
+    ///
+    /// # Errors
+    /// A slot with no free neuron.
+    pub fn take(
+        &mut self,
+        j: usize,
+        key: Key,
+        input: FitInput<'_>,
+    ) -> Result<(), crate::pocket_vacancy::VacancyError> {
+        let FitInput {
+            u,
+            f,
+            kinds,
+            d,
+            family,
+        } = input;
+        let n = self.slots();
+        let k = crate::pocket_vacancy::next(self, j)
+            .ok_or(crate::pocket_vacancy::VacancyError::PocketFull)?;
+        self.used[j] = self.used[j].max(k + 1);
+        self.taken.push(Taken {
+            slot: j,
+            neuron: k,
+            key,
+        });
+        self.up_at_mut(j, k).copy_from_slice(u);
+        self.gate_from(j, k, family);
+        self.down_at_mut(j, k).fill(0.0);
+        eprintln!(
+            "slide pocket: layer {}, neuron {k}, at the {key:?}: on for {:.0}% of the fact's questions (least {:.2}), held-out {:.0}% (mean {:.2}); other prompts at most {:.2}, other rows {:.2}, {} above zero",
+            self.moe[j],
+            100.0 * f.fact_on,
+            f.fact_least,
+            100.0 * f.held_on,
+            f.held_mean,
+            f.steady_most,
+            f.other_most,
+            f.fires
+        );
+        let start = self.pos.len() / d;
+        for (i, kind) in kinds.iter().enumerate() {
+            if *kind == crate::pocket_fit::Kind::Fact {
+                let at = (i * n + j) * d;
+                let row = self.rows[at..][..d].to_vec();
+                self.pos.extend_from_slice(&row);
+            }
+        }
+        let subject: u32 = if key == Key::Subject && !self.subjects.is_empty() {
+            self.subjects[0]
+        } else {
+            0
+        };
+        self.learned.push(Learned {
+            slot: j,
+            neuron: k,
+            key,
+            start,
+            count: self.pos.len() / d - start,
+            subject,
+            lesson: self.lesson,
+        });
+        Ok(())
+    }
+
+    /// Other answers where the fact's subject neurons fire, each at its
+    /// strongest row: these stay as they were.
+    ///
+    /// Upstream: `pocket.zig:462  pub fn findKeeps`.
+    pub fn find_keeps(&mut self, d: usize, family: &crate::family::Family) {
+        if self.split[1] == 0 || !self.keeping {
+            return;
+        }
+        let n = self.slots();
+        let own = self.answered.len() + self.prompts.len() + self.held.len();
+        let mut i = 0;
+        while i < self.labels.len() {
+            let which = self.labels[i].ex;
+            let mut most: f32 = 0.0;
+            let mut at: Option<usize> = None;
+            while i < self.labels.len() && self.labels[i].ex == which {
+                let l = self.labels[i];
+                i += 1;
+                // the fact's own mentions are free but already its answers,
+                // not ones to keep
+                if l.kind != crate::pocket_fit::Kind::None || (l.ex as usize) < own {
+                    continue;
+                }
+                let mut sum: f32 = 0.0;
+                for x in &self.taken {
+                    if x.key == Key::Subject {
+                        let row = &self.rows[(i - 1) * n * d + x.slot * d..][..d];
+                        sum += self.act(x.slot, x.neuron, row, family).max(0.0);
+                    }
+                }
+                if sum > most {
+                    most = sum;
+                    at = Some(l.row as usize);
+                }
+            }
+            let Some(row) = at else {
+                continue;
+            };
+            let ex = self.pick_read(which as usize).expect("a read example").ex;
+            if ex.ids.len() > ex.start as usize + 1 {
+                self.keeps.push(Keep {
+                    ex: Owned::from(&ex),
+                    row,
+                });
+            }
+        }
+        eprintln!(
+            "slide pocket: {} other answers name the fact's subject where its neurons fire; they are to stay as they were",
+            self.keeps.len()
+        );
+    }
 }
 
 /// Whether layer l may hold a `key` neuron: a fifth to seven eighths in; a
@@ -793,6 +927,68 @@ fn legacy_candidate(l: usize, layers: usize, key: Key) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Taking a neuron records it and its fit's fact rows.
+    #[test]
+    fn taking_a_neuron_records_it() {
+        let mut b = Buffers::new(1, 2, 1);
+        b.moe.push(3);
+        b.lesson = 9;
+        b.subjects.push(77);
+        b.rows.push(0x3f80);
+        b.take(
+            0,
+            Key::Subject,
+            FitInput {
+                u: &[0.5],
+                f: crate::pocket_fit::Fit::default(),
+                kinds: &[crate::pocket_fit::Kind::Fact],
+                d: 1,
+                family: &crate::families::NEMOTRON_H,
+            },
+        )
+        .expect("taken");
+        assert_eq!(b.used[0], 1);
+        assert_eq!(b.taken[0].slot, 0);
+        assert_eq!(b.taken[0].neuron, 0);
+        assert_eq!(b.up_at(0, 0), [0.5]);
+        assert_eq!(b.learned[0].lesson, 9);
+        assert_eq!(b.learned[0].subject, 77);
+        assert_eq!(b.learned[0].count, 1);
+    }
+
+    /// Other answers are kept where the subject neurons fire.
+    #[test]
+    fn keeps_are_found_where_subject_neurons_fire() {
+        let ids = [0u32, 1, 2];
+        let ex = Example {
+            ids: &ids,
+            start: 1,
+            decide: 0,
+            ..Example::default()
+        };
+        let mut b = Buffers::new(1, 1, 1);
+        b.split = [0, 1, 0];
+        b.taken.push(Taken {
+            slot: 0,
+            neuron: 0,
+            key: Key::Subject,
+        });
+        b.up[0] = 1.0;
+        b.rows.push(0x3f80);
+        b.answered.push(Owned::from(&ex));
+        b.steady.push(vec![Owned::from(&ex)]);
+        b.labels.push(Label {
+            kind: crate::pocket_fit::Kind::None,
+            key: None,
+            ex: 1,
+            row: 1,
+        });
+        b.find_keeps(1, &crate::families::NEMOTRON_H);
+        assert_eq!(b.keeps.len(), 1);
+        assert_eq!(b.keeps[0].row, 1);
+        assert_eq!(b.keeps[0].ex.ids, ids);
+    }
 
     /// The progress and placement follow the phases.
     #[test]
