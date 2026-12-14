@@ -7152,3 +7152,11 @@ Four record modules → `crates/core/src/contract/registry_family_records.rs`: `
 `registry_joins.rs` gains the hand-written `all_cuda` over every family, landed and pending record, the trees and rows and the affine verify table, with a walk that it holds exactly its components. `registry_joins.zig` is now whole: every join is represented, `cuda_sets_after` with the compiler sets in `registry_cuda_sets`.
 
 Gate: core 688 / 0, workspace 2677 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-ninety-first tranche of the synced census -- the Metal check)
+
+`registry.zig`'s Metal check → `crates/core/src/contract/registry.rs`: `check_metal` (every launch against every served Apple family, the diagnostics collected and printed unless quiet, the problem count returned) and the two planted `metal_controls` (a row projection past its recorded M1/M2 registers, a 36 KiB threadgroup). Upstream's registry walk is mirrored: both registered tables fit every family and SM and each control breaks one.
+
+The module walks that pinned fields because `checkMetal` was unported now run it too: Idol, Nemotron SSD, the masked prompts, the q27 stack, Inkling 2 vision, DeltaNet's slots and columns, Nemotron attention, the wide rows and the weight-only Metal table. Every one fits.
+
+Gate: core 689 / 0, workspace 2678 / 0, strict all-target clippy clean, check clean, doc clean.

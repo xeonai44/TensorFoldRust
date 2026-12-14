@@ -1127,6 +1127,10 @@ mod tests {
     #[test]
     fn the_unmeasured_compiles_never_count_as_a_pass() {
         for record in weight_only_records::cuda() {
+        assert_eq!(
+            crate::contract::registry::check_metal(&weight_only_records::metal(), true),
+            0
+        );
             assert_eq!(
                 super::super::registry::check_cuda(&[record], true),
                 SMS.len() - 1

@@ -194,6 +194,47 @@ pub fn cuda_controls() -> [CudaRecord; 2] {
     ]
 }
 
+/// The planted Metal controls: a row projection past its recorded M1/M2
+/// registers at 1024 threads, and a 36 KiB threadgroup over the default.
+///
+/// Upstream: `registry.zig:451  pub const metal_controls`.
+pub fn metal_controls() -> [MetalLaunch; 2] {
+    [
+        MetalLaunch {
+            name: "control: row projection q4 g64 at 1024 threads tf_row_projection_q4_f32",
+            threads: 1024,
+            tg_memory: 0,
+            m1: 512,
+            m2: 512,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "control: 36 KiB tf_ctl_big_tg",
+            threads: 256,
+            tg_memory: 36 * 1024,
+            ..MetalLaunch::default()
+        },
+    ]
+}
+
+/// Every Metal launch's problems on every family we serve, printed; returns
+/// how many.
+///
+/// Upstream: `registry.zig:456  pub fn checkMetal`.
+pub fn check_metal(list: &[MetalLaunch], quiet: bool) -> usize {
+    let mut out = String::new();
+    let mut n = 0;
+    for l in list {
+        for f in &limits::APPLE {
+            n += limits::metal(l, f, &mut out);
+        }
+    }
+    if !quiet && !out.is_empty() {
+        eprint!("{out}");
+    }
+    n
+}
+
 /// Every CUDA record's problems on the five pinned SMs, printed; returns how
 /// many (a missing record is one).
 ///
@@ -8848,6 +8889,20 @@ mod metal_tests {
     use super::*;
 
     /// Upstream's checkMetal walk is unported; this pins the count.
+    /// Upstream: `registry.zig:465  test "the registered launches fit every
+    /// Apple family and every SM, and each planted control breaks one"`.
+    #[test]
+    fn the_registered_launches_fit_and_each_control_breaks_one() {
+        assert_eq!(check_metal(&metal(), false), 0);
+        for l in metal_controls() {
+            assert!(check_metal(&[l], true) > 0);
+        }
+        assert_eq!(check_cuda(&cuda(), false), 0);
+        for r in cuda_controls() {
+            assert!(check_cuda(&[r], true) > 0);
+        }
+    }
+
     #[test]
     fn the_registered_cuda_table_is_whole() {
         assert_eq!(
