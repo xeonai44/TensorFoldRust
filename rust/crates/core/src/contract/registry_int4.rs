@@ -26,7 +26,7 @@ pub const PROMPT_GU_SMEM: u32 = 99840;
 /// cubin.
 ///
 /// Upstream: `int4_records.zig:27  pub const records`.
-pub fn records() -> [CudaRecord; 18] {
+pub fn records() -> [CudaRecord; 21] {
     [
         CudaRecord {
             launch: CudaLaunch {
@@ -802,6 +802,141 @@ pub fn records() -> [CudaRecord; 18] {
             ],
             ..CudaRecord::default()
         },
+        CudaRecord {
+            launch: CudaLaunch {
+                name: "fn_int4 prompt down fp32",
+                symbol: "_ZN10tf_fn_int418int4_prompt_kernelILi128ELi1ELi0ELi2ELi4ELi2ELi4ELi2EEEvPK13__nv_bfloat16iiPKjPK6__halfiiPKiSA_SA_Pvifi",
+                image: "fn_int4",
+                threads: 256,
+                dynamic: 49664,
+                opt_in: true,
+                min_sm: 80,
+                ..CudaLaunch::default()
+            },
+            usage: [
+                Usage {
+                    regs: 148,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 148,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 148,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 128,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 128,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+            ],
+            ..CudaRecord::default()
+        },
+        CudaRecord {
+            launch: CudaLaunch {
+                name: "fn_int4 prompt down bf16",
+                symbol: "_ZN10tf_fn_int418int4_prompt_kernelILi128ELi1ELi3ELi2ELi4ELi2ELi4ELi2EEEvPK13__nv_bfloat16iiPKjPK6__halfiiPKiSA_SA_Pvifi",
+                image: "fn_int4",
+                threads: 256,
+                dynamic: 49664,
+                opt_in: true,
+                min_sm: 80,
+                ..CudaLaunch::default()
+            },
+            usage: [
+                Usage {
+                    regs: 150,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 150,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 150,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 128,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 128,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+            ],
+            ..CudaRecord::default()
+        },
+        CudaRecord {
+            launch: CudaLaunch {
+                name: "fn_int4 prompt gate-up SwiGLU",
+                symbol: "_ZN10tf_fn_int418int4_prompt_kernelILi128ELi2ELi2ELi2ELi4ELi2ELi4ELi3EEEvPK13__nv_bfloat16iiPKjPK6__halfiiPKiSA_SA_Pvifi",
+                image: "fn_int4",
+                threads: 256,
+                dynamic: 99840,
+                opt_in: true,
+                min_sm: 80,
+                ..CudaLaunch::default()
+            },
+            usage: [
+                Usage {
+                    regs: 226,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 226,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 226,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 230,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 230,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+            ],
+            ..CudaRecord::default()
+        },
     ]
 }
 
@@ -1239,16 +1374,22 @@ mod tests {
     #[test]
     fn the_int4_records_are_whole() {
         let records = records();
-        assert_eq!(records.len(), 18);
+        assert_eq!(records.len(), 21);
         assert_eq!(records[0].launch.name, "fn_int4 gate-up SwiGLU nt 1 mt 1");
         assert_eq!(records[0].launch.image, "fn_int4");
         assert_eq!(records[0].launch.threads, 128);
         assert_eq!(records[0].launch.min_sm, 80);
-        assert!(records.iter().all(|r| {
-            r.launch
-                .symbol
-                .starts_with("_ZN10tf_fn_int411int4_kernelILi128")
-        }));
+        assert!(
+            records
+                .iter()
+                .all(|r| r.launch.symbol.starts_with("_ZN10tf_fn_int4"))
+        );
+        let prompts: Vec<u32> = records
+            .iter()
+            .filter(|r| r.launch.name.starts_with("fn_int4 prompt"))
+            .map(|r| r.launch.dynamic)
+            .collect();
+        assert_eq!(prompts, [49664, 49664, 99840]);
         assert_eq!(cuda_133().len(), 12);
     }
 }
