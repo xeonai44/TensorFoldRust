@@ -6982,3 +6982,9 @@ Gate: living 10 / 0, workspace 2633 / 0, strict all-target clippy clean, check c
 `living/pocket.zig` (`neuron`) → `crates/living/src/pocket.rs`: the neuron row view -- neuron `n` of `slot`'s row in a f32 buffer, `d` values -- with the family's neuron count a parameter, since the family config is not ported. The port's walk checks the view writes one row and leaves its neighbor.
 
 Gate: living 10 / 0, workspace 2633 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-sixty-seventh tranche of the synced census -- the pocket buffers)
+
+`living/pocket.zig` (the buffer fields and `Taken`) → `crates/living/src/pocket.rs`: the owner's per-slot rows -- the taken-neuron record (slot, neuron, key) and the buffers (hidden width, neurons, up/down/gate/scratch rows, used counts, taken list) with `new` and the slot row views. The host calls of `upload`, the lesson flow and the `pocket_joint`/`pocket_shrink.act` consumers follow. The port's walk checks the row widths and the taken list.
+
+Gate: living 10 / 0, workspace 2633 / 0, strict all-target clippy clean, check clean, doc clean.
