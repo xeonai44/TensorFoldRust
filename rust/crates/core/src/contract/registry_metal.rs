@@ -11384,3 +11384,415 @@ pub mod delta_slots_records {
         }
     }
 }
+
+
+/// Idol's launches, each source-reserved: the denoiser's, the decoders', the
+/// VAE's and BiRefNet's.
+///
+/// Upstream: `idol_records.zig`.
+pub mod idol_records {
+    use super::*;
+
+    /// Upstream: `idol_records.zig` `const denoiser`.
+    fn denoiser() -> [MetalLaunch; 24] {
+        [
+        MetalLaunch {
+            name: "idol id_linear_00",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_linear_01",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_linear_10",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_linear_11",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_linear_gelu_00",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_linear_gelu_01",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_linear_gelu_10",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_linear_gelu_11",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_split_0",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_split_1",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_gemm32",
+            threads: 128,
+            tg_memory: 19456,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_norm",
+            threads: 256,
+            tg_memory: 144,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_norm32",
+            threads: 256,
+            tg_memory: 144,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_norm_split",
+            threads: 256,
+            tg_memory: 144,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_repo",
+            threads: 64,
+            tg_memory: 704,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_qk",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_gate_add",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_embed",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_cond",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_bias32",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_attention_00",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_attention_01",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_attention_10",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol id_attention_11",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+
+    /// Upstream: `idol_records.zig` `const decoder`.
+    fn decoder() -> [MetalLaunch; 9] {
+        [
+        MetalLaunch {
+            name: "idol decoder dec_embed",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol decoder dec_half",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol decoder dec_kv",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol decoder dec_heads",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol decoder dec_attention_few",
+            threads: 256,
+            tg_memory: 2352,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol decoder dec_attention_00",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol decoder dec_attention_01",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol decoder dec_attention_10",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol decoder dec_attention_11",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+
+    /// Upstream: `idol_records.zig` `const vae`.
+    fn vae() -> [MetalLaunch; 8] {
+        [
+        MetalLaunch {
+            name: "idol vae iv_conv_in",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol vae iv_conv",
+            threads: 128,
+            tg_memory: 26624,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol vae iv_wino",
+            threads: 512,
+            tg_memory: 32768,
+            reserved: 512,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol vae iv_norm",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol vae iv_group_part",
+            threads: 512,
+            tg_memory: 2048,
+            reserved: 512,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol vae iv_group_finish",
+            threads: 1024,
+            tg_memory: 0,
+            reserved: 1024,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol vae iv_attention",
+            threads: 128,
+            tg_memory: 5168,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol vae iv_tokens",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+
+    /// Upstream: `idol_records.zig` `const birefnet`.
+    fn birefnet() -> [MetalLaunch; 10] {
+        [
+        MetalLaunch {
+            name: "idol birefnet br_conv",
+            threads: 128,
+            tg_memory: 26624,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol birefnet br_norm",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol birefnet br_window",
+            threads: 192,
+            tg_memory: 28416,
+            reserved: 192,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol birefnet br_resize",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol birefnet br_tiles",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol birefnet br_conv3",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol birefnet br_deform",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol birefnet br_pool",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol birefnet br_gate",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "idol birefnet br_head",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+
+    /// Upstream: `idol_records.zig:4  pub const records`.
+    pub fn records() -> Vec<MetalLaunch> {
+        let mut out = denoiser().to_vec();
+        out.extend_from_slice(&decoder());
+        out.extend_from_slice(&vae());
+        out.extend_from_slice(&birefnet());
+        out
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream: `idol_records.zig:44  test "the Idol launches fit every
+        /// Apple family, one record a pipeline"`; its `checkMetal` half is
+        /// unported, the count is mirrored.
+        #[test]
+        fn the_idol_launches_are_whole() {
+            assert_eq!(records().len(), 24 + 9 + 8 + 10);
+        }
+    }
+}

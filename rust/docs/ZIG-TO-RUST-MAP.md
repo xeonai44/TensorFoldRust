@@ -7094,3 +7094,9 @@ Gate: core 668 / 0, workspace 2657 / 0, strict all-target clippy clean, check cl
 `nemotron_attention_records.zig` → `crates/core/src/contract/registry_metal.rs`: the 16 decode partials (1 to 16 tiles, 288 to 512 threads marked unbuildable on M1/M2 beyond 8), the merge/tree/KV glue launches and the four prompt attention variants, 26 in all, materialized by generator. `delta_slots_records.zig` → the same file: the five register-slot pipelines and the three column launches. Both upstream walks need `registry.all_metal` and `checkMetal` (unported); the port pins the counts and the unbuildable split.
 
 Gate: core 670 / 0, workspace 2659 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-eighty-fourth tranche of the synced census -- the Idol Metal launches)
+
+`idol_records.zig` → `crates/core/src/contract/registry_metal.rs` (`idol_records`): the denoiser's 24 launches, the decoders' 9, the VAE's 8 and BiRefNet's 10, each source-reserved, kept as the four upstream segments and concatenated by `records`. Upstream's `checkMetal` walk is unported; the port mirrors its count (`24 + 9 + 8 + 10`). The join resolver now sees `idol_records`, leaving `all_metal` with three record modules and `registry.zig`'s own `metal` table.
+
+Gate: core 671 / 0, workspace 2660 / 0, strict all-target clippy clean, check clean, doc clean.
