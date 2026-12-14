@@ -7082,3 +7082,9 @@ Gate: core 665 / 0, workspace 2654 / 0, strict all-target clippy clean, check cl
 `h3_image_records.zig`'s join and `qwen27_prompt_records.zig`'s → `crates/core/src/contract/registry_metal.rs`: `h3_image_records::records` concatenates its encoder, prompt and decoder tables, and `qwen27_prompt_records::records` is `build()`'s 32 matrix-pipeline launches (2 unit kinds x contiguous/paged x 4 group/head forms x 2 functions, 256 threads, 16 KiB, adapts and offline exactly when the matrix units are absent) followed by the causal launches. The comptime builder is materialized by generator.
 
 Gate: core 665 / 0, workspace 2654 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-eighty-second tranche of the synced census -- more Metal join inputs)
+
+Four Metal record files → `crates/core/src/contract/registry_metal.rs`, their comptime loops materialized by generator: `attention_pv_records.zig` (the two contract probes and four precision-mode prompt kernels), `nemotron_ssd_records.zig` (the five SSD gemm tag forms at 256 reserved threads), `nemotron_prompt_mask_records.zig` (16 masked variants -- 2 modes x paged/contiguous x 4 alignments -- plus the scan, paged scan and pick launches) and `q27_stack_records.zig` (45 qk rows from the split/block loops under the 32 KiB source ceiling, plus three flat glue launches). The upstream `checkMetal` and `all_metal` walks are unported; the port pins the counts and the recorded envelopes.
+
+Gate: core 668 / 0, workspace 2657 / 0, strict all-target clippy clean, check clean, doc clean.
