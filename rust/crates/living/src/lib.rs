@@ -23,6 +23,7 @@ pub mod pocket_selection;
 pub mod pocket_pack;
 pub mod pocket_shrink;
 pub mod pocket_vacancy;
+pub mod router;
 pub mod subspace;
 pub mod widths;
 pub mod train_mode;
