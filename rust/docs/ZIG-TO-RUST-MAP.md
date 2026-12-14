@@ -7128,3 +7128,11 @@ Gate: core 676 / 0, workspace 2665 / 0, strict all-target clippy clean, check cl
 `registry_joins.rs`'s `landed_cuda` now lacks only four record modules (`glm_f32w_pending`, `joint_cuda_records`, `qwen_bf16_norm_records`, `qwen_decode_pending`).
 
 Gate: core 677 / 0, workspace 2666 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-eighty-eighth tranche of the synced census -- the landed CUDA inputs)
+
+Four record modules → `crates/core/src/contract/registry_family_records.rs`: `glm_f32w_pending` (ten GLM BF16 norm launches, their five-SM usages from the `measured` lookup; upstream's walk mirrored), `joint_cuda_records` (Clef's thirteen joint-schema kernels from the entry list of registers/static bytes/bound), `qwen_bf16_norm_records` (the plain BF16 checkpoint's two norm shifts) and `qwen_decode_pending` (seven optimized decode launches, the first three on the sampler). Each has a walk.
+
+`registry_joins.rs` is regenerated and `landed_cuda` -- every CUDA launch in the registry, including the pending and re-exported ones -- now resolves. The resolver now inlines a same-file const reference (a join naming another join of the same file).
+
+Gate: core 681 / 0, workspace 2670 / 0, strict all-target clippy clean, check clean, doc clean.

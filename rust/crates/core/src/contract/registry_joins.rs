@@ -378,6 +378,110 @@ pub fn all_metal() -> Vec<MetalLaunch> {
     out
 }
 
+/// Upstream: `registry_joins.zig:168  pub const landed_cuda`.
+pub fn landed_cuda() -> Vec<CudaRecord> {
+    let mut out = crate::contract::registry::cuda().to_vec();
+    out.extend_from_slice(&crate::contract::registry_family_records::muse_cuda_records::cuda());
+    out.extend_from_slice(&crate::contract::registry_family_records::dory_cuda_records::cuda());
+    out.extend_from_slice(&crate::contract::registry_family_records::ricursive_tp2_records::cuda());
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::ricursive_tp2_draft_records::cuda(),
+    );
+    out.extend_from_slice(&crate::contract::registry::gradient_pending());
+    out.extend_from_slice(&crate::contract::registry::qwen_learning_pending());
+    out.extend_from_slice(&crate::contract::registry_family_records::paging_pending::extra());
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::qwen_served_records::records(),
+    );
+    out.extend_from_slice(&crate::contract::registry_family_records::qwen_exlr8_records::cuda());
+    out.extend_from_slice(&crate::contract::registry_family_records::exlr8_records::cuda());
+    out.extend_from_slice(&crate::contract::registry_extra::mhc_cuda_records::cuda());
+    out.extend_from_slice(&crate::contract::registry_family_records::loop_cuda_records::cuda());
+    out.extend_from_slice(&crate::contract::registry_family_records::glm_decode_records::records());
+    out.extend_from_slice(&crate::contract::registry_family_records::roce_sum_records::records());
+    out.extend_from_slice(&crate::contract::registry_family_records::qwen_whole_records::records());
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::qwen_decode_w2_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::qwen_merge_wide_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::qwen_prompt_split_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::qwen_prompt_coop_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::qwen_int8_tiles_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::flashnext_tile_records::pending(),
+    );
+    out.extend_from_slice(&crate::contract::registry_int4::records());
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::exl3_prompt_pending::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::nemotron_draw_records::records(),
+    );
+    out.extend_from_slice(&crate::contract::registry_family_records::cuda_lane_pending::records());
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::moss_image_encoder_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::moss_image_decoder_records::records(),
+    );
+    out.extend_from_slice(&crate::contract::registry_qwen4::weight_only_records::cuda());
+    out.extend_from_slice(&crate::contract::registry_qwen4::hc_activation_records::cuda());
+    out.extend_from_slice(&crate::contract::registry_qwen4::qwen4_records::cuda());
+    out.extend_from_slice(&crate::contract::registry_family_records::qwen4_moe_records::cuda());
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::ricursive_cuda_records::cuda(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::ricursive_prep_records::cuda(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::ricursive_attn_records::cuda(),
+    );
+    out.extend_from_slice(&crate::contract::registry_media::cuda_pending());
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::h3_image_cuda_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::qwen_decode_pending::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::qwen_bf16_norm_records::records(),
+    );
+    out.extend_from_slice(&crate::contract::registry_family_records::joint_cuda_records::records());
+    out.extend_from_slice(&crate::contract::registry::glm_pending_sampling());
+    out.extend_from_slice(&crate::contract::registry_family_records::glm_kv_pending::records());
+    out.extend_from_slice(&crate::contract::registry_family_records::mla_cuda_records::records());
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::exl3_grouped_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::proposal_sampling_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::flashnext_pages_pending::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::flashnext_heads_records::records(),
+    );
+    out.extend_from_slice(&crate::contract::registry_family_records::glm_f32w_pending::records());
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::penalty_sampling_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_family_records::flashnext_attn_lanes_pending::records(),
+    );
+    out.extend_from_slice(&crate::contract::registry_family_records::glm_l2pf_pending::records());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -617,6 +721,72 @@ mod tests {
                 + crate::contract::registry_metal::bolt_records::records().len()
                 + crate::contract::registry_metal::steer_records::metal().len()
                 + crate::contract::registry_metal::ricursive_records::records().len()
+        );
+        assert_eq!(
+            landed_cuda().len(),
+            crate::contract::registry::cuda().len()
+                + crate::contract::registry_family_records::muse_cuda_records::cuda().len()
+                + crate::contract::registry_family_records::dory_cuda_records::cuda().len()
+                + crate::contract::registry_family_records::ricursive_tp2_records::cuda().len()
+                + crate::contract::registry_family_records::ricursive_tp2_draft_records::cuda()
+                    .len()
+                + crate::contract::registry::gradient_pending().len()
+                + crate::contract::registry::qwen_learning_pending().len()
+                + crate::contract::registry_family_records::paging_pending::extra().len()
+                + crate::contract::registry_family_records::qwen_served_records::records().len()
+                + crate::contract::registry_family_records::qwen_exlr8_records::cuda().len()
+                + crate::contract::registry_family_records::exlr8_records::cuda().len()
+                + crate::contract::registry_extra::mhc_cuda_records::cuda().len()
+                + crate::contract::registry_family_records::loop_cuda_records::cuda().len()
+                + crate::contract::registry_family_records::glm_decode_records::records().len()
+                + crate::contract::registry_family_records::roce_sum_records::records().len()
+                + crate::contract::registry_family_records::qwen_whole_records::records().len()
+                + crate::contract::registry_family_records::qwen_decode_w2_records::records().len()
+                + crate::contract::registry_family_records::qwen_merge_wide_records::records()
+                    .len()
+                + crate::contract::registry_family_records::qwen_prompt_split_records::records()
+                    .len()
+                + crate::contract::registry_family_records::qwen_prompt_coop_records::records()
+                    .len()
+                + crate::contract::registry_family_records::qwen_int8_tiles_records::records()
+                    .len()
+                + crate::contract::registry_family_records::flashnext_tile_records::pending().len()
+                + crate::contract::registry_int4::records().len()
+                + crate::contract::registry_family_records::exl3_prompt_pending::records().len()
+                + crate::contract::registry_family_records::nemotron_draw_records::records().len()
+                + crate::contract::registry_family_records::cuda_lane_pending::records().len()
+                + crate::contract::registry_family_records::moss_image_encoder_records::records()
+                    .len()
+                + crate::contract::registry_family_records::moss_image_decoder_records::records()
+                    .len()
+                + crate::contract::registry_qwen4::weight_only_records::cuda().len()
+                + crate::contract::registry_qwen4::hc_activation_records::cuda().len()
+                + crate::contract::registry_qwen4::qwen4_records::cuda().len()
+                + crate::contract::registry_family_records::qwen4_moe_records::cuda().len()
+                + crate::contract::registry_family_records::ricursive_cuda_records::cuda().len()
+                + crate::contract::registry_family_records::ricursive_prep_records::cuda().len()
+                + crate::contract::registry_family_records::ricursive_attn_records::cuda().len()
+                + crate::contract::registry_media::cuda_pending().len()
+                + crate::contract::registry_family_records::h3_image_cuda_records::records().len()
+                + crate::contract::registry_family_records::qwen_decode_pending::records().len()
+                + crate::contract::registry_family_records::qwen_bf16_norm_records::records().len()
+                + crate::contract::registry_family_records::joint_cuda_records::records().len()
+                + crate::contract::registry::glm_pending_sampling().len()
+                + crate::contract::registry_family_records::glm_kv_pending::records().len()
+                + crate::contract::registry_family_records::mla_cuda_records::records().len()
+                + crate::contract::registry_family_records::exl3_grouped_records::records().len()
+                + crate::contract::registry_family_records::proposal_sampling_records::records()
+                    .len()
+                + crate::contract::registry_family_records::flashnext_pages_pending::records()
+                    .len()
+                + crate::contract::registry_family_records::flashnext_heads_records::records()
+                    .len()
+                + crate::contract::registry_family_records::glm_f32w_pending::records().len()
+                + crate::contract::registry_family_records::penalty_sampling_records::records()
+                    .len()
+                + crate::contract::registry_family_records::flashnext_attn_lanes_pending::records()
+                    .len()
+                + crate::contract::registry_family_records::glm_l2pf_pending::records().len()
         );
     }
 }
