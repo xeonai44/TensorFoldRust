@@ -15,6 +15,7 @@ pub mod pocket;
 pub mod pocket_clock;
 pub mod pocket_correction;
 pub mod pocket_fit;
+pub mod pocket_forget;
 pub mod pocket_joint;
 pub mod pocket_load;
 pub mod pocket_locate;

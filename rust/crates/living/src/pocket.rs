@@ -224,6 +224,8 @@ pub struct Buffers {
     pub read: crate::pocket_read::Seen,
     /// The outputs' fitting state.
     pub values: crate::pocket_values::State,
+    /// What the last delete changed, kept to put back.
+    pub forgot: crate::pocket_forget::Kept,
     /// Where the lesson is.
     pub phase: Phase,
     /// The key mode as asked.
@@ -283,6 +285,7 @@ impl Buffers {
             refit_gate: Vec::new(),
             read: crate::pocket_read::Seen::default(),
             values: crate::pocket_values::State::default(),
+            forgot: crate::pocket_forget::Kept::default(),
             phase: Phase::Done,
             mode: Mode::Auto,
             valuing: false,
