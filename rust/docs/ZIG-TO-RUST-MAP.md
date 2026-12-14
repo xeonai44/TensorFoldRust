@@ -6958,3 +6958,9 @@ Gate: core 643 / 0, workspace 2627 / 0, strict all-target clippy clean, check cl
 `hy4_experts_records`, `hy4_rows_records` and the comptime `hy4_lane_records` → `crates/core/src/contract/registry_metal.rs`, plus the `hy4_records` join over its nine groups: the lane's served widths, its register-byte formula and the 66 materialized launches (reg, inline-sums and sums at each width and split), the joined Metal table, and a walk that re-derives the lane rows from the shapes. `hy4_lane_records` is expanded by generator because its names are comptime-built.
 
 Gate: core 645 / 0, workspace 2630 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-sixty-third tranche of the synced census -- the pocket clock)
+
+`living/pocket_clock.zig` → `crates/living/src/pocket_clock.rs`: where a pocket lesson's round spends its time -- the five phases (read, fit, values, judge, check), the pass/row count, the clock (per-phase seconds, passes and rows, the round number) with `add` (one phase's step) and `end` (the round's line, then the reset with the next round), and `now` (the system clock's seconds; Rust has no suspend-aware clock). Upstream has no walk; the port adds one (the accumulation and the reset).
+
+Gate: living 8 / 0, workspace 2631 / 0, strict all-target clippy clean, check clean, doc clean.
