@@ -31,6 +31,16 @@ pub enum Mode {
     Both,
 }
 
+/// Neurons a fact takes, at the layers that tell its questions apart best.
+///
+/// Upstream: `pocket.zig:26  const per_fact`.
+pub const PER_FACT: usize = 10;
+
+/// Of those, the ones before its answer's value, when its answers show one.
+///
+/// Upstream: `pocket.zig:27  const value_neurons`.
+pub const VALUE_NEURONS: usize = 4;
+
 /// One neuron a fact took.
 ///
 /// Upstream: `pocket.zig:42  pub const Learned`.
@@ -134,6 +144,10 @@ pub struct Buffers {
     pub snap: crate::pocket_mark::Snap<Learned>,
     /// The one staged removal.
     pub shrink: crate::pocket_shrink::State,
+    /// Causal placement's state.
+    pub locate: crate::pocket_locate::State,
+    /// The open fact's neurons on each key: reply, subject, value.
+    pub split: [usize; 3],
     /// The key mode as asked.
     pub mode: Mode,
     /// Some neurons before the answer's value.
@@ -169,6 +183,8 @@ impl Buffers {
             pos_before: 0,
             snap: crate::pocket_mark::Snap::new(),
             shrink: crate::pocket_shrink::State::default(),
+            locate: crate::pocket_locate::State::default(),
+            split: [PER_FACT, 0, 0],
             mode: Mode::Auto,
             valuing: false,
             save_pending: false,
@@ -265,6 +281,85 @@ impl Buffers {
             )
         }
     }
+
+    /// The open fact's neurons on each key: reply, subject, value.
+    ///
+    /// Upstream: `pocket.zig:174  pub fn pickSplit`.
+    pub fn pick_split(&self, lists: &[&[Example<'_>]], answered: &[Example<'_>]) -> [usize; 3] {
+        let valued = answered.iter().filter(|ex| value_row(ex).is_some()).count();
+        let on_value = if self.mode == Mode::Auto
+            && self.valuing
+            && valued > 0
+            && 2 * valued >= answered.len()
+        {
+            VALUE_NEURONS
+        } else {
+            0
+        };
+        let rest = PER_FACT - on_value;
+        let mut asked = 0;
+        let mut named = 0;
+        for xs in lists {
+            for ex in *xs {
+                asked += 1;
+                named += subject_row(ex).is_some() as usize;
+            }
+        }
+        if named == 0 || self.mode == Mode::Reply {
+            return [rest, 0, on_value];
+        }
+        if self.mode == Mode::Subject {
+            return [0, rest, on_value];
+        }
+        if self.mode == Mode::Both {
+            return [rest / 2, rest - rest / 2, on_value];
+        }
+        if 2 * named < asked {
+            return [rest, 0, on_value];
+        }
+        let on = (rest * named + asked / 2) / asked;
+        [rest - on, on, on_value]
+    }
+
+    /// Whether the fact's neurons fire on `ex`: at its reply, its subject if
+    /// named, or before its value if said.
+    ///
+    /// Upstream: `pocket.zig:203  pub fn fires`.
+    pub fn fires(&self, ex: &Example<'_>) -> bool {
+        self.split[0] > 0
+            || (self.split[1] > 0 && subject_row(ex).is_some())
+            || (self.split[2] > 0 && value_row(ex).is_some())
+    }
+
+    /// The slots the pocket learns at.
+    ///
+    /// Upstream: `pocket.zig:207  pub fn slots`.
+    pub fn slots(&self) -> usize {
+        self.moe.len()
+    }
+
+    /// Whether layer `l` may hold a `key` neuron: the placement's choice when
+    /// it is enabled, else the legacy band.
+    ///
+    /// Upstream: `pocket.zig:211  pub fn candidate`.
+    pub fn candidate(&self, slot: usize, l: usize, key: Key) -> bool {
+        if self.locate.enabled {
+            self.locate.chosen[slot]
+        } else {
+            legacy_candidate(l, self.layers, key)
+        }
+    }
+}
+
+/// Whether layer l may hold a `key` neuron: a fifth to seven eighths in; a
+/// subject's to five eighths, where facts sit.
+fn legacy_candidate(l: usize, layers: usize, key: Key) -> bool {
+    let last = if key == Key::Subject {
+        layers * 5 / 8
+    } else {
+        layers * 7 / 8
+    };
+    l >= layers / 5 && l <= last
 }
 
 #[cfg(test)]
