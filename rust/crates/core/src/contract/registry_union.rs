@@ -11,6 +11,17 @@ pub trait Record {
     fn symbol(&self) -> &str;
 }
 
+/// A CUDA record is owned by its launch's image and symbol.
+impl Record for crate::contract::registry_shared_attention::CudaRecord {
+    fn image(&self) -> &str {
+        self.launch.image
+    }
+
+    fn symbol(&self) -> &str {
+        self.launch.symbol
+    }
+}
+
 fn has<R: Record>(prior: &[R], record: &R) -> bool {
     prior
         .iter()
