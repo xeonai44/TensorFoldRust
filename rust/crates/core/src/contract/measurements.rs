@@ -4,3 +4,4 @@
 
 pub mod main_130;
 pub mod pending_132;
+pub mod qwen4_130_sm121;

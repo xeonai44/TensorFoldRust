@@ -889,3 +889,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** `tensorfold-core` depends on `blake2 = "0.10"` and uses `Blake2b<U16>` for the 128-bit digest.
 
 **Consequences:** one more small pure-Rust dependency, no C toolchain; the digest is the standard Blake2b-128 the upstream `std.crypto.hash.blake2.Blake2b128` computes.
+
+## ADR-053: A measured receipt fills only its SM
+
+**Context:** `measurements/qwen4_130_sm121.zig` stores one `Usage` a launch, measured on sm_121, and `usage` spreads it over the five-SM array by matching `sm.sm == 121`. Upstream's missing name is `@compileError`, which works because the caller passes a comptime string.
+
+**Decision:** `qwen4_130_sm121::usage(name: &str)` finds the row at runtime and panics when it is absent, with upstream's message; every other SM keeps `Usage::default()`. The Rust `Row` keeps upstream's name plus one usage, not a five-SM `Override`.
+
+**Consequences:** Callers in the record tables pass literal names, so a typo fails the first test that builds the table; a missing receipt cannot silently become zero usage. The panic is a programming error, not input-dependent, so it is not a `Result`.

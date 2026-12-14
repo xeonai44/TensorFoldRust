@@ -7036,3 +7036,11 @@ Gate: core 647 / 0, workspace 2636 / 0, strict all-target clippy clean, check cl
 `registry_joins.zig` (the starts of its joins) → `crates/core/src/contract/registry_joins.rs`: a generated partial join module -- every `a.x ++ b.y` join whose components are all ported is resolved to its Rust path and emitted, with a walk that each join holds exactly its components. The first two (minimax, uocr) landed; the rest follow as their sub-records are ported.
 
 Gate: core 648 / 0, workspace 2637 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-seventy-sixth tranche of the synced census -- the Qwen4 sm_121 receipts)
+
+`core/contract/measurements/qwen4_130_sm121.zig` → `crates/core/src/contract/measurements/qwen4_130_sm121.rs`: nvcc 13.0 live resources recorded on sm_121 only -- the 32 named receipts, each one SM's usage, and `usage` (the name lookup, then the receipt written at sm_121 with every other SM zero). The table is a function because Rust's `Default` is not const; upstream's comptime missing-name error is a panic here, since the name is not a type. The port adds one walk (unique names, the sm_121-only placement) and the refusal.
+
+`core/contract/hc_activation_records.zig`, `weight_only_records.zig` and `qwen4_records.zig` → `crates/core/src/contract/registry_qwen4.rs`: the Qwen4 records that read those receipts -- the scalar HC activation/pointwise CUDA records and their 256-thread Metal reservations, the weight-only projection records (128 threads, the GDN chain at 1024) with their Metal reservations, and the native dense mixers (the 18 CUDA records from the four launch groups' suffix loops, skipping dense-act's `_bad_sums` and the GDN chain's base suffix, and the 80 Metal pipelines: 16 production records x 5 controls less the `qwen4_idx_select` `_bad_sums` skip, plus the EXLR8 jobs). Upstream's comptime loops are materialized by generator. The upstream weight-only walk is mirrored for CUDA (each record fails on the four SMs without a receipt, and a record with no usage fails on all five); its Metal half needs `checkMetal` (unported), so the port pins the table's fields, and adds a walk over the HC tables and the Qwen4 inventory rules.
+
+Gate: core 653 / 0, workspace 2642 / 0, strict all-target clippy clean, check clean, doc clean.
