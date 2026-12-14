@@ -222,6 +222,8 @@ pub struct Buffers {
     pub refit_gate: Vec<f32>,
     /// What the last read phase read.
     pub read: crate::pocket_read::Seen,
+    /// The outputs' fitting state.
+    pub values: crate::pocket_values::State,
     /// Where the lesson is.
     pub phase: Phase,
     /// The key mode as asked.
@@ -278,6 +280,7 @@ impl Buffers {
             refit_up: Vec::new(),
             refit_gate: Vec::new(),
             read: crate::pocket_read::Seen::default(),
+            values: crate::pocket_values::State::default(),
             phase: Phase::Done,
             mode: Mode::Auto,
             valuing: false,
@@ -446,13 +449,14 @@ impl Buffers {
         [rest - on, on, on_value]
     }
 
-    /// Moves to `phase`, rewinding the read cursor (the values state's
-    /// restart follows with `pocket_values`).
+    /// Moves to `phase`, rewinding the read cursor and restarting the
+    /// values round.
     ///
     /// Upstream: `pocket.zig:318  pub fn next`.
     pub fn next(&mut self, phase: Phase) {
         self.phase = phase;
         self.at = 0;
+        self.values.restart();
     }
 
     /// The i-th read example, in the order the lesson lists them: its own

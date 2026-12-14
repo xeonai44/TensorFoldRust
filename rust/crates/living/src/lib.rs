@@ -26,6 +26,7 @@ pub mod pocket_quiet;
 pub mod pocket_read;
 pub mod pocket_shrink;
 pub mod pocket_vacancy;
+pub mod pocket_values;
 pub mod probe;
 pub mod router;
 pub mod subspace;
