@@ -55,6 +55,28 @@ pub const PER_FACT: usize = 10;
 /// Upstream: `pocket.zig:27  const value_neurons`.
 pub const VALUE_NEURONS: usize = 4;
 
+/// A neuron as placed: its layer, its index there and its key.
+///
+/// Upstream: `pocket.zig:39  pub const Placed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub layer: usize,
+    pub neuron: usize,
+    pub key: Key,
+}
+
+/// Where the open fact's lesson stands: its phase, its unit `at` of `of` (0:
+/// unknown), its outputs' loss.
+///
+/// Upstream: `pocket.zig:517  pub const Progress`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Progress {
+    pub phase: Phase,
+    pub at: usize,
+    pub of: usize,
+    pub loss: f32,
+}
+
 /// One read row: what it is to the fact, which key, its example and row.
 ///
 /// Upstream: `pocket.zig:45  pub const Label`.
@@ -503,6 +525,101 @@ impl Buffers {
         [rest - on, on, on_value]
     }
 
+    /// Moves to the values phase.
+    ///
+    /// Upstream: `pocket.zig:348  pub fn more`.
+    pub fn more(&mut self) {
+        self.next(Phase::Values);
+    }
+
+    /// Whether no slot holds a neuron.
+    ///
+    /// Upstream: `pocket.zig:491  pub fn empty`.
+    pub fn empty(&self) -> bool {
+        self.used.iter().all(|u| *u == 0)
+    }
+
+    /// Whether every held-out answer came back, as the last check found.
+    ///
+    /// Upstream: `pocket.zig:505  pub fn recalled`.
+    pub fn recalled(&self) -> bool {
+        !self.held.is_empty() && self.back == self.held.len()
+    }
+
+    /// Where the open fact's lesson stands.
+    ///
+    /// Upstream: `pocket.zig:522  pub fn progress`.
+    pub fn progress(&self) -> Progress {
+        match self.phase {
+            Phase::Read => Progress {
+                phase: Phase::Read,
+                at: self.at,
+                of: self.reads(),
+                loss: 0.0,
+            },
+            Phase::Fit => {
+                let answers = crate::pocket_locate::answers(self);
+                Progress {
+                    phase: Phase::Fit,
+                    at: self.locate.example * (self.slots() + 1)
+                        + self.locate.slot
+                        + self.locate.baseline.is_some() as usize,
+                    of: if self.locate.enabled && !self.locate.done {
+                        crate::pocket_locate::QUESTIONS.min(answers.len()) * (self.slots() + 1)
+                    } else {
+                        0
+                    },
+                    loss: 0.0,
+                }
+            }
+            Phase::Values => Progress {
+                phase: Phase::Values,
+                at: self.values.round,
+                of: 0,
+                loss: self.values.running,
+            },
+            Phase::Check => Progress {
+                phase: Phase::Check,
+                at: self.at,
+                of: self.held.len(),
+                loss: 0.0,
+            },
+            other => Progress {
+                phase: other,
+                at: 0,
+                of: 0,
+                loss: 0.0,
+            },
+        }
+    }
+
+    /// The examples the read phase goes through: the fact's own, then every
+    /// prompt its neurons stay silent on.
+    pub fn reads(&self) -> usize {
+        let mut n = self.answered.len() + self.prompts.len() + self.held.len();
+        for xs in &self.steady {
+            n += xs.len();
+        }
+        n
+    }
+
+    /// The open fact's neurons as placed, into `out` (the first of them when
+    /// it is short); the ones written.
+    ///
+    /// Upstream: `pocket.zig:535  pub fn placed`.
+    pub fn placed<'a>(&self, out: &'a mut [Placed]) -> &'a [Placed] {
+        let n = out.len().min(self.taken.len());
+        for i in 0..n {
+            let x = self.taken[i];
+            out[i] = Placed {
+                layer: self.moe[x.slot],
+                neuron: x.neuron,
+                key: x.key,
+            };
+        }
+        &out[..n]
+    }
+
     /// Moves to `phase`, rewinding the read cursor and restarting the
     /// values round.
     ///
@@ -590,6 +707,56 @@ fn legacy_candidate(l: usize, layers: usize, key: Key) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The progress and placement follow the phases.
+    #[test]
+    fn the_progress_and_placement_follow_the_phases() {
+        let mut b = Buffers::new(1, 2, 1);
+        b.moe.push(4);
+        b.taken.push(Taken {
+            slot: 0,
+            neuron: 1,
+            key: Key::Subject,
+        });
+        let mut out = [Placed {
+            layer: 0,
+            neuron: 0,
+            key: Key::Reply,
+        }; 2];
+        assert_eq!(
+            b.placed(&mut out),
+            [Placed {
+                layer: 4,
+                neuron: 1,
+                key: Key::Subject
+            }]
+        );
+        assert!(b.empty());
+        b.used[0] = 1;
+        assert!(!b.empty());
+        b.held.push(Owned::default());
+        b.back = 1;
+        assert!(b.recalled());
+        b.phase = Phase::Read;
+        b.at = 2;
+        b.answered.push(Owned::default());
+        assert_eq!(b.progress().of, b.reads());
+        b.phase = Phase::Values;
+        b.values.round = 3;
+        b.values.running = 0.5;
+        assert_eq!(
+            b.progress(),
+            Progress {
+                phase: Phase::Values,
+                at: 3,
+                of: 0,
+                loss: 0.5
+            }
+        );
+        b.more();
+        assert_eq!(b.phase, Phase::Values);
+        assert_eq!(b.progress().at, 0);
+    }
 
     /// The read examples come in the lesson's order across the four lists.
     #[test]

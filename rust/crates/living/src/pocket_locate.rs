@@ -93,6 +93,18 @@ impl Default for State {
     }
 }
 
+/// A correction locates its existing belief; a new fact locates its
+/// requested answer.
+///
+/// Upstream: `pocket_locate.zig:65  pub fn answers`.
+pub fn answers(p: &crate::pocket::Buffers) -> &[crate::lesson_examples::Owned] {
+    if !p.against.is_empty() {
+        &p.against
+    } else {
+        &p.answered
+    }
+}
+
 /// Largest positive drops first, at least two and at most ten layers; ties
 /// keep the earlier layer.
 ///
