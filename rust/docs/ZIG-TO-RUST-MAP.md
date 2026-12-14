@@ -7000,3 +7000,9 @@ Gate: living 11 / 0, workspace 2634 / 0, strict all-target clippy clean, check c
 `living/pocket.zig` (`upload`) → `crates/living/src/pocket.rs`: the host seam -- the `PocketHost` trait (pocket and pocket_swiglu) standing in for Zig's `host: anytype`, and `Buffers::upload` (the slot's up/down rows, the SwiGLU up row written into scratch as u / sharp beside the gate rows, or the plain u, then the host call with the layer and used count). The family's `swiglu` flag and `sharp` scale are parameters. The port's walk records both calls and checks the sharpened scratch.
 
 Gate: living 11 / 0, workspace 2634 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-seventieth tranche of the synced census -- the pocket joint staging)
+
+`living/pocket_joint.zig` (`find` and `seed`) → `crates/living/src/pocket_joint.rs`: the staging record for earlier facts on the open fact's subject -- the joining flag, split shares, subjects, learned-before mark, retired lessons, the replay list and its lesson names, and the staged neurons, their saved down rows and replayed answers, with `find` (shared-subject lessons grouped, replayed answers kept only for those lessons, nothing staged without an answer, the log line) and `seed` (the saved rows into the value buffer after the open fact's). `put_back` follows with the host seam. The port's walk checks the staging, the early returns and the seed copy.
+
+Gate: living 12 / 0, workspace 2635 / 0, strict all-target clippy clean, check clean, doc clean.
