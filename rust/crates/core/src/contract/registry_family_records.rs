@@ -8657,3 +8657,3407 @@ mod tests {
         assert_eq!(moss_image_cuda_records::cuda().len(), 5);
     }
 }
+
+/// Upstream: `inkling2_attn_records.zig`.
+pub mod inkling2_attn_records {
+    use super::*;
+
+    /// Upstream: `inkling2_attn_records.zig` `pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 6] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_attn tf_ink2_prep",
+                    symbol: "tf_ink2_prep",
+                    image: "inkling2_attn",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_attn tf_ink2_rel_table",
+                    symbol: "tf_ink2_rel_table",
+                    image: "inkling2_attn",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 31,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_attn tf_ink2_attn",
+                    symbol: "tf_ink2_attn",
+                    image: "inkling2_attn",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 208,
+                        static_: 34816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 208,
+                        static_: 34816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 208,
+                        static_: 34816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 188,
+                        static_: 34816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 188,
+                        static_: 34816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_attn tf_ink2_attn_fold",
+                    symbol: "tf_ink2_attn_fold",
+                    image: "inkling2_attn",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 254,
+                        static_: 34816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 34816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 34816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 34816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 34816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_attn tf_ink2_merge",
+                    symbol: "tf_ink2_merge",
+                    image: "inkling2_attn",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_pattn tf_ink2_attn_prompt",
+                    symbol: "tf_ink2_attn_prompt",
+                    image: "inkling2_pattn",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 98304,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 255,
+                    static_: 0,
+                    bound: 256,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+
+    /// Upstream: `inkling2_attn_records.zig` `pub const cuda_132`.
+    pub fn cuda_132() -> [Override; 0] {
+        []
+    }
+
+    /// Upstream: `inkling2_attn_records.zig` `pub const cuda_133`.
+    pub fn cuda_133() -> [Override; 1] {
+        [Override {
+            name: "inkling2_attn tf_ink2_attn",
+            usage: [
+                Usage {
+                    regs: 208,
+                    static_: 34816,
+                    bound: 128,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 208,
+                    static_: 34816,
+                    bound: 128,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 208,
+                    static_: 34816,
+                    bound: 128,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 202,
+                    static_: 34816,
+                    bound: 128,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 202,
+                    static_: 34816,
+                    bound: 128,
+                    ..Usage::default()
+                },
+            ],
+        }]
+    }
+}
+
+/// Upstream: `inkling2_ops_records.zig`.
+pub mod inkling2_ops_records {
+    use super::*;
+
+    /// Upstream: `inkling2_ops_records.zig` `pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 18] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_embed",
+                    symbol: "tf_ink2_embed",
+                    image: "inkling2_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 21,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 19,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 19,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_mix",
+                    symbol: "tf_ink2_mix",
+                    image: "inkling2_ops",
+                    threads: 512,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 62,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 62,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_mix_roles",
+                    symbol: "tf_ink2_mix_roles",
+                    image: "inkling2_ops",
+                    threads: 512,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 74,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 74,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_mix_rows",
+                    symbol: "tf_ink2_mix_rows",
+                    image: "inkling2_ops",
+                    threads: 512,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 656,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 656,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 656,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 656,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 656,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_rowdot",
+                    symbol: "tf_ink2_rowdot",
+                    image: "inkling2_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_rowdot_stream",
+                    symbol: "tf_ink2_rowdot_stream",
+                    image: "inkling2_ops",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 78,
+                        static_: 24576,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 86,
+                        static_: 24576,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 86,
+                        static_: 24576,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 58,
+                        static_: 24576,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 58,
+                        static_: 24576,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_topk",
+                    symbol: "tf_ink2_topk",
+                    image: "inkling2_ops",
+                    threads: 512,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 24,
+                        static_: 384,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 384,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 384,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 384,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 384,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_conv",
+                    symbol: "tf_ink2_conv",
+                    image: "inkling2_ops",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 48,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_conv_rewind",
+                    symbol: "tf_ink2_conv_rewind",
+                    image: "inkling2_ops",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_softcap",
+                    symbol: "tf_ink2_softcap",
+                    image: "inkling2_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_top1",
+                    symbol: "tf_ink2_top1",
+                    image: "inkling2_ops",
+                    threads: 1024,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 13,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_race1",
+                    symbol: "tf_ink2_race1",
+                    image: "inkling2_ops",
+                    threads: 1024,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 19,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_tobf",
+                    symbol: "tf_ink2_tobf",
+                    image: "inkling2_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 12,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_put_words",
+                    symbol: "tf_ink2_put_words",
+                    image: "inkling2_ops",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 8,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 8,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 8,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 10,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 10,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_rowdot_tiles",
+                    symbol: "tf_ink2_rowdot_tiles",
+                    image: "inkling2_rows",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 98,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 98,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 98,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_rowdot_tiles_bf16",
+                    symbol: "tf_ink2_rowdot_tiles_bf16",
+                    image: "inkling2_rows",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 97,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 97,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 97,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 95,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 95,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_rowdot_tiles_bf16_staged",
+                    symbol: "tf_ink2_rowdot_tiles_bf16_staged",
+                    image: "inkling2_rows",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 125,
+                    static_: 12288,
+                    bound: 256,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 ops tf_ink2_prompt_tail",
+                    symbol: "tf_ink2_prompt_tail",
+                    image: "inkling2_rows",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+
+    /// Upstream: `inkling2_ops_records.zig` `pub const cuda_132`.
+    pub fn cuda_132() -> [Override; 0] {
+        []
+    }
+
+    /// Upstream: `inkling2_ops_records.zig` `pub const cuda_133`.
+    pub fn cuda_133() -> [Override; 4] {
+        [
+            Override {
+                name: "inkling2 ops tf_ink2_mix",
+                usage: [
+                    Usage {
+                        regs: 76,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 76,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 76,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 74,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 74,
+                        static_: 45712,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "inkling2 ops tf_ink2_rowdot",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "inkling2 ops tf_ink2_rowdot_tiles",
+                usage: [
+                    Usage {
+                        regs: 98,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 98,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 98,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "inkling2 ops tf_ink2_prompt_tail",
+                usage: [
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+            },
+        ]
+    }
+}
+
+/// Upstream: `inkling2_dspark_records.zig`.
+pub mod inkling2_dspark_records {
+    use super::*;
+
+    /// Upstream: `inkling2_dspark_records.zig` `pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 20] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_mix",
+                    symbol: "tf_ink2_dsp_mix",
+                    image: "inkling2_dspark",
+                    threads: 512,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 128,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 128,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 128,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 128,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 128,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_addnorm",
+                    symbol: "tf_ink2_dsp_addnorm",
+                    image: "inkling2_dspark",
+                    threads: 512,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 128,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 128,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 128,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 128,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 128,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_qk",
+                    symbol: "tf_ink2_dsp_qk",
+                    image: "inkling2_dspark",
+                    threads: 64,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 28,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_attn",
+                    symbol: "tf_ink2_dsp_attn",
+                    image: "inkling2_dspark",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 67,
+                        static_: 48192,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 69,
+                        static_: 48192,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 69,
+                        static_: 48192,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 46,
+                        static_: 48192,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 46,
+                        static_: 48192,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_merge",
+                    symbol: "tf_ink2_dsp_merge",
+                    image: "inkling2_dspark",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "act_rows tf_swiglu_rows_expf (Inkling 2 DSpark)",
+                    symbol: "tf_swiglu_rows_expf",
+                    image: "act_rows",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_ctx",
+                    symbol: "tf_ink2_dsp_ctx",
+                    image: "inkling2_dspark",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 47,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 47,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_rnn",
+                    symbol: "tf_ink2_dsp_rnn",
+                    image: "inkling2_dspark",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_vocab",
+                    symbol: "tf_ink2_dsp_vocab",
+                    image: "inkling2_dspark",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 21,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 15,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 15,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_pick_merge",
+                    symbol: "tf_ink2_dsp_pick_merge",
+                    image: "inkling2_dspark",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_qk_many",
+                    symbol: "tf_ink2_dsp_qk_many",
+                    image: "inkling2_dspark",
+                    threads: 64,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_attn_many",
+                    symbol: "tf_ink2_dsp_attn_many",
+                    image: "inkling2_dspark",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 75,
+                        static_: 48192,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 76,
+                        static_: 48192,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 76,
+                        static_: 48192,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 57,
+                        static_: 48192,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 57,
+                        static_: 48192,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_merge_many",
+                    symbol: "tf_ink2_dsp_merge_many",
+                    image: "inkling2_dspark",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_ctx_many",
+                    symbol: "tf_ink2_dsp_ctx_many",
+                    image: "inkling2_dspark",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_rnn_many",
+                    symbol: "tf_ink2_dsp_rnn_many",
+                    image: "inkling2_dspark",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 39,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_pick_many",
+                    symbol: "tf_ink2_dsp_pick_many",
+                    image: "inkling2_dspark",
+                    threads: 1024,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 23,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 256,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_vocab_rows",
+                    symbol: "tf_ink2_dsp_vocab_rows",
+                    image: "inkling2_dspark",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_dsp_pick_rows",
+                    symbol: "tf_ink2_dsp_pick_rows",
+                    image: "inkling2_dspark",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_mini_tap",
+                    symbol: "tf_ink2_mini_tap",
+                    image: "inkling2_dspark",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 12,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2 dspark tf_ink2_mini_hidden",
+                    symbol: "tf_ink2_mini_hidden",
+                    image: "inkling2_dspark",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 30,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 31,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 31,
+                        static_: 5120,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+
+    /// Upstream: `inkling2_dspark_records.zig` `pub const cuda_132`.
+    pub fn cuda_132() -> [Override; 0] {
+        []
+    }
+
+    /// Upstream: `inkling2_dspark_records.zig` `pub const cuda_133`.
+    pub fn cuda_133() -> [Override; 0] {
+        []
+    }
+}
+
+/// Upstream: `inkling2_experts_records.zig`.
+pub mod inkling2_experts_records {
+    use super::*;
+
+    /// Upstream: `inkling2_experts_records.zig` `pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 28] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_experts tf_ink2x_group",
+                    symbol: "tf_ink2x_group",
+                    image: "inkling2_experts",
+                    threads: 1024,
+                    min_sm: 80,
+                    dynamic: 27648,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 28,
+                        static_: 144,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 144,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 144,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 144,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 144,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_experts tf_ink2x_rows",
+                    symbol: "tf_ink2x_rows",
+                    image: "inkling2_experts",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 156,
+                        static_: 32832,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 156,
+                        static_: 32832,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 156,
+                        static_: 32832,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 144,
+                        static_: 32832,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 144,
+                        static_: 32832,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_experts tf_ink2x_wide",
+                    symbol: "tf_ink2x_wide",
+                    image: "inkling2_experts",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 167,
+                        static_: 4224,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 165,
+                        static_: 4224,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 165,
+                        static_: 4224,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 4224,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 4224,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_experts tf_exl3_grouped_wide_2 (Inkling 2)",
+                    symbol: "tf_exl3_grouped_wide_2",
+                    image: "exl3_experts",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 140,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 140,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_experts tf_exl3_gateup_capped (Inkling 2)",
+                    symbol: "tf_exl3_gateup_capped",
+                    image: "exl3_experts",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_vision tf_ink2v_embed",
+                    symbol: "tf_ink2v_embed",
+                    image: "inkling2_vision",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_vision tf_ink2v_rope",
+                    symbol: "tf_ink2v_rope",
+                    image: "inkling2_vision",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 14,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 14,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "vit tf_vit_pointwise_gamma (Inkling 2)",
+                    symbol: "tf_vit_pointwise_gamma",
+                    image: "vit",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_modelopt tf_ink2moe_plan",
+                    symbol: "tf_ink2moe_plan",
+                    image: "inkling2_modelopt",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 44,
+                        static_: 2048,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 2048,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 2048,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 2048,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 2048,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_modelopt tf_ink2moe_up",
+                    symbol: "tf_ink2moe_up",
+                    image: "inkling2_modelopt",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 96,
+                        static_: 5120,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 96,
+                        static_: 5120,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 96,
+                        static_: 5120,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 111,
+                        static_: 5120,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 111,
+                        static_: 5120,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_modelopt tf_ink2moe_prompt_up",
+                    symbol: "tf_ink2moe_prompt_up",
+                    image: "inkling2_modelopt",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 230,
+                        static_: 47104,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 230,
+                        static_: 47104,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 230,
+                        static_: 47104,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 245,
+                        static_: 47104,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 245,
+                        static_: 47104,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_modelopt tf_ink2moe_act",
+                    symbol: "tf_ink2moe_act",
+                    image: "inkling2_modelopt",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 17,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_modelopt tf_ink2moe_combine",
+                    symbol: "tf_ink2moe_combine",
+                    image: "inkling2_modelopt",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 19,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 27,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 27,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_ar",
+                    symbol: "tf_ink2_loop_ar",
+                    image: "inkling2_loop_math",
+                    threads: 512,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 656,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 656,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 656,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 656,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 656,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_messages",
+                    symbol: "tf_ink2_loop_messages",
+                    image: "inkling2_loop_math",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 26,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_gate",
+                    symbol: "tf_ink2_loop_gate",
+                    image: "inkling2_loop_math",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 392,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 392,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 392,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 392,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 392,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_gate_down",
+                    symbol: "tf_ink2_loop_gate_down",
+                    image: "inkling2_loop_math",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 22,
+                        static_: 264,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 264,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 264,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 264,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 31,
+                        static_: 264,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_gate_down_roles",
+                    symbol: "tf_ink2_loop_gate_down_roles",
+                    image: "inkling2_loop_math",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 20,
+                        static_: 264,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 264,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 264,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 264,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 31,
+                        static_: 264,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_gate_up",
+                    symbol: "tf_ink2_loop_gate_up",
+                    image: "inkling2_loop_math",
+                    threads: 64,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 100,
+                        static_: 2048,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 105,
+                        static_: 2048,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 105,
+                        static_: 2048,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 105,
+                        static_: 2048,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 105,
+                        static_: 2048,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_gate_up_roles",
+                    symbol: "tf_ink2_loop_gate_up_roles",
+                    image: "inkling2_loop_math",
+                    threads: 64,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 100,
+                        static_: 2048,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 103,
+                        static_: 2048,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 103,
+                        static_: 2048,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 105,
+                        static_: 2048,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 105,
+                        static_: 2048,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_project_qkv",
+                    symbol: "tf_ink2_loop_project_qkv",
+                    image: "inkling2_loop_math",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 30,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_project_qkv_prompt",
+                    symbol: "tf_ink2_loop_project_qkv_prompt",
+                    image: "inkling2_loop_math",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 81,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 79,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 79,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 79,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 79,
+                        static_: 24576,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_qkv_rows1",
+                    symbol: "tf_ink2_loop_qkv_rows1",
+                    image: "inkling2_loop_math",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 4736,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 4736,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 4736,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 86,
+                        static_: 4736,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 86,
+                        static_: 4736,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_qkv_rows4",
+                    symbol: "tf_ink2_loop_qkv_rows4",
+                    image: "inkling2_loop_math",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 5120,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 5120,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 5120,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 90,
+                        static_: 5120,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 90,
+                        static_: 5120,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_qkv_rows16",
+                    symbol: "tf_ink2_loop_qkv_rows16",
+                    image: "inkling2_loop_math",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 90,
+                        static_: 6656,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 88,
+                        static_: 6656,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 88,
+                        static_: 6656,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 103,
+                        static_: 6656,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 103,
+                        static_: 6656,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_round_bf16",
+                    symbol: "tf_ink2_loop_round_bf16",
+                    image: "inkling2_loop_math",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 10,
+                    static_: 0,
+                    bound: 256,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_gate_down_prompt",
+                    symbol: "tf_ink2_loop_gate_down_prompt",
+                    image: "inkling2_loop_math",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 60,
+                        static_: 45088,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 58,
+                        static_: 45088,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 58,
+                        static_: 45088,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 66,
+                        static_: 45088,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 66,
+                        static_: 45088,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "inkling2_loop_math tf_ink2_loop_gate_down_prompt_roles",
+                    symbol: "tf_ink2_loop_gate_down_prompt_roles",
+                    image: "inkling2_loop_math",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 60,
+                        static_: 45088,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 58,
+                        static_: 45088,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 58,
+                        static_: 45088,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 66,
+                        static_: 45088,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 66,
+                        static_: 45088,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+
+    /// Upstream: `inkling2_experts_records.zig` `pub const cuda_132`.
+    pub fn cuda_132() -> [Override; 0] {
+        []
+    }
+
+    /// Upstream: `inkling2_experts_records.zig` `pub const cuda_133`.
+    pub fn cuda_133() -> [Override; 0] {
+        []
+    }
+}
+
+/// Upstream: `inkling2_cuda_records.zig`.
+pub mod inkling2_cuda_records {
+    use super::*;
+
+    /// Upstream: `inkling2_cuda_records.zig:7  pub const cuda`.
+    pub fn cuda() -> Vec<CudaRecord> {
+        let mut out = inkling2_attn_records::cuda().to_vec();
+        out.extend_from_slice(&inkling2_ops_records::cuda());
+        out.extend_from_slice(&inkling2_dspark_records::cuda());
+        out.extend_from_slice(&inkling2_experts_records::cuda());
+        out
+    }
+
+    /// Upstream: `inkling2_cuda_records.zig:8  pub const cuda_132`.
+    pub fn cuda_132() -> Vec<Override> {
+        let mut out = inkling2_attn_records::cuda_132().to_vec();
+        out.extend_from_slice(&inkling2_ops_records::cuda_132());
+        out.extend_from_slice(&inkling2_dspark_records::cuda_132());
+        out.extend_from_slice(&inkling2_experts_records::cuda_132());
+        out
+    }
+
+    /// Upstream: `inkling2_cuda_records.zig:9  pub const cuda_133`.
+    pub fn cuda_133() -> Vec<Override> {
+        let mut out = inkling2_attn_records::cuda_133().to_vec();
+        out.extend_from_slice(&inkling2_ops_records::cuda_133());
+        out.extend_from_slice(&inkling2_dspark_records::cuda_133());
+        out.extend_from_slice(&inkling2_experts_records::cuda_133());
+        out
+    }
+}
+
+/// Upstream: `inkling2_dflash2_cuda_records.zig`.
+pub mod inkling2_dflash2_cuda_records {
+    use super::*;
+
+    /// One launch with the same bound and static bytes on every SM.
+    fn record(
+        name: &'static str,
+        symbol: &'static str,
+        threads: u32,
+        bound: u32,
+        regs: [u32; 5],
+        static_: u32,
+    ) -> CudaRecord {
+        CudaRecord {
+            launch: CudaLaunch {
+                name,
+                symbol,
+                image: "inkling2_dflash2",
+                threads,
+                ..CudaLaunch::default()
+            },
+            usage: std::array::from_fn(|i| Usage {
+                regs: regs[i],
+                static_,
+                bound,
+                local: 0,
+            }),
+            ..CudaRecord::default()
+        }
+    }
+
+    /// Upstream: `inkling2_dflash2_cuda_records.zig:15  pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 11] {
+        [
+            record(
+                "inkling2_dflash2 tf_ink2_df2_embed",
+                "tf_ink2_df2_embed",
+                256,
+                256,
+                [24, 24, 24, 34, 34],
+                32,
+            ),
+            record(
+                "inkling2_dflash2 tf_ink2_df2_norm16",
+                "tf_ink2_df2_norm16",
+                256,
+                256,
+                [22, 22, 22, 29, 29],
+                32,
+            ),
+            record(
+                "inkling2_dflash2 tf_ink2_df2_norm",
+                "tf_ink2_df2_norm",
+                256,
+                256,
+                [20, 20, 20, 40, 40],
+                32,
+            ),
+            record(
+                "inkling2_dflash2 tf_ink2_df2_conv",
+                "tf_ink2_df2_conv",
+                256,
+                256,
+                [22, 22, 22, 22, 22],
+                0,
+            ),
+            record(
+                "inkling2_dflash2 tf_ink2_df2_ctx_kv",
+                "tf_ink2_df2_ctx_kv",
+                32,
+                32,
+                [31, 31, 32, 38, 38],
+                512,
+            ),
+            record(
+                "inkling2_dflash2 tf_ink2_df2_block_qkv",
+                "tf_ink2_df2_block_qkv",
+                32,
+                32,
+                [30, 29, 30, 36, 36],
+                512,
+            ),
+            record(
+                "inkling2_dflash2 tf_ink2_df2_attend",
+                "tf_ink2_df2_attend",
+                32,
+                32,
+                [64, 126, 80, 80, 80],
+                0,
+            ),
+            record(
+                "inkling2_dflash2 tf_ink2_df2_attend_merge",
+                "tf_ink2_df2_attend_merge",
+                32,
+                32,
+                [56, 54, 51, 54, 54],
+                0,
+            ),
+            record(
+                "inkling2_dflash2 tf_ink2_df2_silu_mul",
+                "tf_ink2_df2_silu_mul",
+                256,
+                0,
+                [16, 16, 16, 16, 16],
+                0,
+            ),
+            record(
+                "inkling2_dflash2 tf_ink2_df2_topk16",
+                "tf_ink2_df2_topk16",
+                256,
+                256,
+                [40, 40, 40, 52, 52],
+                3076,
+            ),
+            record(
+                "inkling2_dflash2 tf_ink2_df2_walk",
+                "tf_ink2_df2_walk",
+                256,
+                256,
+                [31, 34, 34, 40, 40],
+                516,
+            ),
+        ]
+    }
+}
+
+#[cfg(test)]
+mod inkling2_tests {
+    use super::*;
+
+    /// Upstream: `inkling2_dflash2_cuda_records.zig:29  test "DFlash2 launch
+    /// records cover every production symbol"`, and the joins' sizes.
+    #[test]
+    fn the_inkling2_records_join() {
+        assert_eq!(inkling2_dflash2_cuda_records::cuda().len(), 11);
+        assert_eq!(
+            inkling2_cuda_records::cuda().len(),
+            inkling2_attn_records::cuda().len()
+                + inkling2_ops_records::cuda().len()
+                + inkling2_dspark_records::cuda().len()
+                + inkling2_experts_records::cuda().len()
+        );
+        assert_eq!(
+            inkling2_cuda_records::cuda_132().len(),
+            inkling2_attn_records::cuda_132().len()
+                + inkling2_ops_records::cuda_132().len()
+                + inkling2_dspark_records::cuda_132().len()
+                + inkling2_experts_records::cuda_132().len()
+        );
+        assert_eq!(
+            inkling2_cuda_records::cuda_133().len(),
+            inkling2_attn_records::cuda_133().len()
+                + inkling2_ops_records::cuda_133().len()
+                + inkling2_dspark_records::cuda_133().len()
+                + inkling2_experts_records::cuda_133().len()
+        );
+    }
+}
