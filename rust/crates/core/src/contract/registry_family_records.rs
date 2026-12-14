@@ -48915,3 +48915,32163 @@ pub mod qwen_decode_pending {
         }
     }
 }
+
+
+/// Upstream: `dsv41_pending_1.zig`.
+pub mod dsv41_pending_1 {
+    use super::*;
+
+    /// Upstream: `dsv41_pending_1.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 351] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi1ELi8ELi8ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi1ELi8ELi8ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 120,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi1ELi8ELi8ELi3EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi1ELi8ELi8ELi3EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi1ELi2ELi10ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi1ELi2ELi10ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi1ELi2ELi10ELi3EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi1ELi2ELi10ELi3EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 72,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi1ELi2ELi12ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi1ELi2ELi12ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi1ELi2ELi12ELi3EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi1ELi2ELi12ELi3EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 72,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi8ELi8ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi8ELi8ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 145,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi8ELi8ELi3EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi8ELi8ELi3EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 79,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi2ELi10ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi2ELi10ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi2ELi10ELi3EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi2ELi10ELi3EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 102,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi2ELi12ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi2ELi12ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi2ELi12ELi3EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi2ELi12ELi3EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 102,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi4ELi2ELi8ELi8ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi4ELi2ELi8ELi8ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 96,
+                static_: 16448,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi4ELi2ELi2ELi10ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi4ELi2ELi2ELi10ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16448,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi4ELi2ELi2ELi12ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3ld9ld_kernelILi2ELi4ELi2ELi2ELi12ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3ld",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16448,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3pf _ZN10dsv41_x3pf9pf_kernelILi2ELi4ELi4ELi8ELi8EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3pf9pf_kernelILi2ELi4ELi4ELi8ELi8EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 205,
+                static_: 16640,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3pf _ZN10dsv41_x3pf9pf_kernelILi2ELi4ELi4ELi2ELi10EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3pf9pf_kernelILi2ELi4ELi4ELi2ELi10EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 229,
+                static_: 16640,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3pf _ZN10dsv41_x3pf9pf_kernelILi2ELi4ELi4ELi2ELi12EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3pf9pf_kernelILi2ELi4ELi4ELi2ELi12EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 229,
+                static_: 16640,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3pf _ZN10dsv41_x3pf9pf_kernelILi2ELi8ELi2ELi8ELi8EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3pf9pf_kernelILi2ELi8ELi2ELi8ELi8EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 189,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3pf _ZN10dsv41_x3pf9pf_kernelILi2ELi8ELi2ELi2ELi10EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3pf9pf_kernelILi2ELi8ELi2ELi2ELi10EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 248,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3pf _ZN10dsv41_x3pf9pf_kernelILi2ELi8ELi2ELi2ELi12EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN10dsv41_x3pf9pf_kernelILi2ELi8ELi2ELi2ELi12EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_x3pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 250,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_gu_1_8_8",
+            symbol: "dsv41_x3ld_epi_gu_1_8_8",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 125,
+                static_: 32848,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_gu_1_2_10",
+            symbol: "dsv41_x3ld_epi_gu_1_2_10",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 32848,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_gu_1_2_12",
+            symbol: "dsv41_x3ld_epi_gu_1_2_12",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 32848,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_gu_2_8_8",
+            symbol: "dsv41_x3ld_epi_gu_2_8_8",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 146,
+                static_: 32848,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_gu_2_2_10",
+            symbol: "dsv41_x3ld_epi_gu_2_2_10",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 32848,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_gu_2_2_12",
+            symbol: "dsv41_x3ld_epi_gu_2_2_12",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 32848,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_dn_1_8_8",
+            symbol: "dsv41_x3ld_epi_dn_1_8_8",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 117,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_dn_1_2_10",
+            symbol: "dsv41_x3ld_epi_dn_1_2_10",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_dn_1_2_12",
+            symbol: "dsv41_x3ld_epi_dn_1_2_12",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_dn_2_8_8",
+            symbol: "dsv41_x3ld_epi_dn_2_8_8",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 138,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_dn_2_2_10",
+            symbol: "dsv41_x3ld_epi_dn_2_2_10",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_dn_2_2_12",
+            symbol: "dsv41_x3ld_epi_dn_2_2_12",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_dnb_1_8_8",
+            symbol: "dsv41_x3ld_epi_dnb_1_8_8",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 117,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_dnb_1_2_10",
+            symbol: "dsv41_x3ld_epi_dnb_1_2_10",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_dnb_1_2_12",
+            symbol: "dsv41_x3ld_epi_dnb_1_2_12",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_dnb_2_8_8",
+            symbol: "dsv41_x3ld_epi_dnb_2_8_8",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 138,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_dnb_2_2_10",
+            symbol: "dsv41_x3ld_epi_dnb_2_2_10",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3ld_epi dsv41_x3ld_epi_dnb_2_2_12",
+            symbol: "dsv41_x3ld_epi_dnb_2_2_12",
+            image: "dsv41_x3ld_epi",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 32896,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi1ELi8ELi8EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi1ELi8ELi8EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_exl3_experts",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 114,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi1ELi2ELi10EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi1ELi2ELi10EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_exl3_experts",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi1ELi2ELi16EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi1ELi2ELi16EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_exl3_experts",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi2ELi8ELi8EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi2ELi8ELi8EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_exl3_experts",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 135,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi2ELi2ELi10EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi2ELi2ELi10EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_exl3_experts",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi2ELi2ELi16EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi2ELi2ELi16EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_exl3_experts",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 32832,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14grouped_kernelILi2ELi4ELi4ELi2ELi8ELi8EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN8tf_exl3x14grouped_kernelILi2ELi4ELi4ELi2ELi8ELi8EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_exl3_experts",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 16448,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14grouped_kernelILi2ELi4ELi4ELi2ELi2ELi10EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN8tf_exl3x14grouped_kernelILi2ELi4ELi4ELi2ELi2ELi10EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_exl3_experts",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 96,
+                static_: 16448,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14grouped_kernelILi2ELi4ELi4ELi2ELi2ELi16EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            symbol: "_ZN8tf_exl3x14grouped_kernelILi2ELi4ELi4ELi2ELi2ELi16EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+            image: "dsv41_exl3_experts",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16448,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi2EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi2EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi3EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi3EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi4EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi4EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi5EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi5EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi6EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi6EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi7EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi7EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 23,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi8EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi8EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 23,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi9EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi9EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi10EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi10EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi11EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi11EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi12EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi12EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi13EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi13EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi14EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi14EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi15EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi15EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN8tf_exl3x14dequant_kernelILi2ELi16EEEvPKjP6__halfii",
+            symbol: "_ZN8tf_exl3x14dequant_kernelILi2ELi16EEEvPKjP6__halfii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN15tf_exl3_experts12group_kernelEPKiPiS2_S2_iiii",
+            symbol: "_ZN15tf_exl3_experts12group_kernelEPKiPiS2_S2_iiii",
+            image: "dsv41_exl3_experts",
+            threads: 1024,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 42,
+                static_: 128,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_glue router_group_rot",
+            symbol: "router_group_rot",
+            image: "dsv41_router_glue",
+            threads: 1024,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 25,
+                static_: 6528,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN15tf_exl3_experts13rot_in_kernelI13__nv_bfloat16EEvPKT_iPKiPK6__halfS9_PS7_SA_iii",
+            symbol: "_ZN15tf_exl3_experts13rot_in_kernelI13__nv_bfloat16EEvPKT_iPKiPK6__halfS9_PS7_SA_iii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN15tf_exl3_experts13rot_in_kernelI6__halfEEvPKT_iPKiPKS1_S8_PS1_S9_iii",
+            symbol: "_ZN15tf_exl3_experts13rot_in_kernelI6__halfEEvPKT_iPKiPKS1_S8_PS1_S9_iii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN15tf_exl3_experts22gateup_epilogue_kernelEPKfPKiPK6__halfS6_S6_PS4_iiiifi",
+            symbol: "_ZN15tf_exl3_experts22gateup_epilogue_kernelEPKfPKiPK6__halfS6_S6_PS4_iiiifi",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN15tf_exl3_experts20down_epilogue_kernelEPKfPKiPK6__halfPfiiii",
+            symbol: "_ZN15tf_exl3_experts20down_epilogue_kernelEPKfPKiPK6__halfPfiiii",
+            image: "dsv41_exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 48,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN15tf_exl3_experts14combine_kernelEPKfS1_Pfii",
+            symbol: "_ZN15tf_exl3_experts14combine_kernelEPKfS1_Pfii",
+            image: "dsv41_exl3_experts",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 38,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN15tf_exl3_experts18combine_add_kernelEPKfS1_S1_P13__nv_bfloat16ii",
+            symbol: "_ZN15tf_exl3_experts18combine_add_kernelEPKfS1_S1_P13__nv_bfloat16ii",
+            image: "dsv41_exl3_experts",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN15tf_exl3_experts19down_combine_kernelIfEEvPKfPKiPK6__halfPfS2_PT_iiiii",
+            symbol: "_ZN15tf_exl3_experts19down_combine_kernelIfEEvPKfPKiPK6__halfPfS2_PT_iiiii",
+            image: "dsv41_exl3_experts",
+            threads: 1024,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 16384,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_exl3_experts _ZN15tf_exl3_experts19down_combine_kernelI13__nv_bfloat16EEvPKfPKiPK6__halfPfS3_PT_iiiii",
+            symbol: "_ZN15tf_exl3_experts19down_combine_kernelI13__nv_bfloat16EEvPKfPKiPK6__halfPfS3_PT_iiiii",
+            image: "dsv41_exl3_experts",
+            threads: 1024,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 16384,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi3ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi3ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 33792,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi3ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi3ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 33792,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi3ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi3ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 38912,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi3ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi3ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 58368,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi3ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi3ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 33792,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi3ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi3ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 33792,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 125,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 58368,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 159,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 38912,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 71680,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 107520,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 53760,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 239,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 58368,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi3ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi3ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 38912,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 157,
+                static_: 272,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi3ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi3ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 38912,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 123,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi3ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi3ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 71680,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 162,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi3ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi3ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 53760,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 161,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi3ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi3ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 67584,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 244,
+                static_: 528,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm14dequant_kernelILi3EEEvPKjP6__halfi",
+            symbol: "_ZN10dsv41_x3gm14dequant_kernelILi3EEEvPKjP6__halfi",
+            image: "dsv41_x3gm",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 48,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 36864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 33792,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 61440,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 33792,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 239,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 36864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 61440,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 159,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 73728,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 110592,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 55296,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 238,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 61440,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi4ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi4ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 155,
+                static_: 272,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi4ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi4ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 123,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi4ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi4ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 73728,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 160,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi4ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi4ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 55296,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 159,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi4ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi4ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 67584,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 528,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm14dequant_kernelILi4EEEvPKjP6__halfi",
+            symbol: "_ZN10dsv41_x3gm14dequant_kernelILi4EEEvPKjP6__halfi",
+            image: "dsv41_x3gm",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 64,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi5ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi5ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 39936,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi5ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi5ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 33792,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi5ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi5ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 43008,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi5ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi5ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 64512,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi5ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi5ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 33792,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 238,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi5ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi5ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 39936,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 125,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 64512,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 151,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 43008,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 75776,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 113664,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 56832,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 64512,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi5ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi5ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 43008,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 143,
+                static_: 272,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi5ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi5ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 43008,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 124,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi5ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi5ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 75776,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 164,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi5ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi5ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 56832,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 160,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi5ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi5ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 67584,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 528,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm14dequant_kernelILi5EEEvPKjP6__halfi",
+            symbol: "_ZN10dsv41_x3gm14dequant_kernelILi5EEEvPKjP6__halfi",
+            image: "dsv41_x3gm",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 80,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi6ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi6ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 43008,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi6ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi6ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 33792,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi6ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi6ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 45056,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi6ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi6ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 67584,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi6ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi6ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 33792,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 238,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi6ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi6ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 43008,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 125,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 67584,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 151,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 45056,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 77824,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 116736,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 58368,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 67584,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi6ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi6ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 45056,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 143,
+                static_: 272,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi6ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi6ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 45056,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 124,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi6ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi6ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 77824,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 164,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi6ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi6ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 58368,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 162,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi6ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi6ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 67584,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 528,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm14dequant_kernelILi6EEEvPKjP6__halfi",
+            symbol: "_ZN10dsv41_x3gm14dequant_kernelILi6EEEvPKjP6__halfi",
+            image: "dsv41_x3gm",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 96,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi7ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi7ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 46080,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi7ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi7ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 33792,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 126,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi7ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi7ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 47104,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi7ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi7ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 70656,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi7ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi7ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 35328,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi7ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi7ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 46080,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 70656,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 156,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 47104,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 124,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 79872,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 119808,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 59904,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 70656,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 173,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi7ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi7ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 47104,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 149,
+                static_: 272,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi7ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi7ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 47104,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 123,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi7ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi7ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 79872,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi7ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi7ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 59904,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 156,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi7ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi7ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 67584,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 528,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm14dequant_kernelILi7EEEvPKjP6__halfi",
+            symbol: "_ZN10dsv41_x3gm14dequant_kernelILi7EEEvPKjP6__halfi",
+            image: "dsv41_x3gm",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 112,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 33792,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 73728,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 36864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 73728,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 161,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 125,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 81920,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 125,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 122880,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 61440,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 238,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 73728,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi8ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi8ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 147,
+                static_: 272,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi8ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi8ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 122,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi8ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi8ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 81920,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 160,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi8ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi8ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 61440,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 162,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi8ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi8ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 67584,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 528,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm14dequant_kernelILi8EEEvPKjP6__halfi",
+            symbol: "_ZN10dsv41_x3gm14dequant_kernelILi8EEEvPKjP6__halfi",
+            image: "dsv41_x3gm",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 128,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi10ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi10ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 55296,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 158,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi10ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi10ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 36864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 125,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi10ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi10ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 53248,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi10ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi10ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 79872,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi10ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi10ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 39936,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi10ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi10ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 55296,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 155,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 79872,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 156,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 53248,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 155,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 86016,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi1ELi16ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 129024,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 64512,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 238,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 79872,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 155,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi10ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi10ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 53248,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 149,
+                static_: 272,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi10ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi10ELi1ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 53248,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 119,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi10ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi10ELi1ELi16ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 86016,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 152,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi10ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi10ELi1ELi16ELi2ELi6ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 64512,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 156,
+                static_: 528,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi10ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm9gm_kernelILi1ELi1ELi10ELi2ELi16ELi4ELi3ELi16EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 67584,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 528,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm14dequant_kernelILi10EEEvPKjP6__halfi",
+            symbol: "_ZN10dsv41_x3gm14dequant_kernelILi10EEEvPKjP6__halfi",
+            image: "dsv41_x3gm",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 21,
+                static_: 160,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm10gm2_kernelILi2ELi1ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm2_kernelILi2ELi1ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm10gm2_kernelILi2ELi1ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm2_kernelILi2ELi1ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 36864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm10gm2_kernelILi2ELi2ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm2_kernelILi2ELi2ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 79872,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 241,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm10gm2_kernelILi2ELi2ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm2_kernelILi2ELi2ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 272,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm10gm2_kernelILi1ELi1ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm2_kernelILi1ELi1ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_x3gm",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 227,
+                static_: 272,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm3 _ZN10dsv41_x3gm10gm2_kernelILi2ELi2ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm2_kernelILi2ELi2ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_x3gm3",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 86016,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 528,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm3 _ZN10dsv41_x3gm10gm3_kernelILi2ELi2ELi2ELi8ELi2ELi4ELi4ELi0EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm3_kernelILi2ELi2ELi2ELi8ELi2ELi4ELi4ELi0EEEvNS_4ArgsE",
+            image: "dsv41_x3gm3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 544,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm3 _ZN10dsv41_x3gm10gm3_kernelILi2ELi2ELi2ELi8ELi2ELi4ELi4ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm3_kernelILi2ELi2ELi2ELi8ELi2ELi4ELi4ELi1EEEvNS_4ArgsE",
+            image: "dsv41_x3gm3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 544,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm3 _ZN10dsv41_x3gm10gm3_kernelILi2ELi2ELi1ELi8ELi2ELi4ELi4ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm3_kernelILi2ELi2ELi1ELi8ELi2ELi4ELi4ELi1EEEvNS_4ArgsE",
+            image: "dsv41_x3gm3",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 53248,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 544,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm3 _ZN10dsv41_x3gm10gm3_kernelILi2ELi2ELi1ELi8ELi4ELi3ELi4ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm3_kernelILi2ELi2ELi1ELi8ELi4ELi3ELi4ELi1EEEvNS_4ArgsE",
+            image: "dsv41_x3gm3",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 79872,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 544,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm3 _ZN10dsv41_x3gm10gm3_kernelILi2ELi1ELi2ELi8ELi4ELi3ELi4ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm3_kernelILi2ELi1ELi2ELi8ELi4ELi3ELi4ELi1EEEvNS_4ArgsE",
+            image: "dsv41_x3gm3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 544,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm3 _ZN10dsv41_x3gm10gm3_kernelILi2ELi1ELi1ELi8ELi4ELi3ELi4ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm3_kernelILi2ELi1ELi1ELi8ELi4ELi3ELi4ELi1EEEvNS_4ArgsE",
+            image: "dsv41_x3gm3",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 55296,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 544,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm3 _ZN10dsv41_x3gm10gm3_kernelILi1ELi1ELi2ELi8ELi4ELi4ELi8ELi0EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm3_kernelILi1ELi1ELi2ELi8ELi4ELi4ELi8ELi0EEEvNS_4ArgsE",
+            image: "dsv41_x3gm3",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 544,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm3 _ZN10dsv41_x3gm10gm3_kernelILi1ELi1ELi2ELi8ELi4ELi4ELi8ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm3_kernelILi1ELi1ELi2ELi8ELi4ELi4ELi8ELi1EEEvNS_4ArgsE",
+            image: "dsv41_x3gm3",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 544,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm3 _ZN10dsv41_x3gm10gm3_kernelILi1ELi1ELi1ELi8ELi4ELi4ELi8ELi0EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm3_kernelILi1ELi1ELi1ELi8ELi4ELi4ELi8ELi0EEEvNS_4ArgsE",
+            image: "dsv41_x3gm3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 544,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm3 _ZN10dsv41_x3gm10gm3_kernelILi1ELi1ELi1ELi8ELi4ELi4ELi8ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm3_kernelILi1ELi1ELi1ELi8ELi4ELi4ELi8ELi1EEEvNS_4ArgsE",
+            image: "dsv41_x3gm3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 544,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm3 _ZN10dsv41_x3gm10gm3_kernelILi1ELi1ELi1ELi8ELi2ELi6ELi8ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_x3gm10gm3_kernelILi1ELi1ELi1ELi8ELi2ELi6ELi8ELi1EEEvNS_4ArgsE",
+            image: "dsv41_x3gm3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 39936,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 544,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        optional_shared: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm_plan _ZN15dsv41_x3gm_plan11plan_kernelEPKiiiiPiS2_S2_S2_S2_",
+            symbol: "_ZN15dsv41_x3gm_plan11plan_kernelEPKiiiiPiS2_S2_S2_S2_",
+            image: "dsv41_x3gm_plan",
+            threads: 512,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 53,
+                static_: 38980,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm10rot_kernelI13__nv_bfloat16Li1EEEvPKT_iPKiPK6__halfS9_PS7_SA_iii",
+            symbol: "_ZN10dsv41_x3gm10rot_kernelI13__nv_bfloat16Li1EEEvPKT_iPKiPK6__halfS9_PS7_SA_iii",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 24,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm10rot_kernelI13__nv_bfloat16Li2EEEvPKT_iPKiPK6__halfS9_PS7_SA_iii",
+            symbol: "_ZN10dsv41_x3gm10rot_kernelI13__nv_bfloat16Li2EEEvPKT_iPKiPK6__halfS9_PS7_SA_iii",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 29,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm10rot_kernelI6__halfLi1EEEvPKT_iPKiPKS1_S8_PS1_S9_iii",
+            symbol: "_ZN10dsv41_x3gm10rot_kernelI6__halfLi1EEEvPKT_iPKiPKS1_S8_PS1_S9_iii",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 24,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3gm _ZN10dsv41_x3gm10rot_kernelI6__halfLi2EEEvPKT_iPKiPKS1_S8_PS1_S9_iii",
+            symbol: "_ZN10dsv41_x3gm10rot_kernelI6__halfLi2EEEvPKT_iPKiPKS1_S8_PS1_S9_iii",
+            image: "dsv41_x3gm",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 29,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13rot_in_kernelEPKviPK6__halfPS2_i",
+            symbol: "_ZN14tf_exl3_linear13rot_in_kernelEPKviPK6__halfPS2_i",
+            image: "dsv41_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi2ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi2ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 114,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi2ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi2ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 117,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi2ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi2ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 125,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13unpack_kernelILi2ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN14tf_exl3_linear13unpack_kernelILi2ELi2EEEvPKjP6__halfill",
+            image: "dsv41_linear",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi3ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi3ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 161,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi3ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi3ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 162,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi3ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi3ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13unpack_kernelILi3ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN14tf_exl3_linear13unpack_kernelILi3ELi2EEEvPKjP6__halfill",
+            image: "dsv41_linear",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi4ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi4ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 117,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi4ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi4ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 121,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi4ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi4ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 122,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13unpack_kernelILi4ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN14tf_exl3_linear13unpack_kernelILi4ELi2EEEvPKjP6__halfill",
+            image: "dsv41_linear",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi5ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi5ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 160,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi5ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi5ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 163,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi5ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi5ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13unpack_kernelILi5ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN14tf_exl3_linear13unpack_kernelILi5ELi2EEEvPKjP6__halfill",
+            image: "dsv41_linear",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi6ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi6ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 160,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi6ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi6ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 164,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi6ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi6ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13unpack_kernelILi6ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN14tf_exl3_linear13unpack_kernelILi6ELi2EEEvPKjP6__halfill",
+            image: "dsv41_linear",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi7ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi7ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi7ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi7ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi7ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi7ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 230,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13unpack_kernelILi7ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN14tf_exl3_linear13unpack_kernelILi7ELi2EEEvPKjP6__halfill",
+            image: "dsv41_linear",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi8ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi8ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 150,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi8ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi8ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 155,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi8ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi8ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13unpack_kernelILi8ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN14tf_exl3_linear13unpack_kernelILi8ELi2EEEvPKjP6__halfill",
+            image: "dsv41_linear",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi10ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi10ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi10ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi10ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi10ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi10ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 221,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13unpack_kernelILi10ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN14tf_exl3_linear13unpack_kernelILi10ELi2EEEvPKjP6__halfill",
+            image: "dsv41_linear",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 24,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi12ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi12ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi12ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi12ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi12ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi12ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 217,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13unpack_kernelILi12ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN14tf_exl3_linear13unpack_kernelILi12ELi2EEEvPKjP6__halfill",
+            image: "dsv41_linear",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 23,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi14ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi14ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi14ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi14ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi14ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi14ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13unpack_kernelILi14ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN14tf_exl3_linear13unpack_kernelILi14ELi2EEEvPKjP6__halfill",
+            image: "dsv41_linear",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 21,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi16ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi16ELi2ELi2EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 123,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi16ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi16ELi2ELi4EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 122,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13linear_kernelILi16ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN14tf_exl3_linear13linear_kernelILi16ELi2ELi8EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 124,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_linear _ZN14tf_exl3_linear13unpack_kernelILi16ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN14tf_exl3_linear13unpack_kernelILi16ELi2EEEvPKjP6__halfill",
+            image: "dsv41_linear",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_rot_in_kernelENS_8RotTableE",
+            symbol: "_ZN11dsv41_x3seg17seg_rot_in_kernelENS_8RotTableE",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 32,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi4ELi2ELi4ELi3EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi4ELi2ELi4ELi3EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi4ELi2ELi4ELi2EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi4ELi2ELi4ELi2EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 189,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi4ELi2ELi8ELi1EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi4ELi2ELi8ELi1EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 179,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi6ELi2ELi4ELi3EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi6ELi2ELi4ELi3EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi6ELi2ELi4ELi2EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi6ELi2ELi4ELi2EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi6ELi2ELi8ELi1EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi6ELi2ELi8ELi1EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 236,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi8ELi2ELi4ELi3EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi8ELi2ELi4ELi3EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi8ELi2ELi4ELi2EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi8ELi2ELi4ELi2EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 208,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi8ELi2ELi8ELi1EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi8ELi2ELi8ELi1EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 200,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi10ELi2ELi4ELi3EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi10ELi2ELi4ELi3EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi10ELi2ELi4ELi2EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi10ELi2ELi4ELi2EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 254,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi10ELi2ELi8ELi1EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi10ELi2ELi8ELi1EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi12ELi2ELi4ELi3EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi12ELi2ELi4ELi3EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi12ELi2ELi4ELi2EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi12ELi2ELi4ELi2EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 254,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi12ELi2ELi8ELi1EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi12ELi2ELi8ELi1EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi16ELi2ELi4ELi3EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi16ELi2ELi4ELi3EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi16ELi2ELi4ELi2EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi16ELi2ELi4ELi2EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 174,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_x3seg _ZN11dsv41_x3seg17seg_linear_kernelILi16ELi2ELi8ELi1EEEvNS_8LinTableEii",
+            symbol: "_ZN11dsv41_x3seg17seg_linear_kernelILi16ELi2ELi8ELi1EEEvNS_8LinTableEii",
+            image: "dsv41_x3seg",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi4ELi2ELi4ELi3EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi4ELi2ELi4ELi3EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi4ELi2ELi4ELi4EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi4ELi2ELi4ELi4EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi4ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi4ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 193,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi4ELi2ELi8ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi4ELi2ELi8ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_unpack_kernelILi4ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN12dsv41_dense319lanes_unpack_kernelILi4ELi2EEEvPKjP6__halfill",
+            image: "dsv41_dense3",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 32,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi6ELi2ELi4ELi3EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi6ELi2ELi4ELi3EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 165,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi6ELi2ELi4ELi4EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi6ELi2ELi4ELi4EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi6ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi6ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 199,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi6ELi2ELi8ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi6ELi2ELi8ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_unpack_kernelILi6ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN12dsv41_dense319lanes_unpack_kernelILi6ELi2EEEvPKjP6__halfill",
+            image: "dsv41_dense3",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 31,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi8ELi2ELi4ELi3EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi8ELi2ELi4ELi3EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi8ELi2ELi4ELi4EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi8ELi2ELi4ELi4EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi8ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi8ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 206,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi8ELi2ELi8ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi8ELi2ELi8ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_unpack_kernelILi8ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN12dsv41_dense319lanes_unpack_kernelILi8ELi2EEEvPKjP6__halfill",
+            image: "dsv41_dense3",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 29,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi10ELi2ELi4ELi3EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi10ELi2ELi4ELi3EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi10ELi2ELi4ELi4EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi10ELi2ELi4ELi4EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi10ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi10ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 214,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi10ELi2ELi8ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi10ELi2ELi8ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_unpack_kernelILi10ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN12dsv41_dense319lanes_unpack_kernelILi10ELi2EEEvPKjP6__halfill",
+            image: "dsv41_dense3",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 37,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi12ELi2ELi4ELi3EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi12ELi2ELi4ELi3EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi12ELi2ELi4ELi4EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi12ELi2ELi4ELi4EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi12ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi12ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 222,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_linear_kernelILi12ELi2ELi8ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN12dsv41_dense319lanes_linear_kernelILi12ELi2ELi8ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_dense3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense319lanes_unpack_kernelILi12ELi2EEEvPKjP6__halfill",
+            symbol: "_ZN12dsv41_dense319lanes_unpack_kernelILi12ELi2EEEvPKjP6__halfill",
+            image: "dsv41_dense3",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense315to_lanes_kernelEPKjPjxii",
+            symbol: "_ZN12dsv41_dense315to_lanes_kernelEPKjPjxii",
+            image: "dsv41_dense3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 36,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_dense3 _ZN12dsv41_dense316to_strips_kernelEPKjPjxii",
+            symbol: "_ZN12dsv41_dense316to_strips_kernelEPKjPjxii",
+            image: "dsv41_dense3",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanes2_kernelILi4ELi2ELi4ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanes2_kernelILi4ELi2ELi4ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 244,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanes2_kernelILi4ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanes2_kernelILi4ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 246,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanes2_kernelILi6ELi2ELi4ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanes2_kernelILi6ELi2ELi4ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 246,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanes2_kernelILi6ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanes2_kernelILi6ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 246,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanes2_kernelILi8ELi2ELi4ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanes2_kernelILi8ELi2ELi4ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 244,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanes2_kernelILi8ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanes2_kernelILi8ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 244,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanes2_kernelILi10ELi2ELi4ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanes2_kernelILi10ELi2ELi4ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 248,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanes2_kernelILi10ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanes2_kernelILi10ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 248,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanes2_kernelILi12ELi2ELi4ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanes2_kernelILi12ELi2ELi4ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 244,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanes2_kernelILi12ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanes2_kernelILi12ELi2ELi8ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi2ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi2ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 209,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi2ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi2ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi2ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi2ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 194,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi3ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi3ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 228,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi3ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi3ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 228,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi3ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi3ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 230,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi4ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi4ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 213,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi4ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi4ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 197,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi4ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi4ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 196,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi5ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi5ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 231,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi5ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi5ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 236,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi5ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi5ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 229,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi6ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi6ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 232,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi6ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi6ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 231,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi6ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi6ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 231,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi7ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi7ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi7ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi7ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi7ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi7ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 254,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi8ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi8ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 213,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi8ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi8ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 211,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi8ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi8ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 211,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi10ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi10ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 248,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi10ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi10ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 248,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi10ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi10ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 253,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi12ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi12ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi12ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi12ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi12ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi12ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 254,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi14ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi14ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 209,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi14ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi14ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_pending_2.zig`.
+pub mod dsv41_pending_2 {
+    use super::*;
+
+    /// Upstream: `dsv41_pending_2.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 361] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi14ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi14ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 177,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi16ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi16ELi2ELi2ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 206,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi16ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi16ELi2ELi4ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi16ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi16ELi2ELi8ELb1EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 170,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi4ELi2ELi4ELi3ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi4ELi2ELi4ELi3ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 24576,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 138,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi4ELi2ELi8ELi1ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi4ELi2ELi8ELi1ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 138,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi4ELi2ELi4ELi2ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi4ELi2ELi4ELi2ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 244,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi4ELi2ELi8ELi1ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi4ELi2ELi8ELi1ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi6ELi2ELi4ELi3ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi6ELi2ELi4ELi3ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 24576,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 148,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi6ELi2ELi8ELi1ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi6ELi2ELi8ELi1ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 148,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi6ELi2ELi4ELi2ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi6ELi2ELi4ELi2ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 243,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi6ELi2ELi8ELi1ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi6ELi2ELi8ELi1ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 244,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi8ELi2ELi4ELi3ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi8ELi2ELi4ELi3ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 24576,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 148,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi8ELi2ELi8ELi1ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi8ELi2ELi8ELi1ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 146,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi8ELi2ELi4ELi2ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi8ELi2ELi4ELi2ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 245,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi8ELi2ELi8ELi1ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi8ELi2ELi8ELi1ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 246,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi10ELi2ELi4ELi3ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi10ELi2ELi4ELi3ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 24576,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 162,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi10ELi2ELi8ELi1ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi10ELi2ELi8ELi1ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi10ELi2ELi4ELi2ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi10ELi2ELi4ELi2ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 246,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi10ELi2ELi8ELi1ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi10ELi2ELi8ELi1ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 250,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi12ELi2ELi4ELi3ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi12ELi2ELi4ELi3ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 24576,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 153,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi12ELi2ELi8ELi1ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi12ELi2ELi8ELi1ELi1EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 159,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi12ELi2ELi4ELi2ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi12ELi2ELi4ELi2ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 248,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin213lanesc_kernelILi12ELi2ELi8ELi1ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            symbol: "_ZN10dsv41_lin213lanesc_kernelILi12ELi2ELi8ELi1ELi2EEEvN11dsv41_x3seg8LinTableEii",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 248,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi2ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi2ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi2ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi2ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi2ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi2ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 175,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi3ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi3ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi3ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi3ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi3ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi3ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 175,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi4ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi4ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi4ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi4ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi4ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi4ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 175,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi5ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi5ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi5ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi5ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi5ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi5ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 170,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi6ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi6ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi6ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi6ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi6ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi6ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 170,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi7ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi7ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 208,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi7ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi7ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi7ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi7ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 179,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi8ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi8ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 192,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi8ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi8ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 164,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi8ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi8ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 170,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi10ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi10ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 208,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi10ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi10ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi10ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi10ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 179,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi12ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi12ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 210,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi12ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi12ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi12ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi12ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 179,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi14ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi14ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 209,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi14ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi14ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi14ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi14ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 177,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi16ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi16ELi2ELi2ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 8192,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 206,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi16ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi16ELi2ELi4ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_lin2 _ZN10dsv41_lin214linear2_kernelILi16ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            symbol: "_ZN10dsv41_lin214linear2_kernelILi16ELi2ELi8ELb0EEEvPK6__halfPKjxxS3_S3_PviPfPiiiiiPKi",
+            image: "dsv41_lin2",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 170,
+                static_: 16,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi2ELb0ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn11attn_kernelILi2ELb0ELb0EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 112,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi2ELb0ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn11attn_kernelILi2ELb0ELb1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 112,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi2ELb1ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn11attn_kernelILi2ELb1ELb0EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 112,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi2ELb1ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn11attn_kernelILi2ELb1ELb1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 112,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi4ELb0ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn11attn_kernelILi4ELb0ELb0EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 107,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi4ELb0ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn11attn_kernelILi4ELb0ELb1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 107,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi4ELb1ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn11attn_kernelILi4ELb1ELb0EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 107,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi4ELb1ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn11attn_kernelILi4ELb1ELb1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 107,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb0ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb0ELb0ELi1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 228,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb1ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb0ELb1ELi1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 228,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb0ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb1ELb0ELi1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 230,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb1ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb1ELb1ELi1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 230,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb0ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb0ELb0ELi1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 228,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb1ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb0ELb1ELi1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 228,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb0ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb1ELb0ELi1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 230,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb1ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb1ELb1ELi1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 230,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb0ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb0ELb0ELi4EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb1ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb0ELb1ELi4EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb0ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb1ELb0ELi4EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 90,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb1ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb1ELb1ELi4EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 90,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb0ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb0ELb0ELi4EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb1ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb0ELb1ELi4EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb0ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb1ELb0ELi4EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 90,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb1ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb1ELb1ELi4EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 90,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi2ELb0ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn16attn_part_kernelILi2ELb0ELb0EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 117,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi2ELb0ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn16attn_part_kernelILi2ELb0ELb1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 117,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi2ELb1ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn16attn_part_kernelILi2ELb1ELb0EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 117,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi2ELb1ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn16attn_part_kernelILi2ELb1ELb1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 117,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi4ELb0ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn16attn_part_kernelILi4ELb0ELb0EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 110,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi4ELb0ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn16attn_part_kernelILi4ELb0ELb1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 111,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi4ELb1ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn16attn_part_kernelILi4ELb1ELb0EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 111,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi4ELb1ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn16attn_part_kernelILi4ELb1ELb1EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 111,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb0ELi17EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb0ELb0ELi17EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 238,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb1ELi17EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb0ELb1ELi17EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 238,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb0ELi17EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb1ELb0ELi17EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb1ELi17EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb1ELb1ELi17EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb0ELi17EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb0ELb0ELi17EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 238,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb1ELi17EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb0ELb1ELi17EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 238,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb0ELi17EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb1ELb0ELi17EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb1ELi17EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb1ELb1ELi17EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 98816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb0ELi20EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb0ELb0ELi20EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb1ELi20EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb0ELb1ELi20EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb0ELi20EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb1ELb0ELi20EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb1ELi20EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi2ELb1ELb1ELi20EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb0ELi20EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb0ELb0ELi20EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb1ELi20EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb0ELb1ELi20EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb0ELi20EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb1ELb0ELi20EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb1ELi20EEEvNS_4ArgsE",
+            symbol: "_ZN10dsv41_attn12split_kernelILi4ELb1ELb1ELi20EEEvNS_4ArgsE",
+            image: "dsv41_attn",
+            threads: 256,
+            cluster: 4,
+            min_sm: 121,
+            dynamic: 100864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_topk _ZN10dsv41_topk11topk_kernelENS_4ArgsE",
+            symbol: "_ZN10dsv41_topk11topk_kernelENS_4ArgsE",
+            image: "dsv41_topk",
+            threads: 512,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 63488,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 3232,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_topk_b _ZN10dsv41_topk13topk_b_kernelENS_4ArgsE",
+            symbol: "_ZN10dsv41_topk13topk_b_kernelENS_4ArgsE",
+            image: "dsv41_topk_b",
+            threads: 512,
+            cluster: 8,
+            min_sm: 121,
+            dynamic: 63488,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 72,
+                static_: 3232,
+                bound: 512,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb1ELb0ELb0ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb1ELb0ELb0ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 113,
+                static_: 20496,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb1ELb0ELb1ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb1ELb0ELb1ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 125,
+                static_: 21392,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb0ELi1ELb1ELb0ELb0ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb0ELi1ELb1ELb0ELb0ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                static_: 20496,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb0ELi1ELb1ELb0ELb1ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb0ELi1ELb1ELb0ELb1ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 62,
+                static_: 21392,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb0ELi2ELb1ELb0ELb0ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb0ELi2ELb1ELb0ELb0ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                static_: 20496,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb0ELi2ELb1ELb0ELb1ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb0ELi2ELb1ELb0ELb1ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 89,
+                static_: 21392,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb0ELb1ELb0ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb0ELb1ELb0ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 109,
+                static_: 20496,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb1ELb0ELb0ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb1ELb0ELb0ELb1EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 113,
+                static_: 20656,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb1ELb0ELb1ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb1ELb0ELb1ELb1EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 21552,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb0ELi1ELb1ELb0ELb0ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb0ELi1ELb1ELb0ELb0ELb1EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                static_: 20656,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb0ELi1ELb1ELb0ELb1ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb0ELi1ELb1ELb0ELb1ELb1EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 21552,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb0ELi2ELb1ELb0ELb0ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb0ELi2ELb1ELb0ELb0ELb1EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                static_: 20656,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb0ELi2ELb1ELb0ELb1ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb0ELi2ELb1ELb0ELb1ELb1EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 91,
+                static_: 21552,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb0ELb1ELb0ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb0ELb1ELb0ELb1EEEvNS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 2048,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 96,
+                static_: 20656,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc _ZN9dsv41_mhc11coef_kernelENS_4ArgsE",
+            symbol: "_ZN9dsv41_mhc11coef_kernelENS_4ArgsE",
+            image: "dsv41_mhc",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 18048,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc_pf _ZN12dsv41_mhc_pf11site_kernelILb1ELi2ELb0ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN12dsv41_mhc_pf11site_kernelILb1ELi2ELb0ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc_pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 47872,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 141,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc_pf _ZN12dsv41_mhc_pf11site_kernelILb1ELi2ELb0ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN12dsv41_mhc_pf11site_kernelILb1ELi2ELb0ELb1EEEvNS_4ArgsE",
+            image: "dsv41_mhc_pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 47872,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 144,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc_pf _ZN12dsv41_mhc_pf11site_kernelILb1ELi2ELb1ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN12dsv41_mhc_pf11site_kernelILb1ELi2ELb1ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc_pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 72448,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 141,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc_pf _ZN12dsv41_mhc_pf11site_kernelILb1ELi2ELb1ELb1EEEvNS_4ArgsE",
+            symbol: "_ZN12dsv41_mhc_pf11site_kernelILb1ELi2ELb1ELb1EEEvNS_4ArgsE",
+            image: "dsv41_mhc_pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 72448,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 144,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc_pf _ZN12dsv41_mhc_pf11site_kernelILb0ELi1ELb0ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN12dsv41_mhc_pf11site_kernelILb0ELi1ELb0ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc_pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 47872,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc_pf _ZN12dsv41_mhc_pf11site_kernelILb0ELi1ELb1ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN12dsv41_mhc_pf11site_kernelILb0ELi1ELb1ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc_pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 72448,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc_pf _ZN12dsv41_mhc_pf11site_kernelILb0ELi2ELb0ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN12dsv41_mhc_pf11site_kernelILb0ELi2ELb0ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc_pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 47872,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 150,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_mhc_pf _ZN12dsv41_mhc_pf11site_kernelILb0ELi2ELb1ELb0EEEvNS_4ArgsE",
+            symbol: "_ZN12dsv41_mhc_pf11site_kernelILb0ELi2ELb1ELb0EEEvNS_4ArgsE",
+            image: "dsv41_mhc_pf",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 72448,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 148,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi1ELi8ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi1ELi8ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 103,
+                static_: 2052,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi1ELi4ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi1ELi4ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 87,
+                static_: 2052,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi1ELi8ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi1ELi8ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 84,
+                static_: 2052,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi1ELi4ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi1ELi4ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 84,
+                static_: 2052,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi1ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi1ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 92,
+                static_: 10244,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi1ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi1ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 106,
+                static_: 20484,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi1ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi1ELi4EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 106,
+                static_: 40964,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi1ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi1ELi8EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 103,
+                static_: 40964,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi2ELi8ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi2ELi8ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                static_: 4100,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi2ELi4ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi2ELi4ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                static_: 4100,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi2ELi8ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi2ELi8ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 103,
+                static_: 4100,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi2ELi4ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi2ELi4ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 89,
+                static_: 4100,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi2ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi2ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 116,
+                static_: 10244,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi2ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi2ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 112,
+                static_: 20484,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi2ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi2ELi4EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 112,
+                static_: 40964,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi2ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi2ELi8EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 118,
+                static_: 40964,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi4ELi8ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi4ELi8ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                static_: 8196,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi4ELi4ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi4ELi4ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 8196,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi4ELi8ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi4ELi8ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                static_: 8196,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi4ELi4ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi4ELi4ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                static_: 8196,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi4ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi4ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 191,
+                static_: 10244,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi4ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi4ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 189,
+                static_: 20484,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi4ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi4ELi4EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 189,
+                static_: 40964,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi4ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi4ELi8EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 40964,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi8ELi8ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi8ELi8ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 101,
+                static_: 16388,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi8ELi4ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi8ELi4ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 105,
+                static_: 16388,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi8ELi8ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi8ELi8ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 106,
+                static_: 16388,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi8ELi4ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi8ELi4ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 118,
+                static_: 16388,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi8ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi8ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 142,
+                static_: 5636,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi8ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi8ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 10244,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi8ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi8ELi4EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 20484,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi8ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi8ELi8EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 142,
+                static_: 40964,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi16ELi8ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi16ELi8ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 120,
+                static_: 32772,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi16ELi4ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi16ELi4ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 204,
+                static_: 32772,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi16ELi8ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi16ELi8ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 180,
+                static_: 32772,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi16ELi4ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg11gemv_kernelILi16ELi4ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 216,
+                static_: 32772,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi16ELi1EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi16ELi1EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 202,
+                static_: 5636,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi16ELi2EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi16ELi2EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 64,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 196,
+                static_: 10244,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi16ELi4EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi16ELi4EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 202,
+                static_: 20484,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi16ELi8EEEvNS_4ArgsE",
+            symbol: "_ZN8dsv41_rg13narrow_kernelILi16ELi8EEEvNS_4ArgsE",
+            image: "dsv41_router_gemv",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 204,
+                static_: 40964,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 47104,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 126,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 57344,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 132,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 47104,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 132,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 36864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb0ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 71680,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd18pfd_dequant_kernelILi8ELb0EEEvPKjxxP6__halfi",
+            symbol: "_ZN9dsv41_pfd18pfd_dequant_kernelILi8ELb0EEEvPKjxxP6__halfi",
+            image: "dsv41_pfdense_k8",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 10240,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 47104,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 57344,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 134,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 47104,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 132,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 36864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 32768,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k8",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 71680,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k8 _ZN9dsv41_pfd18pfd_dequant_kernelILi8ELb1EEEvPKjxxP6__halfi",
+            symbol: "_ZN9dsv41_pfd18pfd_dequant_kernelILi8ELb1EEEvPKjxxP6__halfi",
+            image: "dsv41_pfdense_k8",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 10240,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 48640,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 59392,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 134,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 48640,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 43008,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 43008,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 37888,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 126,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 34816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 87,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 73216,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd18pfd_dequant_kernelILi10ELb0EEEvPKjxxP6__halfi",
+            symbol: "_ZN9dsv41_pfd18pfd_dequant_kernelILi10ELb0EEEvPKjxxP6__halfi",
+            image: "dsv41_pfdense_k10",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 31,
+                static_: 10752,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 48640,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 59392,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 136,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 48640,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 43008,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 132,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 43008,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 133,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 37888,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 126,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 34816,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 92,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k10",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 73216,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k10 _ZN9dsv41_pfd18pfd_dequant_kernelILi10ELb1EEEvPKjxxP6__halfi",
+            symbol: "_ZN9dsv41_pfd18pfd_dequant_kernelILi10ELb1EEEvPKjxxP6__halfi",
+            image: "dsv41_pfdense_k10",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 31,
+                static_: 10752,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 50176,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 61440,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 134,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 50176,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 45056,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 45056,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 38912,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 126,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 36864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 87,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 74752,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd18pfd_dequant_kernelILi12ELb0EEEvPKjxxP6__halfi",
+            symbol: "_ZN9dsv41_pfd18pfd_dequant_kernelILi12ELb0EEEvPKjxxP6__halfi",
+            image: "dsv41_pfdense_k12",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 31,
+                static_: 11264,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 50176,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 61440,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 134,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 50176,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 45056,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 45056,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 134,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 38912,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 126,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 36864,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 91,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k12",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 74752,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k12 _ZN9dsv41_pfd18pfd_dequant_kernelILi12ELb1EEEvPKjxxP6__halfi",
+            symbol: "_ZN9dsv41_pfd18pfd_dequant_kernelILi12ELb1EEEvPKjxxP6__halfi",
+            image: "dsv41_pfdense_k12",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 32,
+                static_: 11264,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k16 _ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k16",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 53248,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 132,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k16 _ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k16",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 65536,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 132,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k16 _ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi128ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k16",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 53248,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k16 _ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k16",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k16 _ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k16",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 49152,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k16 _ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi2EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k16",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 126,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k16 _ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k16",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 40960,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 86,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k16 _ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            symbol: "_ZN9dsv41_pfd10pfd_kernelILi16ELb0ENS_3CfgILi256ELi4ELi2ELi2ELi3EEEEEvNS_4ArgsE",
+            image: "dsv41_pfdense_k16",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 77824,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 240,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfdense_k16 _ZN9dsv41_pfd18pfd_dequant_kernelILi16ELb0EEEvPKjxxP6__halfi",
+            symbol: "_ZN9dsv41_pfd18pfd_dequant_kernelILi16ELb0EEEvPKjxxP6__halfi",
+            image: "dsv41_pfdense_k16",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 27,
+                static_: 12288,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_engram_gate _ZN17dsv41_engram_gate16gate_copy_kernelEPxiiPKhxPhxxi",
+            symbol: "_ZN17dsv41_engram_gate16gate_copy_kernelEPxiiPKhxPhxxi",
+            image: "dsv41_engram_gate",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 48,
+                static_: 8,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_l2pace _ZN12dsv41_l2pace12paced_kernelEPKlijmm",
+            symbol: "_ZN12dsv41_l2pace12paced_kernelEPKlijmm",
+            image: "dsv41_l2pace",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_l2pf _ZN6tfl2pf15segments_kernelILb0EEEvPKlij",
+            symbol: "_ZN6tfl2pf15segments_kernelILb0EEEvPKlij",
+            image: "dsv41_l2pf",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_l2pf _ZN6tfl2pf15segments_kernelILb1EEEvPKlij",
+            symbol: "_ZN6tfl2pf15segments_kernelILb1EEEvPKlij",
+            image: "dsv41_l2pf",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_topk_keys _ZN15dsv41_topk_keys11topk_kernelEPKfxiiPfPx",
+            symbol: "_ZN15dsv41_topk_keys11topk_kernelEPKfxiiPfPx",
+            image: "dsv41_topk_keys",
+            threads: 1024,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 9232,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pointwise _ZN15dsv41_pointwise13swiglu_kernelEPKfxS1_xPfxif",
+            symbol: "_ZN15dsv41_pointwise13swiglu_kernelEPKfxS1_xPfxif",
+            image: "dsv41_pointwise",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pointwise _ZN15dsv41_pointwise10add_kernelEPfPKfx",
+            symbol: "_ZN15dsv41_pointwise10add_kernelEPfPKfx",
+            image: "dsv41_pointwise",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pointwise _ZN15dsv41_pointwise15add_bf16_kernelEPKfS1_P13__nv_bfloat16x",
+            symbol: "_ZN15dsv41_pointwise15add_bf16_kernelEPKfS1_P13__nv_bfloat16x",
+            image: "dsv41_pointwise",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 29,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_kvsplit _ZN13dsv41_kvsplit12dense_kernelENS_9DenseArgsE",
+            symbol: "_ZN13dsv41_kvsplit12dense_kernelENS_9DenseArgsE",
+            image: "dsv41_kvsplit",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 34,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_kvsplit _ZN13dsv41_kvsplit13gather_kernelEPKhjPKjjPh",
+            symbol: "_ZN13dsv41_kvsplit13gather_kernelEPKhjPKjjPh",
+            image: "dsv41_kvsplit",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_kvsplit _ZN13dsv41_kvsplit11pack_kernelENS_8PackArgsE",
+            symbol: "_ZN13dsv41_kvsplit11pack_kernelENS_8PackArgsE",
+            image: "dsv41_kvsplit",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 36,
+                static_: 2336,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_kvsplit _ZN13dsv41_kvsplit17dedup_mark_kernelENS_9DedupArgsE",
+            symbol: "_ZN13dsv41_kvsplit17dedup_mark_kernelENS_9DedupArgsE",
+            image: "dsv41_kvsplit",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 36,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_kvsplit _ZN13dsv41_kvsplit18dedup_flags_kernelENS_9DedupArgsE",
+            symbol: "_ZN13dsv41_kvsplit18dedup_flags_kernelENS_9DedupArgsE",
+            image: "dsv41_kvsplit",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 24,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_kvsplit _ZN13dsv41_kvsplit17dedup_pack_kernelENS_9DedupArgsE",
+            symbol: "_ZN13dsv41_kvsplit17dedup_pack_kernelENS_9DedupArgsE",
+            image: "dsv41_kvsplit",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 38,
+                static_: 2336,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_kvsplit _ZN13dsv41_kvsplit16dedup_tok_kernelENS_9DedupArgsE",
+            symbol: "_ZN13dsv41_kvsplit16dedup_tok_kernelENS_9DedupArgsE",
+            image: "dsv41_kvsplit",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 35,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_kvsplit _ZN13dsv41_kvsplit18hist_gather_kernelENS_8HistArgsE",
+            symbol: "_ZN13dsv41_kvsplit18hist_gather_kernelENS_8HistArgsE",
+            image: "dsv41_kvsplit",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 38,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_kvsplit _ZN13dsv41_kvsplit15hist_tok_kernelENS_8HistArgsE",
+            symbol: "_ZN13dsv41_kvsplit15hist_tok_kernelENS_8HistArgsE",
+            image: "dsv41_kvsplit",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 23,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue17embed_send_kernelEPKxiPKtxiiPt",
+            symbol: "_ZN10dsv41_glue17embed_send_kernelEPKxiPKtxiiPt",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 32,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue16embed_sum_kernelEPKtiiiPt",
+            symbol: "_ZN10dsv41_glue16embed_sum_kernelEPKtiiiPt",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue16cast_bf16_kernelEPKfPtx",
+            symbol: "_ZN10dsv41_glue16cast_bf16_kernelEPKfPtx",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 24,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue18kit_weights_kernelEPKfPfx",
+            symbol: "_ZN10dsv41_glue18kit_weights_kernelEPKfPfx",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 24,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue17kit_logits_kernelEPfx",
+            symbol: "_ZN10dsv41_glue17kit_logits_kernelEPfx",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue16positions_kernelEiiPiPxS0_",
+            symbol: "_ZN10dsv41_glue16positions_kernelEiiPiPxS0_",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 12,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue18gather_cols_kernelEPKtiiiPt",
+            symbol: "_ZN10dsv41_glue18gather_cols_kernelEPKtiiiPt",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue12carry_kernelEPKtxPKiiiPf",
+            symbol: "_ZN10dsv41_glue12carry_kernelEPKtxPKiiiPf",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue20positions_dev_kernelEPKiiPiPxS2_",
+            symbol: "_ZN10dsv41_glue20positions_dev_kernelEPKiiPiPxS2_",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 12,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue16widen_f32_kernelEPKtPfx",
+            symbol: "_ZN10dsv41_glue16widen_f32_kernelEPKtPfx",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue15ds_cands_kernelEPKfxiiiPf",
+            symbol: "_ZN10dsv41_glue15ds_cands_kernelEPKfxiiiPf",
+            image: "dsv41_glue",
+            threads: 1024,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 44,
+                static_: 2080,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue16pick_pack_kernelEPKfPKxixPd",
+            symbol: "_ZN10dsv41_glue16pick_pack_kernelEPKfPKxixPd",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 14,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue17pick_merge_kernelEPKdiiPKxxPx",
+            symbol: "_ZN10dsv41_glue17pick_merge_kernelEPKdiiPKxxPx",
+            image: "dsv41_glue",
+            threads: 1024,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 23,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue15ds_stage_kernelEPKxiPxPiiiixiiiiiii",
+            symbol: "_ZN10dsv41_glue15ds_stage_kernelEPKxiPxPiiiixiiiiiii",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue21ds_accept_rows_kernelEPKxS1_S1_iPx",
+            symbol: "_ZN10dsv41_glue21ds_accept_rows_kernelEPKxS1_S1_iPx",
+            image: "dsv41_glue",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue20ds_stage_rows_kernelEPKxS1_iPxPiiiiiiiiiii",
+            symbol: "_ZN10dsv41_glue20ds_stage_rows_kernelEPKxS1_iPxPiiiiiiiiiii",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_glue _ZN10dsv41_glue16vs_choose_kernelEPKfiiiiyxidddPx",
+            symbol: "_ZN10dsv41_glue16vs_choose_kernelEPKfiiiiyxidddPx",
+            image: "dsv41_glue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 60,
+                static_: 24576,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfglue _ZN12dsv41_pfglue20top_positions_kernelEPKxxiiPi",
+            symbol: "_ZN12dsv41_pfglue20top_positions_kernelEPKxxiiPi",
+            image: "dsv41_pfglue",
+            threads: 1024,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 46,
+                static_: 9244,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfglue _ZN12dsv41_pfglue16cand_keys_kernelEPKixiiiPi",
+            symbol: "_ZN12dsv41_pfglue16cand_keys_kernelEPKixiiiPi",
+            image: "dsv41_pfglue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfglue _ZN12dsv41_pfglue13counts_kernelEPKiiPKxiiPi",
+            symbol: "_ZN12dsv41_pfglue13counts_kernelEPKiiPKxiiPi",
+            image: "dsv41_pfglue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfglue _ZN12dsv41_pfglue15gm_picks_kernelEPKiPKfiiiPiPf",
+            symbol: "_ZN12dsv41_pfglue15gm_picks_kernelEPKiPKfiiiPiPf",
+            image: "dsv41_pfglue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 32,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfglue _ZN12dsv41_pfglue17width_mask_kernelEPKixS1_iiPi",
+            symbol: "_ZN12dsv41_pfglue17width_mask_kernelEPKixS1_iiPi",
+            image: "dsv41_pfglue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfglue _ZN12dsv41_pfglue19f64_bf16_f32_kernelEPKdPfx",
+            symbol: "_ZN12dsv41_pfglue19f64_bf16_f32_kernelEPKdPfx",
+            image: "dsv41_pfglue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfglue _ZN12dsv41_pfglue16widen_cat_kernelEPKtS1_iiPf",
+            symbol: "_ZN12dsv41_pfglue16widen_cat_kernelEPKtS1_iiPf",
+            image: "dsv41_pfglue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_pfglue _ZN12dsv41_pfglue16ring_copy_kernelEPKhiPhixxx",
+            symbol: "_ZN12dsv41_pfglue16ring_copy_kernelEPKhiPhixxx",
+            image: "dsv41_pfglue",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 36,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_kv_glue kv_norm_store",
+            symbol: "kv_norm_store",
+            image: "dsv41_kv_glue",
+            threads: 128,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 1056,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_sampling _ZN14dsv41_sampling12stats_kernelEPKfxidPd",
+            symbol: "_ZN14dsv41_sampling12stats_kernelEPKfxidPd",
+            image: "dsv41_sampling",
+            threads: 1024,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 43,
+                static_: 264,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_sampling _ZN14dsv41_sampling11pack_kernelEPKfPKxiiPf",
+            symbol: "_ZN14dsv41_sampling11pack_kernelEPKfPKxiiPf",
+            image: "dsv41_sampling",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 18,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_sampling dsv41_sampling_stats_max",
+            symbol: "dsv41_sampling_stats_max",
+            image: "dsv41_sampling",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_sampling dsv41_sampling_stats_sum",
+            symbol: "dsv41_sampling_stats_sum",
+            image: "dsv41_sampling",
+            threads: 256,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 38,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "dsv41_sampling dsv41_sampling_stats_fin",
+            symbol: "dsv41_sampling_stats_fin",
+            image: "dsv41_sampling",
+            threads: 32,
+            cluster: 1,
+            min_sm: 121,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_rot_in",
+            symbol: "tf_exl3_rot_in",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_2_2_4",
+            symbol: "tf_exl3_linear_2_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_4_2_4",
+            symbol: "tf_exl3_linear_4_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_6_2_4",
+            symbol: "tf_exl3_linear_6_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_8_2_4",
+            symbol: "tf_exl3_linear_8_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_10_2_4",
+            symbol: "tf_exl3_linear_10_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_12_2_4",
+            symbol: "tf_exl3_linear_12_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_14_2_4",
+            symbol: "tf_exl3_linear_14_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_16_2_4",
+            symbol: "tf_exl3_linear_16_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_3_2_4",
+            symbol: "tf_exl3_linear_3_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_5_2_4",
+            symbol: "tf_exl3_linear_5_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_7_2_4",
+            symbol: "tf_exl3_linear_7_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_9_2_4",
+            symbol: "tf_exl3_linear_9_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_11_2_4",
+            symbol: "tf_exl3_linear_11_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_13_2_4",
+            symbol: "tf_exl3_linear_13_2_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_2_1_4",
+            symbol: "tf_exl3_linear_2_1_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_4_1_4",
+            symbol: "tf_exl3_linear_4_1_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_6_1_4",
+            symbol: "tf_exl3_linear_6_1_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_8_1_4",
+            symbol: "tf_exl3_linear_8_1_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_10_1_4",
+            symbol: "tf_exl3_linear_10_1_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_12_1_4",
+            symbol: "tf_exl3_linear_12_1_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_14_1_4",
+            symbol: "tf_exl3_linear_14_1_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_16_1_4",
+            symbol: "tf_exl3_linear_16_1_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_2_0_4",
+            symbol: "tf_exl3_linear_2_0_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_4_0_4",
+            symbol: "tf_exl3_linear_4_0_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_6_0_4",
+            symbol: "tf_exl3_linear_6_0_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_8_0_4",
+            symbol: "tf_exl3_linear_8_0_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_10_0_4",
+            symbol: "tf_exl3_linear_10_0_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_12_0_4",
+            symbol: "tf_exl3_linear_12_0_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_14_0_4",
+            symbol: "tf_exl3_linear_14_0_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_16_0_4",
+            symbol: "tf_exl3_linear_16_0_4",
+            image: "exl3_linear",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 16384,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_2_2_8",
+            symbol: "tf_exl3_linear_2_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_4_2_8",
+            symbol: "tf_exl3_linear_4_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_6_2_8",
+            symbol: "tf_exl3_linear_6_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_8_2_8",
+            symbol: "tf_exl3_linear_8_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_10_2_8",
+            symbol: "tf_exl3_linear_10_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_12_2_8",
+            symbol: "tf_exl3_linear_12_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_14_2_8",
+            symbol: "tf_exl3_linear_14_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_16_2_8",
+            symbol: "tf_exl3_linear_16_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_3_2_8",
+            symbol: "tf_exl3_linear_3_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_5_2_8",
+            symbol: "tf_exl3_linear_5_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_7_2_8",
+            symbol: "tf_exl3_linear_7_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_9_2_8",
+            symbol: "tf_exl3_linear_9_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_11_2_8",
+            symbol: "tf_exl3_linear_11_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_13_2_8",
+            symbol: "tf_exl3_linear_13_2_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_2_1_8",
+            symbol: "tf_exl3_linear_2_1_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_4_1_8",
+            symbol: "tf_exl3_linear_4_1_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_6_1_8",
+            symbol: "tf_exl3_linear_6_1_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_8_1_8",
+            symbol: "tf_exl3_linear_8_1_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_10_1_8",
+            symbol: "tf_exl3_linear_10_1_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_12_1_8",
+            symbol: "tf_exl3_linear_12_1_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_14_1_8",
+            symbol: "tf_exl3_linear_14_1_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_16_1_8",
+            symbol: "tf_exl3_linear_16_1_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_2_0_8",
+            symbol: "tf_exl3_linear_2_0_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_4_0_8",
+            symbol: "tf_exl3_linear_4_0_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_6_0_8",
+            symbol: "tf_exl3_linear_6_0_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_8_0_8",
+            symbol: "tf_exl3_linear_8_0_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_10_0_8",
+            symbol: "tf_exl3_linear_10_0_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_12_0_8",
+            symbol: "tf_exl3_linear_12_0_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_14_0_8",
+            symbol: "tf_exl3_linear_14_0_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_linear tf_exl3_linear_16_0_8",
+            symbol: "tf_exl3_linear_16_0_8",
+            image: "exl3_linear",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 32768,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_experts tf_exl3_group",
+            symbol: "tf_exl3_group",
+            image: "exl3_experts",
+            threads: 1024,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 49152,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_experts tf_exl3_experts_rot_in",
+            symbol: "tf_exl3_experts_rot_in",
+            image: "exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_experts tf_exl3_grouped_0",
+            symbol: "tf_exl3_grouped_0",
+            image: "exl3_experts",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_experts tf_exl3_grouped_1",
+            symbol: "tf_exl3_grouped_1",
+            image: "exl3_experts",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_experts tf_exl3_grouped_2",
+            symbol: "tf_exl3_grouped_2",
+            image: "exl3_experts",
+            threads: 128,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_experts tf_exl3_gateup_epilogue",
+            symbol: "tf_exl3_gateup_epilogue",
+            image: "exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_experts tf_exl3_down_combine",
+            symbol: "tf_exl3_down_combine",
+            image: "exl3_experts",
+            threads: 1024,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_experts tf_exl3_plan_rotate",
+            symbol: "tf_exl3_plan_rotate",
+            image: "exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_experts tf_exl3_plan_finish",
+            symbol: "tf_exl3_plan_finish",
+            image: "exl3_experts",
+            threads: 32,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_candidate tf_exl3_rotate_f",
+            symbol: "tf_exl3_rotate_f",
+            image: "exl3_candidate",
+            threads: 32,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_candidate tf_exl3_rotate_h",
+            symbol: "tf_exl3_rotate_h",
+            image: "exl3_candidate",
+            threads: 32,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_candidate tf_exl3_codebook",
+            symbol: "tf_exl3_codebook",
+            image: "exl3_candidate",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_candidate tf_exl3_unpack",
+            symbol: "tf_exl3_unpack",
+            image: "exl3_candidate",
+            threads: 32,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_candidate tf_exl3_tc_0",
+            symbol: "tf_exl3_tc_0",
+            image: "exl3_candidate",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_candidate tf_exl3_tc_1",
+            symbol: "tf_exl3_tc_1",
+            image: "exl3_candidate",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_candidate tf_exl3_tc_2",
+            symbol: "tf_exl3_tc_2",
+            image: "exl3_candidate",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_candidate tf_exl3_prompt_0",
+            symbol: "tf_exl3_prompt_0",
+            image: "exl3_candidate",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_candidate tf_exl3_prompt_1",
+            symbol: "tf_exl3_prompt_1",
+            image: "exl3_candidate",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "exl3_candidate tf_exl3_prompt_2",
+            symbol: "tf_exl3_prompt_2",
+            image: "exl3_candidate",
+            threads: 256,
+            cluster: 1,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        geometry_pending: false,
+        ..CudaRecord::default()
+    },
+        ]
+    }
+}

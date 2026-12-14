@@ -482,9 +482,55 @@ pub fn landed_cuda() -> Vec<CudaRecord> {
     out
 }
 
+/// DeepSeek V4.1's own pending records: the family's records the common
+/// registry does not already own.
+///
+/// Upstream: `registry_joins.zig:201  pub const dsv41_pending`.
+// Hand-written: the join calls `registry_union.extra`, which the generator
+// does not express.
+pub fn dsv41_pending() -> Vec<CudaRecord> {
+    let prior = landed_cuda();
+    let mut additional =
+        crate::contract::registry_family_records::dsv41_pending_1::records().to_vec();
+    additional
+        .extend_from_slice(&crate::contract::registry_family_records::dsv41_pending_2::records());
+    crate::contract::registry_union::extra(&prior, &additional)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The dsv41 join keeps only records the common registry does not own,
+    /// in their order.
+    #[test]
+    fn the_dsv41_join_adds_only_unowned_records() {
+        let prior = landed_cuda();
+        let mut additional =
+            crate::contract::registry_family_records::dsv41_pending_1::records().to_vec();
+        additional.extend_from_slice(
+            &crate::contract::registry_family_records::dsv41_pending_2::records(),
+        );
+        let joined = dsv41_pending();
+        assert!(!joined.is_empty());
+        let owned = additional
+            .iter()
+            .filter(|r| {
+                prior.iter().any(|p| {
+                    p.launch.image == r.launch.image && p.launch.symbol == r.launch.symbol
+                })
+            })
+            .count();
+        assert_eq!(joined.len() + owned, additional.len());
+        let mut at = 0;
+        for r in &joined {
+            let next = additional[at..]
+                .iter()
+                .position(|a| a == r)
+                .expect("a joined record comes from the additional list");
+            at += next + 1;
+        }
+    }
 
     /// Every join holds exactly its components.
     #[test]
