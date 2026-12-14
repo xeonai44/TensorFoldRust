@@ -105,6 +105,10 @@ pub struct Taken {
 pub struct Buffers {
     pub hidden: usize,
     pub neurons: usize,
+    /// The layers a pocket learns at (the layout's), its slots in order.
+    pub moe: Vec<usize>,
+    /// The model's layers, as the layout gives them.
+    pub layers: usize,
     pub up: Vec<f32>,
     pub down: Vec<f32>,
     pub gate: Vec<f32>,
@@ -126,6 +130,8 @@ impl Buffers {
         Buffers {
             hidden,
             neurons,
+            moe: Vec::new(),
+            layers: 0,
             up: vec![0.0; rows],
             down: vec![0.0; rows],
             gate: vec![0.0; rows],
