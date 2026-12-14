@@ -7258,3 +7258,11 @@ Gate: living 29 / 0, workspace 2699 / 0, strict all-target clippy clean, check c
 `living/pocket_locate.zig` (its selection and state) → `crates/living/src/pocket_locate.rs`: the placement's floor, ceiling and question count, the probe's layer/row, the per-lesson state, and `select` -- largest positive drops first, at least two and at most ten layers, ties to the earlier layer, non-finite scores refused and a pocket below the floor refused; a `LocateError` enum implements `Error`. `logit`, `answers` and `once` read the owner and the trainer and follow with them. Upstream's selection walk is mirrored; the probe half of the same test needs the owner.
 
 Gate: living 30 / 0, workspace 2700 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-sixth tranche of the synced census -- the key selection log)
+
+`living/pocket.zig`'s key fields → `crates/living/src/pocket.rs`: the open fact's `mode` (now defaulting to auto) and `valuing`.
+
+`living/pocket_selection.zig` → `crates/living/src/pocket_selection.rs`: the line a lesson logs on its key selection -- the subject rows over the asked ones and the value rows over the answered ones, counted by a private helper, printed to stderr (the crate has no logging framework) with the mode and whether value neurons are enabled. Upstream's walk needs the owner's `pickSplit` (unported); the port pins the counting it reads.
+
+Gate: living 31 / 0, workspace 2701 / 0, strict all-target clippy clean, check clean, doc clean.
