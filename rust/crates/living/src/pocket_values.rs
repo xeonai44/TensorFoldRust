@@ -399,16 +399,6 @@ fn draw_keyed(p: &mut Buffers) -> Result<usize, ValueError<()>> {
     Err(ValueError::NoKeyedAnswers)
 }
 
-/// The first neuron row of each layer that the forward starts from.
-fn open<T: ValueTrainer>(p: &Buffers, t: &mut T) {
-    let mut from = vec![u32::MAX; p.layers];
-    for x in &p.taken {
-        let l = p.moe[x.slot];
-        from[l] = from[l].min(x.neuron as u32);
-    }
-    t.set_from(&from);
-}
-
 /// The fitted outputs into the pocket and the forward: the open fact's
 /// neurons, then the earlier ones fitted with them.
 fn put<T, H>(
@@ -674,7 +664,7 @@ where
     // the neurons as they are now in the forward, the open fact's scaled on
     // each answer's rows
     put::<T, H>(p, host, family, &vals)?;
-    open(p, t);
+    p.open(t);
     let mut seqs: Vec<Seq<'_>> = drawn.iter().map(Drawn::seq).collect();
     let which: Vec<usize> = drawn.iter().map(|dr| dr.which).collect();
     {
