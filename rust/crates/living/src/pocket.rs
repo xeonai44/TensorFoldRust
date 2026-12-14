@@ -66,6 +66,51 @@ pub struct FitInput<'a> {
     pub family: &'a crate::family::Family,
 }
 
+/// The trainer surface the lesson dispatcher drives.
+pub trait LessonTrainer:
+    crate::pocket_read::ReadPass + crate::pocket_locate::LocateTrainer + crate::pocket_values::ValueTrainer
+{
+    /// The trainer's passes and rows so far.
+    fn count(&self) -> crate::pocket_clock::Count;
+}
+
+/// Why a lesson step failed.
+///
+/// Upstream: `pocket.zig:325  step`'s error set.
+#[derive(Debug)]
+pub enum StepError<E> {
+    /// The read phase's refusal.
+    Read(E),
+    /// The placement's.
+    Locate(crate::pocket_locate::LocatePassError<E>),
+    /// The fit's.
+    Place(crate::pocket_place::PlaceError<E>),
+    /// The values or check phase's.
+    Values(crate::pocket_values::ValueError<E>),
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for StepError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StepError::Read(e) => write!(f, "{e}"),
+            StepError::Locate(e) => write!(f, "{e}"),
+            StepError::Place(e) => write!(f, "{e}"),
+            StepError::Values(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for StepError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            StepError::Read(e) => Some(e),
+            StepError::Locate(e) => Some(e),
+            StepError::Place(e) => Some(e),
+            StepError::Values(e) => Some(e),
+        }
+    }
+}
+
 /// One lesson's examples, as [`Buffers::begin`] takes them.
 #[derive(Clone, Copy, Debug)]
 pub struct Lesson<'a> {
@@ -757,6 +802,62 @@ impl Buffers {
         Ok(())
     }
 
+    /// One unit: a read, the fits, an output answer or a held-out answer
+    /// judged; true once the neurons are judged.
+    ///
+    /// Upstream: `pocket.zig:325  pub fn step`.
+    ///
+    /// # Errors
+    /// The read, placement, fit or values step's refusal.
+    pub fn step<T, H>(
+        &mut self,
+        t: &mut T,
+        host: &mut H,
+        family: &crate::family::Family,
+    ) -> Result<bool, StepError<<T as crate::pocket_pack::PackedTrainer>::Error>>
+    where
+        T: LessonTrainer,
+        H: PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+    {
+        use crate::pocket_clock::Part;
+        let part = match self.phase {
+            Phase::Read => Part::Read,
+            Phase::Fit => Part::Fit,
+            Phase::Values => {
+                if self.values.judging {
+                    Part::Judge
+                } else {
+                    Part::Values
+                }
+            }
+            Phase::Check => Part::Check,
+            Phase::Done => return Ok(true),
+        };
+        let t0 = crate::pocket_clock::now();
+        let before = t.count();
+        let done = match self.phase {
+            Phase::Read => crate::pocket_read::once(self, t).map_err(StepError::Read)?,
+            Phase::Fit => {
+                if crate::pocket_locate::once(self, t).map_err(StepError::Locate)? {
+                    crate::pocket_place::all(self, host, family).map_err(StepError::Place)?
+                } else {
+                    false
+                }
+            }
+            Phase::Values => crate::pocket_values::value_once(self, t, host, family)
+                .map_err(StepError::Values)?,
+            Phase::Check => crate::pocket_values::check_once(self, t, host, family)
+                .map_err(StepError::Values)?,
+            Phase::Done => true,
+        };
+        self.clock
+            .add(part, crate::pocket_clock::now() - t0, before, t.count());
+        if self.phase == Phase::Done {
+            self.clock.end();
+        }
+        Ok(done)
+    }
+
     /// Starts a lesson over the given examples: loads the pocket, checkpoints
     /// it, plans its key split and read phase.
     ///
@@ -1172,6 +1273,201 @@ fn legacy_candidate(l: usize, layers: usize, key: Key) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    struct NoHost;
+
+    impl PocketHost for NoHost {
+        type Error = ();
+
+        fn pocket(&mut self, _: u32, _: &[f32], _: &[f32], _: usize) -> Result<(), ()> {
+            Ok(())
+        }
+
+        fn pocket_swiglu(
+            &mut self,
+            _: u32,
+            _: &[f32],
+            _: &[f32],
+            _: &[f32],
+            _: usize,
+        ) -> Result<(), ()> {
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct LessonFake {
+        spans: Vec<crate::train_mode::Span>,
+        normed: Vec<u16>,
+        push: Vec<f32>,
+        delta: Vec<f32>,
+        probe: crate::pocket_locate::Probe,
+        passes: usize,
+    }
+
+    impl crate::pocket_pack::PackedTrainer for LessonFake {
+        type Error = ();
+
+        fn packs(&self) -> bool {
+            true
+        }
+
+        fn span_count(&self) -> usize {
+            self.spans.len()
+        }
+
+        fn pack(&self) -> usize {
+            64
+        }
+
+        fn pass(
+            &mut self,
+            _seqs: &[crate::train_mode::Seq<'_>],
+            _mode: crate::train_mode::Mode,
+            _turn: crate::lesson_route::Turn,
+            out: &mut [crate::train_mode::Result],
+        ) -> Result<(), ()> {
+            self.passes += 1;
+            for o in out {
+                *o = crate::train_mode::Result::default();
+            }
+            Ok(())
+        }
+    }
+
+    impl crate::pocket_read::ReadTrainer for LessonFake {
+        fn normed(&self, _layer: usize, row: usize) -> &[u16] {
+            &self.normed[row..row + 1]
+        }
+    }
+
+    impl crate::pocket_prefix::PrefixTrainer for LessonFake {
+        fn prefixes_most(&self) -> usize {
+            8
+        }
+
+        fn prefix_slots(&mut self, _n: u32) -> Result<(), ()> {
+            Ok(())
+        }
+
+        fn normed(&self, layer: usize, row: usize) -> &[u16] {
+            crate::pocket_read::ReadTrainer::normed(self, layer, row)
+        }
+    }
+
+    impl crate::pocket_read::ReadPass for LessonFake {
+        fn pass_spans(&self) -> &[crate::train_mode::Span] {
+            &self.spans
+        }
+
+        fn tap_rows(
+            &mut self,
+            _ids: &[u32],
+            _context: usize,
+            _want: &[u32],
+            _moe: &[usize],
+            _out: &mut [u16],
+        ) -> Result<(), ()> {
+            Ok(())
+        }
+    }
+
+    impl crate::pocket_locate::LocateTrainer for LessonFake {
+        fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
+            &mut self.probe
+        }
+
+        fn causal_logit(
+            &mut self,
+            _ex: &Example<'_>,
+            _layer: Option<usize>,
+            _row: usize,
+        ) -> Result<f32, ()> {
+            Ok(0.0)
+        }
+    }
+
+    impl crate::pocket_values::ValueTrainer for LessonFake {
+        fn push_at(&self, _i: usize, _key: usize, _layer: usize) -> &[f32] {
+            &self.push
+        }
+
+        fn delta_at(&mut self, _i: usize, _key: usize, _layer: usize) -> &mut [f32] {
+            &mut self.delta
+        }
+
+        fn gate_at(&self, _layer: usize, _row: usize) -> f32 {
+            0.0
+        }
+
+        fn residual(&self, _layer: usize, _row: usize) -> &[u16] {
+            &self.normed
+        }
+
+        fn set_from(&mut self, _from: &[u32]) {}
+
+        fn set_nudge(&mut self, _nudge: crate::train_mode::Nudge) {}
+
+        fn step(
+            &mut self,
+            _ids: &[u32],
+            _start: usize,
+            _mode: crate::train_mode::Mode,
+            _turn: crate::lesson_route::Turn,
+        ) -> Result<crate::train_mode::Result, ()> {
+            Ok(crate::train_mode::Result::default())
+        }
+
+        fn pass_spans(&self) -> &[crate::train_mode::Span] {
+            &self.spans
+        }
+    }
+
+    impl LessonTrainer for LessonFake {
+        fn count(&self) -> crate::pocket_clock::Count {
+            crate::pocket_clock::Count {
+                passes: self.passes,
+                rows: 0,
+            }
+        }
+    }
+
+    /// The dispatcher routes one read step and stops at done.
+    #[test]
+    fn a_lesson_step_dispatches_by_phase() {
+        let ids = [0u32, 1, 2, 3];
+        let ex = Example {
+            ids: &ids,
+            start: 3,
+            decide: 2,
+            subject: 1,
+            ..Example::default()
+        };
+        let mut p = Buffers::new(1, 1, 1);
+        p.moe.push(0);
+        p.layers = 1;
+        p.answered.push(Owned::from(&ex));
+        p.split = [1, 0, 0];
+        p.phase = Phase::Read;
+        let mut t = LessonFake {
+            spans: vec![crate::train_mode::Span::default()],
+            normed: vec![0x3f80; 8],
+            push: vec![1.0],
+            delta: vec![0.0],
+            ..LessonFake::default()
+        };
+        let mut host = NoHost;
+        assert!(!p
+            .step(&mut t, &mut host, &crate::families::NEMOTRON_H)
+            .expect("a step"));
+        assert_eq!(t.passes, 1);
+        assert_eq!(p.phase, Phase::Read);
+        p.phase = Phase::Done;
+        assert!(p
+            .step(&mut t, &mut host, &crate::families::NEMOTRON_H)
+            .expect("done"));
+    }
 
     /// A read row is keyed by its own key, else steady or other.
     #[test]
