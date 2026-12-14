@@ -13550,12 +13550,151 @@ pub mod ricursive_attn_records {
 }
 
 /// Upstream: `qwen_int8_tiles_records.zig`.
+/// w4a8_prefill.cu's smaller prompt tiles.
+///
+/// Upstream: `qwen_int8_tiles_records.zig`.
 pub mod qwen_int8_tiles_records {
     use super::*;
 
-    /// Upstream: `qwen_int8_tiles_records.zig` `pub const records`.
-    pub fn records() -> [CudaRecord; 0] {
-        []
+    /// Upstream: `qwen_int8_tiles_records.zig:11  pub const records`.
+    pub fn records() -> [CudaRecord; 3] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "w4a8_prefill tf_w4a8_prefill_m64",
+            symbol: "tf_w4a8_prefill_m64",
+            image: "w4a8_prefill",
+            threads: 256,
+            dynamic: 36864,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 147,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 147,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 147,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 125,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 125,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "w4a8_prefill tf_w4a8_prefill_m32",
+            symbol: "tf_w4a8_prefill_m32",
+            image: "w4a8_prefill",
+            threads: 256,
+            dynamic: 27648,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 118,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 118,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 118,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 76,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 76,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "w4a8_prefill tf_w4a8_prefill_m16",
+            symbol: "tf_w4a8_prefill_m16",
+            image: "w4a8_prefill",
+            threads: 128,
+            dynamic: 13824,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 96,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 96,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 96,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 72,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 72,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+        ]
     }
 }
 
@@ -14304,7 +14443,7 @@ mod batch_tests {
         assert_eq!(moss_image_encoder_records::records().len(), 9);
         assert_eq!(glm_kv_pending::records().len(), 3);
         assert_eq!(ricursive_attn_records::cuda().len(), 2);
-        assert_eq!(qwen_int8_tiles_records::records().len(), 0);
+        assert_eq!(qwen_int8_tiles_records::records().len(), 3);
         assert_eq!(hy4_engram_fp8_records::cuda().len(), 3);
         assert_eq!(ricursive_cuda_records::cuda().len(), 4);
         assert_eq!(ricursive_prep_records::cuda().len(), 2);
@@ -14312,12 +14451,148 @@ mod batch_tests {
 }
 
 /// Upstream: `qwen4_moe_records.zig`.
+/// Routed Qwen4 kernels in the HC image.
+///
+/// Upstream: `qwen4_moe_records.zig`.
 pub mod qwen4_moe_records {
     use super::*;
 
-    /// Upstream: `qwen4_moe_records.zig` `pub const cuda`.
-    pub fn cuda() -> [CudaRecord; 0] {
-        []
+    /// Upstream: `qwen4_moe_records.zig:8  pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 11] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qwen4_hc q4_exlr8_jobs",
+            symbol: "q4_exlr8_jobs",
+            image: "qwen4_hc",
+            threads: 32,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qwen4_hc q4_route",
+            symbol: "q4_route",
+            image: "qwen4_hc",
+            threads: 1,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qwen4_hc q4_route_bad_nan",
+            symbol: "q4_route_bad_nan",
+            image: "qwen4_hc",
+            threads: 1,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qwen4_hc q4_route_bad_repeat",
+            symbol: "q4_route_bad_repeat",
+            image: "qwen4_hc",
+            threads: 1,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qwen4_hc q4_route_bad_tail",
+            symbol: "q4_route_bad_tail",
+            image: "qwen4_hc",
+            threads: 1,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qwen4_hc q4_route_bad_sums",
+            symbol: "q4_route_bad_sums",
+            image: "qwen4_hc",
+            threads: 1,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qwen4_hc q4_mix",
+            symbol: "q4_mix",
+            image: "qwen4_hc",
+            threads: 128,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qwen4_hc q4_mix_bad_nan",
+            symbol: "q4_mix_bad_nan",
+            image: "qwen4_hc",
+            threads: 128,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qwen4_hc q4_mix_bad_repeat",
+            symbol: "q4_mix_bad_repeat",
+            image: "qwen4_hc",
+            threads: 128,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qwen4_hc q4_mix_bad_tail",
+            symbol: "q4_mix_bad_tail",
+            image: "qwen4_hc",
+            threads: 128,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "qwen4_hc q4_mix_bad_sums",
+            symbol: "q4_mix_bad_sums",
+            image: "qwen4_hc",
+            threads: 128,
+            ..CudaLaunch::default()
+        },
+        usage: NONE,
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+        ]
     }
 }
 
@@ -15107,12 +15382,392 @@ pub mod flashnext_pages_pending {
 }
 
 /// Upstream: `qwen_prompt_coop_records.zig`.
+/// prefill_attention_coop.cuh's launches.
+///
+/// Upstream: `qwen_prompt_coop_records.zig`.
 pub mod qwen_prompt_coop_records {
     use super::*;
 
-    /// Upstream: `qwen_prompt_coop_records.zig` `pub const records`.
-    pub fn records() -> [CudaRecord; 0] {
-        []
+    /// Upstream: `qwen_prompt_coop_records.zig:14  pub const records`.
+    pub fn records() -> [CudaRecord; 8] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt coop P4 C2, whole window",
+            symbol: "_ZN25tf_prefill_attention_coop11coop_kernelILi4ELi2ELb0EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifiPKixi",
+            image: "prefill_attention",
+            threads: 256,
+            dynamic: 54784,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 135,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 135,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 160,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 160,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt coop P4 C2, pages",
+            symbol: "_ZN25tf_prefill_attention_coop11coop_kernelILi4ELi2ELb1EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifiPKixi",
+            image: "prefill_attention",
+            threads: 256,
+            dynamic: 54784,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 137,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 137,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 137,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt coop P4 C3, whole window",
+            symbol: "_ZN25tf_prefill_attention_coop11coop_kernelILi4ELi3ELb0EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifiPKixi",
+            image: "prefill_attention",
+            threads: 384,
+            dynamic: 65792,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 153,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 153,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt coop P4 C3, pages",
+            symbol: "_ZN25tf_prefill_attention_coop11coop_kernelILi4ELi3ELb1EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifiPKixi",
+            image: "prefill_attention",
+            threads: 384,
+            dynamic: 65792,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 126,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 126,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 128,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 154,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 154,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt coop P2 C4, whole window",
+            symbol: "_ZN25tf_prefill_attention_coop11coop_kernelILi2ELi4ELb0EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifiPKixi",
+            image: "prefill_attention",
+            threads: 256,
+            dynamic: 76288,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 182,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 182,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 177,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 206,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 206,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt coop P2 C4, pages",
+            symbol: "_ZN25tf_prefill_attention_coop11coop_kernelILi2ELi4ELb1EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifiPKixi",
+            image: "prefill_attention",
+            threads: 256,
+            dynamic: 76288,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 183,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 183,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 180,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 212,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 212,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt coop P2 C6, whole window",
+            symbol: "_ZN25tf_prefill_attention_coop11coop_kernelILi2ELi6ELb0EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifiPKixi",
+            image: "prefill_attention",
+            threads: 384,
+            dynamic: 98048,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 166,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt coop P2 C6, pages",
+            symbol: "_ZN25tf_prefill_attention_coop11coop_kernelILi2ELi6ELb1EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifiPKixi",
+            image: "prefill_attention",
+            threads: 384,
+            dynamic: 98048,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 166,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+        ]
     }
 }
 
@@ -16699,12 +17354,298 @@ pub mod penalty_sampling_records {
 }
 
 /// Upstream: `qwen_prompt_split_records.zig`.
+/// prefill_attention_split.cuh's launches.
+///
+/// Upstream: `qwen_prompt_split_records.zig`.
 pub mod qwen_prompt_split_records {
     use super::*;
 
-    /// Upstream: `qwen_prompt_split_records.zig` `pub const records`.
-    pub fn records() -> [CudaRecord; 0] {
-        []
+    /// Upstream: `qwen_prompt_split_records.zig:17  pub const records`.
+    pub fn records() -> [CudaRecord; 8] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt split maxima, whole window",
+            symbol: "_ZN16tf_prefill_split13scores_kernelILi0ELb0EEEvPK13__nv_bfloat16PKhS5_PKfS7_iiiiifiPKixiiiiiPfS7_PjSA_",
+            image: "prefill_attention",
+            threads: 192,
+            dynamic: 81920,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 165,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 165,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 150,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 144,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 144,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt split maxima, pages",
+            symbol: "_ZN16tf_prefill_split13scores_kernelILi0ELb1EEEvPK13__nv_bfloat16PKhS5_PKfS7_iiiiifiPKixiiiiiPfS7_PjSA_",
+            image: "prefill_attention",
+            threads: 192,
+            dynamic: 81920,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 165,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 165,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 150,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 138,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 138,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt split weights, whole window",
+            symbol: "_ZN16tf_prefill_split13scores_kernelILi1ELb0EEEvPK13__nv_bfloat16PKhS5_PKfS7_iiiiifiPKixiiiiiPfS7_PjSA_",
+            image: "prefill_attention",
+            threads: 192,
+            dynamic: 81920,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 151,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 151,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 150,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 152,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 152,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt split weights, pages",
+            symbol: "_ZN16tf_prefill_split13scores_kernelILi1ELb1EEEvPK13__nv_bfloat16PKhS5_PKfS7_iiiiifiPKixiiiiiPfS7_PjSA_",
+            image: "prefill_attention",
+            threads: 192,
+            dynamic: 81920,
+            opt_in: true,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 151,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 151,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 151,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 153,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 153,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt split chain, whole window",
+            symbol: "_ZN16tf_prefill_split12chain_kernelILb0EEEvPK13__nv_bfloat16PKhS5_PKfS7_iiiiifiPKixiiiiPKjS7_S7_PS1_",
+            image: "prefill_attention",
+            threads: 192,
+            dynamic: 8192,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 80,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt split chain, pages",
+            symbol: "_ZN16tf_prefill_split12chain_kernelILb1EEEvPK13__nv_bfloat16PKhS5_PKfS7_iiiiifiPKixiiiiPKjS7_S7_PS1_",
+            image: "prefill_attention",
+            threads: 192,
+            dynamic: 8192,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 80,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 80,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 82,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt split scan",
+            symbol: "_ZN16tf_prefill_split11scan_kernelEPKfPfS2_iii",
+            image: "prefill_attention",
+            threads: 128,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 39,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 44,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 44,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "prompt split diff",
+            symbol: "_ZN16tf_prefill_split11diff_kernelEPKtS1_iPj",
+            image: "prefill_attention",
+            threads: 256,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 10,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 10,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 10,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 10,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 10,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+        ]
     }
 }
 
@@ -16835,11 +17776,11 @@ mod batch_qwen4_moe_records {
 
     #[test]
     fn the_batch_tables_are_whole() {
-        assert_eq!(qwen4_moe_records::cuda().len(), 0);
+        assert_eq!(qwen4_moe_records::cuda().len(), 11);
         assert_eq!(nemotron_prompt_records::cuda().len(), 8);
         assert_eq!(nemotron_prompt_records::cuda_132().len(), 2);
         assert_eq!(flashnext_pages_pending::records().len(), 8);
-        assert_eq!(qwen_prompt_coop_records::records().len(), 0);
+        assert_eq!(qwen_prompt_coop_records::records().len(), 8);
         assert_eq!(nemo_audio_cuda_records::cuda().len(), 8);
         assert_eq!(qwen3_asr_cuda_records::cuda().len(), 3);
         assert_eq!(qwen3_asr_cuda_records::cuda_132().len(), 1);
@@ -16847,7 +17788,7 @@ mod batch_qwen4_moe_records {
         assert_eq!(dory_cuda_records::cuda().len(), 9);
         assert_eq!(mla_cuda_records::records().len(), 10);
         assert_eq!(penalty_sampling_records::records().len(), 1);
-        assert_eq!(qwen_prompt_split_records::records().len(), 0);
+        assert_eq!(qwen_prompt_split_records::records().len(), 8);
         assert_eq!(exl3_prompt_pending::records().len(), 10);
     }
 }
@@ -19514,13 +20455,729 @@ pub mod qwen_served_records {
     }
 }
 
+/// MiniMax-H3-Image's CUDA launches.
+///
 /// Upstream: `h3_image_cuda_records.zig`.
 pub mod h3_image_cuda_records {
     use super::*;
 
-    /// Upstream: `h3_image_cuda_records.zig` `pub const records`.
-    pub fn records() -> [CudaRecord; 0] {
-        []
+    /// Upstream: `h3_image_cuda_records.zig:11  pub const records`.
+    pub fn records() -> [CudaRecord; 19] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3d_post_quant",
+                    symbol: "h3d_post_quant",
+                    image: "h3_image_decoder",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 32,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3d_embed",
+                    symbol: "h3d_embed",
+                    image: "h3_image_decoder",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 32,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3d_rms_norm",
+                    symbol: "h3d_rms_norm",
+                    image: "h3_image_decoder",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 32,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3d_layer_norm",
+                    symbol: "h3d_layer_norm",
+                    image: "h3_image_decoder",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 32,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 32,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 32,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3d_linear",
+                    symbol: "h3d_linear",
+                    image: "h3_image_decoder",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 98,
+                static_: 16512,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 98,
+                static_: 16512,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 98,
+                static_: 16512,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 16512,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 127,
+                static_: 16512,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3d_finish",
+                    symbol: "h3d_finish",
+                    image: "h3_image_decoder",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 14,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3d_heads",
+                    symbol: "h3d_heads",
+                    image: "h3_image_decoder",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 23,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 24,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 21,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 21,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3d_attention",
+                    symbol: "h3d_attention",
+                    image: "h3_image_decoder",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 37,
+                static_: 11264,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 48,
+                static_: 11264,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 48,
+                static_: 11264,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 48,
+                static_: 11264,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 48,
+                static_: 11264,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3d_swiglu",
+                    symbol: "h3d_swiglu",
+                    image: "h3_image_decoder",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 18,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3p_norm",
+                    symbol: "h3p_norm",
+                    image: "h3_image_prompt",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 31,
+                static_: 8,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 35,
+                static_: 8,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 35,
+                static_: 8,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 27,
+                static_: 8,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 27,
+                static_: 8,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3p_heads",
+                    symbol: "h3p_heads",
+                    image: "h3_image_prompt",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 32,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 36,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 36,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3p_attention",
+                    symbol: "h3p_attention",
+                    image: "h3_image_prompt",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 31,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3p_glu",
+                    symbol: "h3p_glu",
+                    image: "h3_image_prompt",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 17,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 17,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3p_add",
+                    symbol: "h3p_add",
+                    image: "h3_image_prompt",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 8,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 8,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 8,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 10,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 10,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3p_scatter_add",
+                    symbol: "h3p_scatter_add",
+                    image: "h3_image_prompt",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 14,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3p_embed",
+                    symbol: "h3p_embed",
+                    image: "h3_image_prompt",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 14,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3p_splice",
+                    symbol: "h3p_splice",
+                    image: "h3_image_prompt",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 12,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3p_linear",
+                    symbol: "h3p_linear",
+                    image: "h3_image_prompt",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 29,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 37,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 37,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 29,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 29,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "h3_image h3p_round",
+                    symbol: "h3p_round",
+                    image: "h3_image_prompt",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+            Usage {
+                regs: 8,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 8,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 8,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 10,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 10,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream has no walk; this one pins the count.
+        #[test]
+        fn the_h3_image_records_are_whole() {
+            assert_eq!(records().len(), 19);
+        }
     }
 }
 
@@ -19580,13 +21237,1157 @@ pub mod proposal_sampling_records {
     }
 }
 
+/// Muse Spark's CUDA launches for gate 5: the family is served on GB10, so
+/// its records start at sm_121.
+///
 /// Upstream: `muse_cuda_records.zig`.
 pub mod muse_cuda_records {
     use super::*;
 
-    /// Upstream: `muse_cuda_records.zig` `pub const cuda`.
-    pub fn cuda() -> [CudaRecord; 0] {
-        []
+    /// Upstream: `muse_cuda_records.zig:11  pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 46] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_glue muse_embed_norm",
+                    symbol: "muse_embed_norm",
+                    image: "muse_glue",
+                    threads: 1024,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 17,
+                        static_: 132,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_glue muse_rms",
+                    symbol: "muse_rms",
+                    image: "muse_glue",
+                    threads: 1024,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 21,
+                        static_: 132,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_glue muse_gate_norm",
+                    symbol: "muse_gate_norm",
+                    image: "muse_glue",
+                    threads: 1024,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 26,
+                        static_: 132,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_glue muse_gate_norm_c",
+                    symbol: "muse_gate_norm_c",
+                    image: "muse_glue",
+                    threads: 128,
+                    cluster: 8,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 40,
+                        static_: 32,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_glue muse_router",
+                    symbol: "muse_router",
+                    image: "muse_glue",
+                    threads: 64,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_glue muse_topk",
+                    symbol: "muse_topk",
+                    image: "muse_glue",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 32,
+                        static_: 12416,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_glue muse_expert_sum",
+                    symbol: "muse_expert_sum",
+                    image: "muse_glue",
+                    threads: 1024,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 29,
+                        static_: 132,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_glue muse_expert_sum_c",
+                    symbol: "muse_expert_sum_c",
+                    image: "muse_glue",
+                    threads: 128,
+                    cluster: 8,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 40,
+                        static_: 256,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_glue muse_softcap",
+                    symbol: "muse_softcap",
+                    image: "muse_glue",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 29,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_glue muse_argmax",
+                    symbol: "muse_argmax",
+                    image: "muse_glue",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 35,
+                        static_: 2048,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_glue muse_rope_tables",
+                    symbol: "muse_rope_tables",
+                    image: "muse_glue",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_attention muse_qk_prep",
+                    symbol: "muse_qk_prep",
+                    image: "muse_attention",
+                    threads: 32,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_attention muse_attn_rows",
+                    symbol: "muse_attn_rows",
+                    image: "muse_attention",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 40,
+                        static_: 10368,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_attention muse_attn_merge",
+                    symbol: "muse_attn_merge",
+                    image: "muse_attention",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear_multi_k2",
+                    symbol: "muse_linear_multi_k2",
+                    image: "muse_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 143,
+                        static_: 16,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear2_k2_w4",
+                    symbol: "muse_linear2_k2_w4",
+                    image: "muse_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 241,
+                        static_: 16,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear2_k2_w8",
+                    symbol: "muse_linear2_k2_w8",
+                    image: "muse_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 245,
+                        static_: 16,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear_multi_k3",
+                    symbol: "muse_linear_multi_k3",
+                    image: "muse_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 159,
+                        static_: 16,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear2_k3_w4",
+                    symbol: "muse_linear2_k3_w4",
+                    image: "muse_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 255,
+                        static_: 16,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear2_k3_w8",
+                    symbol: "muse_linear2_k3_w8",
+                    image: "muse_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 255,
+                        static_: 16,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear_multi_k4",
+                    symbol: "muse_linear_multi_k4",
+                    image: "muse_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 143,
+                        static_: 16,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear2_k4_w4",
+                    symbol: "muse_linear2_k4_w4",
+                    image: "muse_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 241,
+                        static_: 16,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear2_k4_w8",
+                    symbol: "muse_linear2_k4_w8",
+                    image: "muse_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 245,
+                        static_: 16,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear_multi_k5",
+                    symbol: "muse_linear_multi_k5",
+                    image: "muse_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 160,
+                        static_: 16,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear2_k5_w4",
+                    symbol: "muse_linear2_k5_w4",
+                    image: "muse_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 251,
+                        static_: 16,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear2_k5_w8",
+                    symbol: "muse_linear2_k5_w8",
+                    image: "muse_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 251,
+                        static_: 16,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear_multi_k6",
+                    symbol: "muse_linear_multi_k6",
+                    image: "muse_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 160,
+                        static_: 16,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear2_k6_w4",
+                    symbol: "muse_linear2_k6_w4",
+                    image: "muse_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 250,
+                        static_: 16,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear2_k6_w8",
+                    symbol: "muse_linear2_k6_w8",
+                    image: "muse_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 250,
+                        static_: 16,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear_multi_k8",
+                    symbol: "muse_linear_multi_k8",
+                    image: "muse_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 143,
+                        static_: 16,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear2_k8_w4",
+                    symbol: "muse_linear2_k8_w4",
+                    image: "muse_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 243,
+                        static_: 16,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_linear2_k8_w8",
+                    symbol: "muse_linear2_k8_w8",
+                    image: "muse_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 255,
+                        static_: 16,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_linear muse_rot_multi",
+                    symbol: "muse_rot_multi",
+                    image: "muse_linear",
+                    threads: 128,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 23,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_experts2 muse_grouped2",
+                    symbol: "muse_grouped2",
+                    image: "muse_experts2",
+                    threads: 128,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 209,
+                        static_: 32896,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_dflash dr_block_embed",
+                    symbol: "dr_block_embed",
+                    image: "muse_dflash",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_dflash dr_tap",
+                    symbol: "dr_tap",
+                    image: "muse_dflash",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_dflash dr_norm_rope",
+                    symbol: "dr_norm_rope",
+                    image: "muse_dflash",
+                    threads: 128,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 21,
+                        static_: 528,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_dflash dr_store",
+                    symbol: "dr_store",
+                    image: "muse_dflash",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_dflash dr_attn",
+                    symbol: "dr_attn",
+                    image: "muse_dflash",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 60,
+                        static_: 20608,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_dflash dr_take",
+                    symbol: "dr_take",
+                    image: "muse_dflash",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_dflash2 dfl_dense",
+                    symbol: "dfl_dense",
+                    image: "muse_dflash2",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 48,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_dflash2 dfl_conv_prep",
+                    symbol: "dfl_conv_prep",
+                    image: "muse_dflash2",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_dflash2 dfl_conv_finish",
+                    symbol: "dfl_conv_finish",
+                    image: "muse_dflash2",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 42,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_dflash2 dfl_silu_mul",
+                    symbol: "dfl_silu_mul",
+                    image: "muse_dflash2",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 25,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_dflash2 dfl_topk",
+                    symbol: "dfl_topk",
+                    image: "muse_dflash2",
+                    threads: 256,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 20,
+                        static_: 3072,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "muse_dflash2 dfl_walk",
+                    symbol: "dfl_walk",
+                    image: "muse_dflash2",
+                    threads: 512,
+                    cluster: 1,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage::default(),
+                    Usage {
+                        regs: 40,
+                        static_: 196,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream has no walk; this one pins the count and that every
+        /// record is sm_121-only and fits.
+        #[test]
+        fn the_muse_records_are_whole() {
+            let records = cuda();
+            assert_eq!(records.len(), 46);
+            for r in records {
+                assert_eq!(r.launch.min_sm, 121);
+                assert!(r.usage[..4].iter().all(|u| u.regs == 0));
+                assert_eq!(crate::contract::registry::check_cuda(&[r], true), 0);
+            }
+        }
     }
 }
 
@@ -37850,9 +40651,9 @@ mod batch_ricursive_tp2_draft_records {
         assert_eq!(hy4_index_paged_records::cuda().len(), 17);
         assert_eq!(qwen_served_records::records().len(), 13);
         assert_eq!(qwen_served_records::cuda_132().len(), 0);
-        assert_eq!(h3_image_cuda_records::records().len(), 0);
+        assert_eq!(h3_image_cuda_records::records().len(), 19);
         assert_eq!(proposal_sampling_records::records().len(), 1);
-        assert_eq!(muse_cuda_records::cuda().len(), 0);
+        assert_eq!(muse_cuda_records::cuda().len(), 46);
         assert_eq!(zonos3_cuda_records::cuda().len(), 40);
         assert_eq!(zonos3_cuda_records::cuda_132().len(), 7);
         assert_eq!(exl3_dense_records::cuda().len(), 80);

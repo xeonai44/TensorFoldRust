@@ -929,3 +929,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** A file that already holds a table may add a thin module named after the upstream file, whose functions delegate to the existing ones with an upstream citation (`mhc_cuda_records::cuda` → `mhc()`). Top-level functions with an `Upstream:` doc are registered by the join generator directly, so `int4_records` needs no wrapper.
 
 **Consequences:** The Rust tree names the upstream files it ports without moving or renaming the ported tables, and the joins resolve. The cost is a second path to the same table; the wrapper is one delegation and is covered by the existing walks.
+
+## ADR-058: A generated table is verified against its source's count, not only its flags
+
+**Context:** ADR-056 added a flag-count check after `later_pending` was dropped. A later audit found whole tables emitted empty -- the generator accepted a declaration it could not read and wrote `[T; 0]` -- and rows whose numeric fields came from a named constant, which the field regex skipped. A flag count cannot see either: an empty table has no rows to disagree about.
+
+**Decision:** Every generated table is checked against its Zig source on three counts: the number of entries (a table the generator could not read must be skipped, never emitted empty), the per-field `true` flags, and any field the source writes through an identifier (each is resolved or the file is rejected). When a generator cannot resolve a file, it is hand-ported with upstream's walk instead.
+
+**Consequences:** Seven empty tables and the int4 prompt rows were restored, and the empty tables that remain are each verified empty upstream. The check is a script over the upstream tree, not a committed test, because the Rust workspace does not contain the Zig sources.

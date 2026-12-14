@@ -12585,13 +12585,45 @@ pub mod dsv41_engram_records {
 }
 
 /// Upstream: `dsv41_exl3_rows_records.zig`.
+/// DeepSeek V4.1's 2-16 row EXL3 projection and its gate/up SwiGLU.
+///
+/// Upstream: `dsv41_exl3_rows_records.zig`.
 pub mod dsv41_exl3_rows_records {
     use super::*;
 
-    /// Upstream: `dsv41_exl3_rows_records.zig` `pub const records`.
-    pub fn records() -> [MetalLaunch; 0] {
+    /// Upstream: `dsv41_exl3_rows_records.zig:9  pub const records`.
+    pub fn records() -> [MetalLaunch; 5] {
         [
-
+        MetalLaunch {
+            name: "dsv41 exl3 rows tf_exl3_matmul_rows1x2",
+            threads: 32,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 exl3 rows tf_exl3_matmul_rows1x4",
+            threads: 32,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 exl3 rows tf_exl3_matmul_rows1x8",
+            threads: 32,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 exl3 rows tf_exl3_matmul_rows2x8",
+            threads: 32,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 exl3 rows tf_exl3_swiglu",
+            threads: 32,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
         ]
     }
 }
@@ -13243,7 +13275,7 @@ mod metal_dsv41_records {
         assert_eq!(dsv41_compress_records::records().len(), 6);
         assert_eq!(dsv41_dspark_records::records().len(), 1);
         assert_eq!(dsv41_engram_records::records().len(), 4);
-        assert_eq!(dsv41_exl3_rows_records::records().len(), 0);
+        assert_eq!(dsv41_exl3_rows_records::records().len(), 5);
         assert_eq!(dsv41_experts_records::records().len(), 11);
         assert_eq!(dsv41_fold_records::records().len(), 3);
         assert_eq!(dsv41_fp8_mma_records::records().len(), 2);
@@ -13850,3 +13882,61 @@ pub mod dsv41_metal_records {
         }
     }
 }
+
+
+/// SenseNova-Loop two-stream mHC Metal launches, 256 threads reserved.
+///
+/// Upstream: `sensenova_mhc_records.zig`.
+pub mod sensenova_mhc_records {
+    use super::*;
+
+    /// Threadgroup bytes the norm passes stage.
+    ///
+    /// Upstream: `sensenova_mhc_records.zig:7  pub const pre_norm_tg_memory`.
+    pub const PRE_NORM_TG_MEMORY: u32 = 16704;
+
+    /// Upstream: `sensenova_mhc_records.zig:9  pub const records`.
+    pub fn records() -> [MetalLaunch; 4] {
+        [
+            MetalLaunch {
+                name: "sensenova mhc enter sn_mhc_enter",
+                threads: 256,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "sensenova mhc pre_norm sn_mhc_pre_norm",
+                threads: 256,
+                tg_memory: PRE_NORM_TG_MEMORY,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "sensenova mhc post_merge sn_mhc_post_merge",
+                threads: 256,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "sensenova mhc post_and_pre_norm sn_mhc_post_and_pre_norm",
+                threads: 256,
+                tg_memory: PRE_NORM_TG_MEMORY,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream: `sensenova_mhc_records.zig:15  test "SenseNova mHC
+        /// launches fit every Apple GPU family"`.
+        #[test]
+        fn the_mhc_launches_fit_every_family() {
+            assert_eq!(crate::contract::registry::check_metal(&records(), true), 0);
+        }
+    }
+}
+

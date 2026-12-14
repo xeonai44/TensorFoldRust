@@ -7266,3 +7266,9 @@ Gate: living 30 / 0, workspace 2700 / 0, strict all-target clippy clean, check c
 `living/pocket_selection.zig` → `crates/living/src/pocket_selection.rs`: the line a lesson logs on its key selection -- the subject rows over the asked ones and the value rows over the answered ones, counted by a private helper, printed to stderr (the crate has no logging framework) with the mode and whether value neurons are enabled. Upstream's walk needs the owner's `pickSplit` (unported); the port pins the counting it reads.
 
 Gate: living 31 / 0, workspace 2701 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-seventh tranche of the synced census -- the generated-table audit)
+
+A count audit of every script-generated record table against its Zig source found seven tables emitted empty where upstream has rows: `muse_cuda_records` (46 launches through its `rec` helper), `h3_image_cuda_records` (19), `qwen_int8_tiles_records` (3), `qwen4_moe_records` (11), `qwen_prompt_coop_records` (8), `qwen_prompt_split_records` (8, its `comptimePrint` symbols expanded) and `dsv41_exl3_rows_records` (5). All are filled in `registry_family_records.rs`/`registry_metal.rs` with count walks. `int4_records` was missing its three prompt launches (18 → 21) and their dynamic shared-memory values; `sensenova_mhc_records` landed with its cross-constant `pre_norm_tg_memory` and upstream's `checkMetal` walk. Every remaining empty table was checked against upstream and is genuinely empty there (`inkling2_*` 13.2/13.3, `qwen_served` 13.2).
+
+Gate: core 696 / 0, workspace 2704 / 0, strict all-target clippy clean, check clean, doc clean.
