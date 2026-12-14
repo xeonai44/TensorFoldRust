@@ -7012,3 +7012,9 @@ Gate: living 12 / 0, workspace 2635 / 0, strict all-target clippy clean, check c
 `living/pocket_joint.zig` (`putBack`) → `crates/living/src/pocket_joint.rs`: the restore -- each staged neuron's saved down row written back into the value buffer and its slot re-uploaded through the host seam (the family's swiglu/sharp and the slot's layer list are parameters), then the staging lists cleared. The port's walk records the host calls and the restored rows.
 
 Gate: living 12 / 0, workspace 2635 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-seventy-second tranche of the synced census -- the pocket shrink step)
+
+`living/pocket_shrink.zig` (`act` and its error set) → `crates/living/src/pocket_shrink.rs`: resolving a staged removal over the ported Pocket buffers and host seam -- `next` (stage the taken neuron: save its up row, zero it, adjust the used count when it is the last, upload), `restore` (the exact bits back, the count back, upload, advance) and `keep` (drop the taken entry and the open fact's learned entry, log it), refusing a step while pending or a resolution with none. The port's walk checks the staged zeroing, the count, the restored bits and the kept removals.
+
+Gate: living 12 / 0, workspace 2635 / 0, strict all-target clippy clean, check clean, doc clean.
