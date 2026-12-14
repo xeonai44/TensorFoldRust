@@ -3,7 +3,8 @@
 //! Partial port of `zig/src/living/pocket.zig`: the keying records and the row
 //! rules. The owner itself (its neuron buffers, upload and lesson flow) follows.
 
-use crate::lesson_examples::Example;
+use crate::lesson_examples::{Example, Owned};
+use crate::pocket_fit::Kind;
 
 /// Where a neuron fires: the reply's first row, the named subject's last
 /// token, or the row before the answer's value.
@@ -40,6 +41,26 @@ pub const PER_FACT: usize = 10;
 ///
 /// Upstream: `pocket.zig:27  const value_neurons`.
 pub const VALUE_NEURONS: usize = 4;
+
+/// One read row: what it is to the fact, which key, its example and row.
+///
+/// Upstream: `pocket.zig:45  pub const Label`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Label {
+    pub kind: Kind,
+    pub key: Option<Key>,
+    pub ex: u32,
+    pub row: u32,
+}
+
+/// A read example and what it is to the fact.
+///
+/// Upstream: `pocket.zig:399  pickRead`'s return.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Read<'a> {
+    pub ex: Example<'a>,
+    pub kind: Kind,
+}
 
 /// One neuron a fact took.
 ///
@@ -148,6 +169,16 @@ pub struct Buffers {
     pub locate: crate::pocket_locate::State,
     /// The open fact's neurons on each key: reply, subject, value.
     pub split: [usize; 3],
+    /// The open fact's own answers, more wordings of them, and held-out answers.
+    pub answered: Vec<Owned>,
+    pub prompts: Vec<Owned>,
+    pub held: Vec<Owned>,
+    /// Other prompts' answers, by conversation.
+    pub steady: Vec<Vec<Owned>>,
+    /// The read rows labelled so far.
+    pub labels: Vec<Label>,
+    /// The next example to read.
+    pub at: usize,
     /// The key mode as asked.
     pub mode: Mode,
     /// Some neurons before the answer's value.
@@ -185,6 +216,12 @@ impl Buffers {
             shrink: crate::pocket_shrink::State::default(),
             locate: crate::pocket_locate::State::default(),
             split: [PER_FACT, 0, 0],
+            answered: Vec::new(),
+            prompts: Vec::new(),
+            held: Vec::new(),
+            steady: Vec::new(),
+            labels: Vec::new(),
+            at: 0,
             mode: Mode::Auto,
             valuing: false,
             save_pending: false,
@@ -321,6 +358,39 @@ impl Buffers {
         [rest - on, on, on_value]
     }
 
+    /// The i-th read example, in the order the lesson lists them: its own
+    /// answers, more wordings, held-out answers, then steady prompts.
+    ///
+    /// Upstream: `pocket.zig:399  pub fn pickRead`.
+    pub fn pick_read(&self, i: usize) -> Option<Read<'_>> {
+        let mut at = i;
+        for (xs, kind) in [
+            (&self.answered, Kind::Fact),
+            (&self.prompts, Kind::Fact),
+            (&self.held, Kind::Held),
+        ]
+        .into_iter()
+        {
+            if at < xs.len() {
+                return Some(Read {
+                    ex: xs[at].as_example(),
+                    kind,
+                });
+            }
+            at -= xs.len();
+        }
+        for xs in &self.steady {
+            if at < xs.len() {
+                return Some(Read {
+                    ex: xs[at].as_example(),
+                    kind: Kind::Steady,
+                });
+            }
+            at -= xs.len();
+        }
+        None
+    }
+
     /// Whether the fact's neurons fire on `ex`: at its reply, its subject if
     /// named, or before its value if said.
     ///
@@ -365,6 +435,40 @@ fn legacy_candidate(l: usize, layers: usize, key: Key) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The read examples come in the lesson's order across the four lists.
+    #[test]
+    fn the_read_examples_follow_the_lessons_order() {
+        let ids = [1u32, 2, 3];
+        let ex = Example {
+            ids: &ids,
+            start: 2,
+            decide: 1,
+            ..Example::default()
+        };
+        let mut b = Buffers::new(2, 3, 1);
+        b.answered.push(Owned::from(&ex));
+        b.prompts.push(Owned::from(&ex));
+        b.held.push(Owned::from(&ex));
+        b.steady.push(vec![Owned::from(&ex)]);
+        b.steady.push(vec![]);
+        b.steady.push(vec![Owned::from(&ex)]);
+        let kinds: Vec<Kind> = (0..5)
+            .map(|i| b.pick_read(i).expect("a read").kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                Kind::Fact,
+                Kind::Fact,
+                Kind::Held,
+                Kind::Steady,
+                Kind::Steady
+            ]
+        );
+        assert_eq!(b.pick_read(0).unwrap().ex.ids, ids);
+        assert!(b.pick_read(5).is_none());
+    }
 
     /// Upstream has no walk for these helpers; this one pins each key's row
     /// and the absent cases.
