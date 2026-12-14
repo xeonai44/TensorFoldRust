@@ -7680,3 +7680,1351 @@ mod metal_qwen27_prompt_records {
         assert_eq!(inkling2_exl3_wave_metal_records::records().len(), 207);
     }
 }
+
+/// Upstream: `uocr_vision_attn_records.zig`.
+pub mod uocr_vision_attn_records {
+    use super::*;
+
+    /// Upstream: `uocr_vision_attn_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 1] {
+        [MetalLaunch {
+            name: "uocr vision attention uv_attention",
+            threads: 128,
+            tg_memory: 24576,
+            reserved: 128,
+            m1: 128,
+            m2: 128,
+            ..MetalLaunch::default()
+        }]
+    }
+}
+
+/// Upstream: `uocr_vision_maps_records.zig`.
+pub mod uocr_vision_maps_records {
+    use super::*;
+
+    /// Upstream: `uocr_vision_maps_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 4] {
+        [
+            MetalLaunch {
+                name: "uocr vision convolution rows uv_im2col",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr vision windows uv_window",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr vision windows back uv_unwindow_add",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr vision relative positions uv_rel_pos",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `minimax_nax_records.zig`.
+pub mod minimax_nax_records {
+    use super::*;
+
+    /// Upstream: `minimax_nax_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 5] {
+        [
+            MetalLaunch {
+                name: "minimax_m3 nax experts q3 mm_experts_grouped_q3",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 nax experts q4 mm_experts_grouped_q4",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 nax experts q8 mm_experts_grouped_q8",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 nax attention mm_prompt_attention",
+                threads: 64,
+                tg_memory: 9472,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 nax index mm_index_scores_nax",
+                threads: 64,
+                tg_memory: 256,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `uocr_vision_glue_records.zig`.
+pub mod uocr_vision_glue_records {
+    use super::*;
+
+    /// Upstream: `uocr_vision_glue_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 7] {
+        [
+            MetalLaunch {
+                name: "uocr vision add uv_add",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr vision bias uv_bias",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr vision norm uv_layer_norm",
+                threads: 256,
+                tg_memory: 144,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr vision GELU uv_gelu",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr vision quick GELU uv_quick_gelu",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr vision concat uv_concat",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr vision CLIP embed uv_clip_embed",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `minimax_route_records.zig`.
+pub mod minimax_route_records {
+    use super::*;
+
+    /// Upstream: `minimax_route_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 10] {
+        [
+            MetalLaunch {
+                name: "minimax_m3 route router mm_router",
+                threads: 256,
+                tg_memory: 2048,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 route pick mm_route_pick",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 route groups mm_route_groups",
+                threads: 1024,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 route sort mm_sort",
+                threads: 1024,
+                tg_memory: 18944,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 route rows mm_rows_by_order",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 route prep mm_prep",
+                threads: 32,
+                tg_memory: 512,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 route index scores mm_index_scores",
+                threads: 128,
+                tg_memory: 17408,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 route index select mm_index_select",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 route decode partials mm_decode_vec",
+                threads: 512,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 route decode merge mm_merge_vec",
+                threads: 32,
+                tg_memory: 0,
+                m1: 928,
+                m2: 928,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `hy4_nax_records.zig`.
+pub mod hy4_nax_records {
+    use super::*;
+
+    /// Upstream: `hy4_nax_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 5] {
+        [
+            MetalLaunch {
+                name: "hy4 units mla_nax tf_hy4_absorb_nax",
+                threads: 128,
+                tg_memory: 0,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units mla_nax tf_hy4_expand_gated_nax",
+                threads: 128,
+                tg_memory: 0,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units mla_nax tf_hy4_attend_nax",
+                threads: 128,
+                tg_memory: 8192,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units mla_nax tf_hy4_attend_nax_split",
+                threads: 128,
+                tg_memory: 8192,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units mla_nax tf_hy4_attend_combine",
+                threads: 128,
+                tg_memory: 0,
+                m1: 928,
+                m2: 928,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `minimax_glue_records.zig`.
+pub mod minimax_glue_records {
+    use super::*;
+
+    /// Upstream: `minimax_glue_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 12] {
+        [
+            MetalLaunch {
+                name: "minimax_m3 glue embed mm_embed",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 glue norm 1024 mm_norm",
+                threads: 1024,
+                tg_memory: 128,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 glue norm 256 mm_norm",
+                threads: 256,
+                tg_memory: 128,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 glue add_norm 1024 mm_add_norm",
+                threads: 1024,
+                tg_memory: 128,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 glue add_norm 256 mm_add_norm",
+                threads: 256,
+                tg_memory: 128,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 glue add mm_add",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 glue SwiGLU mm_swiglu",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 glue moe_add_norm 1024 mm_moe_add_norm",
+                threads: 1024,
+                tg_memory: 128,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 glue moe_add mm_moe_add",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 glue widen mm_widen",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 glue narrow mm_narrow",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 glue argmax mm_argmax",
+                threads: 1024,
+                tg_memory: 256,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `uocr_decoder_records.zig`.
+pub mod uocr_decoder_records {
+    use super::*;
+
+    /// Upstream: `uocr_decoder_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 13] {
+        [
+            MetalLaunch {
+                name: "uocr decoder prompt ud_grouped_prompt",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr decoder rows ud_gather",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr decoder step products ud_matvec",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr decoder norm ud_norm",
+                threads: 256,
+                tg_memory: 144,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr decoder rotary ud_qk",
+                threads: 128,
+                tg_memory: 1168,
+                reserved: 128,
+                m1: 128,
+                m2: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr decoder block keys ud_block_keys",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                m1: 32,
+                m2: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr decoder router ud_route",
+                threads: 256,
+                tg_memory: 17232,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr decoder attention ud_attend",
+                threads: 256,
+                tg_memory: 10432,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr decoder expert gate ud_moe_gate",
+                threads: 1024,
+                tg_memory: 256,
+                reserved: 1024,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr decoder swiglu ud_silu_mul",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr decoder step experts ud_expert_gu",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr decoder step experts ud_expert_down",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "uocr decoder combine ud_combine",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                m1: 256,
+                m2: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `hy4_index_records.zig`.
+pub mod hy4_index_records {
+    use super::*;
+
+    /// Upstream: `hy4_index_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 9] {
+        [
+            MetalLaunch {
+                name: "hy4 index_build tf_hy4_index_keys",
+                threads: 128,
+                tg_memory: 16,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 index_build unrounded tf_hy4_index_keys",
+                threads: 128,
+                tg_memory: 16,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 index_build tf_hy4_index_groups",
+                threads: 128,
+                tg_memory: 2064,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 index_build slot0-bias tf_hy4_index_groups",
+                threads: 128,
+                tg_memory: 2064,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 index_recall tf_hy4_group_scores",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 index_recall head15 tf_hy4_group_scores",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 index_recall tf_hy4_recall_groups",
+                threads: 256,
+                tg_memory: 3152,
+                m1: 928,
+                m2: 928,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 index_recall signed-zero tf_hy4_recall_groups",
+                threads: 256,
+                tg_memory: 3152,
+                m1: 928,
+                m2: 928,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 index_recall own-token tf_hy4_recall_groups",
+                threads: 256,
+                tg_memory: 3152,
+                m1: 928,
+                m2: 928,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `minimax_draft_records.zig`.
+pub mod minimax_draft_records {
+    use super::*;
+
+    /// Upstream: `minimax_draft_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 14] {
+        [
+            MetalLaunch {
+                name: "minimax_m3 draft target mm_tap",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft target 8 q heads mm_draft_vec",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft dspark 16 q heads mm_draft_vec",
+                threads: 512,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft dspark mm_norm16",
+                threads: 256,
+                tg_memory: 128,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft dspark mm_draft_prep",
+                threads: 32,
+                tg_memory: 512,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft dspark mm_markov_step",
+                threads: 256,
+                tg_memory: 1088,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft dspark mm_markov_pick",
+                threads: 1024,
+                tg_memory: 256,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft dflash2 df_norm",
+                threads: 256,
+                tg_memory: 128,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft dflash2 df_norm16",
+                threads: 256,
+                tg_memory: 128,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft dflash2 df_prep",
+                threads: 32,
+                tg_memory: 512,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft dflash2 df_conv",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft dflash2 df_silu",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft dflash2 df_topk",
+                threads: 1024,
+                tg_memory: 16384,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax_m3 draft dflash2 df_walk",
+                threads: 256,
+                tg_memory: 1040,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `hy4_attend_records.zig`.
+pub mod hy4_attend_records {
+    use super::*;
+
+    /// Upstream: `hy4_attend_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 9] {
+        [
+            MetalLaunch {
+                name: "hy4 mla_attention tf_hy4_attend_chunks",
+                threads: 128,
+                tg_memory: 0,
+                m1: 640,
+                m2: 640,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_attention tf_hy4_attend_merge",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_attention tf_hy4_attend_scores",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_attention tf_hy4_attend_scored",
+                threads: 128,
+                tg_memory: 16384,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_attention control drop-last tf_hy4_attend_chunks",
+                threads: 128,
+                tg_memory: 0,
+                m1: 640,
+                m2: 640,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_attention control no-sink tf_hy4_attend_merge",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_attention control half-sums tf_hy4_attend_chunks",
+                threads: 128,
+                tg_memory: 0,
+                m1: 768,
+                m2: 768,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_attention control skip-nan tf_hy4_attend_merge",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_attention control shuffle tf_hy4_attend_scored",
+                threads: 128,
+                tg_memory: 16384,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `hy4_project_records.zig`.
+pub mod hy4_project_records {
+    use super::*;
+
+    /// Upstream: `hy4_project_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 15] {
+        [
+            MetalLaunch {
+                name: "hy4 mla_project tf_hy4_rotary_table",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project tf_hy4_rotate",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project tf_hy4_cache_keys",
+                threads: 128,
+                tg_memory: 16,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project tf_hy4_gate_values",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project tf_hy4_absorb_q",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project tf_hy4_expand_v",
+                threads: 32,
+                tg_memory: 0,
+                m1: 928,
+                m2: 928,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project tf_hy4_expand_v_gated",
+                threads: 32,
+                tg_memory: 0,
+                m1: 928,
+                m2: 928,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project time-axis tf_hy4_rotary_table",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project turned-back tf_hy4_rotate",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project norm-unrounded tf_hy4_cache_keys",
+                threads: 128,
+                tg_memory: 16,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project gate-unrounded tf_hy4_gate_values",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project short-sum tf_hy4_absorb_q",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project half-sum tf_hy4_absorb_q",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project short-sum tf_hy4_expand_v",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 mla_project gate-unrounded tf_hy4_expand_v_gated",
+                threads: 32,
+                tg_memory: 0,
+                m1: 928,
+                m2: 928,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `hy4_route_records.zig`.
+pub mod hy4_route_records {
+    use super::*;
+
+    /// Upstream: `hy4_route_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 10] {
+        [
+            MetalLaunch {
+                name: "hy4 moe_route tf_route_logits",
+                threads: 256,
+                tg_memory: 512,
+                m1: 896,
+                m2: 896,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 moe_route tf_route_select",
+                threads: 512,
+                tg_memory: 9408,
+                m1: 576,
+                m2: 576,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 route_rows tf_hy4_route_select_rows",
+                threads: 32,
+                tg_memory: 0,
+                m1: 640,
+                m2: 640,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 route_rows tf_hy4_route_select_rank",
+                threads: 512,
+                tg_memory: 2112,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 affine_experts tf_hy4_routed_sum",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 elementwise tf_add_bf16",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 moe_route half-sums tf_route_logits",
+                threads: 256,
+                tg_memory: 512,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 route_rows nan-picked tf_hy4_route_select_rows",
+                threads: 32,
+                tg_memory: 0,
+                m1: 640,
+                m2: 640,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 route_rows ties-high tf_hy4_route_select_rank",
+                threads: 512,
+                tg_memory: 2112,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 affine_experts half-sums tf_hy4_routed_sum",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `hy4_ihc_records.zig`.
+pub mod hy4_ihc_records {
+    use super::*;
+
+    /// Upstream: `hy4_ihc_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 24] {
+        [
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_ihc_collapse_g4",
+                threads: 256,
+                tg_memory: 304,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_ihc_collapse_g8",
+                threads: 256,
+                tg_memory: 304,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_ihc_partials_g4",
+                threads: 32,
+                tg_memory: 0,
+                m1: 928,
+                m2: 928,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_ihc_partials_g8",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_ihc_finish_g4",
+                threads: 256,
+                tg_memory: 16,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_ihc_finish_g8",
+                threads: 256,
+                tg_memory: 16,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_tail_g4",
+                threads: 256,
+                tg_memory: 640,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_tail_g8",
+                threads: 256,
+                tg_memory: 640,
+                m1: 832,
+                m2: 832,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_head_g4",
+                threads: 256,
+                tg_memory: 64,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_head_g8",
+                threads: 256,
+                tg_memory: 64,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_seam_g4",
+                threads: 256,
+                tg_memory: 704,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_seam_g8",
+                threads: 256,
+                tg_memory: 704,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_ihc_add",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_draft_fuse",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc tf_hy4_draft_residual",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc control flush tf_hy4_ihc_collapse_g8",
+                threads: 256,
+                tg_memory: 304,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc control seven tf_hy4_ihc_collapse_g8",
+                threads: 256,
+                tg_memory: 304,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc control half tf_hy4_ihc_collapse_g8",
+                threads: 256,
+                tg_memory: 304,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc control slot0 tf_hy4_ihc_finish_g8",
+                threads: 256,
+                tg_memory: 16,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc control unweighted tf_hy4_tail_g8",
+                threads: 256,
+                tg_memory: 640,
+                m1: 832,
+                m2: 832,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc control once tf_hy4_seam_g8",
+                threads: 256,
+                tg_memory: 704,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc control onegate tf_hy4_ihc_add",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc control gain0 tf_hy4_draft_fuse",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 ihc control subtract tf_hy4_draft_residual",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+#[cfg(test)]
+mod metal_uocr_vision_attn_records {
+    use super::*;
+
+    #[test]
+    fn the_metal_batch_is_whole() {
+        assert_eq!(uocr_vision_attn_records::records().len(), 1);
+        assert_eq!(uocr_vision_maps_records::records().len(), 4);
+        assert_eq!(minimax_nax_records::records().len(), 5);
+        assert_eq!(uocr_vision_glue_records::records().len(), 7);
+        assert_eq!(minimax_route_records::records().len(), 10);
+        assert_eq!(hy4_nax_records::records().len(), 5);
+        assert_eq!(minimax_glue_records::records().len(), 12);
+        assert_eq!(uocr_decoder_records::records().len(), 13);
+        assert_eq!(hy4_index_records::records().len(), 9);
+        assert_eq!(minimax_draft_records::records().len(), 14);
+        assert_eq!(hy4_attend_records::records().len(), 9);
+        assert_eq!(hy4_project_records::records().len(), 15);
+        assert_eq!(hy4_route_records::records().len(), 10);
+        assert_eq!(hy4_ihc_records::records().len(), 24);
+    }
+}
+
+/// Upstream: `uocr_records.zig`.
+pub mod uocr_records {
+    use super::*;
+
+    /// Upstream: `uocr_records.zig:2  pub const records`.
+    pub fn records() -> Vec<MetalLaunch> {
+        let mut out = uocr_vision_glue_records::records().to_vec();
+        out.extend_from_slice(&uocr_vision_maps_records::records());
+        out.extend_from_slice(&uocr_vision_attn_records::records());
+        out.extend_from_slice(&uocr_decoder_records::records());
+        out
+    }
+}
+
+/// Upstream: `minimax_records.zig`.
+pub mod minimax_records {
+    use super::*;
+
+    /// Upstream: `minimax_records.zig:3  pub const records`.
+    pub fn records() -> Vec<MetalLaunch> {
+        let mut out = minimax_glue_records::records().to_vec();
+        out.extend_from_slice(&minimax_route_records::records());
+        out.extend_from_slice(&minimax_nax_records::records());
+        out.extend_from_slice(&minimax_draft_records::records());
+        out
+    }
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+
+    /// The two completed joins.
+    #[test]
+    fn the_metal_joins_are_whole() {
+        assert_eq!(
+            uocr_records::records().len(),
+            uocr_vision_glue_records::records().len()
+                + uocr_vision_maps_records::records().len()
+                + uocr_vision_attn_records::records().len()
+                + uocr_decoder_records::records().len()
+        );
+        assert_eq!(
+            minimax_records::records().len(),
+            minimax_glue_records::records().len()
+                + minimax_route_records::records().len()
+                + minimax_nax_records::records().len()
+                + minimax_draft_records::records().len()
+        );
+    }
+}
