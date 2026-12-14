@@ -482,6 +482,38 @@ mod tests {
         assert_eq!(p.used[0], 3);
     }
 
+    /// A retire zeroes its neurons and a put-back restores them.
+    #[test]
+    fn a_retire_zeroes_and_puts_back() {
+        let family = families::QWEN4_EXP;
+        let mut p = Buffers::new(64, 64, 0);
+        let mut host = Host;
+        crate::pocket_load::load(&mut p, &mut host, &family).expect("loaded");
+        p.up.fill(1.0);
+        p.down.fill(2.0);
+        p.used[0] = 3;
+        p.learned.push(Learned {
+            slot: 0,
+            neuron: 1,
+            key: Key::Reply,
+            start: 0,
+            count: 0,
+            subject: 0,
+            lesson: 7,
+        });
+        p.retire(&mut host, &family, &[[0, 1]]).expect("retired");
+        assert_eq!(p.retired, [[0, 1]]);
+        assert_eq!(p.retired_w.len(), 2 * 64);
+        assert!(p.up_at(0, 1).iter().all(|v| *v == 0.0));
+        assert_eq!(p.retired_lessons, [7]);
+        assert!(!p.retire_pending);
+        p.unretire(&mut host, &family).expect("put back");
+        assert!(p.up_at(0, 1).iter().all(|v| *v == 1.0));
+        assert!(p.down_at(0, 1).iter().all(|v| *v == 2.0));
+        assert!(p.retired.is_empty());
+        assert!(p.retired_lessons.is_empty());
+    }
+
     /// A lesson begun: the pocket loaded, checkpointed and its split planned.
     #[test]
     fn the_lesson_begins_over_its_examples() {

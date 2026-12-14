@@ -7477,3 +7477,11 @@ Gate: living 60 / 0, workspace 2735 / 0, strict all-target clippy clean, check c
 `living/pocket_place.zig` → `crates/living/src/pocket_place.rs`: the fit phase's planner -- the optional study dump, the per-key row kinds, every candidate layer fitted (the fan-out run in order: each fit is independent), the layers sorted by fit quality, `take` up to each key's share, the source log, the keeps, the quieting pass, the joint staging and seeding, the values round begun and the phase advanced; a `PlaceError<E>` covers a full pocket and the host's refusal. Upstream's place walk needs the engine; the port adds one fitting and taking a neuron.
 
 Gate: living 61 / 0, workspace 2736 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-thirty-ninth tranche of the synced census -- the retire path)
+
+`living/pocket.zig`'s retire state → `crates/living/src/pocket.rs`: the saved replaced-neuron weights, their mark and the in-flight flag, and a `down_at` reader.
+
+`retire` (each replaced neuron's lesson recorded, its up and down rows saved then zeroed with its place still taken, the layer uploaded) and `unretire` (every row put back bit for bit and uploaded, the retired lessons rolled back to their mark) → the same file, with a `LoadError` covering the load and the host. A walk retires one neuron and puts it back over the fake host.
+
+Gate: living 62 / 0, workspace 2737 / 0, strict all-target clippy clean, check clean, doc clean.
