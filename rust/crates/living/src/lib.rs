@@ -2,6 +2,7 @@
 //!
 //! Port of `zig/src/living/`.
 
+pub mod learn_shape;
 pub mod lesson_examples;
 pub mod memory;
 pub mod neuron;

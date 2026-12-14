@@ -7168,3 +7168,9 @@ Gate: core 689 / 0, workspace 2678 / 0, strict all-target clippy clean, check cl
 `living/pocket_vacancy.zig` → `crates/living/src/pocket_vacancy.rs`: `next` -- when reuse is on, the first silent interior neuron that no live lesson and no pending retirement owns, else the first unused, else none. The port adds a walk that pins the search, both owners, the full-slot quirk (reuse still finds a silent neuron) and an untouched slot.
 
 Gate: living 13 / 0, core 689 / 0, workspace 2679 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-ninety-third tranche of the synced census -- the learned change's shape)
+
+`living/learn_shape.zig` → `crates/living/src/learn_shape.rs`: the block of ranks a lesson adds, the maximum rank and block count, the scale, the sketched directions and candidates, Adam's settings with `hyper_at` (the rate halving every 60 steps, three times at most), the 1/sqrt(in) direction length and the squared unit. Upstream has no walk; the port adds one over the halving schedule and its cap.
+
+Gate: living 14 / 0, workspace 2680 / 0, strict all-target clippy clean, check clean, doc clean.
