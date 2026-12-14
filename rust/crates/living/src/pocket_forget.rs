@@ -346,7 +346,7 @@ pub fn unforget<H: ForgetHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pocket::{Buffers, Key, Learned};
+    use crate::pocket::{Buffers, Key, Learned, Taken};
 
     /// Upstream's delete walk needs the host; this one pins the snapshot's
     /// three readers.
@@ -480,6 +480,37 @@ mod tests {
         assert_eq!(p.learned.len(), 1);
         assert!(p.retired_lessons.is_empty());
         assert_eq!(p.used[0], 3);
+    }
+
+    /// An undo restores a checkpoint when there is one, else unwinds the
+    /// taken neurons.
+    #[test]
+    fn an_undo_restores_or_unwinds() {
+        let family = families::QWEN4_EXP;
+        let mut p = Buffers::new(64, 64, 0);
+        let mut host = Host;
+        crate::pocket_load::load(&mut p, &mut host, &family).expect("loaded");
+        p.up.fill(1.0);
+        p.down.fill(2.0);
+        p.used[0] = 2;
+        p.taken.push(Taken {
+            slot: 0,
+            neuron: 1,
+            key: Key::Reply,
+        });
+        p.undo(&mut host, &family).expect("undone");
+        assert!(p.up_at(0, 1).iter().all(|v| *v == 0.0));
+        assert_eq!(p.used[0], 1);
+        assert!(p.taken.is_empty());
+
+        // with a checkpoint the state is restored instead
+        p.up.fill(1.0);
+        p.used[0] = 1;
+        crate::pocket_mark::mark(&mut p);
+        p.up[0] = 9.0;
+        p.undo(&mut host, &family).expect("restored");
+        assert_eq!(p.up[0], 1.0);
+        assert!(!p.restore_pending);
     }
 
     /// A retire zeroes its neurons and a put-back restores them.

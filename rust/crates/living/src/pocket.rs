@@ -311,6 +311,8 @@ pub struct Buffers {
     pub mode: Mode,
     /// Some neurons before the answer's value.
     pub valuing: bool,
+    /// A checkpoint restore is in flight.
+    pub restore_pending: bool,
     /// A save is in flight.
     pub save_pending: bool,
     /// The writer did not reproduce the live values.
@@ -381,6 +383,7 @@ impl Buffers {
             keeping: true,
             mode: Mode::Auto,
             valuing: false,
+            restore_pending: false,
             save_pending: false,
             saved_mismatch: false,
             taken: Vec::new(),
@@ -579,6 +582,73 @@ impl Buffers {
         }
         let on = (rest * named + asked / 2) / asked;
         [rest - on, on, on_value]
+    }
+
+    /// The open fact's neurons back to zero and free, and the earlier
+    /// neurons it fitted again as they were.
+    ///
+    /// Upstream: `pocket.zig:353  pub fn undo`.
+    ///
+    /// # Errors
+    /// The host's refusal, or a restore that did not come back.
+    pub fn undo<H: PocketHost>(
+        &mut self,
+        host: &mut H,
+        family: &crate::family::Family,
+    ) -> Result<(), crate::pocket_mark::RestoreError<H::Error>> {
+        let d = self.hidden;
+        let swiglu = family.neuron.inputs() == 2;
+        let sharp = family.neuron.sharp;
+        self.restore_pending = self.snap.valid;
+        if crate::pocket_mark::restore(self, host, family)? {
+            self.restore_pending = false;
+            self.shrink.reset();
+            self.refits.clear();
+            self.refit_up.clear();
+            self.refit_gate.clear();
+            self.joint.joint.clear();
+            self.joint.joint_down.clear();
+            self.joint.joint_answers.clear();
+            self.taken.clear();
+            return Ok(());
+        }
+        self.learned.truncate(self.learned_before);
+        self.pos.truncate(self.pos_before);
+        // the last taken first, so a slot's count comes back down past each
+        // of its neurons
+        for k in self.taken.clone().into_iter().rev() {
+            let at = (k.slot * self.neurons + k.neuron) * d;
+            self.up[at..][..d].fill(0.0);
+            self.down[at..][..d].fill(0.0);
+            if swiglu {
+                self.gate[at..][..d].fill(0.0);
+            }
+            if k.neuron + 1 == self.used[k.slot] {
+                self.used[k.slot] -= 1;
+            }
+            self.upload(host, self.moe[k.slot] as u32, k.slot, swiglu, sharp)
+                .map_err(crate::pocket_mark::RestoreError::Host)?;
+        }
+        for (j, r) in self.refits.clone().into_iter().enumerate() {
+            let at = (r.slot * self.neurons + r.neuron) * d;
+            let up = self.refit_up[j * d..][..d].to_vec();
+            self.up[at..][..d].copy_from_slice(&up);
+            if swiglu {
+                let gate = self.refit_gate[j * d..][..d].to_vec();
+                self.gate[at..][..d].copy_from_slice(&gate);
+            }
+            self.upload(host, self.moe[r.slot] as u32, r.slot, swiglu, sharp)
+                .map_err(crate::pocket_mark::RestoreError::Host)?;
+        }
+        self.refits.clear();
+        self.refit_up.clear();
+        let mut joint = std::mem::take(&mut self.joint);
+        let result = joint.put_back(self, host, swiglu, sharp);
+        self.joint = joint;
+        result.map_err(crate::pocket_mark::RestoreError::Host)?;
+        self.refit_gate.clear();
+        self.taken.clear();
+        Ok(())
     }
 
     /// A replaced fact's neurons, (layer, neuron) each, zeroed where they

@@ -7485,3 +7485,9 @@ Gate: living 61 / 0, workspace 2736 / 0, strict all-target clippy clean, check c
 `retire` (each replaced neuron's lesson recorded, its up and down rows saved then zeroed with its place still taken, the layer uploaded) and `unretire` (every row put back bit for bit and uploaded, the retired lessons rolled back to their mark) → the same file, with a `LoadError` covering the load and the host. A walk retires one neuron and puts it back over the fake host.
 
 Gate: living 62 / 0, workspace 2737 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fortieth tranche of the synced census -- the undo)
+
+`living/pocket.zig`'s `undo` → `crates/living/src/pocket.rs`: the checkpoint restore first (and when it succeeds, shrink reset, the refit and joint staging cleared), else the learned and pos lists truncated to their baselines, the taken neurons unwound backwards (rows zeroed, each slot's count lowered, layers uploaded), every refitted neuron restored from its saved rows, the joint neurons put back and the staging cleared. `Joint::put_back` now takes only the owner (no double borrow), and the owner keeps `restore_pending`. The walk covers the unwind and the checkpoint path over the fake host.
+
+Gate: living 63 / 0, workspace 2738 / 0, strict all-target clippy clean, check clean, doc clean.
