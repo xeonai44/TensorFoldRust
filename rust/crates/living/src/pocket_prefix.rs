@@ -229,7 +229,7 @@ mod tests {
             true
         }
 
-        fn spans(&self) -> usize {
+        fn span_count(&self) -> usize {
             4
         }
 

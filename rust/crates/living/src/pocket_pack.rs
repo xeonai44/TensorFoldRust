@@ -16,7 +16,7 @@ pub trait PackedTrainer {
     fn packs(&self) -> bool;
 
     /// How many sequences a pass can hold.
-    fn spans(&self) -> usize;
+    fn span_count(&self) -> usize;
 
     /// The rows a pass holds.
     fn pack(&self) -> usize;
@@ -44,7 +44,7 @@ pub fn fits<T: PackedTrainer>(t: &T, seqs: &[Seq<'_>]) -> usize {
     }
     let mut rows = 0;
     let mut n = 0;
-    while n < seqs.len() && n < t.spans() {
+    while n < seqs.len() && n < t.span_count() {
         rows += seqs[n].ids.len() - 1 - seqs[n].skip;
         if rows > t.pack() && n > 0 {
             break;
@@ -112,7 +112,7 @@ mod tests {
             true
         }
 
-        fn spans(&self) -> usize {
+        fn span_count(&self) -> usize {
             4
         }
 
@@ -154,7 +154,7 @@ mod tests {
             fn packs(&self) -> bool {
                 false
             }
-            fn spans(&self) -> usize {
+            fn span_count(&self) -> usize {
                 4
             }
             fn pack(&self) -> usize {

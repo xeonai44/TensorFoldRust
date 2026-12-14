@@ -66,6 +66,16 @@ pub struct Label {
     pub row: u32,
 }
 
+/// Another prompt's answer a subject neuron of the open fact fires on (most
+/// at `row`): it is to stay as it was.
+///
+/// Upstream: `pocket.zig:48  const Keep`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keep {
+    pub ex: Owned,
+    pub row: usize,
+}
+
 /// A read example and what it is to the fact.
 ///
 /// Upstream: `pocket.zig:399  pickRead`'s return.
@@ -241,6 +251,14 @@ pub struct Buffers {
     pub joint: Vec<Taken>,
     /// Old answers of a correction, owned by the enclosing lesson.
     pub against: Vec<Owned>,
+    /// Earlier facts' answers fitted with the open fact's.
+    pub joint_answers: Vec<Owned>,
+    /// Other prompts' answers its subject neurons fire on, to stay.
+    pub keeps: Vec<Keep>,
+    /// Half a step's answers to stay are those that read worst.
+    pub worst: bool,
+    /// Held-out answers that came back token for token.
+    pub back: usize,
 }
 
 impl Buffers {
@@ -294,6 +312,10 @@ impl Buffers {
             taken: Vec::new(),
             joint: Vec::new(),
             against: Vec::new(),
+            joint_answers: Vec::new(),
+            keeps: Vec::new(),
+            worst: false,
+            back: 0,
         }
     }
 
@@ -319,6 +341,12 @@ impl Buffers {
     pub fn up_at_mut(&mut self, slot: usize, n: usize) -> &mut [f32] {
         let d = self.hidden;
         &mut self.up[(slot * self.neurons + n) * d..][..d]
+    }
+
+    /// Neuron `n` of `slot`'s down row, mutably.
+    pub fn down_at_mut(&mut self, slot: usize, n: usize) -> &mut [f32] {
+        let d = self.hidden;
+        &mut self.down[(slot * self.neurons + n) * d..][..d]
     }
 
     /// Neuron `n` of `slot`'s gate row, mutably.
