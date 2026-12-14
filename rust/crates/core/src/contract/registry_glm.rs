@@ -3355,3 +3355,230 @@ mod tests {
         assert_eq!(cuda_133().len(), 10);
     }
 }
+
+
+/// Upstream: `glm_sampling_pending.zig`.
+pub mod glm_sampling_pending {
+    use super::*;
+
+    /// Upstream: `glm_sampling_pending.zig` `pub const sampling`.
+    pub fn sampling() -> [CudaRecord; 5] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "sample tf_draw",
+            symbol: "tf_draw",
+            image: "sample",
+            threads: 1024,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 52,
+                static_: 9752,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 9752,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 9752,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 9752,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 9752,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "sample tf_logprob_rows",
+            symbol: "tf_logprob_rows",
+            image: "sample",
+            threads: 1024,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 27,
+                static_: 520,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 520,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 520,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 520,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 520,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "sample tf_grammar_mask",
+            symbol: "tf_grammar_mask",
+            image: "sample",
+            threads: 256,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 28,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "glm_glue tf_glm_top1",
+            symbol: "tf_glm_top1",
+            image: "glm_glue",
+            threads: 1024,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 29,
+                static_: 8192,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 8192,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 8192,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 36,
+                static_: 8192,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 36,
+                static_: 8192,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "glm_glue tf_glm_top1_sums",
+            symbol: "tf_glm_top1_sums",
+            image: "glm_glue",
+            threads: 1024,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 32,
+                static_: 8192,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 31,
+                static_: 8192,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 31,
+                static_: 8192,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 8192,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 8192,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+        ]
+    }
+}
