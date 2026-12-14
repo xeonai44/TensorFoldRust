@@ -11796,3 +11796,532 @@ pub mod idol_records {
         }
     }
 }
+
+
+/// Byte-lane launch envelopes; the standalone sums compiled for M1/M2 even
+/// when tensor ops cannot.
+///
+/// Upstream: `lane_q8_records.zig`.
+pub mod lane_q8_records {
+    use super::*;
+
+    /// Why a lane source's envelope is not the usual one.
+    ///
+    /// Upstream: `lane_q8_records.zig:3  pub const Bad`.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum Bad {
+        #[default]
+        None,
+        Group,
+        Stride,
+    }
+
+    /// One byte-lane source and the shapes its envelope is derived from.
+    ///
+    /// Upstream: `lane_q8_records.zig:4  pub const Source`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Source {
+        pub name: &'static str,
+        pub n: usize,
+        pub k: usize,
+        pub sk: usize,
+        pub group: usize,
+        pub sums: bool,
+        pub pf: usize,
+        pub f32_out: bool,
+        pub bad: Bad,
+    }
+
+    impl Default for Source {
+        fn default() -> Source {
+            Source {
+                name: "",
+                n: 0,
+                k: 0,
+                sk: 0,
+                group: 64,
+                sums: false,
+                pf: 1,
+                f32_out: false,
+                bad: Bad::None,
+            }
+        }
+    }
+
+    /// Upstream: `lane_q8_records.zig:5  pub const sources`.
+    pub fn sources() -> [Source; 24] {
+        [
+        Source {
+            name: "qwen27 q8 exact fp32 sk1 tf_lane",
+            n: 512,
+            k: 512,
+            sk: 1,
+            sums: true,
+            f32_out: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 exact fp32 sk8 tf_lane",
+            n: 512,
+            k: 512,
+            sk: 8,
+            sums: true,
+            f32_out: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 direct head tf_lane",
+            n: 248320,
+            k: 5120,
+            sk: 1,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 direct mlp tf_lane",
+            n: 34816,
+            k: 5120,
+            sk: 2,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 direct qkv tf_lane",
+            n: 10240,
+            k: 5120,
+            sk: 4,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 direct down tf_lane",
+            n: 5120,
+            k: 17408,
+            sk: 8,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 prepared head tf_lane",
+            n: 248320,
+            k: 5120,
+            sk: 1,
+            sums: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 prepared mlp tf_lane",
+            n: 34816,
+            k: 5120,
+            sk: 2,
+            sums: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 prepared qkv tf_lane",
+            n: 10240,
+            k: 5120,
+            sk: 4,
+            sums: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 prepared z tf_lane",
+            n: 12288,
+            k: 5120,
+            sk: 4,
+            sums: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 prepared out tf_lane",
+            n: 5120,
+            k: 6144,
+            sk: 8,
+            sums: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 prepared down tf_lane",
+            n: 5120,
+            k: 17408,
+            sk: 8,
+            sums: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 prepared ab tf_lane",
+            n: 2048,
+            k: 5120,
+            sk: 8,
+            sums: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 prepared gdn tf_lane",
+            n: 6240,
+            k: 5120,
+            sk: 8,
+            sums: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 exact bad-group tf_lane",
+            n: 10240,
+            k: 5120,
+            sk: 4,
+            sums: true,
+            bad: Bad::Group,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 exact bad-stride tf_lane",
+            n: 10240,
+            k: 5120,
+            sk: 4,
+            sums: true,
+            bad: Bad::Stride,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 exact g32 tf_lane",
+            n: 512,
+            k: 512,
+            sk: 1,
+            group: 32,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 exact g128 tf_lane",
+            n: 512,
+            k: 512,
+            sk: 4,
+            group: 128,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 exact pf2 tf_lane",
+            n: 512,
+            k: 512,
+            sk: 2,
+            sums: true,
+            pf: 2,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 exact fallback tf_lane",
+            n: 512,
+            k: 512,
+            sk: 2,
+            sums: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 exact fallback tf_lane_sums",
+            n: 512,
+            k: 512,
+            sk: 2,
+            sums: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 prepared norm tf_lane_sums",
+            n: 10240,
+            k: 5120,
+            sk: 4,
+            sums: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 prepared out tf_lane_sums",
+            n: 5120,
+            k: 6144,
+            sk: 8,
+            sums: true,
+            ..Source::default()
+        },
+        Source {
+            name: "qwen27 q8 prepared down tf_lane_sums",
+            n: 5120,
+            k: 17408,
+            sk: 8,
+            sums: true,
+            ..Source::default()
+        },
+        ]
+    }
+
+    /// Upstream: `lane_q8_records.zig:31  pub const records`.
+    pub fn records() -> [MetalLaunch; 24] {
+        let mut out = [MetalLaunch::default(); 24];
+        for (slot, s) in out.iter_mut().zip(sources()) {
+            let sum = s.name.ends_with("tf_lane_sums");
+            let groups = s.sk.saturating_sub(1).max(1);
+            let threads = if sum { 256 } else { 32 * s.sk };
+            let memory = if sum { 0 } else { groups * 16 * 32 * 4 };
+            *slot = MetalLaunch {
+                name: s.name,
+                threads: threads as u32,
+                tg_memory: memory as u32,
+                m1: if sum { 1024 } else { 0 },
+                m2: if sum { 1024 } else { 0 },
+                offline: sum,
+                ..MetalLaunch::default()
+            };
+        }
+        out
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream: `lane_q8_records.zig:44  test "byte lane records:
+        /// standalone sums have measured offline limits; tensor ops stay
+        /// unmeasured"`.
+        #[test]
+        fn the_sums_have_measured_offline_limits() {
+            let mut count = 0;
+            for r in records() {
+                let sum = r.name.ends_with("tf_lane_sums");
+                assert_eq!(sum, r.offline);
+                assert_eq!(if sum { 1024 } else { 0 }, r.m1);
+                assert_eq!(r.m1, r.m2);
+                if sum {
+                    count += 1;
+                    assert_eq!(r.threads, 256);
+                    assert_eq!(r.tg_memory, 0);
+                }
+            }
+            assert_eq!(count, 4);
+        }
+    }
+}
+
+/// Inkling 2 Mini image-tower launches.
+///
+/// Upstream: `inkling2_vision_metal_records.zig`.
+pub mod inkling2_vision_metal_records {
+    use super::*;
+
+    /// Upstream: `inkling2_vision_metal_records.zig:22  pub const records`.
+    pub fn records() -> [MetalLaunch; 26] {
+        [
+        MetalLaunch {
+            name: "metal inkling2 vision ik2v_pack",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2v_embed",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2v_layer_norm",
+            threads: 256,
+            tg_memory: 144,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2v_qkv",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2v_softmax",
+            threads: 256,
+            tg_memory: 144,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2v_heads",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2v_bias_gelu",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2v_gelu_rows",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2v_residual",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_bf16_nt_00",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_bf16_nt_01",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_bf16_nt_10",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_bf16_nt_11",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_bf16f_nt_00",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_bf16f_nt_01",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_bf16f_nt_10",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_bf16f_nt_11",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_score_nt_00",
+            threads: 256,
+            tg_memory: 8704,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_score_nt_01",
+            threads: 256,
+            tg_memory: 8704,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_score_nt_10",
+            threads: 256,
+            tg_memory: 8704,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_score_nt_11",
+            threads: 256,
+            tg_memory: 8704,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_prob_nn_00",
+            threads: 256,
+            tg_memory: 8704,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_prob_nn_01",
+            threads: 256,
+            tg_memory: 8704,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_prob_nn_10",
+            threads: 256,
+            tg_memory: 8704,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_prob_nn_11",
+            threads: 256,
+            tg_memory: 8704,
+            reserved: 256,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "metal inkling2 vision ik2_gemm_bf16_nt_rows",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream: `inkling2_vision_metal_records.zig:41  test "Inkling 2
+        /// Mini image-tower launch declarations fit all Apple families"` needs
+        /// `checkMetal` (unported); this pins the count and the GEMM staging.
+        #[test]
+        fn the_vision_tower_records_are_whole() {
+            let records = records();
+            assert_eq!(records.len(), 26);
+            for r in &records {
+                if r.name.contains("ik2_gemm_") && !r.name.ends_with("_rows") {
+                    let bf16 = r.name.contains("ik2_gemm_bf16");
+                    assert_eq!(r.tg_memory, if bf16 { 0 } else { 8704 });
+                }
+            }
+        }
+    }
+}
