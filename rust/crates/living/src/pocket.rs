@@ -86,6 +86,68 @@ pub fn neuron(which: &mut [f32], neurons: usize, slot: usize, n: usize, d: usize
     &mut which[(slot * neurons + n) * d..][..d]
 }
 
+/// One neuron the open fact fits, staged by a shrink or joint step.
+///
+/// Upstream: `pocket.zig`'s `Taken`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Taken {
+    pub slot: usize,
+    pub neuron: usize,
+    pub key: Key,
+}
+
+/// The owner's per-slot neuron rows and bookkeeping.
+///
+/// Partial port of `pocket.zig`'s `Self` fields: the buffers `upload`,
+/// `pocket_joint` and `pocket_shrink.act` read. The host and the lesson flow
+/// follow.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Buffers {
+    pub hidden: usize,
+    pub neurons: usize,
+    pub up: Vec<f32>,
+    pub down: Vec<f32>,
+    pub gate: Vec<f32>,
+    pub scratch: Vec<f32>,
+    pub used: Vec<usize>,
+    pub taken: Vec<Taken>,
+}
+
+impl Buffers {
+    /// Rows for `slots` slots of a family width.
+    pub fn new(hidden: usize, neurons: usize, slots: usize) -> Buffers {
+        let rows = slots * neurons * hidden;
+        Buffers {
+            hidden,
+            neurons,
+            up: vec![0.0; rows],
+            down: vec![0.0; rows],
+            gate: vec![0.0; rows],
+            scratch: vec![0.0; rows],
+            used: vec![0; slots],
+            taken: Vec::new(),
+        }
+    }
+
+    /// Slot `slot`'s up row.
+    pub fn up_row(&self, slot: usize) -> &[f32] {
+        let n = self.neurons * self.hidden;
+        &self.up[slot * n..][..n]
+    }
+
+    /// Slot `slot`'s down row.
+    pub fn down_row(&self, slot: usize) -> &[f32] {
+        let n = self.neurons * self.hidden;
+        &self.down[slot * n..][..n]
+    }
+
+    /// Slot `slot`'s gate row.
+    pub fn gate_row(&self, slot: usize) -> &[f32] {
+        let n = self.neurons * self.hidden;
+        &self.gate[slot * n..][..n]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +197,19 @@ mod tests {
         neuron(&mut rows, 3, 1, 2, 2).copy_from_slice(&[7.0, 8.0]);
         assert_eq!(rows[(3 + 2) * 2..][..2], [7.0, 8.0]);
         assert_eq!(rows[(3 + 1) * 2..][..2], [8.0, 9.0]);
+        let mut buffers = Buffers::new(2, 3, 2);
+        buffers.up_row(1);
+        assert_eq!(buffers.up_row(1).len(), 6);
+        assert_eq!(buffers.down_row(0).len(), 6);
+        assert_eq!(buffers.gate_row(1).len(), 6);
+        assert_eq!(buffers.used, [0, 0]);
+        assert!(buffers.taken.is_empty());
+        let taken = Taken {
+            slot: 0,
+            neuron: 1,
+            key: Key::Reply,
+        };
+        buffers.taken.push(taken);
+        assert_eq!(buffers.taken[0].key, Key::Reply);
     }
 }
