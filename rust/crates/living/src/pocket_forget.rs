@@ -445,6 +445,31 @@ mod tests {
 
     impl ForgetHost for Host {}
 
+    impl crate::pocket_save::PocketSaveHost for Host {
+        type Error = Nope;
+
+        fn pocket_save(
+            &mut self,
+            _layers: &[usize],
+            _neurons: usize,
+            _up: &[f32],
+            _down: &[f32],
+        ) -> Result<usize, Nope> {
+            Ok(4096)
+        }
+
+        fn pocket_save_swiglu(
+            &mut self,
+            _layers: &[usize],
+            _neurons: usize,
+            _gate: &[f32],
+            _up: &[f32],
+            _down: &[f32],
+        ) -> Result<usize, Nope> {
+            Ok(8192)
+        }
+    }
+
     /// Upstream: `pocket_forget_test.zig` needs the full engine; this one
     /// pins the cut and put-back over a fake host.
     #[test]
@@ -511,6 +536,19 @@ mod tests {
         p.undo(&mut host, &family).expect("restored");
         assert_eq!(p.up[0], 1.0);
         assert!(!p.restore_pending);
+    }
+
+    /// The owner's round/save wrappers run over the fake host.
+    #[test]
+    fn the_owner_wrappers_run() {
+        let family = families::QWEN4_EXP;
+        let mut p = Buffers::new(64, 64, 0);
+        let mut host = Host;
+        crate::pocket_load::load(&mut p, &mut host, &family).expect("loaded");
+        p.used[0] = 1;
+        p.round_slot(&family, 0).expect("rounded");
+        p.as_written(&mut host, &family).expect("written");
+        assert_eq!(p.save(&mut host, &family).expect("saved"), 8192);
     }
 
     /// A retire zeroes its neurons and a put-back restores them.

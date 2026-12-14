@@ -7503,3 +7503,9 @@ Gate: living 64 / 0, workspace 2739 / 0, strict all-target clippy clean, check c
 `living/pocket.zig`'s `step` → `crates/living/src/pocket.rs`: one unit of a lesson dispatched by phase (read, the placement then the fit, an output answer, a held-out answer judged), each timed into the clock with the trainer's pass and row counts, the clock ended at done, and whether the neurons are judged returned. A `LessonTrainer` trait joins the read, placement and values seams; `StepError<E>` wraps each phase's error and implements `Error`. The port adds a walk over a read step and the done shortcut.
 
 Gate: living 65 / 0, workspace 2740 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-forty-third tranche of the synced census -- the owner's wrappers)
+
+`living/pocket.zig`'s remaining methods → `crates/living/src/pocket.rs`: `open` (the forward's start row a layer), `roundSlot`, `asWritten` and `save`, delegating to the ported round and save modules with the family's flags; the values machine now calls the owner's `open`. A walk rounds, writes and saves a slot over the fake host. The owner's method surface is now complete for the ported state.
+
+Gate: living 66 / 0, workspace 2741 / 0, strict all-target clippy clean, check clean, doc clean.

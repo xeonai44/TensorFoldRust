@@ -629,6 +629,64 @@ impl Buffers {
         [rest - on, on, on_value]
     }
 
+    /// Sets the forward's start row for each layer from the open fact's neurons.
+    ///
+    /// Upstream: `pocket.zig:414  pub fn open`.
+    pub fn open<T: crate::pocket_values::ValueTrainer>(&self, t: &mut T) {
+        let mut from = vec![u32::MAX; self.layers];
+        for x in &self.taken {
+            let l = self.moe[x.slot];
+            from[l] = from[l].min(x.neuron as u32);
+        }
+        t.set_from(&from);
+    }
+
+    /// Slot `slot` rounded as a save writes it.
+    ///
+    /// Upstream: `pocket.zig:494  pub fn roundSlot`.
+    ///
+    /// # Errors
+    /// A row that does not match the family, a non-finite weight, or a layer
+    /// that rounds again.
+    pub fn round_slot(
+        &mut self,
+        family: &crate::family::Family,
+        slot: usize,
+    ) -> Result<(), crate::pocket_round::RoundError<()>> {
+        crate::pocket_round::slot(self, family, slot)
+    }
+
+    /// Every used slot rounded and uploaded.
+    ///
+    /// Upstream: `pocket.zig:498  pub fn asWritten`.
+    ///
+    /// # Errors
+    /// A row that does not match the family, a non-finite weight, a layer
+    /// that rounds again, or the host's refusal.
+    pub fn as_written<H: PocketHost>(
+        &mut self,
+        host: &mut H,
+        family: &crate::family::Family,
+    ) -> Result<(), crate::pocket_round::RoundError<H::Error>> {
+        crate::pocket_round::as_written(self, host, family)
+    }
+
+    /// Learned neurons into the shards, then into the forward as the shards
+    /// hold them (quantized); the bytes.
+    ///
+    /// Upstream: `pocket.zig:501  pub fn save`.
+    ///
+    /// # Errors
+    /// A pending shrink, a writer that changed the values, or the host's
+    /// refusal.
+    pub fn save<H: crate::pocket_save::PocketSaveHost>(
+        &mut self,
+        host: &mut H,
+        family: &crate::family::Family,
+    ) -> Result<usize, crate::pocket_save::SaveError<H::Error>> {
+        crate::pocket_save::save(self, host, family)
+    }
+
     /// The open fact's neurons back to zero and free, and the earlier
     /// neurons it fitted again as they were.
     ///
