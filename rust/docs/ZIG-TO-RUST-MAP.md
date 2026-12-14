@@ -7497,3 +7497,9 @@ Gate: living 63 / 0, workspace 2738 / 0, strict all-target clippy clean, check c
 `living/pocket_locate.zig`'s pass → `crates/living/src/pocket_locate.rs`: the `LocateTrainer` seam (the forward's probe and a causal logit), a `LocatePassError<E>` implementing `Error`, `logit` (one diagnostic forward with the probe set and reset, an answer row or active probe refused, a non-finite loss refused) and `once` (a forward a unit over up to eight answer rows, per-layer baseline and altered logit drops, averaged scores, the `select` re-split preserving the requested key shares, the logged summary and the done flag). The port adds a walk driving the pass.
 
 Gate: living 64 / 0, workspace 2739 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-forty-second tranche of the synced census -- the lesson dispatcher)
+
+`living/pocket.zig`'s `step` → `crates/living/src/pocket.rs`: one unit of a lesson dispatched by phase (read, the placement then the fit, an output answer, a held-out answer judged), each timed into the clock with the trainer's pass and row counts, the clock ended at done, and whether the neurons are judged returned. A `LessonTrainer` trait joins the read, placement and values seams; `StepError<E>` wraps each phase's error and implements `Error`. The port adds a walk over a read step and the done shortcut.
+
+Gate: living 65 / 0, workspace 2740 / 0, strict all-target clippy clean, check clean, doc clean.
