@@ -3,6 +3,7 @@
 //! Port of `zig/src/living/`.
 
 pub mod families;
+pub mod affine;
 pub mod choice;
 pub mod family;
 pub mod learn_shape;

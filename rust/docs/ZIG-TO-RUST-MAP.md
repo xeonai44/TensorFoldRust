@@ -7298,3 +7298,9 @@ Gate: living 33 / 0, workspace 2706 / 0, strict all-target clippy clean, check c
 `core/contract/reference_threads.zig` → `crates/core/src/contract/reference_threads.rs`: bounded scheduling of independent contract-reference jobs -- the worker cap, the spawn mode, `count` (at least one, at most the cap and the items) and `run` (one scoped thread a job where spawning succeeds, the job run inline where the mode says it fails, the first job run after the others are started, every worker joined). Zig's `builtin.single_threaded` target has no Rust equivalent here, noted in the docs. Upstream's partition walk is mirrored over five sizes and the three modes.
 
 Gate: core 697 / 0, workspace 2707 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-twelfth tranche of the synced census -- the host affine layout)
+
+`living/affine.zig` → `crates/living/src/affine.rs`: MLX's affine layout on the host at any group and code width -- bf16 widening and rounding (through core's `bf16_round`), the word count, dequantization (scale x code + bias), and quantization (plain or fixed-grid) over the shared encoder: a group's minimum as its bias, its range over the top code as its scale, endpoint codes for a fixed grid, and the packed codes with NaN-safe clamping that keeps Zig's `@min/@max` semantics. All three upstream walks are mirrored (the 4-bit half-step roundtrip and fixed point, the 8-bit packing, and the exhaustive bf16of oracle sweep, whose random tail uses a deterministic stand-in).
+
+Gate: living 36 / 0, workspace 2710 / 0, strict all-target clippy clean, check clean, doc clean.
