@@ -135,6 +135,7 @@ pub mod moe_ref;
 #[cfg(target_os = "macos")]
 pub mod moe_route;
 pub mod mxfp4;
+pub mod mapped_rows;
 pub mod norms_ref;
 #[cfg(target_os = "macos")]
 pub mod owned;

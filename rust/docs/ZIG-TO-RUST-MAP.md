@@ -7210,3 +7210,9 @@ Gate: core 690 / 0, workspace 2691 / 0, strict all-target clippy clean, check cl
 `living/pocket_load.zig` → `crates/living/src/pocket_load.rs`: a pocket's neurons read once from the shards at the layers the layout learns at -- the `PocketLoadHost` seam (the layout and the plain/SwiGLU reads), the 64-layer mask limit, the per-layer resize and read, the SwiGLU up rows recovered from the handed-over scratch, and the clearing of everything written when a read fails. The error is a `LoadError<E>` enum implementing `Error`. Upstream has no walk; the port adds one (the layout order, the recovered rows, idempotence, the refusal).
 
 Gate: living 25 / 0, workspace 2692 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-ninety-ninth tranche of the synced census -- the mapped rows)
+
+`core/mapped_rows.zig` → `crates/core/src/mapped_rows.rs`: rows a lookup will read from a mapped table, advised to the OS first -- the page range, the platform page size, whether the platform advises at all, the injected `Advise` call (the kernel `madvise` stays the platform layer's, as in FlashNext's host pages, because this module has no `unsafe`), and `Ahead` collecting rows' whole pages, merging them into sorted runs (overlapping and touching joined) and advising each once before forgetting them. Upstream has no walk; the port adds one over the rounding, the joining and the send.
+
+Gate: core 691 / 0, workspace 2693 / 0, strict all-target clippy clean, check clean, doc clean.
