@@ -6988,3 +6988,9 @@ Gate: living 10 / 0, workspace 2633 / 0, strict all-target clippy clean, check c
 `living/pocket.zig` (the buffer fields and `Taken`) → `crates/living/src/pocket.rs`: the owner's per-slot rows -- the taken-neuron record (slot, neuron, key) and the buffers (hidden width, neurons, up/down/gate/scratch rows, used counts, taken list) with `new` and the slot row views. The host calls of `upload`, the lesson flow and the `pocket_joint`/`pocket_shrink.act` consumers follow. The port's walk checks the row widths and the taken list.
 
 Gate: living 10 / 0, workspace 2633 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-sixty-eighth tranche of the synced census -- the neuron math)
+
+`living/neuron.zig` (the pure functions) → `crates/living/src/neuron.rs`: a pocket neuron's activation -- the logistic, SiLU and tanh-form GELU, the activation kinds (relu^2, SwiGLU, gated GELU), `act` (the kind at input z with its gate zz), and the gate/up row conversions (`gate_row`, `up_row`, `from_up`), the family's `Neuron` config flattened into the kind and the sharp scale. Upstream's walk is mirrored (a SwiGLU neuron written as sharp u fires as relu^2 within 1e-6), plus the row round trip.
+
+Gate: living 11 / 0, workspace 2634 / 0, strict all-target clippy clean, check clean, doc clean.
