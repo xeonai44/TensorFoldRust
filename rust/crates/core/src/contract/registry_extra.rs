@@ -1265,6 +1265,35 @@ pub fn nemotron_prompt_overrides() -> [Override; 2] {
     ]
 }
 
+/// The sparse attention launch under its upstream file's name.
+///
+/// Upstream: `sparse_attention_records.zig`.
+pub mod sparse_attention_records {
+    use super::CudaRecord;
+
+    /// Upstream: `sparse_attention_records.zig:4  pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 1] {
+        super::sparse_attention()
+    }
+}
+
+/// The mHC records under their upstream file's name.
+///
+/// Upstream: `mhc_cuda_records.zig`.
+pub mod mhc_cuda_records {
+    use super::{CudaRecord, Override, mhc, mhc_overrides};
+
+    /// Upstream: `mhc_cuda_records.zig:5  pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 4] {
+        mhc()
+    }
+
+    /// Upstream: `mhc_cuda_records.zig:11  pub const cuda_134`.
+    pub fn cuda_134() -> [Override; 5] {
+        mhc_overrides()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

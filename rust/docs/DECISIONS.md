@@ -921,3 +921,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** The generator parses the flags from each Zig row and emits them before `..CudaRecord::default()`. A verification pass regenerates every ported module that has a Zig source and compares the per-flag `true` counts with the Rust module, so a future omission fails loudly rather than silently.
 
 **Consequences:** 149 flags were restored across 17 modules. Generated rows now spell their flags; Rust's struct update keeps the rest default. The pass is a script, not a committed test, because it reads the upstream tree.
+
+## ADR-057: Thin modules carry the upstream file names
+
+**Context:** Several record tables were ported as top-level functions in a combined Rust file (`registry_extra::mhc`, `registry_extra::sparse_attention`, `registry_int4::records`). `registry_joins.zig` names them by upstream file and declaration (`mhc_cuda_records.cuda`, `sparse_attention_records.cuda`, `int4_records.records`), so the join resolver could not see them, and renaming the functions would churn every caller.
+
+**Decision:** A file that already holds a table may add a thin module named after the upstream file, whose functions delegate to the existing ones with an upstream citation (`mhc_cuda_records::cuda` → `mhc()`). Top-level functions with an `Upstream:` doc are registered by the join generator directly, so `int4_records` needs no wrapper.
+
+**Consequences:** The Rust tree names the upstream files it ports without moving or renaming the ported tables, and the joins resolve. The cost is a second path to the same table; the wrapper is one delegation and is covered by the existing walks.

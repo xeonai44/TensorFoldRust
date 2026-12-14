@@ -7066,3 +7066,11 @@ Seventeen already-ported record modules carried no `later_pending` flag where th
 `qwen_whole_records.zig` → `registry_family_records.rs` (`qwen_whole_records`): the 14 whole-window, paged prompt and join rows ABIs; upstream's release walk is mirrored (each record fits, 13.0's measured override for the rows8 launch, 13.2 none, 13.3's sm_120 receipts, 14.0 none, and an unmeasured record failing per applicable SM). The walk's first half, symbol uniqueness over `registry.all_cuda`, is noted as unported. `moss_image_decoder_records.zig` → the same file: the 13 decoder launches (whole-tensor kernels, the per-channel GroupNorm statistics and norm, the finish and the softmax) with a count/name walk.
 
 Gate: core 657 / 0, workspace 2646 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-eightieth tranche of the synced census -- the join's remaining inputs)
+
+More record files into `crates/core/src/contract/registry_family_records.rs`: `mlp128_records.zig` (the one MLP128 tile launch, 256 threads, dynamic 26880, sm_120-onward) and `cuda_lane_pending.zig` (its 45 lane records after the MLP128 one), with upstream's walk mirrored (awaiting launches fail closed, measured lanes carry every SM, 13.2's receipts); `exlr8_records.zig` (16 CUDA records from the capacity/split loops and 21 Metal pipelines, both upstream walks mirrored); the Hy4 CUDA tables `hy4_ihc_hc_records`, `hy4_mla_paged_records` and `hy4_route_rows_records`, their `sameS(...)` helper expanded by preprocessing the Zig before generation; and `idol_cuda_records` with `idol_decoder_cuda_records` plus the `idol_cuda_sets` join. `registry_extra.rs` gains `mhc_cuda_records` and `sparse_attention_records`, thin modules under the upstream file names over the already-ported tables (ADR-057).
+
+`registry_joins.rs` is regenerated: `cuda_after` (every launch record) and `cuda_pending` now resolve, alongside the earlier sets, and the `idol_cuda_sets` join module lands. `all_metal`, `landed_cuda`, `all_cuda` and `dsv41_pending` still wait on `registry.zig`'s own tables and `registry_union`.
+
+Gate: core 665 / 0, workspace 2654 / 0, strict all-target clippy clean, check clean, doc clean.
