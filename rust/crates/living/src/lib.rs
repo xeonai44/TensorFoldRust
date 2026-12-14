@@ -26,6 +26,7 @@ pub mod pocket_round;
 pub mod pocket_save;
 pub mod pocket_selection;
 pub mod pocket_pack;
+pub mod pocket_place;
 pub mod pocket_prefix;
 pub mod pocket_quiet;
 pub mod pocket_read;

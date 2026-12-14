@@ -7471,3 +7471,9 @@ Gate: living 60 / 0, workspace 2735 / 0, strict all-target clippy clean, check c
 `living/pocket_joint.zig`'s staging → `crates/living/src/pocket_joint.rs`: `Joint` no longer carries a lifetime -- its steady conversations and replayed answers are owned examples -- and `Buffers` holds one `Joint` instead of separate joint, output and answer lists, which `pocket_prefix` and `pocket_values` read through. The duplication is gone before `pocket_place.all` is written.
 
 Gate: living 60 / 0, workspace 2735 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-thirty-eighth tranche of the synced census -- placing the neurons)
+
+`living/pocket_place.zig` → `crates/living/src/pocket_place.rs`: the fit phase's planner -- the optional study dump, the per-key row kinds, every candidate layer fitted (the fan-out run in order: each fit is independent), the layers sorted by fit quality, `take` up to each key's share, the source log, the keeps, the quieting pass, the joint staging and seeding, the values round begun and the phase advanced; a `PlaceError<E>` covers a full pocket and the host's refusal. Upstream's place walk needs the engine; the port adds one fitting and taking a neuron.
+
+Gate: living 61 / 0, workspace 2736 / 0, strict all-target clippy clean, check clean, doc clean.
