@@ -9,8 +9,9 @@ use tensorfold_core::wyhash::Wyhash;
 use crate::lesson_examples::Example;
 use crate::pocket::{Buffers, Key, Label, Phase};
 use crate::pocket_fit::Kind;
-use crate::pocket_pack::{self as pack, PackedTrainer};
-use crate::train_mode::{Mode, Result as StepResult, Seq, Span};
+use crate::pocket_pack as pack;
+use crate::train_mode::{Mode, Result as StepResult, Seq};
+use crate::trainer::Trainer;
 
 /// Every third row of another prompt is one the fact's neurons stay silent
 /// on.
@@ -76,37 +77,6 @@ fn state(p: &Buffers, swiglu: bool) -> u64 {
 pub struct Row {
     pub row: u32,
     pub l: Label,
-}
-
-/// The trainer surface a read phase uses.
-pub trait ReadTrainer {
-    /// The rows staged for `layer` at read row `row`, as the forward
-    /// normalized them.
-    fn normed(&self, layer: usize, row: usize) -> &[u16];
-}
-
-/// The trainer surface a whole read phase uses.
-pub trait ReadPass: ReadTrainer + PackedTrainer {
-    /// The pass spans, one a sequence.
-    fn pass_spans(&self) -> &[Span];
-
-    /// Whether the trainer can tap rows (upstream's `@hasDecl`).
-    fn tapping(&self) -> bool {
-        false
-    }
-
-    /// The normalized rows a tap reads: `want`'s rows over `moe`'s layers.
-    ///
-    /// # Errors
-    /// The trainer's refusal.
-    fn tap_rows(
-        &mut self,
-        ids: &[u32],
-        context: usize,
-        want: &[u32],
-        moe: &[usize],
-        out: &mut [u16],
-    ) -> Result<(), Self::Error>;
 }
 
 /// Whether a lesson begun again keeps the last read's rows: all of them when
@@ -260,7 +230,7 @@ pub fn plan(
 /// the label.
 ///
 /// Upstream: `pocket_read.zig:200  fn keep`.
-pub fn keep<T: ReadTrainer>(p: &mut Buffers, t: &T, r: usize, l: Label) {
+pub fn keep<T: Trainer>(p: &mut Buffers, t: &T, r: usize, l: Label) {
     for i in 0..p.moe.len() {
         let layer = p.moe[i];
         p.rows.extend_from_slice(t.normed(layer, r));
@@ -275,7 +245,7 @@ pub fn keep<T: ReadTrainer>(p: &mut Buffers, t: &T, r: usize, l: Label) {
 ///
 /// # Errors
 /// The trainer's refusal.
-pub fn tap_one<T: ReadPass>(
+pub fn tap_one<T: Trainer>(
     p: &mut Buffers,
     t: &mut T,
     ex: &Example<'_>,
@@ -339,7 +309,7 @@ pub fn tap_one<T: ReadPass>(
 ///
 /// # Errors
 /// The trainer's refusal.
-pub fn once<T: ReadPass>(p: &mut Buffers, t: &mut T) -> Result<bool, T::Error> {
+pub fn once<T: Trainer>(p: &mut Buffers, t: &mut T) -> Result<bool, T::Error> {
     let per_pass = t.pass_spans().len();
     let tapping = t.tapping();
     let Some(first) = p.pick_read(p.at) else {
@@ -392,14 +362,57 @@ pub fn once<T: ReadPass>(p: &mut Buffers, t: &mut T) -> Result<bool, T::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pocket_pack::PackedTrainer;
+    use crate::train_mode::Span;
 
     struct Taps {
         normed: Vec<u16>,
     }
 
-    impl ReadTrainer for Taps {
+    impl PackedTrainer for Taps {
+        type Error = ();
+
+        fn packs(&self) -> bool {
+            false
+        }
+
+        fn span_count(&self) -> usize {
+            0
+        }
+
+        fn pack(&self) -> usize {
+            0
+        }
+
+        fn pass(
+            &mut self,
+            _seqs: &[Seq<'_>],
+            _mode: Mode,
+            _turn: crate::lesson_route::Turn,
+            _out: &mut [StepResult],
+        ) -> Result<(), ()> {
+            Ok(())
+        }
+    }
+
+    impl Trainer for Taps {
         fn normed(&self, _layer: usize, row: usize) -> &[u16] {
             &self.normed[row..row + 1]
+        }
+
+        fn pass_spans(&self) -> &[Span] {
+            &[]
+        }
+
+        fn tap_rows(
+            &mut self,
+            _ids: &[u32],
+            _context: usize,
+            _want: &[u32],
+            _moe: &[usize],
+            _out: &mut [u16],
+        ) -> Result<(), ()> {
+            Ok(())
         }
     }
 
@@ -483,13 +496,11 @@ mod tests {
         }
     }
 
-    impl ReadTrainer for Fake {
+    impl Trainer for Fake {
         fn normed(&self, _layer: usize, row: usize) -> &[u16] {
             &self.normed[row..row + 1]
         }
-    }
 
-    impl ReadPass for Fake {
         fn pass_spans(&self) -> &[Span] {
             &self.spans
         }

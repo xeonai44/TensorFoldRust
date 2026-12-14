@@ -42,3 +42,4 @@ pub mod subspace;
 pub mod whole;
 pub mod widths;
 pub mod train_mode;
+pub mod trainer;

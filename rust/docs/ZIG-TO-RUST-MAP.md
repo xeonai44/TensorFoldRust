@@ -7521,3 +7521,9 @@ Gate: living 67 / 0, workspace 2742 / 0, strict all-target clippy clean, check c
 `living/learner.zig`'s data types → `crates/living/src/learner.rs`: the thirteen lesson phases, the report (learned with its recall, steps, loss and candidate flag, or a failure message) and a step's flags. `living/whole.zig`'s method → `crates/living/src/whole.rs`: how a whole lesson changes the model and the environment's pick. Both have walks. The `Learner` state and the whole lesson flow follow.
 
 Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-forty-sixth tranche of the synced census -- the one trainer, first stage)
+
+`living/trainer.rs` (new) → the unified trainer surface, grown a module at a time: `Trainer` over the packed passes with the read phase's `normed`, `pass_spans`, `tapping` and `tap_rows`. `pocket_read` migrates onto it -- its own `ReadTrainer`/`ReadPass` are gone and its functions and test fakes take the one trait. The other seams migrate in later tranches, after which the packed trait folds in and the narrow traits disappear.
+
+Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check clean, doc clean.
