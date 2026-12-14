@@ -7088,3 +7088,9 @@ Gate: core 665 / 0, workspace 2654 / 0, strict all-target clippy clean, check cl
 Four Metal record files → `crates/core/src/contract/registry_metal.rs`, their comptime loops materialized by generator: `attention_pv_records.zig` (the two contract probes and four precision-mode prompt kernels), `nemotron_ssd_records.zig` (the five SSD gemm tag forms at 256 reserved threads), `nemotron_prompt_mask_records.zig` (16 masked variants -- 2 modes x paged/contiguous x 4 alignments -- plus the scan, paged scan and pick launches) and `q27_stack_records.zig` (45 qk rows from the split/block loops under the 32 KiB source ceiling, plus three flat glue launches). The upstream `checkMetal` and `all_metal` walks are unported; the port pins the counts and the recorded envelopes.
 
 Gate: core 668 / 0, workspace 2657 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-eighty-third tranche of the synced census -- Nemotron attention and DeltaNet slots)
+
+`nemotron_attention_records.zig` → `crates/core/src/contract/registry_metal.rs`: the 16 decode partials (1 to 16 tiles, 288 to 512 threads marked unbuildable on M1/M2 beyond 8), the merge/tree/KV glue launches and the four prompt attention variants, 26 in all, materialized by generator. `delta_slots_records.zig` → the same file: the five register-slot pipelines and the three column launches. Both upstream walks need `registry.all_metal` and `checkMetal` (unported); the port pins the counts and the unbuildable split.
+
+Gate: core 670 / 0, workspace 2659 / 0, strict all-target clippy clean, check clean, doc clean.
