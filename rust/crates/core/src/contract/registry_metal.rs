@@ -1686,3 +1686,1586 @@ mod metal_inkling2_runtime_metal_records {
         assert_eq!(steer_records::metal().len(), 1);
     }
 }
+
+/// Upstream: `inkling2_dense_metal_records.zig`.
+pub mod inkling2_dense_metal_records {
+    use super::*;
+
+    /// Upstream: `inkling2_dense_metal_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 7] {
+        [
+            MetalLaunch {
+                name: "metal inkling2 dense tf_ink2_dense_tiled",
+                threads: 256,
+                tg_memory: 8192,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dense tf_ink2_visit_matvec_1",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dense tf_ink2_visit_matvec_2",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dense tf_ink2_visit_matvec_4",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dense tf_ink2_visit_matvec_8",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dense tf_ink2_visit_matvec_16",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dense tf_ink2_visit_matvec_32",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `inkling2_mma_metal_records.zig`.
+pub mod inkling2_mma_metal_records {
+    use super::*;
+
+    /// Upstream: `inkling2_mma_metal_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 8] {
+        [
+            MetalLaunch {
+                name: "metal inkling2 mma tf_ink2_mma_group",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 mma tf_ink2_nvfp4_gu_mma",
+                threads: 256,
+                tg_memory: 24576,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 mma tf_ink2_nvfp4_down_mma",
+                threads: 256,
+                tg_memory: 24576,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 mma tf_ink2_mxfp8_gu_mma",
+                threads: 256,
+                tg_memory: 24576,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 mma tf_ink2_mxfp8_down_mma",
+                threads: 256,
+                tg_memory: 24576,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 mma tf_ink2_dense_mma",
+                threads: 128,
+                tg_memory: 4096,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 mma tf_inkling2_loop_gates_mma",
+                threads: 256,
+                tg_memory: 5696,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 mma tf_ink2_group_wide",
+                threads: 256,
+                tg_memory: 8192,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `metal_pair_records.zig`.
+pub mod metal_pair_records {
+    use super::*;
+
+    /// Upstream: `metal_pair_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 4] {
+        [
+            MetalLaunch {
+                name: "metal pair stage pair_stage",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal pair gather pair_gather",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal pair argmax pair_argmax",
+                threads: 1024,
+                tg_memory: 384,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal pair pick pair_pick",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `nemotron_pages_records.zig`.
+pub mod nemotron_pages_records {
+    use super::*;
+
+    /// Upstream: `nemotron_pages_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 8] {
+        [
+            MetalLaunch {
+                name: "nemotron paged write nemotron_kv_write_paged",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron paged compact nemotron_kv_compact_paged",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron paged put nemotron_kv_put_paged",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron paged tail nemotron_tree_tail_paged",
+                threads: 32,
+                tg_memory: 18432,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron paged prompt nemotron_attention_paged_n_n",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron paged prompt nemotron_attention_paged_n_t",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron paged prompt nemotron_attention_paged_t_n",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron paged prompt nemotron_attention_paged_t_t",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `inkling2_experts_metal_records.zig`.
+pub mod inkling2_experts_metal_records {
+    use super::*;
+
+    /// Upstream: `inkling2_experts_metal_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 12] {
+        [
+            MetalLaunch {
+                name: "metal inkling2 experts tf_ink2_nvfp4_gu",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 experts tf_ink2_nvfp4_down",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 experts tf_ink2_mxfp8_gu",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 experts tf_ink2_mxfp8_down",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 experts tf_ink2_nvfp4_quantize",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 experts tf_ink2_mxfp8_quantize",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 experts tf_ink2_combine",
+                threads: 128,
+                tg_memory: 80,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 experts tf_ink2_expert_group",
+                threads: 128,
+                tg_memory: 2096,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 experts tf_ink2_nvfp4_gu_grouped",
+                threads: 64,
+                tg_memory: 5824,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 experts tf_ink2_nvfp4_down_grouped",
+                threads: 64,
+                tg_memory: 6848,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 experts tf_ink2_mxfp8_gu_grouped",
+                threads: 64,
+                tg_memory: 4928,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 experts tf_ink2_mxfp8_down_grouped",
+                threads: 64,
+                tg_memory: 5440,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `nemotron_experts_records.zig`.
+pub mod nemotron_experts_records {
+    use super::*;
+
+    /// Upstream: `nemotron_experts_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 20] {
+        [
+            MetalLaunch {
+                name: "nemotron experts up w3 tf_xup_w3",
+                threads: 128,
+                tg_memory: 0,
+                m1: 576,
+                m2: 576,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron experts up rows2 tf_xup_rows2",
+                threads: 64,
+                tg_memory: 0,
+                m1: 448,
+                m2: 448,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron experts up rows4 tf_xup_rows4",
+                threads: 64,
+                tg_memory: 0,
+                m1: 512,
+                m2: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron experts up rows2r8 tf_xup_rows2r8",
+                threads: 64,
+                tg_memory: 0,
+                m1: 448,
+                m2: 448,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron experts down w3 tf_xdown_w3",
+                threads: 128,
+                tg_memory: 0,
+                m1: 576,
+                m2: 576,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron experts down rows2 tf_xdown_rows2",
+                threads: 64,
+                tg_memory: 0,
+                m1: 448,
+                m2: 448,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron experts down rows4 tf_xdown_rows4",
+                threads: 64,
+                tg_memory: 0,
+                m1: 512,
+                m2: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron experts down rows2r8 tf_xdown_rows2r8",
+                threads: 64,
+                tg_memory: 0,
+                m1: 448,
+                m2: 448,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron geometry up 2x2 tf_xup_2_2",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                m1: 64,
+                m2: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron geometry up 8x2 tf_xup_8_2",
+                threads: 64,
+                tg_memory: 0,
+                m1: 640,
+                m2: 640,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron geometry up 4x4 tf_xup_4_4",
+                threads: 128,
+                tg_memory: 0,
+                m1: 768,
+                m2: 768,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron geometry up 8x4 tf_xup_8_4",
+                threads: 128,
+                tg_memory: 0,
+                m1: 640,
+                m2: 640,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron geometry up 4x1 tf_xup_4_1",
+                threads: 32,
+                tg_memory: 0,
+                m1: 768,
+                m2: 768,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron geometry up 2x4 tf_xup_2_4",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                m1: 128,
+                m2: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron geometry down 2x2 tf_xdown_2_2",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                m1: 64,
+                m2: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron geometry down 8x2 tf_xdown_8_2",
+                threads: 64,
+                tg_memory: 0,
+                m1: 640,
+                m2: 640,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron geometry down 4x4 tf_xdown_4_4",
+                threads: 128,
+                tg_memory: 0,
+                m1: 768,
+                m2: 768,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron geometry down 8x4 tf_xdown_8_4",
+                threads: 128,
+                tg_memory: 0,
+                m1: 640,
+                m2: 640,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron geometry down 4x1 tf_xdown_4_1",
+                threads: 32,
+                tg_memory: 0,
+                m1: 768,
+                m2: 768,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "nemotron geometry down 2x4 tf_xdown_2_4",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                m1: 128,
+                m2: 128,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `bolt_records.zig`.
+pub mod bolt_records {
+    use super::*;
+
+    /// Upstream: `bolt_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 16] {
+        [
+            MetalLaunch {
+                name: "bolt gemv tf_gemv_bf16_bm4_tm4",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt gemv tf_gemv_bf16_bm8_tm4",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt route tf_route_topk",
+                threads: 496,
+                tg_memory: 8448,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt combine tf_moe_combine_rows_lanes8",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt group norm tf_nemotron_group_norm_xs_bolt_16",
+                threads: 256,
+                tg_memory: 2080,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt group norm tf_nemotron_group_norm_xs_bolt_32",
+                threads: 256,
+                tg_memory: 2080,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt group norm tf_nemotron_group_norm_xs_bolt_48",
+                threads: 256,
+                tg_memory: 2080,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt group norm tf_nemotron_group_norm_xs_bolt_64",
+                threads: 256,
+                tg_memory: 2080,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt group norm tf_nemotron_group_norm_xs_bolt_80",
+                threads: 256,
+                tg_memory: 2080,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt group norm tf_nemotron_group_norm_xs_bolt_96",
+                threads: 256,
+                tg_memory: 2080,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt group norm tf_nemotron_group_norm_xs_bolt_112",
+                threads: 256,
+                tg_memory: 2080,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt group norm tf_nemotron_group_norm_xs_bolt_128",
+                threads: 256,
+                tg_memory: 2080,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt add norm tf_nemotron_add_norm_xs_bolt",
+                threads: 512,
+                tg_memory: 8256,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt add norm tf_nemotron_add_norm_moe_xs_bolt",
+                threads: 512,
+                tg_memory: 8256,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt mamba conv tf_tree_conv_bolt",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "bolt mamba scan tf_tree_scan_bolt",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `inkling2_attention_metal_records.zig`.
+pub mod inkling2_attention_metal_records {
+    use super::*;
+
+    /// Upstream: `inkling2_attention_metal_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 21] {
+        [
+            MetalLaunch {
+                name: "metal inkling2 attention prep tf_ink2_prep",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 attention prep tree tf_ink2_prep_tree",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 attention prep batched tf_ink2_prep_batched",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 attention scalar tf_ink2_attn_scalar",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 attention decode fast tf_ink2_attn_decode_fast",
+                threads: 128,
+                tg_memory: 512,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 attention decode fast cached tf_ink2_attn_decode_fast_cached",
+                threads: 128,
+                tg_memory: 512,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 attention scalar tree tf_ink2_attn_scalar_tree",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 attention scalar gqa tf_ink2_attn_scalar_gqa",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 attention scalar gqa batched tf_ink2_attn_scalar_gqa_batched",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 attention sliding prompt tf_ink2_attn_sliding_prompt",
+                threads: 256,
+                tg_memory: 16384,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 attention merge tf_ink2_merge",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 prompt m5 tf_ink2_attn_prompt",
+                threads: 256,
+                tg_memory: 32768,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 prompt pre-m5 tf_ink2_attn_prompt",
+                threads: 256,
+                tg_memory: 32768,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 prompt m5 depth raw tf_ink2_attn_depth_raw",
+                threads: 256,
+                tg_memory: 32768,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 prompt m5 depth fold tf_ink2_attn_depth_fold",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 prompt pre-m5 depth raw tf_ink2_attn_depth_raw",
+                threads: 256,
+                tg_memory: 32768,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 prompt pre-m5 depth fold tf_ink2_attn_depth_fold",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 prompt m5 tree prefix tf_ink2_attn_prompt_tree_prefix",
+                threads: 256,
+                tg_memory: 32768,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 prompt pre-m5 tree prefix tf_ink2_attn_prompt_tree_prefix",
+                threads: 256,
+                tg_memory: 32768,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 prompt m5 tree tail tf_ink2_attn_prompt_tree_tail",
+                threads: 256,
+                tg_memory: 32768,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 prompt pre-m5 tree tail tf_ink2_attn_prompt_tree_tail",
+                threads: 256,
+                tg_memory: 32768,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `flint_records.zig`.
+pub mod flint_records {
+    use super::*;
+
+    /// Upstream: `flint_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 22] {
+        [
+            MetalLaunch {
+                name: "flint glue tap fl_tap",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue embed fl_embed",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue norm fl_norm",
+                threads: 256,
+                tg_memory: 128,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue swiglu fl_swiglu",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue add fl_add",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue moe_add fl_moe_add",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue sort fl_sort",
+                threads: 1024,
+                tg_memory: 4096,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue rows fl_rows_by_order",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue route pick fl_route_pick",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue decode partials fl_decode_vec",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue decode merge fl_merge_vec",
+                threads: 1024,
+                tg_memory: 4096,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue add_norm fl_add_norm",
+                threads: 256,
+                tg_memory: 128,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue moe_add_norm fl_moe_add_norm",
+                threads: 256,
+                tg_memory: 128,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue prep fl_prep",
+                threads: 32,
+                tg_memory: 1024,
+                m1: 928,
+                m2: 928,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue swiglu_gu fl_swiglu_gu",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint glue argmax fl_argmax",
+                threads: 1024,
+                tg_memory: 256,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint nax attention sliding fl_prompt_attention",
+                threads: 64,
+                tg_memory: 9472,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flint nax attention full fl_prompt_attention",
+                threads: 64,
+                tg_memory: 9472,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moe_route logits flint tf_route_logits",
+                threads: 256,
+                tg_memory: 512,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moe_route logits glm tf_route_logits",
+                threads: 256,
+                tg_memory: 512,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moe_route logits glm igate tf_route_logits",
+                threads: 256,
+                tg_memory: 512,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moe_route logits step5 tf_route_logits",
+                threads: 256,
+                tg_memory: 512,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `h3_image_records.zig`.
+pub mod h3_image_records {
+    use super::*;
+
+    /// Upstream: `h3_image_records.zig` `pub const encoder`.
+    pub fn encoder() -> [MetalLaunch; 4] {
+        [
+            MetalLaunch {
+                name: "minimax image encoder hie_conv",
+                threads: 256,
+                tg_memory: 16384,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image encoder hie_group_part",
+                threads: 1024,
+                tg_memory: 0,
+                reserved: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image encoder hie_group_finish",
+                threads: 1024,
+                tg_memory: 0,
+                reserved: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image encoder hie_norm_silu",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+
+    /// Upstream: `h3_image_records.zig` `pub const prompt`.
+    pub fn prompt() -> [MetalLaunch; 7] {
+        [
+            MetalLaunch {
+                name: "minimax image prompt hp_gemm",
+                threads: 128,
+                tg_memory: 10240,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image prompt hp_norm",
+                threads: 256,
+                tg_memory: 32,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image prompt hp_heads",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image prompt hp_attention",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image prompt hp_glu",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image prompt hp_add",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image prompt hp_scatter_add",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+
+    /// Upstream: `h3_image_records.zig` `pub const decoder`.
+    pub fn decoder() -> [MetalLaunch; 8] {
+        [
+            MetalLaunch {
+                name: "minimax image decoder h3d_post_quant",
+                threads: 192,
+                tg_memory: 0,
+                reserved: 192,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image decoder h3d_embed",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image decoder h3d_rms_norm",
+                threads: 256,
+                tg_memory: 32,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image decoder h3d_layer_norm",
+                threads: 256,
+                tg_memory: 64,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image decoder h3d_gemm",
+                threads: 128,
+                tg_memory: 18432,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image decoder h3d_heads",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image decoder h3d_attention",
+                threads: 256,
+                tg_memory: 11264,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "minimax image decoder h3d_swiglu",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `glm_rows_records.zig`.
+pub mod glm_rows_records {
+    use super::*;
+
+    /// Upstream: `glm_rows_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 26] {
+        [
+            MetalLaunch {
+                name: "glm rows q2 glm_rows_q2",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm rows wide q2 glm_rows_wide_q2",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm rows q3 glm_rows_q3",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm rows wide q3 glm_rows_wide_q3",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm rows q4 glm_rows_q4",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm rows wide q4 glm_rows_wide_q4",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm rows q5 glm_rows_q5",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm rows wide q5 glm_rows_wide_q5",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm rows q6 glm_rows_q6",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm rows wide q6 glm_rows_wide_q6",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm rows q8 glm_rows_q8",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm rows wide q8 glm_rows_wide_q8",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows u q2 glm_moe_rows_u_q2_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows glu u q2 glm_moe_rows_glu_u_q2_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows u q3 glm_moe_rows_u_q3_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows glu u q3 glm_moe_rows_glu_u_q3_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows u q4 glm_moe_rows_u_q4_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows glu u q4 glm_moe_rows_glu_u_q4_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows u q5 glm_moe_rows_u_q5_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows glu u q5 glm_moe_rows_glu_u_q5_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows u q6 glm_moe_rows_u_q6_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows glu u q6 glm_moe_rows_glu_u_q6_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows u q8 glm_moe_rows_u_q8_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows glu u q8 glm_moe_rows_glu_u_q8_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows u f8 glm_moe_rows_u_f8_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm moe rows glu u f8 glm_moe_rows_glu_u_f8_s8",
+                threads: 512,
+                tg_memory: 0,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `moss_image_records.zig`.
+pub mod moss_image_records {
+    use super::*;
+
+    /// Upstream: `moss_image_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 28] {
+        [
+            MetalLaunch {
+                name: "moss image gemm custom_kernel_tf_gemm_splitk_nax_bf16_n_t_n_t_64_64_256_2_2_bfloat16_t_bfloat16_t_int32_t_float",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image gemm custom_kernel_tf_gemm_splitk_nax_bf16_n_t_t_t_64_64_256_2_2_bfloat16_t_bfloat16_t_int32_t_float",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image mi_norm",
+                threads: 256,
+                tg_memory: 144,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image mi_qk",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image mi_situ",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image mi_gate_add",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image mi_bias",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image mi_attention_00",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image mi_attention_01",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image mi_attention_11",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image me_norm",
+                threads: 256,
+                tg_memory: 144,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image me_head",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image me_attention",
+                threads: 256,
+                tg_memory: 144,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image me_gate",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image me_silu_mul",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image me_conv",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image me_gdn_prep",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image me_gdn",
+                threads: 128,
+                tg_memory: 1024,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image me_gated_norm",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image decoder md_unpack",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image decoder md_conv",
+                threads: 128,
+                tg_memory: 26624,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image decoder md_wino",
+                threads: 512,
+                tg_memory: 32768,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image decoder md_wino_32",
+                threads: 512,
+                tg_memory: 32768,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image decoder md_norm",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image decoder md_group_part",
+                threads: 384,
+                tg_memory: 1536,
+                reserved: 384,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image decoder md_group_finish",
+                threads: 1024,
+                tg_memory: 0,
+                reserved: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image decoder md_attention",
+                threads: 128,
+                tg_memory: 5168,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "moss image decoder md_pixels",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+#[cfg(test)]
+mod metal_inkling2_dense_metal_records {
+    use super::*;
+
+    #[test]
+    fn the_metal_batch_is_whole() {
+        assert_eq!(inkling2_dense_metal_records::records().len(), 7);
+        assert_eq!(inkling2_mma_metal_records::records().len(), 8);
+        assert_eq!(metal_pair_records::records().len(), 4);
+        assert_eq!(nemotron_pages_records::records().len(), 8);
+        assert_eq!(inkling2_experts_metal_records::records().len(), 12);
+        assert_eq!(nemotron_experts_records::records().len(), 20);
+        assert_eq!(bolt_records::records().len(), 16);
+        assert_eq!(inkling2_attention_metal_records::records().len(), 21);
+        assert_eq!(flint_records::records().len(), 22);
+        assert_eq!(h3_image_records::encoder().len(), 4);
+        assert_eq!(h3_image_records::prompt().len(), 7);
+        assert_eq!(h3_image_records::decoder().len(), 8);
+        assert_eq!(glm_rows_records::records().len(), 26);
+        assert_eq!(moss_image_records::records().len(), 28);
+    }
+}
