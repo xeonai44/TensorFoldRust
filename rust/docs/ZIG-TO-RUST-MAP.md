@@ -7362,3 +7362,11 @@ Gate: living 43 / 0, workspace 2718 / 0, strict all-target clippy clean, check c
 `living/pocket_prefix.zig` → `crates/living/src/pocket_prefix.rs`: a fact's answers' prompts run once -- `Prefixes` (the kept rows, slots, skipped rows and the input-weights digest), `begin`, `round` (a new digest resets the prefixes), `release`, `use_` (a seen prefix of at least 16 rows draws a slot within the trainer's maximum, the drawn sequences get their skip and slot, and the fresh prefixes are primed in packed passes) and `learn` (the rows before the first open neuron fires, bounded by the decision row and the nudges), behind a `PrefixTrainer` seam (`prefixes_most`, `prefix_slots`, `normed`). The port adds a walk over the slot draw, the priming pass, the row skip and the digest reset.
 
 Gate: living 44 / 0, workspace 2719 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-twenty-first tranche of the synced census -- the values state)
+
+`living/pocket.zig`'s values field and `next` → `crates/living/src/pocket.rs`: the fitting state is kept on the owner, and moving to a phase restarts its round as upstream does.
+
+`living/pocket_values.zig`'s state → `crates/living/src/pocket_values.rs`: the step constants (value steps, batches, judging cadence and patience, reach, decay, weakest), the `State` with every field of upstream's `v` (readings, shuffled orders, the Adam buffer, residual sizes, idle count and the prefixes), `Default` with the infinite best held loss, `restart`, `begin` (buffers sized, passes drawn afresh, the best readings cleared) and the helpers `draw` (a shuffled pass with a deterministic stand-in for Zig's PRNG), `worst_keep` and the `unit` hash. `value_once`, `judge_once` and `absorb` read the owner and the trainer and follow with them. The port adds a walk over the shuffle passes, the begin reset and the worst-keep choice.
+
+Gate: living 45 / 0, workspace 2720 / 0, strict all-target clippy clean, check clean, doc clean.
