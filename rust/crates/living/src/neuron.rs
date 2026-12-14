@@ -36,6 +36,16 @@ pub enum Act {
     Geglu,
 }
 
+impl From<crate::family::Activation> for Act {
+    fn from(a: crate::family::Activation) -> Act {
+        match a {
+            crate::family::Activation::Relu2 => Act::Relu2,
+            crate::family::Activation::Swiglu => Act::Swiglu,
+            crate::family::Activation::Geglu => Act::Geglu,
+        }
+    }
+}
+
 /// The activation of a neuron of kind `act` at input `x`: `z` is `u x` (u as
 /// fitted), `zg` its gate row's `g x` (gated kinds), and `sharp` the neuron's
 /// scale.

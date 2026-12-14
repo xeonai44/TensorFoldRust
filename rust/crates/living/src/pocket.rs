@@ -237,6 +237,8 @@ pub struct Buffers {
     pub taken: Vec<Taken>,
     /// Earlier facts' neurons, their outputs fitted with the open fact's.
     pub joint: Vec<Taken>,
+    /// Old answers of a correction, owned by the enclosing lesson.
+    pub against: Vec<Owned>,
 }
 
 impl Buffers {
@@ -288,6 +290,7 @@ impl Buffers {
             saved_mismatch: false,
             taken: Vec::new(),
             joint: Vec::new(),
+            against: Vec::new(),
         }
     }
 
@@ -319,6 +322,20 @@ impl Buffers {
     pub fn gate_at(&self, slot: usize, n: usize) -> &[f32] {
         let d = self.hidden;
         &self.gate[(slot * self.neurons + n) * d..][..d]
+    }
+
+    /// Neuron n of `slot`'s activation at input x (bf16): relu(u x)^2, or
+    /// silu(g x) (u x) / sharp.
+    ///
+    /// Upstream: `pocket.zig:220  pub fn act`.
+    pub fn act(&self, slot: usize, n: usize, x: &[u16], family: &crate::family::Family) -> f32 {
+        let z = crate::pocket_fit::dot_bf16(self.up_at(slot, n), x);
+        let zg = if family.neuron.inputs() == 2 {
+            crate::pocket_fit::dot_bf16(self.gate_at(slot, n), x)
+        } else {
+            0.0
+        };
+        crate::neuron::act(family.neuron.act.into(), family.neuron.sharp, z, zg)
     }
 
     /// A SwiGLU neuron's gate row set from its input weights as they are now.
