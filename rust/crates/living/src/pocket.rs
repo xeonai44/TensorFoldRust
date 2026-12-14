@@ -68,7 +68,7 @@ pub struct FitInput<'a> {
 
 /// The trainer surface the lesson dispatcher drives.
 pub trait LessonTrainer:
-    crate::pocket_read::ReadPass + crate::pocket_locate::LocateTrainer + crate::pocket_values::ValueTrainer
+    crate::trainer::Trainer + crate::pocket_locate::LocateTrainer + crate::pocket_values::ValueTrainer
 {
     /// The trainer's passes and rows so far.
     fn count(&self) -> crate::pocket_clock::Count;
@@ -1394,27 +1394,11 @@ mod tests {
         }
     }
 
-    impl crate::pocket_read::ReadTrainer for LessonFake {
+    impl crate::trainer::Trainer for LessonFake {
         fn normed(&self, _layer: usize, row: usize) -> &[u16] {
             &self.normed[row..row + 1]
         }
-    }
 
-    impl crate::pocket_prefix::PrefixTrainer for LessonFake {
-        fn prefixes_most(&self) -> usize {
-            8
-        }
-
-        fn prefix_slots(&mut self, _n: u32) -> Result<(), ()> {
-            Ok(())
-        }
-
-        fn normed(&self, layer: usize, row: usize) -> &[u16] {
-            crate::pocket_read::ReadTrainer::normed(self, layer, row)
-        }
-    }
-
-    impl crate::pocket_read::ReadPass for LessonFake {
         fn pass_spans(&self) -> &[crate::train_mode::Span] {
             &self.spans
         }
@@ -1430,6 +1414,22 @@ mod tests {
             Ok(())
         }
     }
+
+    impl crate::pocket_prefix::PrefixTrainer for LessonFake {
+        fn prefixes_most(&self) -> usize {
+            8
+        }
+
+        fn prefix_slots(&mut self, _n: u32) -> Result<(), ()> {
+            Ok(())
+        }
+
+        fn normed(&self, layer: usize, row: usize) -> &[u16] {
+            crate::trainer::Trainer::normed(self, layer, row)
+        }
+    }
+
+
 
     impl crate::pocket_locate::LocateTrainer for LessonFake {
         fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
