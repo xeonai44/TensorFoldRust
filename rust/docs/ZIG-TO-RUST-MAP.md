@@ -7370,3 +7370,11 @@ Gate: living 44 / 0, workspace 2719 / 0, strict all-target clippy clean, check c
 `living/pocket_values.zig`'s state → `crates/living/src/pocket_values.rs`: the step constants (value steps, batches, judging cadence and patience, reach, decay, weakest), the `State` with every field of upstream's `v` (readings, shuffled orders, the Adam buffer, residual sizes, idle count and the prefixes), `Default` with the infinite best held loss, `restart`, `begin` (buffers sized, passes drawn afresh, the best readings cleared) and the helpers `draw` (a shuffled pass with a deterministic stand-in for Zig's PRNG), `worst_keep` and the `unit` hash. `value_once`, `judge_once` and `absorb` read the owner and the trainer and follow with them. The port adds a walk over the shuffle passes, the begin reset and the worst-keep choice.
 
 Gate: living 45 / 0, workspace 2720 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-twenty-second tranche of the synced census -- the correction)
+
+`living/pocket.zig`'s correction field and activation → `crates/living/src/pocket.rs`: the old answers a correction compares and `act` (a neuron's activation at a bf16 row through `neuron::act`, with `From<Activation> for Act`).
+
+`living/pocket_correction.zig` → `crates/living/src/pocket_correction.rs`: contrastive outputs for a correction -- the weight, one old answer each step rotating through them, the subject-row and subject-neuron checks, the cleared delta, the target pass, the refusal of a non-finite loss or push, and the subtraction of the old answer's weighted gradient per neuron; `subtract` is the pure step. A `CorrectionTrainer` seam carries the pass, spans, delta and push; `CorrectionError<E>` implements `Error`. The port adds a walk over the mask, the pass and the subtracted gradient.
+
+Gate: living 46 / 0, workspace 2721 / 0, strict all-target clippy clean, check clean, doc clean.
