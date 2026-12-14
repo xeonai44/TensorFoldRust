@@ -813,6 +813,140 @@ where
     Ok(false)
 }
 
+/// The held-out answers judged token for token with the pocket in the
+/// forward, side by side; true once judged.
+///
+/// Upstream: `pocket_values.zig:360  pub fn checkOnce`.
+///
+/// # Errors
+/// The trainer's refusal, or the host's while verifying.
+pub fn check_once<T, H>(
+    p: &mut Buffers,
+    t: &mut T,
+    host: &mut H,
+    family: &Family,
+) -> Result<bool, ValueError<<T as PackedTrainer>::Error>>
+where
+    T: ValueTrainer,
+    H: PocketHost<Error = <T as PackedTrainer>::Error>,
+{
+    if !p.held.is_empty() {
+        let owned = p.held[0].clone();
+        let ex = owned.as_example();
+        verify_forward(p, t, host, family, &ex)?;
+    }
+    let held: Vec<Example<'_>> = p.held.iter().map(|e| e.as_example()).collect();
+    let mut got = vec![StepResult::default(); held.len()];
+    pack::read(t, &held, Mode::Loss, &mut got).map_err(ValueError::Trainer)?;
+    for (i, r) in got.iter().enumerate() {
+        p.back += r.recalled as usize;
+        eprintln!(
+            "slide pocket: held-out answer {}: loss {:.3}, {}",
+            i + 1,
+            r.loss,
+            if r.recalled {
+                "comes back"
+            } else {
+                "does not come back"
+            }
+        );
+    }
+    eprintln!(
+        "slide pocket: {} of {} held-out answers come back token for token, the pocket in the forward",
+        p.back,
+        p.held.len()
+    );
+    p.next(Phase::Done);
+    Ok(true)
+}
+
+/// Logs the forward's change after the fact's lowest neuron on `ex` against
+/// its act(x) v, to spot a bad forward.
+fn verify_forward<T, H>(
+    p: &mut Buffers,
+    t: &mut T,
+    host: &mut H,
+    family: &Family,
+    ex: &Example<'_>,
+) -> Result<(), ValueError<<T as PackedTrainer>::Error>>
+where
+    T: ValueTrainer,
+    H: PocketHost<Error = <T as PackedTrainer>::Error>,
+{
+    let d = p.hidden;
+    let mut low: Option<crate::pocket::Taken> = None;
+    let mut row = 0;
+    for x in &p.taken {
+        let Some(r) = crate::pocket::key_row(ex, x.key) else {
+            continue;
+        };
+        if low.is_none() || p.moe[x.slot] < p.moe[low.expect("a low neuron").slot] {
+            low = Some(*x);
+            row = r;
+        }
+    }
+    let Some(k) = low else {
+        return Ok(());
+    };
+    let l = p.moe[k.slot];
+    let turn = Turn {
+        decide: ex.decide,
+        bits: crate::lesson_route::Acting::empty(),
+        whole: true,
+    };
+    // target passes with nothing nudged: both backends keep every residual
+    // for the host then
+    t.set_nudge(Nudge::default());
+    t.step(ex.ids, ex.start as usize, Mode::Target, turn)
+        .map_err(ValueError::Trainer)?;
+    let with: Vec<f32> = t
+        .residual(l + 1, row)
+        .iter()
+        .map(|b| crate::affine::f32of(*b))
+        .collect();
+    let mut a = p.act(k.slot, k.neuron, t.normed(l, row), family);
+    if family.neuron.gated {
+        a *= t.gate_at(l, row);
+    }
+    let at = (k.slot * p.neurons + k.neuron) * d;
+    let saved = p.down[at..][..d].to_vec();
+    let want: Vec<f32> = saved.iter().map(|x| a * x).collect();
+    p.down[at..][..d].fill(0.0);
+    p.upload(
+        host,
+        l as u32,
+        k.slot,
+        family.neuron.inputs() == 2,
+        family.neuron.sharp,
+    )
+    .map_err(ValueError::Host)?;
+    t.step(ex.ids, ex.start as usize, Mode::Target, turn)
+        .map_err(ValueError::Trainer)?;
+    let without: Vec<f32> = t
+        .residual(l + 1, row)
+        .iter()
+        .map(|b| crate::affine::f32of(*b))
+        .collect();
+    p.down[at..][..d].copy_from_slice(&saved);
+    p.upload(
+        host,
+        l as u32,
+        k.slot,
+        family.neuron.inputs() == 2,
+        family.neuron.sharp,
+    )
+    .map_err(ValueError::Host)?;
+    let added: Vec<f32> = with.iter().zip(&without).map(|(w, o)| w - o).collect();
+    let gw = subspace::dot(&added, &want);
+    let gg = subspace::dot(&added, &added).sqrt();
+    let ww = subspace::dot(&want, &want).sqrt();
+    eprintln!(
+        "slide pocket: at layer {l}, its row: the forward adds {gg:.2}, the neuron by its weights {ww:.2} (activation {a:.2}), cosine {:.3}",
+        if gg * ww > 0.0 { gw / (gg * ww) } else { 0.0 }
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1027,6 +1161,12 @@ mod tests {
                 .expect("finishing")
         );
         assert_eq!(p.phase, Phase::Check);
+        p.held.push(Owned::from(&ex));
+        assert!(
+            check_once(&mut p, &mut t, &mut host, &crate::families::NEMOTRON_H).expect("checked")
+        );
+        assert_eq!(p.phase, Phase::Done);
+        assert_eq!(p.back, 0);
     }
 
 }

@@ -7411,3 +7411,9 @@ Gate: living 51 / 0, workspace 2726 / 0, strict all-target clippy clean, check c
 
 `living/pocket_values.zig`'s steps → `crates/living/src/pocket_values.rs`: the `ValueTrainer` seam (push, delta, gate, residual, the forward's start rows and nudge, a target pass, the pass spans), `ValueError<E>`, a blanket `CorrectionTrainer` for every `ValueTrainer` (and `PackedTrainer::spans` renamed `span_count` to avoid the clash), `draw_keyed`, `open`, `put`, `adam`, `absorb`, `value_once` (draw the batch, scale the wordings, open the prefixes, run the packed passes, absorb each answer, learn the prefixes, the correction step, the running means and Adam, then judge or finish), `judge_once` (held-out loss, best kept, patience) and `finish` (write the outputs, round them as a save writes them, release the prefix slots, move to check). Two ownership accommodations are documented: `Drawn` owns its ids, and the Adam buffers are copied in and out, so no sequence borrows the pocket while the pocket is updated. Upstream has no walk; the port adds one over a step and the finish.
 Gate: living 52 / 0, workspace 2727 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-twenty-eighth tranche of the synced census -- the values check)
+
+`living/pocket_values.zig`'s check → `crates/living/src/pocket_values.rs`: `check_once` (the first held-out answer verified against the forward, every held answer batch-read in loss mode, the recalled ones counted and each logged, then the done phase) and `verify_forward` (the lowest taken neuron's row, two target passes with the down row zeroed and restored, the forward's added vector against `act(x) v`, the cosine logged). The values walk now drives the check to the done phase.
+
+Gate: living 52 / 0, workspace 2727 / 0, strict all-target clippy clean, check clean, doc clean.
