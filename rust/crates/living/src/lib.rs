@@ -4,3 +4,4 @@
 
 pub mod lesson_examples;
 pub mod memory;
+pub mod pocket_clock;
