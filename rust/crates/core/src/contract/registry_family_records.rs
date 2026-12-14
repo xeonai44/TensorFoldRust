@@ -12061,3 +12061,415 @@ mod inkling2_tests {
         );
     }
 }
+
+/// Upstream: `exl3_finish_records.zig`.
+pub mod exl3_finish_records {
+    use super::*;
+
+    /// Upstream: `exl3_finish_records.zig` `pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 1] {
+        [CudaRecord {
+            launch: CudaLaunch {
+                name: "exl3_experts tf_exl3_plan_finish_after",
+                symbol: "tf_exl3_plan_finish_after",
+                image: "exl3_experts",
+                threads: 32,
+                ..CudaLaunch::default()
+            },
+            usage: [Usage {
+                regs: 40,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            }; SMS.len()],
+            ..CudaRecord::default()
+        }]
+    }
+}
+
+/// Upstream: `roce_sum_records.zig`.
+pub mod roce_sum_records {
+    use super::*;
+
+    /// Upstream: `roce_sum_records.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 1] {
+        [CudaRecord {
+            launch: CudaLaunch {
+                name: "Flash Next TP2 roce_sum_f32",
+                symbol: "roce_sum_f32",
+                image: "roce_gather",
+                threads: 512,
+                min_sm: 80,
+                ..CudaLaunch::default()
+            },
+            usage: [
+                Usage {
+                    regs: 32,
+                    static_: 0,
+                    bound: 512,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 40,
+                    static_: 0,
+                    bound: 512,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 40,
+                    static_: 0,
+                    bound: 512,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 40,
+                    static_: 0,
+                    bound: 512,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 40,
+                    static_: 0,
+                    bound: 512,
+                    ..Usage::default()
+                },
+            ],
+            ..CudaRecord::default()
+        }]
+    }
+}
+
+/// Upstream: `glm_decode_records.zig`.
+pub mod glm_decode_records {
+    use super::*;
+
+    /// Upstream: `glm_decode_records.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 2] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "GLM decode roce_gather_post",
+                    symbol: "roce_gather_post",
+                    image: "roce_gather",
+                    threads: 512,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: NONE,
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "GLM decode separate shared slot",
+                    symbol: "tf_glm_combine_shared",
+                    image: "glm_glue",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `qwen_decode_w2_records.zig`.
+pub mod qwen_decode_w2_records {
+    use super::*;
+
+    /// Upstream: `qwen_decode_w2_records.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 1] {
+        [CudaRecord {
+            launch: CudaLaunch {
+                name: "tf_q35_attn_rows8_w2_whole",
+                symbol: "tf_q35_attn_rows8_w2_whole",
+                image: "qwen35_kv8",
+                threads: 128,
+                min_sm: 120,
+                ..CudaLaunch::default()
+            },
+            usage: [
+                Usage {
+                    regs: 0,
+                    static_: 0,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 0,
+                    static_: 0,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 0,
+                    static_: 0,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 255,
+                    static_: 47360,
+                    bound: 128,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 255,
+                    static_: 47360,
+                    bound: 128,
+                    ..Usage::default()
+                },
+            ],
+            ..CudaRecord::default()
+        }]
+    }
+}
+
+/// Upstream: `qwen_merge_wide_records.zig`.
+pub mod qwen_merge_wide_records {
+    use super::*;
+
+    /// Upstream: `qwen_merge_wide_records.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 1] {
+        [CudaRecord {
+            launch: CudaLaunch {
+                name: "qwen35 tf_q35_attn_merge_wide",
+                symbol: "tf_q35_attn_merge_wide",
+                image: "qwen35",
+                threads: 256,
+                ..CudaLaunch::default()
+            },
+            usage: [
+                Usage {
+                    regs: 32,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 40,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 40,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 35,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 35,
+                    static_: 512,
+                    bound: 256,
+                    ..Usage::default()
+                },
+            ],
+            ..CudaRecord::default()
+        }]
+    }
+}
+
+/// Upstream: `nemotron_draw_records.zig`.
+pub mod nemotron_draw_records {
+    use super::*;
+
+    /// Upstream: `nemotron_draw_records.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 4] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "cuda sample tf_draw_ids_rows",
+                    symbol: "tf_draw_ids_rows",
+                    image: "sample",
+                    threads: 1024,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 64,
+                    static_: 19504,
+                    bound: 1024,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "nemotron_ops tf_nemo_gather_rows",
+                    symbol: "tf_nemo_gather_rows",
+                    image: "nemotron_ops",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "nemotron_ops tf_nemo_gather_last",
+                    symbol: "tf_nemo_gather_last",
+                    image: "nemotron_ops",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "nemotron_ops tf_nemo_scatter_rows",
+                    symbol: "tf_nemo_scatter_rows",
+                    image: "nemotron_ops",
+                    threads: 32,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 14,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 14,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 14,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+}
+
+#[cfg(test)]
+mod later_tests {
+    use super::*;
+
+    /// The second batch of family tables compiles and holds its records.
+    #[test]
+    fn the_later_family_tables_are_whole() {
+        assert_eq!(exl3_finish_records::cuda().len(), 1);
+        assert_eq!(roce_sum_records::records().len(), 1);
+        assert_eq!(glm_decode_records::records().len(), 2);
+        assert_eq!(qwen_decode_w2_records::records().len(), 1);
+        assert_eq!(qwen_merge_wide_records::records().len(), 1);
+        assert_eq!(nemotron_draw_records::records().len(), 4);
+    }
+}
