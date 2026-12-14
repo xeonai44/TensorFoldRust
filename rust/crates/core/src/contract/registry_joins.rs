@@ -272,6 +272,112 @@ pub fn metal_before() -> Vec<MetalLaunch> {
     out
 }
 
+/// Upstream: `registry_joins.zig:96  pub const all_metal`.
+pub fn all_metal() -> Vec<MetalLaunch> {
+    let mut out = crate::contract::registry_family_records::exlr8_records::metal().to_vec();
+    out.extend_from_slice(&crate::contract::registry_metal::penalties_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::lane_q8_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::attention_pv_records::records());
+    out.extend_from_slice(&crate::contract::registry::metal());
+    out.extend_from_slice(&crate::contract::registry_metal::q27_mixed_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::q27_qk_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::delta_slots_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::delta_slots_records::columns());
+    out.extend_from_slice(&crate::contract::registry_metal::q27_out_sums_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::flashnext_pending::records());
+    out.extend_from_slice(&crate::contract::registry_metal::simd_pairs_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::simd_half_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::metal_pair_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::glm_rows_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::glm_launch_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::glm_tap_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::core_blocks_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::glm_dflash_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::glm_mtp_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::row_wide_records::records());
+    out.extend_from_slice(&crate::contract::registry_qwen4::weight_only_records::metal());
+    out.extend_from_slice(&crate::contract::registry_metal::grouped_records::metal());
+    out.extend_from_slice(&crate::contract::registry_metal::prompt_index_records::metal());
+    out.extend_from_slice(&crate::contract::registry_qwen4::hc_activation_records::metal());
+    out.extend_from_slice(&crate::contract::registry_qwen4::qwen4_records::metal());
+    out.extend_from_slice(&crate::contract::registry_metal::tree_round_metal_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::q27_stack_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::lfm2_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::nemotron_experts_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::nemotron_pages_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::nemotron_attention_records::records());
+    out.extend_from_slice(
+        &crate::contract::registry_metal::nemotron_prompt_mask_records::records(),
+    );
+    out.extend_from_slice(&crate::contract::registry_metal::nemotron_ssd_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::flashnext_attention_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::flashnext_35b_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::flashnext_ane_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::spark25_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::gemma_attention_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::moss_image_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::idol_dino_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::idol_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::h3_image_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::dsv41_metal_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::minimax_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::ling_route_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::ling_mla_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::qwen27_moe_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::qwen27_prompt_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::affine_gather_records::records());
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_attention_metal_records::records(),
+    );
+    out.extend_from_slice(&crate::contract::registry_metal::inkling2_glue_metal_records::records());
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_experts_metal_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_exl3_units_metal_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_exl3_wave_metal_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_exl3_draft_metal_records::records(),
+    );
+    out.extend_from_slice(&crate::contract::registry_metal::inkling2_mma_metal_records::records());
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_dense_metal_records::records(),
+    );
+    out.extend_from_slice(&crate::contract::registry_metal::inkling2_loop_metal_records::records());
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_runtime_metal_records::records(),
+    );
+    out.extend_from_slice(&crate::contract::registry_metal::inkling2_tree_metal_records::records());
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_dspark_metal_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_dspark_units_metal_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_vision_metal_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_dflash2_metal_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_sample_metal_records::records(),
+    );
+    out.extend_from_slice(
+        &crate::contract::registry_metal::inkling2_small_metal_records::records(),
+    );
+    out.extend_from_slice(&crate::contract::registry_metal::flint_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::hy4_records::metal());
+    out.extend_from_slice(&crate::contract::registry_metal::uocr_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::bolt_records::records());
+    out.extend_from_slice(&crate::contract::registry_metal::steer_records::metal());
+    out.extend_from_slice(&crate::contract::registry_metal::ricursive_records::records());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,6 +536,87 @@ mod tests {
             crate::contract::registry_metal::fsr_records::metal().len()
                 + crate::contract::registry_metal::scale_index_records::metal().len()
                 + crate::contract::registry_metal::lfm3_records::metal().len()
+        );
+        assert_eq!(
+            all_metal().len(),
+            crate::contract::registry_family_records::exlr8_records::metal().len()
+                + crate::contract::registry_metal::penalties_records::records().len()
+                + crate::contract::registry_metal::lane_q8_records::records().len()
+                + crate::contract::registry_metal::attention_pv_records::records().len()
+                + crate::contract::registry::metal().len()
+                + crate::contract::registry_metal::q27_mixed_records::records().len()
+                + crate::contract::registry_metal::q27_qk_records::records().len()
+                + crate::contract::registry_metal::delta_slots_records::records().len()
+                + crate::contract::registry_metal::delta_slots_records::columns().len()
+                + crate::contract::registry_metal::q27_out_sums_records::records().len()
+                + crate::contract::registry_metal::flashnext_pending::records().len()
+                + crate::contract::registry_metal::simd_pairs_records::records().len()
+                + crate::contract::registry_metal::simd_half_records::records().len()
+                + crate::contract::registry_metal::metal_pair_records::records().len()
+                + crate::contract::registry_metal::glm_rows_records::records().len()
+                + crate::contract::registry_metal::glm_launch_records::records().len()
+                + crate::contract::registry_metal::glm_tap_records::records().len()
+                + crate::contract::registry_metal::core_blocks_records::records().len()
+                + crate::contract::registry_metal::glm_dflash_records::records().len()
+                + crate::contract::registry_metal::glm_mtp_records::records().len()
+                + crate::contract::registry_metal::row_wide_records::records().len()
+                + crate::contract::registry_qwen4::weight_only_records::metal().len()
+                + crate::contract::registry_metal::grouped_records::metal().len()
+                + crate::contract::registry_metal::prompt_index_records::metal().len()
+                + crate::contract::registry_qwen4::hc_activation_records::metal().len()
+                + crate::contract::registry_qwen4::qwen4_records::metal().len()
+                + crate::contract::registry_metal::tree_round_metal_records::records().len()
+                + crate::contract::registry_metal::q27_stack_records::records().len()
+                + crate::contract::registry_metal::lfm2_records::records().len()
+                + crate::contract::registry_metal::nemotron_experts_records::records().len()
+                + crate::contract::registry_metal::nemotron_pages_records::records().len()
+                + crate::contract::registry_metal::nemotron_attention_records::records().len()
+                + crate::contract::registry_metal::nemotron_prompt_mask_records::records().len()
+                + crate::contract::registry_metal::nemotron_ssd_records::records().len()
+                + crate::contract::registry_metal::flashnext_attention_records::records().len()
+                + crate::contract::registry_metal::flashnext_35b_records::records().len()
+                + crate::contract::registry_metal::flashnext_ane_records::records().len()
+                + crate::contract::registry_metal::spark25_records::records().len()
+                + crate::contract::registry_metal::gemma_attention_records::records().len()
+                + crate::contract::registry_metal::moss_image_records::records().len()
+                + crate::contract::registry_metal::idol_dino_records::records().len()
+                + crate::contract::registry_metal::idol_records::records().len()
+                + crate::contract::registry_metal::h3_image_records::records().len()
+                + crate::contract::registry_metal::dsv41_metal_records::records().len()
+                + crate::contract::registry_metal::minimax_records::records().len()
+                + crate::contract::registry_metal::ling_route_records::records().len()
+                + crate::contract::registry_metal::ling_mla_records::records().len()
+                + crate::contract::registry_metal::qwen27_moe_records::records().len()
+                + crate::contract::registry_metal::qwen27_prompt_records::records().len()
+                + crate::contract::registry_metal::affine_gather_records::records().len()
+                + crate::contract::registry_metal::inkling2_attention_metal_records::records()
+                    .len()
+                + crate::contract::registry_metal::inkling2_glue_metal_records::records().len()
+                + crate::contract::registry_metal::inkling2_experts_metal_records::records().len()
+                + crate::contract::registry_metal::inkling2_exl3_units_metal_records::records()
+                    .len()
+                + crate::contract::registry_metal::inkling2_exl3_wave_metal_records::records()
+                    .len()
+                + crate::contract::registry_metal::inkling2_exl3_draft_metal_records::records()
+                    .len()
+                + crate::contract::registry_metal::inkling2_mma_metal_records::records().len()
+                + crate::contract::registry_metal::inkling2_dense_metal_records::records().len()
+                + crate::contract::registry_metal::inkling2_loop_metal_records::records().len()
+                + crate::contract::registry_metal::inkling2_runtime_metal_records::records().len()
+                + crate::contract::registry_metal::inkling2_tree_metal_records::records().len()
+                + crate::contract::registry_metal::inkling2_dspark_metal_records::records().len()
+                + crate::contract::registry_metal::inkling2_dspark_units_metal_records::records()
+                    .len()
+                + crate::contract::registry_metal::inkling2_vision_metal_records::records().len()
+                + crate::contract::registry_metal::inkling2_dflash2_metal_records::records().len()
+                + crate::contract::registry_metal::inkling2_sample_metal_records::records().len()
+                + crate::contract::registry_metal::inkling2_small_metal_records::records().len()
+                + crate::contract::registry_metal::flint_records::records().len()
+                + crate::contract::registry_metal::hy4_records::metal().len()
+                + crate::contract::registry_metal::uocr_records::records().len()
+                + crate::contract::registry_metal::bolt_records::records().len()
+                + crate::contract::registry_metal::steer_records::metal().len()
+                + crate::contract::registry_metal::ricursive_records::records().len()
         );
     }
 }
