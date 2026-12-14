@@ -7378,3 +7378,9 @@ Gate: living 45 / 0, workspace 2720 / 0, strict all-target clippy clean, check c
 `living/pocket_correction.zig` → `crates/living/src/pocket_correction.rs`: contrastive outputs for a correction -- the weight, one old answer each step rotating through them, the subject-row and subject-neuron checks, the cleared delta, the target pass, the refusal of a non-finite loss or push, and the subtraction of the old answer's weighted gradient per neuron; `subtract` is the pure step. A `CorrectionTrainer` seam carries the pass, spans, delta and push; `CorrectionError<E>` implements `Error`. The port adds a walk over the mask, the pass and the subtracted gradient.
 
 Gate: living 46 / 0, workspace 2721 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-twenty-third tranche of the synced census -- the shard round)
+
+`living/shards.zig` (its quantization round) → `crates/living/src/shards.rs`: one layer's pocket rounded in place as the writer hands it back -- every input row quantized on its own groups and read back, every output column likewise, plain or fixed-grid, with a `PocketError::BadPocket` implementing `Error`, and `round_slot` for the owner's slot (SwiGLU's u through the up rows it is written as). The shard writer follows with the shard-edit I/O seam. The port adds two walks (a rounded layer is a fixed point with the width/group refusals; the slot path over a SwiGLU family).
+
+Gate: living 48 / 0, workspace 2723 / 0, strict all-target clippy clean, check clean, doc clean.

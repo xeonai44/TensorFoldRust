@@ -30,6 +30,7 @@ pub mod pocket_vacancy;
 pub mod pocket_values;
 pub mod probe;
 pub mod router;
+pub mod shards;
 pub mod subspace;
 pub mod widths;
 pub mod train_mode;
