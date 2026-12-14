@@ -21,6 +21,7 @@ pub mod pocket_mark;
 pub mod pocket_save;
 pub mod pocket_selection;
 pub mod pocket_pack;
+pub mod pocket_read;
 pub mod pocket_shrink;
 pub mod pocket_vacancy;
 pub mod probe;
