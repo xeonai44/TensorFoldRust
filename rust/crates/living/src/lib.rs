@@ -18,4 +18,5 @@ pub mod pocket_save;
 pub mod pocket_pack;
 pub mod pocket_shrink;
 pub mod pocket_vacancy;
+pub mod subspace;
 pub mod train_mode;

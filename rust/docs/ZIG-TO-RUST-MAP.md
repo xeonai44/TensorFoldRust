@@ -7240,3 +7240,9 @@ Gate: living 27 / 0, workspace 2695 / 0, strict all-target clippy clean, check c
 `core/digest_key.zig` → `crates/core/src/digest_key.rs`: descriptor identity for persistent digest reuse -- whether the platform persists, the key (device, inode, size, nanosecond mtime and ctime) read through `std::fs::Metadata` (Linux keeps statx's major/minor device packing), the regular-file refusal, `equal`, and a `DigestStatError` enum implementing `Error`. Upstream has no walk; the port adds one over identity across a reopen, a size change and the directory refusal.
 
 Gate: core 693 / 0, workspace 2697 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-third tranche of the synced census -- the lesson directions)
+
+`living/subspace.zig` → `crates/living/src/subspace.rs`: the small dense linear algebra a lesson's directions use -- `dot` and `axpy` with Zig's 8-lane accumulation order written lane by lane, `orthonormal` (two passes against the earlier rows, a vanishing row zeroed), `remove` (a row's parts along a basis taken out twice), `outweigh` (the regularized generalized eigenproblem: Cholesky of the shifted `less`, whitening `more`, Jacobi eigenvalues, descending order, top-k re-orthonormalized), `solve`/`solve_factored`/`factor`, and the private Cholesky, triangular solves and Jacobi sweep; a `SubspaceError` enum implements `Error` where Zig returns `error.NotPositiveDefinite`. The seeded-PRNG walk is mirrored with a documented deterministic stand-in, and the NaN-preserving negated comparisons keep Zig's `!(x > y)` semantics.
+
+Gate: living 28 / 0, workspace 2698 / 0, strict all-target clippy clean, check clean, doc clean.
