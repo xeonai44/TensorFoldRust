@@ -7330,3 +7330,11 @@ Gate: workspace 2713 / 0, strict all-target clippy clean, check clean, doc clean
 `living/pocket.zig`'s read fields → `crates/living/src/pocket.rs`: the open fact's answers, more wordings, held-out answers, steady conversations, the labelled rows and the read cursor, plus `Label` and `pick_read` (the i-th example in the lesson's order, fact rows first, then held-out, then steady). The port copies the few examples instead of threading a lifetime through every `Buffers` user. Upstream has no walk for `pickRead`; the port adds one over the four lists.
 
 Gate: living 39 / 0, workspace 2714 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-seventeenth tranche of the synced census -- the read phase's rows)
+
+`living/pocket.zig`'s read fields → `crates/living/src/pocket.rs`: the subject tokens and the tokens before them, the strict and silencing modes, and the staged read rows.
+
+`living/pocket_read.zig`'s planning → `crates/living/src/pocket_read.rs`: `plan` (the reply, subject and value rows labelled, every other row either a left-free subject row or one to stay silent on, with a conversation's rows read every `every`-th and Zig's short-circuit modulus kept) and `keep` (a labelled row's normalized inputs at every learned layer staged into the rows, then the label) behind a `ReadTrainer` seam. `again`, `once` and `tapOne` follow with the trainer's taps. The port adds a walk over the planned labels and the kept rows.
+
+Gate: living 40 / 0, workspace 2715 / 0, strict all-target clippy clean, check clean, doc clean.

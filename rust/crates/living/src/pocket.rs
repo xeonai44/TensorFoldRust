@@ -179,6 +179,18 @@ pub struct Buffers {
     pub labels: Vec<Label>,
     /// The next example to read.
     pub at: usize,
+    /// The open fact's subject tokens.
+    pub subjects: Vec<u32>,
+    /// The tokens before them: after another, the subject is someone
+    /// else's.
+    pub leads: Vec<u32>,
+    /// The subject word after another token is someone else's.
+    pub strict: bool,
+    /// Other prompts naming the subject as its questions do stay silent
+    /// too.
+    pub silencing: bool,
+    /// [read, slots, D]: each read row's inputs at every slot.
+    pub rows: Vec<u16>,
     /// The key mode as asked.
     pub mode: Mode,
     /// Some neurons before the answer's value.
@@ -222,6 +234,11 @@ impl Buffers {
             steady: Vec::new(),
             labels: Vec::new(),
             at: 0,
+            subjects: Vec::new(),
+            leads: Vec::new(),
+            strict: true,
+            silencing: false,
+            rows: Vec::new(),
             mode: Mode::Auto,
             valuing: false,
             save_pending: false,
