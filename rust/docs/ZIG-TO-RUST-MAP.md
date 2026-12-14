@@ -7441,3 +7441,9 @@ Gate: living 55 / 0, workspace 2730 / 0, strict all-target clippy clean, check c
 `living/editor.zig`'s `fold` → `crates/living/src/editor.rs`: the shard host seam (`Codes` and `EditorHost` with `codes`, `add_rounded`, `commit`), each layer's rounded change -- the rank-one delta from the site factors, the held second moment and its diagonal add, the fresh codes rounded and the changed count logged -- and the publish pass that only runs once every layer rounded. The editor walk now folds with a fake host (three commits, the words replaced).
 
 Gate: living 55 / 0, workspace 2730 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-thirty-third tranche of the synced census -- the owner's progress)
+
+`living/pocket.zig`'s small owner methods → `crates/living/src/pocket.rs`: `Placed` and `Progress`, `more`, `empty`, `recalled`, `progress` (each phase's unit count, the placement's included), `reads` and `placed`; and `pocket_locate::answers` (a correction's existing belief, else the fact's answers). The port adds a walk over the placement, emptiness, recall and per-phase progress.
+
+Gate: living 56 / 0, workspace 2731 / 0, strict all-target clippy clean, check clean, doc clean.
