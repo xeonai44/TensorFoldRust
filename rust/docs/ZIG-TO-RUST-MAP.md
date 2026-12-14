@@ -7030,3 +7030,9 @@ Gate: core 646 / 0, workspace 2635 / 0, strict all-target clippy clean, check cl
 `row_wide_records.zig` → `crates/core/src/contract/registry_metal.rs`: the 36 wide row projection launches (6 widths x 2 sum types x plain/relu2/strided), each 64 threads with 64 reserved bytes, materialized from the nested comptime loops by generator. Upstream's walk is mirrored for the count and names (its checkMetal is unported).
 
 Gate: core 647 / 0, workspace 2636 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-seventy-fifth tranche of the synced census -- the join resolver)
+
+`registry_joins.zig` (the starts of its joins) → `crates/core/src/contract/registry_joins.rs`: a generated partial join module -- every `a.x ++ b.y` join whose components are all ported is resolved to its Rust path and emitted, with a walk that each join holds exactly its components. The first two (minimax, uocr) landed; the rest follow as their sub-records are ported.
+
+Gate: core 648 / 0, workspace 2637 / 0, strict all-target clippy clean, check clean, doc clean.

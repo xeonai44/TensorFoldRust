@@ -15,6 +15,7 @@ pub mod registry_extra;
 pub mod registry_family_records;
 pub mod registry_glm;
 pub mod registry_int4;
+pub mod registry_joins;
 pub mod registry_learning;
 pub mod registry_media;
 pub mod registry_metal;
