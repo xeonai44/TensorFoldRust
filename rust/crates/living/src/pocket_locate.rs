@@ -7,6 +7,12 @@
 
 use std::fmt;
 
+use crate::lesson_examples::Example;
+use crate::lesson_examples::Owned;
+use crate::pocket::Buffers;
+use crate::pocket_pack as pack;
+use crate::train_mode::{Mode, Result as StepResult, Seq};
+
 /// At least this many layers are kept.
 ///
 /// Upstream: `pocket_locate.zig:6  pub const floor`.
@@ -93,11 +99,95 @@ impl Default for State {
     }
 }
 
+/// The trainer surface the placement pass drives.
+pub trait LocateTrainer: pack::PackedTrainer {
+    /// The forward's probe state.
+    fn probe(&mut self) -> &mut Probe;
+
+    /// Raw correct-answer logits, averaged over its tokens; the trainer
+    /// returns their negative in its loss slot.
+    ///
+    /// # Errors
+    /// The trainer's refusal.
+    fn causal_logit(
+        &mut self,
+        ex: &Example<'_>,
+        layer: Option<usize>,
+        row: usize,
+    ) -> Result<f32, Self::Error>;
+}
+
+/// Why a placement pass failed.
+///
+/// Upstream: `pocket_locate.zig`'s error set.
+#[derive(Debug)]
+pub enum LocatePassError<E> {
+    /// A named placement error.
+    Locate(LocateError),
+    /// The trainer's refusal.
+    Trainer(E),
+}
+
+impl<E: fmt::Display> fmt::Display for LocatePassError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LocatePassError::Locate(e) => write!(f, "{e}"),
+            LocatePassError::Trainer(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for LocatePassError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            LocatePassError::Locate(e) => Some(e),
+            LocatePassError::Trainer(e) => Some(e),
+        }
+    }
+}
+
+/// Raw correct-answer logits, averaged over its tokens, by one diagnostic
+/// forward with the probe set.
+///
+/// Upstream: `pocket_locate.zig:21  pub fn logit`.
+///
+/// # Errors
+/// A probe already active or on an answer row, or the trainer's refusal.
+pub fn logit<T: LocateTrainer>(
+    t: &mut T,
+    ex: &Example<'_>,
+    layer: Option<usize>,
+    row: usize,
+) -> Result<f32, LocatePassError<T::Error>> {
+    if t.probe().active || row >= ex.start as usize {
+        return Err(LocatePassError::Locate(LocateError::BadCausalProbe));
+    }
+    *t.probe() = Probe {
+        active: true,
+        layer,
+        row,
+    };
+    let seq = Seq {
+        ids: ex.ids,
+        start: ex.start as usize,
+        decide: ex.decide as usize,
+        ..Seq::default()
+    };
+    let mut out = [StepResult::default(); 1];
+    let result = t.pass(&[seq], Mode::Loss, crate::pocket_pack::TURN, &mut out);
+    *t.probe() = Probe::default();
+    result.map_err(LocatePassError::Trainer)?;
+    if !out[0].loss.is_finite() {
+        return Err(LocatePassError::Locate(LocateError::NonfiniteCausalLogit));
+    }
+    Ok(-out[0].loss)
+}
+
 /// A correction locates its existing belief; a new fact locates its
 /// requested answer.
 ///
 /// Upstream: `pocket_locate.zig:65  pub fn answers`.
-pub fn answers(p: &crate::pocket::Buffers) -> &[crate::lesson_examples::Owned] {
+pub fn answers(p: &Buffers) -> &[Owned] {
     if !p.against.is_empty() {
         &p.against
     } else {
@@ -150,6 +240,96 @@ pub fn select(scores: &[f32], free: &[bool], chosen: &mut [bool]) -> Result<usiz
     Ok(n)
 }
 
+/// One forward per unit, on up to eight lesson answers; no held-out answer
+/// enters the causal ranking; true once the placement is done.
+///
+/// Upstream: `pocket_locate.zig:74  pub fn once`.
+///
+/// # Errors
+/// Too many layers, no questions, a non-finite logit, or the trainer's
+/// refusal.
+pub fn once<T: LocateTrainer>(
+    p: &mut Buffers,
+    t: &mut T,
+) -> Result<bool, LocatePassError<T::Error>> {
+    if !p.locate.enabled || p.locate.done {
+        return Ok(true);
+    }
+    let n = p.moe.len();
+    if n > MAX_SLOTS {
+        return Err(LocatePassError::Locate(LocateError::TooManyCausalLayers));
+    }
+    let source_len = answers(p).len();
+    if p.locate.example < QUESTIONS.min(source_len) {
+        let ex = answers(p)[p.locate.example].clone();
+        let ex = ex.as_example();
+        let row = crate::pocket::subject_row(&ex).unwrap_or(ex.decide as usize);
+        if p.locate.baseline.is_none() {
+            let base = t
+                .causal_logit(&ex, None, row)
+                .map_err(LocatePassError::Trainer)?;
+            p.locate.baseline = Some(base);
+            return Ok(false);
+        }
+        if p.locate.slot < n {
+            let j = p.locate.slot;
+            p.locate.slot += 1;
+            if p.used[j] < p.neurons {
+                let altered = t
+                    .causal_logit(&ex, Some(p.moe[j]), row)
+                    .map_err(LocatePassError::Trainer)?;
+                p.locate.score[j] +=
+                    (p.locate.baseline.expect("a baseline") - altered).max(0.0);
+            }
+            return Ok(false);
+        }
+        p.locate.example += 1;
+        p.locate.slot = 0;
+        p.locate.baseline = None;
+        return Ok(false);
+    }
+    if p.locate.example == 0 {
+        return Err(LocatePassError::Locate(LocateError::NoCausalQuestions));
+    }
+    let mut free = [false; MAX_SLOTS];
+    for (i, used) in p.used.iter().enumerate() {
+        free[i] = *used < p.neurons;
+        p.locate.score[i] /= p.locate.example as f32;
+    }
+    let count = select(
+        &p.locate.score[..n],
+        &free[..n],
+        &mut p.locate.chosen[..n],
+    )
+    .map_err(LocatePassError::Locate)?;
+    // Preserve the requested key shares, putting rounding's remainder on the
+    // largest share.
+    let original = p.split;
+    let total = original[0] + original[1] + original[2];
+    let mut largest: usize = 0;
+    let mut assigned: usize = 0;
+    for (k, x) in original.iter().enumerate() {
+        if *x > original[largest] {
+            largest = k;
+        }
+        p.split[k] = count * x / total;
+        assigned += p.split[k];
+    }
+    p.split[largest] += count - assigned;
+    for (j, layer) in p.moe.iter().enumerate() {
+        eprintln!(
+            "slide locate: layer {layer}, mean answer-logit drop {:.6}, selected {}",
+            p.locate.score[j], p.locate.chosen[j]
+        );
+    }
+    eprintln!(
+        "slide locate: {count} layers from {} questions (floor {FLOOR}, ceiling {CEILING})",
+        p.locate.example
+    );
+    p.locate.done = true;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,5 +355,92 @@ mod tests {
             select(&scores, &free, &mut chosen),
             Err(LocateError::NonfiniteCausalLogit)
         );
+    }
+    #[derive(Default)]
+    struct Fake {
+        probe: Probe,
+        calls: usize,
+    }
+
+    impl pack::PackedTrainer for Fake {
+        type Error = ();
+
+        fn packs(&self) -> bool {
+            true
+        }
+
+        fn span_count(&self) -> usize {
+            1
+        }
+
+        fn pack(&self) -> usize {
+            64
+        }
+
+        fn pass(
+            &mut self,
+            _seqs: &[Seq<'_>],
+            _mode: Mode,
+            _turn: crate::lesson_route::Turn,
+            out: &mut [StepResult],
+        ) -> Result<(), ()> {
+            for o in out {
+                *o = StepResult {
+                    loss: 1.0,
+                    recalled: false,
+                };
+            }
+            Ok(())
+        }
+    }
+
+    impl LocateTrainer for Fake {
+        fn probe(&mut self) -> &mut Probe {
+            &mut self.probe
+        }
+
+        fn causal_logit(
+            &mut self,
+            _ex: &Example<'_>,
+            layer: Option<usize>,
+            _row: usize,
+        ) -> Result<f32, ()> {
+            self.calls += 1;
+            Ok(if layer.is_some() { 0.5 } else { 1.0 })
+        }
+    }
+
+    /// Upstream: `pocket_locate_test.zig:20  test "causal placement: known
+    /// answer layers survive huge unrelated activations and use the subject
+    /// row"` needs the owner's `candidate`; this one drives the placement pass.
+    #[test]
+    fn the_placement_pass_scores_and_resplits() {
+        let ids = [0u32, 1, 2, 3];
+        let ex = Example {
+            ids: &ids,
+            start: 3,
+            decide: 2,
+            subject: 1,
+            ..Example::default()
+        };
+        let mut p = Buffers::new(2, 64, 2);
+        p.moe = vec![0, 1];
+        p.used = vec![0, 0];
+        p.locate.enabled = true;
+        p.split = [0, 10, 0];
+        p.answered.push(Owned::from(&ex));
+        p.answered.push(Owned::from(&ex));
+        let mut t = Fake::default();
+        let mut done = false;
+        let mut steps = 0;
+        while !done && steps < 100 {
+            done = once(&mut p, &mut t).expect("a pass");
+            steps += 1;
+        }
+        assert!(done);
+        assert!(p.locate.done);
+        assert_eq!(p.split, [0, 2, 0]);
+        assert_eq!(t.calls, 6);
+        assert!(p.locate.score[0] > 0.0 && p.locate.score[1] > 0.0);
     }
 }
