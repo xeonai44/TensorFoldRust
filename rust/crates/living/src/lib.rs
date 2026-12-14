@@ -14,6 +14,7 @@ pub mod neuron;
 pub mod pocket;
 pub mod pocket_clock;
 pub mod pocket_correction;
+pub mod pocket_dump;
 pub mod pocket_fit;
 pub mod pocket_forget;
 pub mod pocket_joint;
