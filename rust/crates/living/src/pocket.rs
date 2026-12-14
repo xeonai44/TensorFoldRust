@@ -120,6 +120,17 @@ pub struct Buffers {
     pub learned: Vec<Learned>,
     /// The last retire's (slot, neuron), put back if the newer fact fails.
     pub retired: Vec<[usize; 2]>,
+    /// The rows each fired on, its fact's key rows.
+    pub pos: Vec<u16>,
+    /// Lessons a newer fact replaced: their answers no longer stay.
+    pub retired_lessons: Vec<u32>,
+    /// The open fact's lesson, which its neurons record.
+    pub lesson: u32,
+    /// `learned` and `pos` as the open fact found them, for an undo.
+    pub learned_before: usize,
+    pub pos_before: usize,
+    /// A lesson's complete checkpoint, restored when a newer fact fails.
+    pub snap: crate::pocket_mark::Snap<Learned>,
     pub taken: Vec<Taken>,
 }
 
@@ -140,6 +151,12 @@ impl Buffers {
             reuse_deleted: false,
             learned: Vec::new(),
             retired: Vec::new(),
+            pos: Vec::new(),
+            retired_lessons: Vec::new(),
+            lesson: 0,
+            learned_before: 0,
+            pos_before: 0,
+            snap: crate::pocket_mark::Snap::new(),
             taken: Vec::new(),
         }
     }
