@@ -7284,3 +7284,11 @@ Gate: living 32 / 0, workspace 2705 / 0, strict all-target clippy clean, check c
 `living/choice.zig` → `crates/living/src/choice.rs`: a lesson's block per layer -- the steady rows' and the fact's answer rows' second moments, `add` (each row's outer product, the opening answer row weighted by the rows after it), `reset`, and `choose` weighing the fact against the steady rows per layer. The owner's allocator is gone (Rust owns the buffers) and the layer workers share the buffers through `std::thread::scope` over disjoint chunks. Upstream has no walk; the port adds one (a dominant fact axis over an identity steady moment).
 
 Gate: living 33 / 0, workspace 2706 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-tenth tranche of the synced census -- the owner's key split)
+
+`living/pocket.zig`'s split helpers → `crates/living/src/pocket.rs`: the neurons a fact takes and the value-neuron share, the open fact's split, placement state, and the methods `pickSplit` (reply/subject/value allocation by mode and value neurons, with the answer-share rounding), `fires`, `slots`, `candidate` (the placement's choice when enabled, else the legacy fifth-to-seven-eighths band, a subject's to five eighths) and the legacy band itself. `Buffers` gains `split` and `locate`.
+
+With that, `pocket_selection`'s upstream walk is mirrored in full (the mode, value-neuron and answer-share cases across the three family descriptors), replacing the earlier counting-only stand-in.
+
+Gate: living 33 / 0, workspace 2706 / 0, strict all-target clippy clean, check clean, doc clean.

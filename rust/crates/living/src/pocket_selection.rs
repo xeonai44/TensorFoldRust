@@ -40,14 +40,14 @@ pub fn log(p: &Buffers, lists: &[&[Example<'_>]], answered: &[Example<'_>]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::families;
+    use crate::pocket::Mode;
 
     /// Upstream: `pocket_selection.zig:16  test "pocket selection: dense and
-    /// routed families share valid zero and nonzero key allocations"` needs
-    /// the owner's `pickSplit` (unported); this pins the row counting it
-    /// reads.
+    /// routed families share valid zero and nonzero key allocations"`.
     #[test]
-    fn the_key_rows_are_counted() {
-        let ids = [0u32; 6];
+    fn dense_and_routed_families_share_key_allocations() {
+        let ids = [1u32, 2, 3, 4, 5, 6, 7];
         let ex = Example {
             ids: &ids,
             start: 4,
@@ -57,8 +57,22 @@ mod tests {
             ..Example::default()
         };
         let cold = Example { subject: 0, ..ex };
-        let answered = [ex];
-        assert_eq!(counts(&[&[ex, cold]], &answered), (1, 2, 1));
-        assert_eq!(counts(&[&[cold]], &answered), (0, 1, 1));
+        for f in [families::NEMOTRON_H, families::QWEN4_EXP, families::QWEN3_5] {
+            let mut p = Buffers::new(2, f.neurons, 1);
+            p.mode = Mode::Auto;
+            p.valuing = false;
+            assert_eq!(p.pick_split(&[&[cold]], &[ex]), [10, 0, 0]);
+            assert_eq!(p.pick_split(&[&[ex, cold, cold]], &[ex]), [10, 0, 0]);
+            assert_eq!(p.pick_split(&[&[ex, cold]], &[ex]), [5, 5, 0]);
+            assert_eq!(p.pick_split(&[&[ex]], &[ex]), [0, 10, 0]);
+            p.valuing = true;
+            assert_eq!(p.pick_split(&[&[ex]], &[ex]), [0, 6, 4]);
+            p.mode = Mode::Reply;
+            assert_eq!(p.pick_split(&[&[ex]], &[ex]), [10, 0, 0]);
+            p.mode = Mode::Both;
+            assert_eq!(p.pick_split(&[&[ex]], &[ex]), [5, 5, 0]);
+        }
+        let p = Buffers::new(2, families::NEMOTRON_H.neurons, 1);
+        log(&p, &[&[ex]], &[ex]);
     }
 }
