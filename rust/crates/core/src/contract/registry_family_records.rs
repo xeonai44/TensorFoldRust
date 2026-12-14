@@ -4,6 +4,8 @@
 //! functions because Rust's `Default` is not const, and they were copied by
 //! generator from the Zig sources.
 
+#![allow(clippy::needless_update)] // generated rows spell every field
+
 use super::limits::{SMS, Usage};
 use super::registry_shared_attention::{CudaRecord, NONE, Override};
 use crate::contract::limits::CudaLaunch;
@@ -16463,5 +16465,20965 @@ mod batch_qwen4_moe_records {
         assert_eq!(penalty_sampling_records::records().len(), 1);
         assert_eq!(qwen_prompt_split_records::records().len(), 0);
         assert_eq!(exl3_prompt_pending::records().len(), 10);
+    }
+}
+
+/// Upstream: `ricursive_tp2_draft_records.zig`.
+pub mod ricursive_tp2_draft_records {
+    use super::*;
+
+    /// Upstream: `ricursive_tp2_draft_records.zig` `pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 12] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "ricursive_tp2_draft tf_rtp2d_attn",
+                    symbol: "tf_rtp2d_attn",
+                    image: "ricursive_tp2_draft",
+                    threads: 128,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 46,
+                        static_: 3616,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 3616,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 3616,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 46,
+                        static_: 3616,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 46,
+                        static_: 3616,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "ricursive_tp2_draft tf_rtp2d_conv_in",
+                    symbol: "tf_rtp2d_conv_in",
+                    image: "ricursive_tp2_draft",
+                    threads: 256,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "ricursive_tp2_draft tf_rtp2d_conv_out",
+                    symbol: "tf_rtp2d_conv_out",
+                    image: "ricursive_tp2_draft",
+                    threads: 256,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "ricursive_tp2_draft tf_rtp2d_embed",
+                    symbol: "tf_rtp2d_embed",
+                    image: "ricursive_tp2_draft",
+                    threads: 256,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 18,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "ricursive_tp2_draft tf_rtp2d_f2b",
+                    symbol: "tf_rtp2d_f2b",
+                    image: "ricursive_tp2_draft",
+                    threads: 256,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 10,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "ricursive_tp2_draft tf_rtp2d_gather",
+                    symbol: "tf_rtp2d_gather",
+                    image: "ricursive_tp2_draft",
+                    threads: 256,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "ricursive_tp2_draft tf_rtp2d_heads",
+                    symbol: "tf_rtp2d_heads",
+                    image: "ricursive_tp2_draft",
+                    threads: 32,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "ricursive_tp2_draft tf_rtp2d_kv_put",
+                    symbol: "tf_rtp2d_kv_put",
+                    image: "ricursive_tp2_draft",
+                    threads: 32,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 30,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "ricursive_tp2_draft tf_rtp2d_merge",
+                    symbol: "tf_rtp2d_merge",
+                    image: "ricursive_tp2_draft",
+                    threads: 32,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "ricursive_tp2_draft tf_rtp2d_rms",
+                    symbol: "tf_rtp2d_rms",
+                    image: "ricursive_tp2_draft",
+                    threads: 256,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "ricursive_tp2_draft tf_rtp2d_silu",
+                    symbol: "tf_rtp2d_silu",
+                    image: "ricursive_tp2_draft",
+                    threads: 256,
+                    min_sm: 121,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 19,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 19,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "ricursive_tp2_draft tf_rtp2d_topk",
+                    symbol: "tf_rtp2d_topk",
+                    image: "ricursive_tp2_draft",
+                    threads: 256,
+                    min_sm: 121,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 64,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 64,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 64,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 64,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 64,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `exl3_grouped_records.zig`.
+pub mod exl3_grouped_records {
+    use super::*;
+
+    /// Upstream: `exl3_grouped_records.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 3] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_grouped tf_ctl_exl3_grouped_old_0",
+                    symbol: "tf_ctl_exl3_grouped_old_0",
+                    image: "contract_controls",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 128,
+                    static_: 32896,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_grouped tf_ctl_exl3_grouped_old_1",
+                    symbol: "tf_ctl_exl3_grouped_old_1",
+                    image: "contract_controls",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_grouped tf_ctl_exl3_grouped_old_2",
+                    symbol: "tf_ctl_exl3_grouped_old_2",
+                    image: "contract_controls",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 32896,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `inc4_pending.zig`.
+pub mod inc4_pending {
+    use super::*;
+
+    /// Upstream: `inc4_pending.zig` `pub const trees`.
+    pub fn trees() -> [CudaRecord; 5] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tree_round tf_round_bf16_argmax",
+                    symbol: "tf_round_bf16_argmax",
+                    image: "tree_round",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 25,
+                        static_: 3072,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 3072,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 3072,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 3072,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 3072,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tree_round tf_tree_round_match",
+                    symbol: "tf_tree_round_match",
+                    image: "tree_round",
+                    threads: 64,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 25,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tree_round tf_round_keep_rows",
+                    symbol: "tf_round_keep_rows",
+                    image: "tree_round",
+                    threads: 16,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tree_round tf_round_gather_rows",
+                    symbol: "tf_round_gather_rows",
+                    image: "tree_round",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 18,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tree_round tf_round_keep_head",
+                    symbol: "tf_round_keep_head",
+                    image: "tree_round",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 20,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+
+    /// Upstream: `inc4_pending.zig` `pub const rows`.
+    pub fn rows() -> [CudaRecord; 16] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "act_rows tf_swiglu_rows",
+                    symbol: "tf_swiglu_rows",
+                    image: "act_rows",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "act_rows tf_swiglu_rows, 16 rows or fewer",
+                    symbol: "tf_swiglu_rows",
+                    image: "act_rows",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "act_rows tf_gate_rows",
+                    symbol: "tf_gate_rows",
+                    image: "act_rows",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "act_rows tf_gate_rows, 16 rows or fewer",
+                    symbol: "tf_gate_rows",
+                    image: "act_rows",
+                    threads: 64,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 33,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "act_rows tf_group_sums_rows",
+                    symbol: "tf_group_sums_rows",
+                    image: "act_rows",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 12,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 12,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 12,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "act_rows tf_dconv_rows",
+                    symbol: "tf_dconv_rows",
+                    image: "act_rows",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 37,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 37,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 37,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 37,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "gdn_prep tf_gdn_prep_64",
+                    symbol: "tf_gdn_prep_64",
+                    image: "gdn_prep",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 44,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "gdn_prep tf_gdn_prep_64, 16 rows or fewer",
+                    symbol: "tf_gdn_prep_64",
+                    image: "gdn_prep",
+                    threads: 64,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 44,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "gdn_prep tf_gdn_prep_128",
+                    symbol: "tf_gdn_prep_128",
+                    image: "gdn_prep",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 77,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 77,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "gdn_prep tf_gdn_prep_128, 16 rows or fewer",
+                    symbol: "tf_gdn_prep_128",
+                    image: "gdn_prep",
+                    threads: 64,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 77,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 77,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "gdn_prep tf_gdn_prep_256",
+                    symbol: "tf_gdn_prep_256",
+                    image: "gdn_prep",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 146,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 146,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 146,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 145,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 145,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "gdn_prep tf_gdn_prep_256, 16 rows or fewer",
+                    symbol: "tf_gdn_prep_256",
+                    image: "gdn_prep",
+                    threads: 64,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 146,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 146,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 146,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 145,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 145,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "qk_rows tf_qk_rows at dim 64",
+                    symbol: "tf_qk_rows",
+                    image: "qk_rows",
+                    threads: 64,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 30,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 29,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 29,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "qk_rows tf_qk_rows at dim 256",
+                    symbol: "tf_qk_rows",
+                    image: "qk_rows",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 30,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 29,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 29,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "qk_rows tf_qk_rows at dim 128",
+                    symbol: "tf_qk_rows",
+                    image: "qk_rows",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 30,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 29,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 29,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "qk_rows tf_qk_rows_w",
+                    symbol: "tf_qk_rows_w",
+                    image: "qk_rows",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 40,
+                    static_: 0,
+                    bound: 128,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `hy4_index_paged_records.zig`.
+pub mod hy4_index_paged_records {
+    use super::*;
+
+    /// Upstream: `hy4_index_paged_records.zig` `pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 17] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_rope_table",
+                    symbol: "tf_hy4_idx_rope_table",
+                    image: "hy4_index_paged",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 21,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 21,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 21,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_pool_1cta",
+                    symbol: "tf_hy4_idx_pool_1cta",
+                    image: "hy4_index_paged",
+                    threads: 128,
+                    dynamic: 49152,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 168,
+                    static_: 0,
+                    bound: 128,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_pool_small",
+                    symbol: "tf_hy4_idx_pool_small",
+                    image: "hy4_index_paged",
+                    threads: 128,
+                    cluster: 4,
+                    min_sm: 120,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 4,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 4,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 4,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 78,
+                        static_: 35856,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 78,
+                        static_: 35856,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_pool_persist",
+                    symbol: "tf_hy4_idx_pool_persist",
+                    image: "hy4_index_paged",
+                    threads: 256,
+                    cluster: 4,
+                    min_sm: 120,
+                    dynamic: 49408,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 4,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 4,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 4,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_q_mrope",
+                    symbol: "tf_hy4_idx_q_mrope",
+                    image: "hy4_index_paged",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 29,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 31,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 31,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_score_decode",
+                    symbol: "tf_hy4_idx_score_decode",
+                    image: "hy4_index_paged",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 104,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 104,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 104,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_score_decode_rope",
+                    symbol: "tf_hy4_idx_score_decode_rope",
+                    image: "hy4_index_paged",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 111,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 111,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 111,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 120,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 120,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_score_prefill",
+                    symbol: "tf_hy4_idx_score_prefill",
+                    image: "hy4_index_paged",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 80,
+                    static_: 32864,
+                    bound: 256,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_select_1cta",
+                    symbol: "tf_hy4_idx_select_1cta",
+                    image: "hy4_index_paged",
+                    threads: 1024,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 36112,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 50,
+                        static_: 36112,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 50,
+                        static_: 36112,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 54,
+                        static_: 36112,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 36112,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_select_scan",
+                    symbol: "tf_hy4_idx_select_scan",
+                    image: "hy4_index_paged",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 47,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 47,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 47,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_select_merge",
+                    symbol: "tf_hy4_idx_select_merge",
+                    image: "hy4_index_paged",
+                    threads: 1024,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 56,
+                        static_: 36112,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 62,
+                        static_: 36112,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 62,
+                        static_: 36112,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 62,
+                        static_: 36112,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 36112,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_pool_1cta_paged",
+                    symbol: "tf_hy4_idx_pool_1cta_paged",
+                    image: "hy4_index_paged",
+                    threads: 128,
+                    dynamic: 49152,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 168,
+                    static_: 0,
+                    bound: 128,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_pool_small_paged",
+                    symbol: "tf_hy4_idx_pool_small_paged",
+                    image: "hy4_index_paged",
+                    threads: 128,
+                    cluster: 4,
+                    min_sm: 120,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 4,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 4,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 4,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 78,
+                        static_: 35856,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 78,
+                        static_: 35856,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_pool_persist_paged",
+                    symbol: "tf_hy4_idx_pool_persist_paged",
+                    image: "hy4_index_paged",
+                    threads: 256,
+                    cluster: 4,
+                    min_sm: 120,
+                    dynamic: 49408,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 4,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 4,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 4,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_score_decode_paged",
+                    symbol: "tf_hy4_idx_score_decode_paged",
+                    image: "hy4_index_paged",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 110,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 110,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 110,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 117,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 117,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_score_decode_rope_paged",
+                    symbol: "tf_hy4_idx_score_decode_rope_paged",
+                    image: "hy4_index_paged",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 112,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 112,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 112,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 123,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 123,
+                        static_: 32816,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "hy4_index_paged tf_hy4_idx_score_prefill_paged",
+                    symbol: "tf_hy4_idx_score_prefill_paged",
+                    image: "hy4_index_paged",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 79,
+                        static_: 32864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 79,
+                        static_: 32864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 79,
+                        static_: 32864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 32864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 32864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `qwen_served_records.zig`.
+pub mod qwen_served_records {
+    use super::*;
+
+    /// Upstream: `qwen_served_records.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 13] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tf_moe_router",
+                    symbol: "tf_moe_router",
+                    image: "moe",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 16512,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 16512,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 16512,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 16512,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 16512,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tf_moe_router_tiles",
+                    symbol: "tf_moe_router_tiles",
+                    image: "moe",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 40960,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 182,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 182,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 182,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tf_moe_topk",
+                    symbol: "tf_moe_topk",
+                    image: "moe",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 35,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tf_moe_combine",
+                    symbol: "tf_moe_combine",
+                    image: "moe",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "experts tf_plan_kernel_wm",
+                    symbol: "tf_plan_kernel_wm",
+                    image: "experts",
+                    threads: 1024,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "experts tf_plan_rows_wm",
+                    symbol: "tf_plan_rows_wm",
+                    image: "experts",
+                    threads: 1024,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "experts plan_rows",
+                    symbol: "_ZN10tf_experts9plan_rowsEPKiiiiPiS2_S2_S1_i",
+                    image: "experts",
+                    threads: 1024,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "experts plan_rank_rows",
+                    symbol: "_ZN10tf_experts14plan_rank_rowsEPKiiiPiS2_S1_i",
+                    image: "experts",
+                    threads: 1024,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 4096,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 4096,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 4096,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 4096,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 4096,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "experts plan_scatter_rows",
+                    symbol: "_ZN10tf_experts17plan_scatter_rowsEPKiiiS1_S1_PiS1_i",
+                    image: "experts",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 14,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tf_q36m_norm_rope",
+                    symbol: "tf_q36m_norm_rope",
+                    image: "qwen36_mtp",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 42,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tf_q36m_attn",
+                    symbol: "tf_q36m_attn",
+                    image: "qwen36_mtp",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tf_q36m_attn_rows",
+                    symbol: "tf_q36m_attn_rows",
+                    image: "qwen36_mtp",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 158,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "tf_q36m_attn_tree",
+                    symbol: "tf_q36m_attn_tree",
+                    image: "qwen36_mtp",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 163,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 159,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 159,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+
+    /// Upstream: `qwen_served_records.zig` `pub const cuda_132`.
+    pub fn cuda_132() -> [Override; 0] {
+        []
+    }
+}
+
+/// Upstream: `h3_image_cuda_records.zig`.
+pub mod h3_image_cuda_records {
+    use super::*;
+
+    /// Upstream: `h3_image_cuda_records.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 0] {
+        []
+    }
+}
+
+/// Upstream: `proposal_sampling_records.zig`.
+pub mod proposal_sampling_records {
+    use super::*;
+
+    /// Upstream: `proposal_sampling_records.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 1] {
+        [CudaRecord {
+            launch: CudaLaunch {
+                name: "sample tf_draw_pitched",
+                symbol: "tf_draw_pitched",
+                image: "sample",
+                threads: 1024,
+                ..CudaLaunch::default()
+            },
+            usage: [
+                Usage {
+                    regs: 57,
+                    static_: 9752,
+                    bound: 1024,
+                    local: 0,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 64,
+                    static_: 9752,
+                    bound: 1024,
+                    local: 0,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 64,
+                    static_: 9752,
+                    bound: 1024,
+                    local: 0,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 64,
+                    static_: 9752,
+                    bound: 1024,
+                    local: 0,
+                    ..Usage::default()
+                },
+                Usage {
+                    regs: 64,
+                    static_: 9752,
+                    bound: 1024,
+                    local: 0,
+                    ..Usage::default()
+                },
+            ],
+            ..CudaRecord::default()
+        }]
+    }
+}
+
+/// Upstream: `muse_cuda_records.zig`.
+pub mod muse_cuda_records {
+    use super::*;
+
+    /// Upstream: `muse_cuda_records.zig` `pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 0] {
+        []
+    }
+}
+
+/// Upstream: `zonos3_cuda_records.zig`.
+pub mod zonos3_cuda_records {
+    use super::*;
+
+    /// Upstream: `zonos3_cuda_records.zig` `pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 40] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_embed",
+                    symbol: "z3_embed",
+                    image: "zonos3",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_rmsnorm",
+                    symbol: "z3_rmsnorm",
+                    image: "zonos3",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 14,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 15,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 15,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 19,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 19,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_attnres",
+                    symbol: "z3_attnres",
+                    image: "zonos3",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_linear",
+                    symbol: "z3_linear",
+                    image: "zonos3",
+                    threads: 256,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_conv_silu",
+                    symbol: "z3_conv_silu",
+                    image: "zonos3",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 35,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 35,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_gdn_prep",
+                    symbol: "z3_gdn_prep",
+                    image: "zonos3",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 20,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 21,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 21,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_gdn",
+                    symbol: "z3_gdn",
+                    image: "zonos3",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 255,
+                    static_: 0,
+                    bound: 128,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_gated_norm",
+                    symbol: "z3_gated_norm",
+                    image: "zonos3",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 22,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 21,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 21,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_attn_prep",
+                    symbol: "z3_attn_prep",
+                    image: "zonos3",
+                    threads: 512,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_attention",
+                    symbol: "z3_attention",
+                    image: "zonos3",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 126,
+                        static_: 33920,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 33920,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 33920,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 33920,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 33920,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_mul_silu",
+                    symbol: "z3_mul_silu",
+                    image: "zonos3",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_route",
+                    symbol: "z3_route",
+                    image: "zonos3",
+                    threads: 32,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_combine",
+                    symbol: "z3_combine",
+                    image: "zonos3",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3 z3_softcap",
+                    symbol: "z3_softcap",
+                    image: "zonos3",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_linear",
+                    symbol: "zc_linear",
+                    image: "zonos3_codec",
+                    threads: 256,
+                    dynamic: 23552,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_layernorm",
+                    symbol: "zc_layernorm",
+                    image: "zonos3_codec",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 17,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 19,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 19,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_attn_prep",
+                    symbol: "zc_attn_prep",
+                    image: "zonos3_codec",
+                    threads: 32,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 21,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_attention",
+                    symbol: "zc_attention",
+                    image: "zonos3_codec",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 163,
+                        static_: 33408,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 33408,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 33408,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 33408,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 33408,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_add_scaled",
+                    symbol: "zc_add_scaled",
+                    image: "zonos3_codec",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 12,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 12,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 12,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_gelu",
+                    symbol: "zc_gelu",
+                    image: "zonos3_codec",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 13,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_patch_up",
+                    symbol: "zc_patch_up",
+                    image: "zonos3_codec",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 14,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_dwconv",
+                    symbol: "zc_dwconv",
+                    image: "zonos3_codec",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_gather",
+                    symbol: "zc_gather",
+                    image: "zonos3_codec",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 14,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_latent",
+                    symbol: "zc_latent",
+                    image: "zonos3_codec",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_spec",
+                    symbol: "zc_spec",
+                    image: "zonos3_codec",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 29,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 29,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 29,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 27,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 27,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_ola",
+                    symbol: "zc_ola",
+                    image: "zonos3_codec",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_mix",
+                    symbol: "zc_mix",
+                    image: "zonos3_codec",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 23,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_codec zc_resample",
+                    symbol: "zc_resample",
+                    image: "zonos3_codec",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 19,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_encoder ze_resample_in",
+                    symbol: "ze_resample_in",
+                    image: "zonos3_encoder",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 19,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 19,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_encoder ze_conv",
+                    symbol: "ze_conv",
+                    image: "zonos3_encoder",
+                    threads: 256,
+                    dynamic: 4096,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 31,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 37,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 37,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_encoder ze_snake",
+                    symbol: "ze_snake",
+                    image: "zonos3_encoder",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 19,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 19,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 19,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_encoder ze_add",
+                    symbol: "ze_add",
+                    image: "zonos3_encoder",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 10,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_encoder ze_patch_down",
+                    symbol: "ze_patch_down",
+                    image: "zonos3_encoder",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 13,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 13,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 13,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 14,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 14,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_encoder ze_sub",
+                    symbol: "ze_sub",
+                    image: "zonos3_encoder",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 10,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_encoder ze_nearest",
+                    symbol: "ze_nearest",
+                    image: "zonos3_encoder",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 27,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 27,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 27,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_encoder ze_sub_code",
+                    symbol: "ze_sub_code",
+                    image: "zonos3_encoder",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 14,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_teacher zt_swish",
+                    symbol: "zt_swish",
+                    image: "zonos3_teacher",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 16,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_teacher zt_glu",
+                    symbol: "zt_glu",
+                    image: "zonos3_teacher",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 20,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_teacher zt_dwconv",
+                    symbol: "zt_dwconv",
+                    image: "zonos3_teacher",
+                    threads: 256,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "zonos3_teacher zt_attention",
+                    symbol: "zt_attention",
+                    image: "zonos3_teacher",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 166,
+                        static_: 33700,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 33700,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 33700,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 33700,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 33700,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+
+    /// Upstream: `zonos3_cuda_records.zig` `pub const cuda_132`.
+    pub fn cuda_132() -> [Override; 7] {
+        [
+            Override {
+                name: "zonos3 z3_attention",
+                usage: [
+                    Usage {
+                        regs: 126,
+                        static_: 33920,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 33920,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 33920,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 33920,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 33920,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "zonos3 z3_conv_silu",
+                usage: [
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 37,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 37,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "zonos3 z3_embed",
+                usage: [Usage {
+                    regs: 40,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+            },
+            Override {
+                name: "zonos3_codec zc_dwconv",
+                usage: [Usage {
+                    regs: 40,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+            },
+            Override {
+                name: "zonos3_codec zc_resample",
+                usage: [
+                    Usage {
+                        regs: 19,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "zonos3_encoder ze_resample_in",
+                usage: [
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "zonos3_teacher zt_attention",
+                usage: [
+                    Usage {
+                        regs: 166,
+                        static_: 33700,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 33700,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 33700,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 253,
+                        static_: 33700,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 253,
+                        static_: 33700,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+        ]
+    }
+}
+
+/// Upstream: `exl3_dense_records.zig`.
+pub mod exl3_dense_records {
+    use super::*;
+
+    /// Upstream: `exl3_dense_records.zig` `pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 80] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_2_2_2",
+                    symbol: "tf_exl3_linear_2_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_4_2_2",
+                    symbol: "tf_exl3_linear_4_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_6_2_2",
+                    symbol: "tf_exl3_linear_6_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_8_2_2",
+                    symbol: "tf_exl3_linear_8_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_10_2_2",
+                    symbol: "tf_exl3_linear_10_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 186,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 187,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 187,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_12_2_2",
+                    symbol: "tf_exl3_linear_12_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 186,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 187,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 187,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_14_2_2",
+                    symbol: "tf_exl3_linear_14_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_16_2_2",
+                    symbol: "tf_exl3_linear_16_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_3_2_2",
+                    symbol: "tf_exl3_linear_3_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_5_2_2",
+                    symbol: "tf_exl3_linear_5_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 166,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 166,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_7_2_2",
+                    symbol: "tf_exl3_linear_7_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 168,
+                    static_: 128,
+                    bound: 64,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_9_2_2",
+                    symbol: "tf_exl3_linear_9_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 186,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 187,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 187,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_11_2_2",
+                    symbol: "tf_exl3_linear_11_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 186,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 187,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 187,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_13_2_2",
+                    symbol: "tf_exl3_linear_13_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_2_1_2",
+                    symbol: "tf_exl3_linear_2_1_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_4_1_2",
+                    symbol: "tf_exl3_linear_4_1_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_6_1_2",
+                    symbol: "tf_exl3_linear_6_1_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 166,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 166,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_8_1_2",
+                    symbol: "tf_exl3_linear_8_1_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_10_1_2",
+                    symbol: "tf_exl3_linear_10_1_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 168,
+                    static_: 128,
+                    bound: 64,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_12_1_2",
+                    symbol: "tf_exl3_linear_12_1_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 168,
+                    static_: 128,
+                    bound: 64,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_14_1_2",
+                    symbol: "tf_exl3_linear_14_1_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 165,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 165,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 165,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_16_1_2",
+                    symbol: "tf_exl3_linear_16_1_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 128,
+                    static_: 128,
+                    bound: 64,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_2_0_2",
+                    symbol: "tf_exl3_linear_2_0_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_4_0_2",
+                    symbol: "tf_exl3_linear_4_0_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_6_0_2",
+                    symbol: "tf_exl3_linear_6_0_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 166,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 166,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_8_0_2",
+                    symbol: "tf_exl3_linear_8_0_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_10_0_2",
+                    symbol: "tf_exl3_linear_10_0_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 168,
+                    static_: 128,
+                    bound: 64,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_12_0_2",
+                    symbol: "tf_exl3_linear_12_0_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_14_0_2",
+                    symbol: "tf_exl3_linear_14_0_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_linear_16_0_2",
+                    symbol: "tf_exl3_linear_16_0_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 128,
+                    static_: 128,
+                    bound: 64,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_6_2_1",
+                    symbol: "tf_exl3_mpg_6_2_1",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 126,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 143,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 143,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_6_4_1",
+                    symbol: "tf_exl3_mpg_6_4_1",
+                    image: "exl3_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 128,
+                    static_: 128,
+                    bound: 128,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_6_8_1",
+                    symbol: "tf_exl3_mpg_6_8_1",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 128,
+                    static_: 128,
+                    bound: 256,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_6_2_2",
+                    symbol: "tf_exl3_mpg_6_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 238,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 238,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 238,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 230,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 230,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_6_4_2",
+                    symbol: "tf_exl3_mpg_6_4_2",
+                    image: "exl3_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 232,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 232,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 232,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 222,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 222,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_6_8_2",
+                    symbol: "tf_exl3_mpg_6_8_2",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 228,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 232,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 232,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 221,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 221,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_8_2_1",
+                    symbol: "tf_exl3_mpg_8_2_1",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_8_4_1",
+                    symbol: "tf_exl3_mpg_8_4_1",
+                    image: "exl3_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_8_8_1",
+                    symbol: "tf_exl3_mpg_8_8_1",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_8_2_2",
+                    symbol: "tf_exl3_mpg_8_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 238,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 238,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 238,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 224,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 224,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_8_4_2",
+                    symbol: "tf_exl3_mpg_8_4_2",
+                    image: "exl3_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 236,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 236,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 236,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 215,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 215,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_8_8_2",
+                    symbol: "tf_exl3_mpg_8_8_2",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 239,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 239,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 239,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 220,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 220,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_10_2_1",
+                    symbol: "tf_exl3_mpg_10_2_1",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_10_4_1",
+                    symbol: "tf_exl3_mpg_10_4_1",
+                    image: "exl3_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 153,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 155,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 155,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_10_8_1",
+                    symbol: "tf_exl3_mpg_10_8_1",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 147,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 149,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 149,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 144,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 144,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_10_2_2",
+                    symbol: "tf_exl3_mpg_10_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 242,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 242,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_10_4_2",
+                    symbol: "tf_exl3_mpg_10_4_2",
+                    image: "exl3_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_10_8_2",
+                    symbol: "tf_exl3_mpg_10_8_2",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_12_2_1",
+                    symbol: "tf_exl3_mpg_12_2_1",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_12_4_1",
+                    symbol: "tf_exl3_mpg_12_4_1",
+                    image: "exl3_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 153,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 155,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 155,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_12_8_1",
+                    symbol: "tf_exl3_mpg_12_8_1",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 147,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 149,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 149,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 144,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 144,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_12_2_2",
+                    symbol: "tf_exl3_mpg_12_2_2",
+                    image: "exl3_linear",
+                    threads: 64,
+                    dynamic: 8192,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_12_4_2",
+                    symbol: "tf_exl3_mpg_12_4_2",
+                    image: "exl3_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_mpg_12_8_2",
+                    symbol: "tf_exl3_mpg_12_8_2",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_8_2_2_0",
+                    symbol: "tf_exl3_wc_8_2_2_0",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 16384,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 98,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 98,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 98,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 60,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 60,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_8_2_4_0",
+                    symbol: "tf_exl3_wc_8_2_4_0",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 97,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 96,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 96,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 63,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 63,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_8_4_2_0",
+                    symbol: "tf_exl3_wc_8_4_2_0",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 122,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 122,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_8_4_4_0",
+                    symbol: "tf_exl3_wc_8_4_4_0",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 49152,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_8_2_2_1",
+                    symbol: "tf_exl3_wc_8_2_2_1",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 16384,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_8_2_4_1",
+                    symbol: "tf_exl3_wc_8_2_4_1",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 105,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 105,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_8_4_2_1",
+                    symbol: "tf_exl3_wc_8_4_2_1",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 206,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 206,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 206,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 179,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 179,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_8_4_4_1",
+                    symbol: "tf_exl3_wc_8_4_4_1",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 49152,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 206,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 206,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 206,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 175,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 175,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_12_2_2_0",
+                    symbol: "tf_exl3_wc_12_2_2_0",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 20480,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 100,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 100,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 100,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_12_2_4_0",
+                    symbol: "tf_exl3_wc_12_2_4_0",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 40960,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 101,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 101,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 101,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 60,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 60,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_12_4_2_0",
+                    symbol: "tf_exl3_wc_12_4_2_0",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 127,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_12_4_4_0",
+                    symbol: "tf_exl3_wc_12_4_4_0",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 57344,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 153,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 153,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 153,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_12_2_2_1",
+                    symbol: "tf_exl3_wc_12_2_2_1",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 20480,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 107,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 107,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_12_2_4_1",
+                    symbol: "tf_exl3_wc_12_2_4_1",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 40960,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 97,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 97,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_12_4_2_1",
+                    symbol: "tf_exl3_wc_12_4_2_1",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 216,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 216,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 216,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 178,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 178,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_wc_12_4_4_1",
+                    symbol: "tf_exl3_wc_12_4_4_1",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 57344,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 215,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 215,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 215,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 182,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 182,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_group_8_2_4",
+                    symbol: "tf_exl3_group_8_2_4",
+                    image: "exl3_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 201,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 201,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 201,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 163,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 163,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_group_8_2_8",
+                    symbol: "tf_exl3_group_8_2_8",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_rot_group",
+                    symbol: "tf_exl3_rot_group",
+                    image: "exl3_linear",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_group5_8_2_4",
+                    symbol: "tf_exl3_group5_8_2_4",
+                    image: "exl3_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 201,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 201,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 201,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 163,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 163,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_group5_8_2_8",
+                    symbol: "tf_exl3_group5_8_2_8",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_group5_10_2_4",
+                    symbol: "tf_exl3_group5_10_2_4",
+                    image: "exl3_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 194,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 196,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 196,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 181,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 181,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_group5_10_2_8",
+                    symbol: "tf_exl3_group5_10_2_8",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 189,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 185,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 185,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 172,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 172,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_group5_12_2_4",
+                    symbol: "tf_exl3_group5_12_2_4",
+                    image: "exl3_linear",
+                    threads: 128,
+                    dynamic: 16384,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 194,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 196,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 196,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 177,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 177,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_group5_12_2_8",
+                    symbol: "tf_exl3_group5_12_2_8",
+                    image: "exl3_linear",
+                    threads: 256,
+                    dynamic: 32768,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 187,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 187,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 187,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 171,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 171,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "exl3_linear tf_exl3_rot_group5",
+                    symbol: "tf_exl3_rot_group5",
+                    image: "exl3_linear",
+                    threads: 128,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `glm_cuda_records.zig`.
+pub mod glm_cuda_records {
+    use super::*;
+
+    /// Upstream: `glm_cuda_records.zig` `pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 62] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_router_tile",
+                    symbol: "tf_glm_router_tile",
+                    image: "glm_glue",
+                    threads: 128,
+                    min_sm: 80,
+                    dynamic: 27648,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_topk",
+                    symbol: "tf_glm_topk",
+                    image: "glm_glue",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 66,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 66,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 68,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 68,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_combine_tail",
+                    symbol: "tf_glm_combine_tail",
+                    image: "glm_glue",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm16_16",
+                    symbol: "glm_mm16_16",
+                    image: "glm_mm",
+                    threads: 128,
+                    min_sm: 80,
+                    dynamic: 31104,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 95,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 95,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 95,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 52,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 52,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm16_32",
+                    symbol: "glm_mm16_32",
+                    image: "glm_mm",
+                    threads: 128,
+                    min_sm: 80,
+                    dynamic: 37248,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 95,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 95,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 95,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm16_64",
+                    symbol: "glm_mm16_64",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 49536,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 95,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 95,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 95,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm16_128",
+                    symbol: "glm_mm16_128",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 74112,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 100,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 100,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm_tile16",
+                    symbol: "glm_mm_tile16",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm4_16",
+                    symbol: "glm_mm4_16",
+                    image: "glm_mm",
+                    threads: 128,
+                    min_sm: 80,
+                    dynamic: 12672,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 50,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 50,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm4_32",
+                    symbol: "glm_mm4_32",
+                    image: "glm_mm",
+                    threads: 128,
+                    min_sm: 80,
+                    dynamic: 18816,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 65,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 65,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm4_64",
+                    symbol: "glm_mm4_64",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 31104,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm4_128",
+                    symbol: "glm_mm4_128",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 55680,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 125,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm_tile4",
+                    symbol: "glm_mm_tile4",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm6_16",
+                    symbol: "glm_mm6_16",
+                    image: "glm_mm",
+                    threads: 128,
+                    min_sm: 80,
+                    dynamic: 15744,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 94,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 91,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 91,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 54,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 54,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm6_32",
+                    symbol: "glm_mm6_32",
+                    image: "glm_mm",
+                    threads: 128,
+                    min_sm: 80,
+                    dynamic: 21888,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 70,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 70,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm6_64",
+                    symbol: "glm_mm6_64",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 34176,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 97,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 91,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 91,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm6_128",
+                    symbol: "glm_mm6_128",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 58752,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 125,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm_tile6",
+                    symbol: "glm_mm_tile6",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm8_16",
+                    symbol: "glm_mm8_16",
+                    image: "glm_mm",
+                    threads: 128,
+                    min_sm: 80,
+                    dynamic: 18816,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 93,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 94,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 94,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm8_32",
+                    symbol: "glm_mm8_32",
+                    image: "glm_mm",
+                    threads: 128,
+                    min_sm: 80,
+                    dynamic: 24960,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 68,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 68,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm8_64",
+                    symbol: "glm_mm8_64",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 37248,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 92,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 92,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 92,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 63,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 63,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm8_128",
+                    symbol: "glm_mm8_128",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 61824,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm_tile8",
+                    symbol: "glm_mm_tile8",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm16_rows",
+                    symbol: "glm_mm16_rows",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 74112,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 99,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 99,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_mm_reduce",
+                    symbol: "glm_mm_reduce",
+                    image: "glm_mm",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "df_tap",
+                    symbol: "df_tap",
+                    image: "glm_dflash",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 15,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 15,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 15,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "df_block_qkv",
+                    symbol: "df_block_qkv",
+                    image: "glm_dflash",
+                    threads: 64,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 27,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 27,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "df_ctx_kv",
+                    symbol: "df_ctx_kv",
+                    image: "glm_dflash",
+                    threads: 64,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 30,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "df_conv",
+                    symbol: "df_conv",
+                    image: "glm_dflash",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 20,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "df_swiglu",
+                    symbol: "df_swiglu",
+                    image: "glm_dflash",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "df_attn_part",
+                    symbol: "df_attn_part",
+                    image: "glm_dflash",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 74,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 77,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 77,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 75,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 75,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "df_attn_merge",
+                    symbol: "df_attn_merge",
+                    image: "glm_dflash",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 39,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "df_sumn",
+                    symbol: "df_sumn",
+                    image: "glm_dflash",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "df_top16_part",
+                    symbol: "df_top16_part",
+                    image: "glm_dflash",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 32864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 32864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 32864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 32864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 32864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "df_top16_merge",
+                    symbol: "df_top16_merge",
+                    image: "glm_dflash",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 23,
+                    static_: 8416,
+                    bound: 256,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "df_gsum",
+                    symbol: "df_gsum",
+                    image: "glm_dflash",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 30,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_rmsnorm_4096_f32w",
+                    symbol: "tf_glm_rmsnorm_4096_f32w",
+                    image: "glm_glue",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 44,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_hc_finish_f32w",
+                    symbol: "tf_glm_hc_finish_f32w",
+                    image: "glm_glue",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 80,
+                        static_: 48,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 78,
+                        static_: 48,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 78,
+                        static_: 48,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 48,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 48,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_lat_write",
+                    symbol: "tf_glm_lat_write",
+                    image: "glm_glue",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 13,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 13,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 13,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_pool_keys",
+                    symbol: "tf_glm_pool_keys",
+                    image: "glm_glue",
+                    threads: 32,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 25,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 27,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_scores",
+                    symbol: "tf_glm_scores",
+                    image: "glm_glue",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 122,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 131,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 131,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 154,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 154,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_index tf_glm_index_scores",
+                    symbol: "tf_glm_index_scores",
+                    image: "glm_index",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 125,
+                    static_: 32768,
+                    bound: 256,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_index tf_glm_index_pools",
+                    symbol: "tf_glm_index_pools",
+                    image: "glm_index",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 62,
+                        static_: 33864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 33864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 33864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 59,
+                        static_: 33864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 59,
+                        static_: 33864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_select_rows",
+                    symbol: "tf_glm_select_rows",
+                    image: "glm_glue",
+                    threads: 128,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 40,
+                        static_: 1072,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 1072,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 1072,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 1072,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 1072,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_select_rows_wide",
+                    symbol: "tf_glm_select_rows_wide",
+                    image: "glm_glue",
+                    threads: 1024,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 1296,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 1296,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 1296,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 54,
+                        static_: 1296,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 1296,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_dsel_scan",
+                    symbol: "tf_glm_dsel_scan",
+                    image: "glm_glue",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 60,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 60,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 60,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_dsel_merge",
+                    symbol: "tf_glm_dsel_merge",
+                    image: "glm_glue",
+                    threads: 1024,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 57,
+                        static_: 34064,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 34064,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 34064,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 34064,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 34064,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_chunks_16",
+                    symbol: "tf_glm_chunks_16",
+                    image: "glm_glue",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 83328,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 123,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 123,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_glue tf_glm_chunks_32",
+                    symbol: "tf_glm_chunks_32",
+                    image: "glm_glue",
+                    threads: 256,
+                    min_sm: 80,
+                    dynamic: 101120,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 150,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 150,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 150,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 130,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 130,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_ops tf_glm_dsa_tokens",
+                    symbol: "tf_glm_dsa_tokens",
+                    image: "glm_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 29,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_ops tf_glm_kvh_mark",
+                    symbol: "tf_glm_kvh_mark",
+                    image: "glm_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_ops tf_glm_kvh_copy",
+                    symbol: "tf_glm_kvh_copy",
+                    image: "glm_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 42,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 46,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 46,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_ops tf_glm_kvh_remap",
+                    symbol: "tf_glm_kvh_remap",
+                    image: "glm_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 16,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_ops tf_glm_kvh_reset",
+                    symbol: "tf_glm_kvh_reset",
+                    image: "glm_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 10,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 10,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 10,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 12,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 12,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_ops tf_glm_kvh_rows",
+                    symbol: "tf_glm_kvh_rows",
+                    image: "glm_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 42,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 46,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 46,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_ops tf_glm_kvh_prev_mark",
+                    symbol: "tf_glm_kvh_prev_mark",
+                    image: "glm_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 15,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 16,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 18,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_ops tf_glm_kvh_copy_cached",
+                    symbol: "tf_glm_kvh_copy_cached",
+                    image: "glm_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 42,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 46,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 46,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_ops tf_glm_kvh_keep",
+                    symbol: "tf_glm_kvh_keep",
+                    image: "glm_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 30,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_ops tf_glm_kvh_unmark",
+                    symbol: "tf_glm_kvh_unmark",
+                    image: "glm_ops",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [Usage {
+                    regs: 16,
+                    static_: 0,
+                    bound: 0,
+                    ..Usage::default()
+                }; SMS.len()],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_vision glm_vis_qk",
+                    symbol: "glm_vis_qk",
+                    image: "glm_vision",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 27,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 27,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 27,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_vision tf_ctl_glm_vis_qk_unrounded",
+                    symbol: "tf_ctl_glm_vis_qk_unrounded",
+                    image: "contract_controls",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 29,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "glm_vision vit vision_kernel<64, 8>",
+                    symbol: "_ZN20tf_prefill_attention13vision_kernelILi64ELi8EEEvPK13__nv_bfloat16PS1_iif",
+                    image: "prefill_attention",
+                    threads: 256,
+                    dynamic: 36864,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 132,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 132,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 132,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 120,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 120,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+
+    /// Upstream: `glm_cuda_records.zig` `pub const cuda_132`.
+    pub fn cuda_132() -> [Override; 11] {
+        [
+            Override {
+                name: "glm_mm16_16",
+                usage: [
+                    Usage {
+                        regs: 95,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 95,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 95,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm8_16",
+                usage: [
+                    Usage {
+                        regs: 93,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 94,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 94,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 58,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 58,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm8_32",
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 74,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 74,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_vision vit vision_kernel<64, 8>",
+                usage: [
+                    Usage {
+                        regs: 132,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 132,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 132,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "df_block_qkv",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "df_ctx_kv",
+                usage: [
+                    Usage {
+                        regs: 30,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 8,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "df_top16_merge",
+                usage: [
+                    Usage {
+                        regs: 23,
+                        static_: 8416,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 8416,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 8416,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 8416,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 8416,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qmmf FP4 16-row tile, cluster of 8",
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 78,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qmmf FP4 fp32 out 16-row tile, cluster of 8",
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 78,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qmmf MXFP8 16-row tile, cluster of 8",
+                usage: [
+                    Usage {
+                        regs: 69,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 69,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 69,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qmmf MXFP8 fp32 out 16-row tile, cluster of 8",
+                usage: [
+                    Usage {
+                        regs: 69,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 69,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 69,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+        ]
+    }
+
+    /// Upstream: `glm_cuda_records.zig` `pub const cuda_133`.
+    pub fn cuda_133() -> [Override; 10] {
+        [
+            Override {
+                name: "glm_glue tf_glm_lat_write",
+                usage: [
+                    Usage {
+                        regs: 13,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 13,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 13,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_glue tf_glm_scores",
+                usage: [
+                    Usage {
+                        regs: 122,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 129,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 129,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 157,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 157,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_index tf_glm_index_scores",
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 32768,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 32768,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 32768,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 32768,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 32768,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_index tf_glm_index_pools",
+                usage: [
+                    Usage {
+                        regs: 62,
+                        static_: 33864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 33864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 33864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 54,
+                        static_: 33864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 54,
+                        static_: 33864,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_glue tf_glm_select_rows_wide",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 1296,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 1296,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 1296,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 62,
+                        static_: 1296,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 62,
+                        static_: 1296,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_glue tf_glm_dsel_scan",
+                usage: [
+                    Usage {
+                        regs: 60,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 1040,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_glue tf_glm_chunks_16",
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_glue tf_glm_chunks_32",
+                usage: [
+                    Usage {
+                        regs: 150,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 150,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 150,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_ops tf_glm_dsa_tokens",
+                usage: [
+                    Usage {
+                        regs: 25,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "df_sumn",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+        ]
+    }
+}
+
+/// Upstream: `nvcc_133_records.zig`.
+pub mod nvcc_133_records {
+    use super::*;
+
+    /// Upstream: `nvcc_133_records.zig` `pub const cuda_133`.
+    pub fn cuda_133() -> [Override; 291] {
+        [
+            Override {
+                name: "qmmf FP8G fp32 out 16-row tile, cluster of 8",
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 55,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 55,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qmmf FP8G fp32 out 32-row tile, cluster of 8",
+                usage: [
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 63,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 63,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "27B tf_gdn_scan_back",
+                usage: [
+                    Usage {
+                        regs: 99,
+                        static_: 9536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 99,
+                        static_: 9536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 99,
+                        static_: 9536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 102,
+                        static_: 9536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 102,
+                        static_: 9536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "affine4 verify128 cluster of 8",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "affine4 verify128 one CTA a tile",
+                usage: [
+                    Usage {
+                        regs: 242,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 242,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 242,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "affine4 verify32 cluster of 8",
+                usage: [
+                    Usage {
+                        regs: 79,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "affine4 verify32 one CTA a tile",
+                usage: [
+                    Usage {
+                        regs: 79,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "affine4 verify64 cluster of 8",
+                usage: [
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 122,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 122,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "affine4 verify64 one CTA a tile",
+                usage: [
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 122,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 122,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "block attention tf_block_attention (up to 8 query heads a key head)",
+                usage: [
+                    Usage {
+                        regs: 230,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 230,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 230,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 236,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 236,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "ck tf_ck4_up_nvfp4_prompt",
+                usage: [
+                    Usage {
+                        regs: 80,
+                        static_: 46080,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 88,
+                        static_: 46080,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 94,
+                        static_: 46080,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 115,
+                        static_: 46080,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 115,
+                        static_: 46080,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dense rows tf_dense_rows_16",
+                usage: [
+                    Usage {
+                        regs: 79,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 79,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 79,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 96,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 96,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dense rows tf_dense_rows_4",
+                usage: [
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "drama3 d3_act_quant",
+                usage: [
+                    Usage {
+                        regs: 23,
+                        static_: 144,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 144,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 144,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 144,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 144,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "drama3_codec c_layernorm",
+                usage: [
+                    Usage {
+                        regs: 21,
+                        static_: 132,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 132,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 132,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 132,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 132,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi2ELb0ELb0EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi2ELb0ELb1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi2ELb1ELb0EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi2ELb1ELb1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi4ELb0ELb0EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 111,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi4ELb0ELb1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 111,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi4ELb1ELb0EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 111,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn11attn_kernelILi4ELb1ELb1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 111,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb0ELi1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 224,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb0ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 86,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb1ELi1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 224,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb1ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 86,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb0ELi1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 224,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb0ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 86,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb1ELi1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 224,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb1ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 86,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb0ELi1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 224,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb0ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 86,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb1ELi1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 224,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb1ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 86,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb0ELi1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 224,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb0ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 86,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb1ELi1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 224,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb1ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 86,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi2ELb0ELb0EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 116,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi2ELb0ELb1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 116,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi2ELb1ELb0EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 116,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi2ELb1ELb1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 116,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi4ELb0ELb0EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi4ELb0ELb1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi4ELb1ELb0EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn16attn_part_kernelILi4ELb1ELb1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb0ELi17EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 226,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb0ELi20EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb1ELi17EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 226,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb0ELb1ELi20EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb0ELi17EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 228,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb0ELi20EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 84,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb1ELi17EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 228,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi2ELb1ELb1ELi20EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 84,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb0ELi17EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 226,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb0ELi20EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb1ELi17EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 226,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb0ELb1ELi20EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb0ELi17EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 228,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb0ELi20EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 84,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb1ELi17EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 228,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_attn _ZN10dsv41_attn12split_kernelILi4ELb1ELb1ELi20EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 84,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_exl3_experts _ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi1ELi2ELi10EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 32832,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_exl3_experts _ZN8tf_exl3x14grouped_kernelILi2ELi8ELi4ELi2ELi2ELi10EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 32832,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb1ELb0ELb1ELb0EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 21392,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_mhc _ZN9dsv41_mhc15boundary_kernelILb1ELi2ELb1ELb0ELb1ELb1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 21552,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_pfdense_k10 _ZN9dsv41_pfd10pfd_kernelILi10ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb0ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi32ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 91,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi64ELi1ELi4ELi2ELi4EEEEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 133,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_pfdense_k12 _ZN9dsv41_pfd10pfd_kernelILi12ELb1ENS_3CfgILi64ELi2ELi2ELi2ELi4EEEEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 132,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_pfdense_k12 _ZN9dsv41_pfd18pfd_dequant_kernelILi12ELb1EEEvPKjxxP6__halfi",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 31,
+                        static_: 11264,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_pfdense_k8 _ZN9dsv41_pfd10pfd_kernelILi8ELb1ENS_3CfgILi128ELi2ELi4ELi2ELi3EEEEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_router_gemv _ZN8dsv41_rg11gemv_kernelILi8ELi8ELi1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 104,
+                        static_: 16388,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_router_gemv _ZN8dsv41_rg13narrow_kernelILi1ELi1EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 89,
+                        static_: 10244,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_topk _ZN10dsv41_topk11topk_kernelENS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 55,
+                        static_: 3232,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm10gm2_kernelILi1ELi1ELi2ELi8ELi4ELi4ELi8EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 253,
+                        static_: 272,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm10gm2_kernelILi2ELi2ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi4ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 240,
+                        static_: 528,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi1ELi8ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi10ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi3ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 242,
+                        static_: 528,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi4ELi2ELi8ELi4ELi3ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi5ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 174,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi2ELi8ELi2ELi4ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi6ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 174,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi7ELi2ELi8ELi2ELi6ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 182,
+                        static_: 272,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi1ELi16ELi2ELi4ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 528,
+                        bound: 512,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3gm _ZN10dsv41_x3gm9gm_kernelILi2ELi2ELi8ELi2ELi16ELi2ELi3ELi4EEEvNS_4ArgsE",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 238,
+                        static_: 528,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi4ELi2ELi2ELi10ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 16448,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi4ELi2ELi2ELi12ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 16448,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld _ZN10dsv41_x3ld9ld_kernelILi2ELi8ELi2ELi2ELi12ELi0EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 166,
+                        static_: 32832,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld_epi dsv41_x3ld_epi_dn_1_2_10",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 32896,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld_epi dsv41_x3ld_epi_dn_1_2_12",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 32896,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld_epi dsv41_x3ld_epi_dn_2_2_10",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 32896,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld_epi dsv41_x3ld_epi_dn_2_2_12",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 32896,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld_epi dsv41_x3ld_epi_dnb_1_2_10",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 32896,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld_epi dsv41_x3ld_epi_dnb_1_2_12",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 32896,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld_epi dsv41_x3ld_epi_dnb_2_2_10",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 32896,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld_epi dsv41_x3ld_epi_dnb_2_2_12",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 32896,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld_epi dsv41_x3ld_epi_gu_1_2_10",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 32848,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld_epi dsv41_x3ld_epi_gu_2_2_10",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 163,
+                        static_: 32848,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3ld_epi dsv41_x3ld_epi_gu_2_2_12",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 32848,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "dsv41_x3pf _ZN10dsv41_x3pf9pf_kernelILi2ELi4ELi4ELi2ELi12EEEvPK6__halfS3_PKlS5_PKiS7_S7_S7_S7_Pfiiiiii",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 240,
+                        static_: 16640,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_candidate tf_exl3_prompt_2",
+                usage: [
+                    Usage {
+                        regs: 80,
+                        static_: 32768,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 32768,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 32768,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 79,
+                        static_: 32768,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 79,
+                        static_: 32768,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_group_8_2_4",
+                usage: [
+                    Usage {
+                        regs: 196,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 196,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 196,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 166,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 166,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_10_0_2",
+                usage: [
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_10_0_8",
+                usage: [
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_10_1_8",
+                usage: [
+                    Usage {
+                        regs: 214,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 214,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 214,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_10_2_8",
+                usage: [
+                    Usage {
+                        regs: 178,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 178,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 178,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 228,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 228,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_11_2_8",
+                usage: [
+                    Usage {
+                        regs: 181,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 181,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 181,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 226,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 226,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_12_0_2",
+                usage: [Usage {
+                    regs: 168,
+                    static_: 128,
+                    bound: 64,
+                    ..Usage::default()
+                }; SMS.len()],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_12_0_8",
+                usage: [
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_12_1_8",
+                usage: [
+                    Usage {
+                        regs: 214,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 214,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 214,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 240,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 240,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_12_2_8",
+                usage: [
+                    Usage {
+                        regs: 181,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 181,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 181,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 226,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 226,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_13_2_2",
+                usage: [
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_13_2_4",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_13_2_8",
+                usage: [
+                    Usage {
+                        regs: 216,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 216,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 216,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_14_0_2",
+                usage: [
+                    Usage {
+                        regs: 165,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 165,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 165,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_14_0_4",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_14_0_8",
+                usage: [
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_14_1_2",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_14_1_4",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_14_2_2",
+                usage: [
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_14_2_8",
+                usage: [
+                    Usage {
+                        regs: 225,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 225,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 225,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_16_0_4",
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 156,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 156,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_16_0_8",
+                usage: [
+                    Usage {
+                        regs: 220,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 222,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 222,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_16_1_8",
+                usage: [
+                    Usage {
+                        regs: 220,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 220,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 220,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_16_2_2",
+                usage: [Usage {
+                    regs: 128,
+                    static_: 128,
+                    bound: 64,
+                    ..Usage::default()
+                }; SMS.len()],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_16_2_8",
+                usage: [
+                    Usage {
+                        regs: 214,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 214,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 214,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_2_0_2",
+                usage: [
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_2_0_4",
+                usage: [
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 157,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 157,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_2_0_8",
+                usage: [
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_2_1_2",
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_2_1_4",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 156,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 156,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_2_1_8",
+                usage: [
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_2_2_2",
+                usage: [
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_2_2_4",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 152,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 152,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_2_2_8",
+                usage: [
+                    Usage {
+                        regs: 192,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 192,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 192,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_3_2_2",
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_3_2_4",
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 156,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 156,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_4_0_2",
+                usage: [
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_4_0_4",
+                usage: [
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 157,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 157,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_4_0_8",
+                usage: [
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_4_1_2",
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_4_1_4",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 156,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 156,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_4_1_8",
+                usage: [
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_4_2_2",
+                usage: [
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_4_2_4",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 152,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 152,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_4_2_8",
+                usage: [
+                    Usage {
+                        regs: 192,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 192,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 192,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_5_2_2",
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_5_2_4",
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 157,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 157,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_6_0_2",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_6_0_4",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_6_0_8",
+                usage: [
+                    Usage {
+                        regs: 174,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 174,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 174,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_6_1_2",
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_6_1_4",
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_6_2_2",
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 159,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 159,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_6_2_4",
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_7_2_8",
+                usage: [
+                    Usage {
+                        regs: 179,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 179,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 179,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 236,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 236,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_8_0_2",
+                usage: [
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_8_0_4",
+                usage: [
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_8_0_8",
+                usage: [
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_8_1_2",
+                usage: [
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_8_1_4",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_8_1_8",
+                usage: [
+                    Usage {
+                        regs: 233,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 233,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 233,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_8_2_2",
+                usage: [
+                    Usage {
+                        regs: 162,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 164,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_8_2_4",
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 154,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 154,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_8_2_8",
+                usage: [
+                    Usage {
+                        regs: 199,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 199,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 199,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_linear_9_2_8",
+                usage: [
+                    Usage {
+                        regs: 176,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 177,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 177,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 224,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 224,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_10_2_2",
+                usage: [
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 242,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 242,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 253,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 253,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_10_4_2",
+                usage: [
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 241,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 253,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 253,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_10_8_1",
+                usage: [
+                    Usage {
+                        regs: 147,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 149,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 149,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 145,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 145,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_12_2_1",
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 158,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_12_2_2",
+                usage: [
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_12_4_1",
+                usage: [
+                    Usage {
+                        regs: 153,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 155,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 155,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 167,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_12_4_2",
+                usage: [
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 249,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_12_8_1",
+                usage: [
+                    Usage {
+                        regs: 147,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 149,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 149,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 145,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 145,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_6_2_1",
+                usage: [
+                    Usage {
+                        regs: 126,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 142,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 142,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_6_2_2",
+                usage: [
+                    Usage {
+                        regs: 238,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 238,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 238,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 218,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 218,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_6_4_2",
+                usage: [
+                    Usage {
+                        regs: 232,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 232,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 232,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 218,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 218,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_6_8_2",
+                usage: [
+                    Usage {
+                        regs: 228,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 232,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 232,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 218,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 218,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_8_2_1",
+                usage: [Usage {
+                    regs: 128,
+                    static_: 128,
+                    bound: 64,
+                    ..Usage::default()
+                }; SMS.len()],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_8_2_2",
+                usage: [
+                    Usage {
+                        regs: 238,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 238,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 238,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 209,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 209,
+                        static_: 128,
+                        bound: 64,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_8_4_1",
+                usage: [
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_8_4_2",
+                usage: [
+                    Usage {
+                        regs: 234,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 234,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 234,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 209,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 209,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_8_8_1",
+                usage: [Usage {
+                    regs: 128,
+                    static_: 128,
+                    bound: 256,
+                    ..Usage::default()
+                }; SMS.len()],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_mpg_8_8_2",
+                usage: [
+                    Usage {
+                        regs: 229,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 229,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 229,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 209,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 209,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_wc_12_2_2_1",
+                usage: [
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 96,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 96,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_wc_12_4_2_1",
+                usage: [
+                    Usage {
+                        regs: 216,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 216,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 216,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 177,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 177,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_wc_12_4_4_1",
+                usage: [
+                    Usage {
+                        regs: 215,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 215,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 215,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 180,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 180,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_wc_8_2_2_1",
+                usage: [
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 97,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 97,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_wc_8_2_4_0",
+                usage: [
+                    Usage {
+                        regs: 97,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 96,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 96,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_wc_8_2_4_1",
+                usage: [
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 96,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 96,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_wc_8_4_2_1",
+                usage: [
+                    Usage {
+                        regs: 206,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 206,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 206,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 176,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 176,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "exl3_linear tf_exl3_wc_8_4_4_1",
+                usage: [
+                    Usage {
+                        regs: 206,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 206,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 206,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 173,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 173,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "experts plan_rows",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 12672,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "experts3 decode split",
+                usage: [
+                    Usage {
+                        regs: 255,
+                        static_: 25600,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 25600,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 25600,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 253,
+                        static_: 25600,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 253,
+                        static_: 25600,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "flashnext_attn fn_attn_chunks_ahead_paged",
+                usage: [
+                    Usage {
+                        regs: 76,
+                        static_: 1280,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 76,
+                        static_: 1280,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 76,
+                        static_: 1280,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 1280,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 1280,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "flashnext_attn fn_attn_merge",
+                usage: [
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 25,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "flashnext_attn fn_attn_prep_media_paged",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "flashnext_attn fn_qsa_scores_paged",
+                usage: [
+                    Usage {
+                        regs: 220,
+                        static_: 16384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 219,
+                        static_: 16384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 219,
+                        static_: 16384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 219,
+                        static_: 16384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 219,
+                        static_: 16384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "flashnext_attn qsa_tile scores",
+                usage: [
+                    Usage {
+                        regs: 222,
+                        static_: 16384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 222,
+                        static_: 16384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 222,
+                        static_: 16384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 223,
+                        static_: 16384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 223,
+                        static_: 16384,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "flashnext_batch fn_gdn_fused",
+                usage: [Usage {
+                    regs: 168,
+                    static_: 0,
+                    bound: 384,
+                    ..Usage::default()
+                }; SMS.len()],
+            },
+            Override {
+                name: "flashnext_batch fn_gdn_lanes_front",
+                usage: [
+                    Usage {
+                        regs: 29,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 29,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 29,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 2048,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "flashnext_batch fn_gdn_lanes_keep",
+                usage: [
+                    Usage {
+                        regs: 30,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "flashnext_batch fn_gdn_norm",
+                usage: [
+                    Usage {
+                        regs: 24,
+                        static_: 528,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 528,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 528,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 528,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 528,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "flashnext_batch fn_qsa_select_lanes",
+                usage: [
+                    Usage {
+                        regs: 48,
+                        static_: 1168,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 52,
+                        static_: 1168,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 52,
+                        static_: 1168,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 63,
+                        static_: 1168,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 63,
+                        static_: 1168,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "flashnext_gdn flashnext_gdn_chain",
+                usage: [
+                    Usage {
+                        regs: 51,
+                        static_: 2060,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 2060,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 2060,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 2060,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 2060,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "flashnext_hc fn_hc_dense_mix8",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 1024,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 1024,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 1024,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 1024,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 1024,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "flashnext_hc fn_hc_normalize_cols",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 16,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 16,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 16,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 16,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 16,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "gdn_train tf_gdn_scan_back threads 256",
+                usage: [
+                    Usage {
+                        regs: 99,
+                        static_: 9536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 99,
+                        static_: 9536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 99,
+                        static_: 9536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 102,
+                        static_: 9536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 102,
+                        static_: 9536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_glue tf_glm_hc_finish_f32w",
+                usage: [
+                    Usage {
+                        regs: 80,
+                        static_: 48,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 78,
+                        static_: 48,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 78,
+                        static_: 48,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 76,
+                        static_: 48,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 76,
+                        static_: 48,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_glue tf_glm_rmsnorm_4096_f32w",
+                usage: [
+                    Usage {
+                        regs: 44,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 44,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 37,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 37,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm16_128",
+                usage: [
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 100,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 100,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm16_16",
+                usage: [
+                    Usage {
+                        regs: 94,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 94,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 94,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm16_32",
+                usage: [
+                    Usage {
+                        regs: 94,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 94,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 94,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm16_rows",
+                usage: [
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 99,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 99,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm4_128",
+                usage: [
+                    Usage {
+                        regs: 127,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm4_32",
+                usage: [
+                    Usage {
+                        regs: 122,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 120,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 120,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 65,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 65,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm6_16",
+                usage: [
+                    Usage {
+                        regs: 94,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 92,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 92,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 54,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 54,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm8_128",
+                usage: [
+                    Usage {
+                        regs: 125,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 125,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 106,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm8_16",
+                usage: [
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 58,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 58,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm8_32",
+                usage: [
+                    Usage {
+                        regs: 126,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 74,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 74,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "glm_mm8_64",
+                usage: [
+                    Usage {
+                        regs: 92,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 93,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 93,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 63,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 63,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "idol tf_idol_attention",
+                usage: [
+                    Usage {
+                        regs: 132,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 132,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 132,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 128,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "idol tf_idol_norm",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "idol tf_idol_norm32",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 32,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "idol tf_idol_qk",
+                usage: [Usage {
+                    regs: 25,
+                    static_: 0,
+                    bound: 256,
+                    ..Usage::default()
+                }; SMS.len()],
+            },
+            Override {
+                name: "lane_gemv GB10 grouped decode and verify",
+                usage: [
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 0,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 70,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "lane_gemv segmented split-K",
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 56,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 128,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "mamba tf_nemo_scan",
+                usage: [
+                    Usage {
+                        regs: 138,
+                        static_: 41088,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 144,
+                        static_: 41088,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 144,
+                        static_: 41088,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 115,
+                        static_: 41088,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 115,
+                        static_: 41088,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "moe tf_moe_topk_sigmoid_score_warp",
+                usage: [
+                    Usage {
+                        regs: 192,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 192,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 192,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 219,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 219,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "moe tf_moe_topk_sigmoid_warp",
+                usage: [Usage {
+                    regs: 63,
+                    static_: 0,
+                    bound: 256,
+                    ..Usage::default()
+                }; SMS.len()],
+            },
+            Override {
+                name: "norms tf_moe_add_rms_rows_bf16h",
+                usage: [
+                    Usage {
+                        regs: 62,
+                        static_: 16416,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 60,
+                        static_: 16416,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 60,
+                        static_: 16416,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 16416,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 16416,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "nvfp4_experts tf_nvfp4_fact_down_f32",
+                usage: [
+                    Usage {
+                        regs: 185,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 186,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 178,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 147,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 147,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "paging tf_paged_attn_merge_segs_64",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 4096,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 4096,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 4096,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 4096,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 30,
+                        static_: 4096,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qmmf BF16 16-row half tile",
+                usage: [
+                    Usage {
+                        regs: 71,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 71,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 71,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qmmf BF16 16-row half tile, fp32 out",
+                usage: [
+                    Usage {
+                        regs: 71,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 71,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 71,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qmmf FP4 32-row tile, cluster of 8",
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 61,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qmmf MXFP8 16-row half tile",
+                usage: [
+                    Usage {
+                        regs: 70,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 70,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 70,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 47,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 47,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qmmf MXFP8 16-row half tile, fp32 out",
+                usage: [
+                    Usage {
+                        regs: 70,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 70,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 70,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 47,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 47,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qwen35 tf_q35_conv_commit",
+                usage: [
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 24,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qwen35 tf_q35_gdn_pre",
+                usage: [
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qwen35 tf_q35_gdn_slots_1",
+                usage: [
+                    Usage {
+                        regs: 80,
+                        static_: 4096,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 4096,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 4096,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 4096,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 4096,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qwen35 tf_q35_gdn_slots_16",
+                usage: [
+                    Usage {
+                        regs: 109,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 112,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 112,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 94,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 94,
+                        static_: 32768,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qwen35 tf_q35_gdn_slots_2",
+                usage: [
+                    Usage {
+                        regs: 80,
+                        static_: 8192,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 8192,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 8192,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 8192,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 8192,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qwen35 tf_q35_gdn_slots_4",
+                usage: [
+                    Usage {
+                        regs: 80,
+                        static_: 16384,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 90,
+                        static_: 16384,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 90,
+                        static_: 16384,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 82,
+                        static_: 16384,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 82,
+                        static_: 16384,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qwen35 tf_q35_gdn_slots_8",
+                usage: [
+                    Usage {
+                        regs: 72,
+                        static_: 16384,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 70,
+                        static_: 16384,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 70,
+                        static_: 16384,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 87,
+                        static_: 16384,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 87,
+                        static_: 16384,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qwen35 tf_q35_tap",
+                usage: [
+                    Usage {
+                        regs: 28,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 26,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qwen35_draft tf_q35d_attn_partial",
+                usage: [
+                    Usage {
+                        regs: 72,
+                        static_: 3616,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 3616,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 72,
+                        static_: 3616,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 77,
+                        static_: 3616,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 77,
+                        static_: 3616,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qwen35_keep tf_q35k_compact",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 23,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "qwen35_kv8 tf_q35k_compact8",
+                usage: [
+                    Usage {
+                        regs: 30,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 34,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 36,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "router tf_nemo_router_tiles",
+                usage: [
+                    Usage {
+                        regs: 181,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 184,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 184,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 183,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 183,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tf_q35_norm",
+                usage: [
+                    Usage {
+                        regs: 54,
+                        static_: 16416,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 55,
+                        static_: 16416,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 55,
+                        static_: 16416,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 16416,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 48,
+                        static_: 16416,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tf_topk_merge",
+                usage: [
+                    Usage {
+                        regs: 24,
+                        static_: 64,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 64,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 64,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 64,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 64,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tree attention tf_tree_merge",
+                usage: [
+                    Usage {
+                        regs: 114,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 114,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 110,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 110,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tree attention tf_tree_part_256_w1",
+                usage: [Usage {
+                    regs: 255,
+                    static_: 0,
+                    bound: 32,
+                    ..Usage::default()
+                }; SMS.len()],
+            },
+            Override {
+                name: "tree attention tf_tree_part_w1_pg",
+                usage: [
+                    Usage {
+                        regs: 196,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 196,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 196,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tree attention tf_tree_part_w1s3",
+                usage: [
+                    Usage {
+                        regs: 197,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 197,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 197,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tree attention tf_tree_part_w1s3_pg",
+                usage: [
+                    Usage {
+                        regs: 198,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 198,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 198,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tree attention tf_tree_paths",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 22,
+                        static_: 0,
+                        bound: 0,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tree attention tf_tree_shared",
+                usage: [
+                    Usage {
+                        regs: 202,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 202,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 202,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 213,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 213,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tree attention tf_tree_shared_256_w1",
+                usage: [
+                    Usage {
+                        regs: 255,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 253,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 253,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tree attention tf_tree_shared_256_w1_pg",
+                usage: [
+                    Usage {
+                        regs: 255,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 244,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 244,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tree attention tf_tree_shared_256_w1s3",
+                usage: [
+                    Usage {
+                        regs: 255,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tree attention tf_tree_shared_256_w1s3_pg",
+                usage: [
+                    Usage {
+                        regs: 255,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 245,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 245,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tree attention tf_tree_shared_w1",
+                usage: [
+                    Usage {
+                        regs: 193,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 193,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 193,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "tree attention tf_tree_shared_w1s3",
+                usage: [
+                    Usage {
+                        regs: 190,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 190,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 190,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 32,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window attention tf_window_decode_tc",
+                usage: [
+                    Usage {
+                        regs: 176,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 176,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 176,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 182,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 182,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window attention tf_window_merge",
+                usage: [
+                    Usage {
+                        regs: 32,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 40,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 38,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window attention tf_window_part",
+                usage: [
+                    Usage {
+                        regs: 55,
+                        static_: 45824,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 50,
+                        static_: 45824,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 50,
+                        static_: 45824,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 54,
+                        static_: 45824,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 54,
+                        static_: 45824,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window attention tf_window_prompt_h4_pg",
+                usage: [
+                    Usage {
+                        regs: 223,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 223,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 223,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window attention tf_window_prompt_h8_pg",
+                usage: [
+                    Usage {
+                        regs: 223,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 223,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 223,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 231,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window attention wattn_kernel<128, 8, 4, 8>",
+                usage: [
+                    Usage {
+                        regs: 223,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 223,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 223,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 218,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 218,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window attention wattn_kernel<128, 8, 8, 8>",
+                usage: [
+                    Usage {
+                        regs: 223,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 223,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 223,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 218,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 218,
+                        static_: 0,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window_pages tf_wrows_merge_256_pg",
+                usage: [
+                    Usage {
+                        regs: 48,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 60,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 60,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 60,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 60,
+                        static_: 128,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window_pages tf_wrows_part_256_pg",
+                usage: [
+                    Usage {
+                        regs: 98,
+                        static_: 46208,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 104,
+                        static_: 46208,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 104,
+                        static_: 46208,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 110,
+                        static_: 46208,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 110,
+                        static_: 46208,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window_pages tf_wrows_prompt_512_p32_pg",
+                usage: [
+                    Usage {
+                        regs: 255,
+                        static_: 144,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 144,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 255,
+                        static_: 144,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 144,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 254,
+                        static_: 144,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window_pages tf_wrows_prompt_512_pg",
+                usage: [
+                    Usage {
+                        regs: 250,
+                        static_: 144,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 251,
+                        static_: 144,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 251,
+                        static_: 144,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 144,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 252,
+                        static_: 144,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window_rows tf_wrows_part_256",
+                usage: [
+                    Usage {
+                        regs: 96,
+                        static_: 46208,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 98,
+                        static_: 46208,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 98,
+                        static_: 46208,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 108,
+                        static_: 46208,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 108,
+                        static_: 46208,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "window_rows tf_wrows_part_512",
+                usage: [
+                    Usage {
+                        regs: 160,
+                        static_: 17536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 163,
+                        static_: 17536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 163,
+                        static_: 17536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 122,
+                        static_: 17536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 122,
+                        static_: 17536,
+                        bound: 256,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "sample tf_draw",
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 9752,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 9752,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 9752,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 10776,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 10776,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "sample tf_draw_pitched",
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 9752,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 9752,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 9752,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 10776,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 10776,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+            },
+            Override {
+                name: "cuda sample tf_draw_ids_rows",
+                usage: [
+                    Usage {
+                        regs: 64,
+                        static_: 19504,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 19504,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 19504,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 20528,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 64,
+                        static_: 20528,
+                        bound: 1024,
+                        ..Usage::default()
+                    },
+                ],
+            },
+        ]
+    }
+}
+
+#[cfg(test)]
+mod batch_ricursive_tp2_draft_records {
+    use super::*;
+
+    #[test]
+    fn the_batch_tables_are_whole() {
+        assert_eq!(ricursive_tp2_draft_records::cuda().len(), 12);
+        assert_eq!(exl3_grouped_records::records().len(), 3);
+        assert_eq!(inc4_pending::trees().len(), 5);
+        assert_eq!(inc4_pending::rows().len(), 16);
+        assert_eq!(hy4_index_paged_records::cuda().len(), 17);
+        assert_eq!(qwen_served_records::records().len(), 13);
+        assert_eq!(qwen_served_records::cuda_132().len(), 0);
+        assert_eq!(h3_image_cuda_records::records().len(), 0);
+        assert_eq!(proposal_sampling_records::records().len(), 1);
+        assert_eq!(muse_cuda_records::cuda().len(), 0);
+        assert_eq!(zonos3_cuda_records::cuda().len(), 40);
+        assert_eq!(zonos3_cuda_records::cuda_132().len(), 7);
+        assert_eq!(exl3_dense_records::cuda().len(), 80);
+        assert_eq!(glm_cuda_records::cuda().len(), 62);
+        assert_eq!(glm_cuda_records::cuda_132().len(), 11);
+        assert_eq!(glm_cuda_records::cuda_133().len(), 10);
+        assert_eq!(nvcc_133_records::cuda_133().len(), 291);
     }
 }
