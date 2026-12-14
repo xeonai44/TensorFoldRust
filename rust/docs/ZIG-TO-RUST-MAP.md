@@ -7515,3 +7515,9 @@ Gate: living 66 / 0, workspace 2741 / 0, strict all-target clippy clean, check c
 `living/host.rs` (new) → the host a whole lesson drives: one `Host` trait and one error type over the surface `whole.zig`'s `Hooks` calls (the layout, the pocket read/upload/save pairs, the save's begin and finish, the codes, the rounded add and the commit), with `LoadView`, `PocketView`, `SaveView` and `EditView` adapting it to each already-ported seam. Views rather than blanket impls keep coherence with the existing test fakes. A walk forwards through all four views.
 
 Gate: living 67 / 0, workspace 2742 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-forty-fifth tranche of the synced census -- the lesson types)
+
+`living/learner.zig`'s data types → `crates/living/src/learner.rs`: the thirteen lesson phases, the report (learned with its recall, steps, loss and candidate flag, or a failure message) and a step's flags. `living/whole.zig`'s method → `crates/living/src/whole.rs`: how a whole lesson changes the model and the environment's pick. Both have walks. The `Learner` state and the whole lesson flow follow.
+
+Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check clean, doc clean.
