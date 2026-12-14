@@ -7304,3 +7304,9 @@ Gate: core 697 / 0, workspace 2707 / 0, strict all-target clippy clean, check cl
 `living/affine.zig` → `crates/living/src/affine.rs`: MLX's affine layout on the host at any group and code width -- bf16 widening and rounding (through core's `bf16_round`), the word count, dequantization (scale x code + bias), and quantization (plain or fixed-grid) over the shared encoder: a group's minimum as its bias, its range over the top code as its scale, endpoint codes for a fixed grid, and the packed codes with NaN-safe clamping that keeps Zig's `@min/@max` semantics. All three upstream walks are mirrored (the 4-bit half-step roundtrip and fixed point, the 8-bit packing, and the exhaustive bf16of oracle sweep, whose random tail uses a deterministic stand-in).
 
 Gate: living 36 / 0, workspace 2710 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-thirteenth tranche of the synced census -- the lesson router)
+
+`living/router.zig` → `crates/living/src/router.rs`: Fisher directions per layer between the fact and steady scatters (ridge on the mean diagonal), leave-one-out scores for every row, steady prompts standardized without their own row, layer shares from the median separation (the best dozen averaged, above the steady mean), each left-out question's average, the need bar (half the gap, or what most facts reach on overlap), and the `apart`/`score` reader. The owner's allocator is gone and the layer workers share buffers through `std::thread::scope`; `RouterError` implements `Error`. Upstream's seeded-PRNG walk is mirrored with a documented deterministic stand-in.
+
+Gate: living 37 / 0, workspace 2711 / 0, strict all-target clippy clean, check clean, doc clean.
