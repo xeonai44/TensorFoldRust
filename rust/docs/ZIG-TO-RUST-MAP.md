@@ -7346,3 +7346,11 @@ Gate: living 40 / 0, workspace 2715 / 0, strict all-target clippy clean, check c
 `living/pocket_read.zig`'s phase → `crates/living/src/pocket_read.rs`: `Seen` (fingerprints, the weights' digest, whether the read was whole, the conversations), the `ReadPass` seam (pass spans, whether tapping exists, the tapped rows), the byte-exact Wyhash of an example and of the pocket's weights, `again` (rows kept only when the pocket and their list are as found), `tap_one` (planned rows stable-sorted, a shared row tapped once, the trainer's taps staged per label) and `once` (examples batched to a pass, conversation rows primed by taps, every planned row kept and each example fingerprinted). The `TF_SLIDE_TAP_CHECK` diagnostic is noted as unported. The walk drives both the packed and the tapped path and then `again`'s keep and reset.
 
 Gate: living 41 / 0, workspace 2716 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-nineteenth tranche of the synced census -- the quieting pass)
+
+`living/pocket.zig`'s refit bookkeeping → `crates/living/src/pocket.rs`: the refitted-neuron list, their saved up rows and (SwiGLU) gate rows, plus the row accessors and `gateFrom`.
+
+`living/pocket_quiet.zig` → `crates/living/src/pocket_quiet.rs`: earlier facts' neurons that fire on the open fact's questions refitted to stay silent there -- the subject skip, the firing measure over the fact's and held rows, the saved refit state, the held-fixed rows (this fact's own, or a conversation row read above the bar), the refit's fit with the other rows relabelled, the undo when it forgets its own fact or spreads, and the accepted write-back, gate refresh and upload. Both upstream walks are mirrored (the new fact's rows and the conversation chain), with the seeded PRNG as a documented deterministic stand-in.
+
+Gate: living 43 / 0, workspace 2718 / 0, strict all-target clippy clean, check clean, doc clean.
