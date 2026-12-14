@@ -47876,3 +47876,1042 @@ pub mod flashnext_cuda_records {
         ]
     }
 }
+
+
+/// GLM BF16 norm receipts, every SM measured on nvcc 13.0.
+///
+/// Upstream: `glm_f32w_pending.zig`.
+pub mod glm_f32w_pending {
+    use super::*;
+
+    /// One symbol's five-SM usage, or none.
+    ///
+    /// Upstream: `glm_f32w_pending.zig:7  fn measured`.
+    fn measured(symbol: &str) -> [Usage; SMS.len()] {
+        match symbol {
+            "tf_glm_rmsnorm_512" => [
+
+            Usage {
+                regs: 18,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 19,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 19,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+            "tf_ctl_glm_old_rmsnorm_512" => [
+
+            Usage {
+                regs: 18,
+                static_: 128,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 19,
+                static_: 128,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 19,
+                static_: 128,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 128,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 128,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+            "tf_glm_rmsnorm_1536" => [
+
+            Usage {
+                regs: 40,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+            "tf_ctl_glm_old_rmsnorm_1536" => [
+
+            Usage {
+                regs: 40,
+                static_: 128,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 128,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 128,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 128,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 128,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+            "tf_glm_rmsnorm_4096" => [
+
+            Usage {
+                regs: 40,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+            "tf_ctl_glm_old_rmsnorm_4096" => [
+
+            Usage {
+                regs: 40,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+            "tf_glm_rmsnorm_6144" => [
+
+            Usage {
+                regs: 58,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 58,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 58,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 48,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 48,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+            "tf_glm_rmsnorm_2048" => [
+
+            Usage {
+                regs: 40,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 16,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+            "tf_glm_hc_finish" => [
+
+            Usage {
+                regs: 64,
+                static_: 48,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 48,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 48,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 79,
+                static_: 48,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 79,
+                static_: 48,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+            "tf_ctl_glm_old_hc_finish" => [
+
+            Usage {
+                regs: 64,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 64,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 79,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 79,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+            _ => NONE,
+        }
+    }
+
+    /// Upstream: `glm_f32w_pending.zig:19  pub const records`.
+    pub fn records() -> [CudaRecord; 10] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "GLM BF16 tf_glm_rmsnorm_512",
+            symbol: "tf_glm_rmsnorm_512",
+            image: "glm_glue",
+            threads: 128,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: measured("tf_glm_rmsnorm_512"),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "GLM BF16 tf_ctl_glm_old_rmsnorm_512",
+            symbol: "tf_ctl_glm_old_rmsnorm_512",
+            image: "contract_controls",
+            threads: 128,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: measured("tf_ctl_glm_old_rmsnorm_512"),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "GLM BF16 tf_glm_rmsnorm_1536",
+            symbol: "tf_glm_rmsnorm_1536",
+            image: "glm_glue",
+            threads: 128,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: measured("tf_glm_rmsnorm_1536"),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "GLM BF16 tf_ctl_glm_old_rmsnorm_1536",
+            symbol: "tf_ctl_glm_old_rmsnorm_1536",
+            image: "contract_controls",
+            threads: 128,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: measured("tf_ctl_glm_old_rmsnorm_1536"),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "GLM BF16 tf_glm_rmsnorm_4096",
+            symbol: "tf_glm_rmsnorm_4096",
+            image: "glm_glue",
+            threads: 256,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: measured("tf_glm_rmsnorm_4096"),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "GLM BF16 tf_ctl_glm_old_rmsnorm_4096",
+            symbol: "tf_ctl_glm_old_rmsnorm_4096",
+            image: "contract_controls",
+            threads: 256,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: measured("tf_ctl_glm_old_rmsnorm_4096"),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "GLM BF16 tf_glm_rmsnorm_6144",
+            symbol: "tf_glm_rmsnorm_6144",
+            image: "glm_glue",
+            threads: 256,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: measured("tf_glm_rmsnorm_6144"),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "GLM BF16 tf_glm_rmsnorm_2048",
+            symbol: "tf_glm_rmsnorm_2048",
+            image: "glm_glue",
+            threads: 128,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: measured("tf_glm_rmsnorm_2048"),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "GLM BF16 tf_glm_hc_finish",
+            symbol: "tf_glm_hc_finish",
+            image: "glm_glue",
+            threads: 256,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: measured("tf_glm_hc_finish"),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "GLM BF16 tf_ctl_glm_old_hc_finish",
+            symbol: "tf_ctl_glm_old_hc_finish",
+            image: "contract_controls",
+            threads: 256,
+            min_sm: 80,
+            ..CudaLaunch::default()
+        },
+        usage: measured("tf_ctl_glm_old_hc_finish"),
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::contract::limits::Nvcc;
+        use crate::contract::registry::{check_cuda, usage_for};
+
+        /// Upstream: `glm_f32w_pending.zig:48  test "GLM BF16 receipts qualify
+        /// five measured SMs without qualifying later compilers"`.
+        #[test]
+        fn the_receipts_do_not_qualify_later_compilers() {
+            for r in records() {
+                assert!(r.usage.iter().all(|u| u.regs != 0));
+                assert_eq!(check_cuda(&[r], true), 0);
+                assert_eq!(usage_for(&r, Some(Nvcc { major: 13, minor: 0 })), r.usage);
+                assert_eq!(usage_for(&r, Some(Nvcc { major: 13, minor: 2 })), NONE);
+            }
+        }
+    }
+}
+
+/// Clef's joint schema head on CUDA.
+///
+/// Upstream: `joint_cuda_records.zig`.
+pub mod joint_cuda_records {
+    use super::*;
+
+    /// A kernel's registers and static bytes on the five SMs, and its launch
+    /// bound (0: none).
+    ///
+    /// Upstream: `joint_cuda_records.zig:7  const Entry`.
+    struct Entry {
+        name: &'static str,
+        regs: [u32; 5],
+        static_: u32,
+        bound: u32,
+    }
+
+    /// Upstream: `joint_cuda_records.zig:9  const entries`.
+    fn entries() -> [Entry; 13] {
+        [
+        Entry {
+            name: "tf_js_layer_norm",
+            regs: [29, 30, 30, 34, 34],
+            static_: 32,
+            bound: 256,
+        },
+        Entry {
+            name: "tf_js_gelu",
+            regs: [13, 13, 13, 13, 13],
+            static_: 0,
+            bound: 0,
+        },
+        Entry {
+            name: "tf_js_softmax_rows",
+            regs: [32, 39, 39, 39, 39],
+            static_: 68,
+            bound: 256,
+        },
+        Entry {
+            name: "tf_js_widen",
+            regs: [10, 10, 10, 10, 10],
+            static_: 0,
+            bound: 0,
+        },
+        Entry {
+            name: "tf_js_round",
+            regs: [12, 12, 12, 11, 11],
+            static_: 0,
+            bound: 0,
+        },
+        Entry {
+            name: "tf_js_span_sums",
+            regs: [32, 36, 36, 36, 36],
+            static_: 0,
+            bound: 0,
+        },
+        Entry {
+            name: "tf_js_lex_sums",
+            regs: [30, 32, 32, 34, 34],
+            static_: 0,
+            bound: 0,
+        },
+        Entry {
+            name: "tf_js_span_means",
+            regs: [18, 18, 18, 18, 18],
+            static_: 0,
+            bound: 0,
+        },
+        Entry {
+            name: "tf_js_option_summary",
+            regs: [40, 40, 40, 40, 40],
+            static_: 68,
+            bound: 256,
+        },
+        Entry {
+            name: "tf_js_logits",
+            regs: [38, 38, 38, 40, 40],
+            static_: 32,
+            bound: 256,
+        },
+        Entry {
+            name: "tf_js_combine",
+            regs: [13, 13, 13, 12, 12],
+            static_: 0,
+            bound: 0,
+        },
+        Entry {
+            name: "tf_js_add",
+            regs: [13, 13, 13, 13, 13],
+            static_: 0,
+            bound: 0,
+        },
+        Entry {
+            name: "tf_js_broadcast",
+            regs: [16, 16, 16, 16, 16],
+            static_: 0,
+            bound: 0,
+        },
+        ]
+    }
+
+    /// Upstream: `joint_cuda_records.zig:23  pub const records`.
+    pub fn records() -> [CudaRecord; 13] {
+        let mut out = [CudaRecord::default(); 13];
+        for (slot, e) in out.iter_mut().zip(entries()) {
+            let mut usage = [Usage::default(); SMS.len()];
+            for (u, regs) in usage.iter_mut().zip(e.regs) {
+                *u = Usage {
+                    regs,
+                    static_: e.static_,
+                    bound: e.bound,
+                    ..Usage::default()
+                };
+            }
+            *slot = CudaRecord {
+                launch: CudaLaunch {
+                    name: e.name,
+                    symbol: e.name,
+                    image: "joint_schema",
+                    threads: 256,
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage,
+                later_pending: true,
+                ..CudaRecord::default()
+            };
+        }
+        out
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream has no walk; this one pins the count and a row.
+        #[test]
+        fn the_joint_records_are_whole() {
+            let records = records();
+            assert_eq!(records.len(), 13);
+            assert_eq!(records[0].launch.name, "tf_js_layer_norm");
+            assert_eq!(records[0].usage[0].static_, 32);
+            assert!(records.iter().all(|r| r.later_pending && r.launch.threads == 256));
+        }
+    }
+}
+
+/// A plain BF16 Qwen3.5 checkpoint's norms.
+///
+/// Upstream: `qwen_bf16_norm_records.zig`.
+pub mod qwen_bf16_norm_records {
+    use super::*;
+
+    /// Upstream: `qwen_bf16_norm_records.zig:4  pub const records`.
+    pub fn records() -> [CudaRecord; 2] {
+        let names = ["tf_q35_norm_shift", "tf_q35_head_norm_shift"];
+        let threads = [256u32, 64];
+        let usage = [
+        [
+
+            Usage {
+                regs: 54,
+                static_: 16416,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 55,
+                static_: 16416,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 55,
+                static_: 16416,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 48,
+                static_: 16416,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 48,
+                static_: 16416,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        [
+
+            Usage {
+                regs: 24,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 24,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 24,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 16,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        ];
+        let mut out = [CudaRecord::default(); 2];
+        for (i, slot) in out.iter_mut().enumerate() {
+            *slot = CudaRecord {
+                launch: CudaLaunch {
+                    name: names[i],
+                    symbol: names[i],
+                    image: "qwen35",
+                    threads: threads[i],
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: usage[i],
+                later_pending: true,
+                ..CudaRecord::default()
+            };
+        }
+        out
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream has no walk; this one pins the two names and threads.
+        #[test]
+        fn the_norm_records_are_whole() {
+            let records = records();
+            assert_eq!(records.len(), 2);
+            assert_eq!(records[0].launch.threads, 256);
+            assert_eq!(records[1].launch.threads, 64);
+            assert!(records.iter().all(|r| r.later_pending && r.launch.min_sm == 80));
+        }
+    }
+}
+
+/// Optimized Qwen decode resources.
+///
+/// Upstream: `qwen_decode_pending.zig`.
+pub mod qwen_decode_pending {
+    use super::*;
+
+    /// Upstream: `qwen_decode_pending.zig:4  pub const records`.
+    pub fn records() -> [CudaRecord; 7] {
+        let names = ["tf_topk_slices", "tf_topk_merge", "tf_topk_merge_rows", "tf_q35_norm", "tf_q35_sums", "tf_q35_argmax_slices", "tf_q35_argmax_merge"];
+        let threads = [256u32, 256, 256, 256, 64, 256, 32];
+        let usage = [
+        [
+
+            Usage {
+                regs: 24,
+                static_: 16448,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 16448,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 20,
+                static_: 16448,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 16448,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 16448,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        [
+
+            Usage {
+                regs: 24,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 34,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 36,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        [
+
+            Usage {
+                regs: 22,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 23,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 23,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 32,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 32,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        [
+
+            Usage {
+                regs: 54,
+                static_: 16416,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 55,
+                static_: 16416,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 55,
+                static_: 16416,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 48,
+                static_: 16416,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 48,
+                static_: 16416,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        [
+
+            Usage {
+                regs: 32,
+                static_: 0,
+                bound: 64,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 42,
+                static_: 0,
+                bound: 64,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 64,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 64,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 0,
+                bound: 64,
+                ..Usage::default()
+            },
+        ],
+        [
+
+            Usage {
+                regs: 22,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 22,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 64,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        [
+
+            Usage {
+                regs: 28,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+        ];
+        let mut out = [CudaRecord::default(); 7];
+        for (i, slot) in out.iter_mut().enumerate() {
+            *slot = CudaRecord {
+                launch: CudaLaunch {
+                    name: names[i],
+                    symbol: names[i],
+                    image: if i < 3 { "sample" } else { "qwen35" },
+                    threads: threads[i],
+                    min_sm: 80,
+                    ..CudaLaunch::default()
+                },
+                usage: usage[i],
+                later_pending: true,
+                ..CudaRecord::default()
+            };
+        }
+        out
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream has no walk; this one pins the two images and the count.
+        #[test]
+        fn the_decode_records_are_whole() {
+            let records = records();
+            assert_eq!(records.len(), 7);
+            assert!(records[..3].iter().all(|r| r.launch.image == "sample"));
+            assert!(records[3..].iter().all(|r| r.launch.image == "qwen35"));
+        }
+    }
+}
