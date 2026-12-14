@@ -7182,3 +7182,9 @@ Gate: living 14 / 0, workspace 2680 / 0, strict all-target clippy clean, check c
 `living/families.zig` → `crates/living/src/families.rs`: the four served descriptors (Nemotron H, its Omni scope variant, Qwen3.8 Flash Next, dense Qwen3.8-27B), `by_model_type`, `kinds` (the layer letters from a pattern, a block list or the every-layer rule), `scoped` and `int_field`; serde_json stands in for std.json. Upstream's walk is mirrored.
 
 Gate: living 19 / 0, workspace 2685 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-ninety-fifth tranche of the synced census -- the training step)
+
+`living/train_mode.zig` → `crates/living/src/train_mode.rs`: what a step does -- the nine modes and `reads` (the input-only ones), the nudge (three rows after their masks' layers), the answer result, a pass's sequence with its defaults, the span of each sequence with its row mapping, and `answers` packing the answer rows for the head. Upstream has no walk; the port adds one over the reading modes, a span row and the packed rows.
+
+Gate: living 20 / 0, workspace 2686 / 0, strict all-target clippy clean, check clean, doc clean.
