@@ -37462,3 +37462,337 @@ pub mod qwen_exlr8_records {
         }]
     }
 }
+
+/// Upstream: `affine_verify_records.zig`.
+pub mod affine_verify_records {
+    use super::*;
+
+    const SYMBOL: &str = "_ZN12tf_qmm_group12group_kernelILi64ELi32ELi64ELi1ELi4ELi5ELb0ELb0ELb0ELb0EEEvPK13__nv_bfloat16PKfNS_5PartsEiiiii";
+    const SYMBOL64: &str = "_ZN12tf_qmm_group12group_kernelILi64ELi64ELi64ELi1ELi4ELi4ELb0ELb0ELb0ELb0EEEvPK13__nv_bfloat16PKfNS_5PartsEiiiii";
+    const SYMBOL128: &str = "_ZN12tf_qmm_group12group_kernelILi64ELi128ELi64ELi1ELi4ELi3ELb0ELb0ELb0ELb0EEEvPK13__nv_bfloat16PKfNS_5PartsEiiiii";
+
+    /// Upstream: `affine_verify_records.zig:6  pub const records`.
+    pub fn records() -> [CudaRecord; 6] {
+        [
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "affine4 verify32 one CTA a tile",
+                    symbol: SYMBOL,
+                    image: "qmm_group",
+                    threads: 128,
+                    min_sm: 80,
+                    dynamic: 32640,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 79,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 92,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 92,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "affine4 verify32 cluster of 8",
+                    symbol: SYMBOL,
+                    image: "qmm_group",
+                    threads: 128,
+                    cluster: 8,
+                    min_sm: 90,
+                    dynamic: 32640,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 79,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 80,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 92,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 92,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "affine4 verify64 one CTA a tile",
+                    symbol: SYMBOL64,
+                    image: "qmm_group",
+                    threads: 128,
+                    min_sm: 80,
+                    dynamic: 43008,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "affine4 verify64 cluster of 8",
+                    symbol: SYMBOL64,
+                    image: "qmm_group",
+                    threads: 128,
+                    cluster: 8,
+                    min_sm: 90,
+                    dynamic: 43008,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 124,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "affine4 verify128 one CTA a tile",
+                    symbol: SYMBOL128,
+                    image: "qmm_group",
+                    threads: 128,
+                    min_sm: 80,
+                    dynamic: 57600,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 240,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 240,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+            CudaRecord {
+                launch: CudaLaunch {
+                    name: "affine4 verify128 cluster of 8",
+                    symbol: SYMBOL128,
+                    image: "qmm_group",
+                    threads: 128,
+                    cluster: 8,
+                    min_sm: 90,
+                    dynamic: 57600,
+                    opt_in: true,
+                    ..CudaLaunch::default()
+                },
+                usage: [
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 168,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 240,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                    Usage {
+                        regs: 240,
+                        static_: 0,
+                        bound: 128,
+                        ..Usage::default()
+                    },
+                ],
+                ..CudaRecord::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `gb10_many_records.zig`.
+pub mod gb10_many_records {
+    use super::*;
+
+    /// Upstream: `gb10_many_records.zig:8  pub const records`.
+    pub fn records() -> [CudaRecord; 1] {
+        let mut measured = NONE;
+        measured[4] = Usage {
+            regs: 64,
+            bound: 128,
+            ..Usage::default()
+        };
+        [CudaRecord {
+            launch: CudaLaunch {
+                name: "lane_gemv GB10 grouped decode and verify",
+                symbol: "tf_lane_gemv_many",
+                image: "lane_gemv",
+                threads: 128,
+                dynamic: 35328,
+                min_sm: 121,
+                ..CudaLaunch::default()
+            },
+            usage: measured,
+            ..CudaRecord::default()
+        }]
+    }
+}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::*;
+
+    /// The helper-built shards.
+    #[test]
+    fn the_helper_shards_are_whole() {
+        assert_eq!(affine_verify_records::records().len(), 6);
+        assert_eq!(
+            affine_verify_records::records()[0].launch.image,
+            "qmm_group"
+        );
+        assert_eq!(gb10_many_records::records().len(), 1);
+        assert_eq!(gb10_many_records::records()[0].usage[4].regs, 64);
+        assert_eq!(gb10_many_records::records()[0].usage[0].regs, 0);
+    }
+}
