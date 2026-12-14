@@ -9,3 +9,4 @@ pub mod pocket;
 pub mod pocket_clock;
 pub mod pocket_joint;
 pub mod pocket_shrink;
+pub mod pocket_vacancy;
