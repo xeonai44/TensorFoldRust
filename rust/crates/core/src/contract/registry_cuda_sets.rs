@@ -3447,7 +3447,8 @@ static SET_133: LazyLock<Vec<Override>> = LazyLock::new(|| {
 /// 13.4's records: mHC's overrides.
 ///
 /// Upstream: `registry_joins.zig:67  cuda_sets_after`.
-static SET_134: LazyLock<[Override; 5]> = LazyLock::new(super::registry_extra::mhc_overrides);
+static SET_134: LazyLock<[Override; 5]> =
+    LazyLock::new(super::registry_extra::mhc_cuda_records::cuda_134);
 
 /// The sets, rising by release.
 static SETS: LazyLock<Vec<CudaSet<'static>>> = LazyLock::new(|| {
