@@ -21,8 +21,9 @@ pub enum Key {
 /// or more), the rest to the reply.
 ///
 /// Upstream: `pocket.zig:33  pub const Mode`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
+    #[default]
     Auto,
     Reply,
     Subject,
@@ -133,6 +134,10 @@ pub struct Buffers {
     pub snap: crate::pocket_mark::Snap<Learned>,
     /// The one staged removal.
     pub shrink: crate::pocket_shrink::State,
+    /// The key mode as asked.
+    pub mode: Mode,
+    /// Some neurons before the answer's value.
+    pub valuing: bool,
     /// A save is in flight.
     pub save_pending: bool,
     /// The writer did not reproduce the live values.
@@ -164,6 +169,8 @@ impl Buffers {
             pos_before: 0,
             snap: crate::pocket_mark::Snap::new(),
             shrink: crate::pocket_shrink::State::default(),
+            mode: Mode::Auto,
+            valuing: false,
             save_pending: false,
             saved_mismatch: false,
             taken: Vec::new(),
