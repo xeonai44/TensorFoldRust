@@ -698,7 +698,8 @@ pub mod row_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -9355,7 +9356,8 @@ pub mod inkling2_ops_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -9905,7 +9907,8 @@ pub mod inkling2_ops_records {
                     bound: 256,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10153,7 +10156,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10196,7 +10200,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10239,7 +10244,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10282,7 +10288,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10325,7 +10332,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10368,7 +10376,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10411,7 +10420,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10454,7 +10464,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10497,7 +10508,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10540,7 +10552,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10583,7 +10596,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10626,7 +10640,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10669,7 +10684,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10712,7 +10728,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10755,7 +10772,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10798,7 +10816,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10841,7 +10860,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10884,7 +10904,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10901,7 +10922,8 @@ pub mod inkling2_dspark_records {
                     bound: 0,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -10944,7 +10966,8 @@ pub mod inkling2_dspark_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -11009,7 +11032,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11052,7 +11076,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11095,7 +11120,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11138,7 +11164,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11181,7 +11208,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11224,7 +11252,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11267,7 +11296,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11310,7 +11340,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11353,7 +11384,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11396,7 +11428,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11439,7 +11472,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11482,7 +11516,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11525,7 +11560,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11568,7 +11604,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11611,7 +11648,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11654,7 +11692,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11697,7 +11736,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11740,7 +11780,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11783,7 +11824,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11826,7 +11868,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11869,7 +11912,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11912,7 +11956,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11955,7 +12000,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -11998,7 +12044,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -12041,7 +12088,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -12058,7 +12106,8 @@ pub mod inkling2_experts_records {
                     bound: 256,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -12101,7 +12150,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -12144,7 +12194,8 @@ pub mod inkling2_experts_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -12371,7 +12422,8 @@ pub mod exl3_finish_records {
                 bound: 0,
                 ..Usage::default()
             }; SMS.len()],
-            ..CudaRecord::default()
+                    later_pending: true,
+..CudaRecord::default()
         }]
     }
 }
@@ -12811,7 +12863,8 @@ pub mod glm_l2pf_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -12854,7 +12907,8 @@ pub mod glm_l2pf_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -13372,7 +13426,8 @@ pub mod glm_kv_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -13391,7 +13446,8 @@ pub mod glm_kv_pending {
                     bound: 256,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -13436,7 +13492,8 @@ pub mod glm_kv_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -15550,7 +15607,8 @@ pub mod ricursive_tp2_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -15593,7 +15651,8 @@ pub mod ricursive_tp2_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -15636,7 +15695,8 @@ pub mod ricursive_tp2_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -15679,7 +15739,8 @@ pub mod ricursive_tp2_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -15722,7 +15783,8 @@ pub mod ricursive_tp2_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -15765,7 +15827,8 @@ pub mod ricursive_tp2_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -15782,7 +15845,8 @@ pub mod ricursive_tp2_records {
                     bound: 256,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -15825,7 +15889,8 @@ pub mod ricursive_tp2_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -15878,7 +15943,8 @@ pub mod dory_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -15894,7 +15960,8 @@ pub mod dory_cuda_records {
                     bound: 256,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -15910,7 +15977,8 @@ pub mod dory_cuda_records {
                     bound: 512,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -15952,7 +16020,8 @@ pub mod dory_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -15994,7 +16063,8 @@ pub mod dory_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16036,7 +16106,8 @@ pub mod dory_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16078,7 +16149,8 @@ pub mod dory_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16120,7 +16192,8 @@ pub mod dory_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16162,7 +16235,8 @@ pub mod dory_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -16218,7 +16292,8 @@ pub mod mla_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16263,7 +16338,8 @@ pub mod mla_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16306,7 +16382,8 @@ pub mod mla_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16323,7 +16400,8 @@ pub mod mla_cuda_records {
                     bound: 128,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16340,7 +16418,8 @@ pub mod mla_cuda_records {
                     bound: 128,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16383,7 +16462,8 @@ pub mod mla_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16426,7 +16506,8 @@ pub mod mla_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16468,7 +16549,8 @@ pub mod mla_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16511,7 +16593,8 @@ pub mod mla_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16554,7 +16637,8 @@ pub mod mla_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -16813,7 +16897,8 @@ pub mod ricursive_tp2_draft_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16856,7 +16941,8 @@ pub mod ricursive_tp2_draft_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16899,7 +16985,8 @@ pub mod ricursive_tp2_draft_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16916,7 +17003,8 @@ pub mod ricursive_tp2_draft_records {
                     bound: 0,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16933,7 +17021,8 @@ pub mod ricursive_tp2_draft_records {
                     bound: 0,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -16976,7 +17065,8 @@ pub mod ricursive_tp2_draft_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17019,7 +17109,8 @@ pub mod ricursive_tp2_draft_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17062,7 +17153,8 @@ pub mod ricursive_tp2_draft_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17105,7 +17197,8 @@ pub mod ricursive_tp2_draft_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17148,7 +17241,8 @@ pub mod ricursive_tp2_draft_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17191,7 +17285,8 @@ pub mod ricursive_tp2_draft_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17235,7 +17330,8 @@ pub mod ricursive_tp2_draft_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -17262,7 +17358,8 @@ pub mod exl3_grouped_records {
                     bound: 0,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17304,7 +17401,8 @@ pub mod exl3_grouped_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17346,7 +17444,8 @@ pub mod exl3_grouped_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -17399,7 +17498,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17441,7 +17541,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17483,7 +17584,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17499,7 +17601,8 @@ pub mod inc4_pending {
                     bound: 0,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17515,7 +17618,8 @@ pub mod inc4_pending {
                     bound: 0,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -17563,7 +17667,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17605,7 +17710,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17647,7 +17753,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17689,7 +17796,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17731,7 +17839,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17773,7 +17882,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17815,7 +17925,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17857,7 +17968,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17899,7 +18011,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17941,7 +18054,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -17983,7 +18097,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -18025,7 +18140,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -18067,7 +18183,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -18109,7 +18226,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -18151,7 +18269,8 @@ pub mod inc4_pending {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -18167,7 +18286,8 @@ pub mod inc4_pending {
                     bound: 128,
                     ..Usage::default()
                 }; SMS.len()],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -18928,7 +19048,8 @@ pub mod qwen_served_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -19246,7 +19367,8 @@ pub mod qwen_served_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -19289,7 +19411,8 @@ pub mod qwen_served_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -19332,7 +19455,8 @@ pub mod qwen_served_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -19375,7 +19499,8 @@ pub mod qwen_served_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -24115,7 +24240,8 @@ pub mod exl3_dense_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -24158,7 +24284,8 @@ pub mod exl3_dense_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -24201,7 +24328,8 @@ pub mod exl3_dense_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -24244,7 +24372,8 @@ pub mod exl3_dense_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -24287,7 +24416,8 @@ pub mod exl3_dense_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -24330,7 +24460,8 @@ pub mod exl3_dense_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -24372,7 +24503,8 @@ pub mod exl3_dense_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
         ]
     }
@@ -24427,7 +24559,8 @@ pub mod glm_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -24470,7 +24603,8 @@ pub mod glm_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -24513,7 +24647,8 @@ pub mod glm_cuda_records {
                         ..Usage::default()
                     },
                 ],
-                ..CudaRecord::default()
+                        later_pending: true,
+..CudaRecord::default()
             },
             CudaRecord {
                 launch: CudaLaunch {
@@ -39292,3 +39427,1234 @@ pub mod paging_pending {
         ]
     }
 }
+
+
+/// Upstream: `qwen_whole_records.zig`.
+pub mod qwen_whole_records {
+    use super::*;
+
+    /// Upstream: `qwen_whole_records.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 14] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "tf_q35_attn_rows8_mt2",
+            symbol: "tf_q35_attn_rows8_mt2",
+            image: "qwen35_kv8",
+            threads: 128,
+            min_sm: 120,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 242,
+                static_: 36992,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 243,
+                static_: 36992,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "tf_q35_attn_rows8_mt2_whole",
+            symbol: "tf_q35_attn_rows8_mt2_whole",
+            image: "qwen35_kv8",
+            threads: 128,
+            min_sm: 120,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 0,
+                static_: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 239,
+                static_: 36992,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 239,
+                static_: 36992,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "tf_q35_attn_partial_whole",
+            symbol: "tf_q35_attn_partial_whole",
+            image: "qwen35",
+            threads: 128,
+            min_sm: 80,
+            dynamic: 65536,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 167,
+                static_: 11648,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 11648,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 167,
+                static_: 11648,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 11648,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 11648,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "tf_q35_attn_rows_whole",
+            symbol: "tf_q35_attn_rows_whole",
+            image: "qwen35",
+            threads: 256,
+            min_sm: 80,
+            dynamic: 65536,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 254,
+                static_: 6912,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 254,
+                static_: 6912,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 254,
+                static_: 6912,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 244,
+                static_: 6912,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 244,
+                static_: 6912,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "tf_q35_attn_partial8_whole",
+            symbol: "tf_q35_attn_partial8_whole",
+            image: "qwen35_kv8",
+            threads: 128,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 199,
+                static_: 44672,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 199,
+                static_: 44672,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 208,
+                static_: 44672,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 197,
+                static_: 44672,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 197,
+                static_: 44672,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "tf_q35_attn_rows8_whole",
+            symbol: "tf_q35_attn_rows8_whole",
+            image: "qwen35_kv8",
+            threads: 256,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 255,
+                static_: 39936,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 39936,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 39936,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 243,
+                static_: 39936,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 243,
+                static_: 39936,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "tf_q35_attn_rows_join",
+            symbol: "tf_q35_attn_rows_join",
+            image: "qwen35",
+            threads: 256,
+            min_sm: 80,
+            dynamic: 65536,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 255,
+                static_: 7168,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 7168,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 7168,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 249,
+                static_: 7168,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 249,
+                static_: 7168,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "tf_q35_attn_rows8_join",
+            symbol: "tf_q35_attn_rows8_join",
+            image: "qwen35_kv8",
+            threads: 256,
+            min_sm: 80,
+            dynamic: 0,
+            opt_in: false,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 254,
+                static_: 40192,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 254,
+                static_: 40192,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 40192,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 243,
+                static_: 40192,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 243,
+                static_: 40192,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "_ZN20tf_prefill_attention19hpattn_whole_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16S3_S3_PS1_iiiiifi",
+            symbol: "_ZN20tf_prefill_attention19hpattn_whole_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16S3_S3_PS1_iiiiifi",
+            image: "prefill_attention",
+            threads: 256,
+            min_sm: 80,
+            dynamic: 98304,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 254,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 254,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 254,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "_ZN20tf_prefill_attention20hpattn8_whole_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifi",
+            symbol: "_ZN20tf_prefill_attention20hpattn8_whole_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifi",
+            image: "prefill_attention",
+            threads: 256,
+            min_sm: 80,
+            dynamic: 98304,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 255,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "_ZN20tf_prefill_attention13hpattn_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16S3_S3_PS1_iiiiifiPKixi",
+            symbol: "_ZN20tf_prefill_attention13hpattn_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16S3_S3_PS1_iiiiifiPKixi",
+            image: "prefill_attention",
+            threads: 256,
+            min_sm: 80,
+            dynamic: 98304,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 251,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 251,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 251,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 233,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 233,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "_ZN20tf_prefill_attention18hpattn_p256_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16S3_S3_PS1_iiiiifiPKixi",
+            symbol: "_ZN20tf_prefill_attention18hpattn_p256_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16S3_S3_PS1_iiiiifiPKixi",
+            image: "prefill_attention",
+            threads: 256,
+            min_sm: 80,
+            dynamic: 98304,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 255,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 253,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 253,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "_ZN20tf_prefill_attention22hpattn_p256_ids_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16S3_S3_PS1_iiiiifiPKixi",
+            symbol: "_ZN20tf_prefill_attention22hpattn_p256_ids_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16S3_S3_PS1_iiiiifiPKixi",
+            image: "prefill_attention",
+            threads: 256,
+            min_sm: 80,
+            dynamic: 101376,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 255,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 255,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 253,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 253,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "_ZN20tf_prefill_attention14hpattn8_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifiPKixi",
+            symbol: "_ZN20tf_prefill_attention14hpattn8_kernelILi256ELi8ELi2ELi2EEEvPK13__nv_bfloat16PKhS5_PKfS7_PS1_iiiiifiPKixi",
+            image: "prefill_attention",
+            threads: 256,
+            min_sm: 80,
+            dynamic: 98304,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 255,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+                later_pending: true,
+..CudaRecord::default()
+    },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::contract::limits::Nvcc;
+        use crate::contract::registry::{check_cuda, usage_for};
+        use crate::contract::registry_shared_attention::NONE;
+        use crate::contract::registry_target::{TargetDecision, target_decision};
+
+        fn at(major: u32, minor: u32) -> Nvcc {
+            Nvcc { major, minor }
+        }
+
+        /// Upstream: `qwen_whole_records.zig:88  test`. Its first half walks
+        /// `registry.all_cuda` (unported) for symbol uniqueness, noted in the
+        /// map; the rest is mirrored.
+        #[test]
+        fn the_whole_records_follow_their_releases() {
+            for r in records() {
+                let mut missing = 0;
+                let mut applicable = 0;
+                for (sm, u) in SMS.iter().zip(r.usage) {
+                    if target_decision(&r, sm, &u) != TargetDecision::Applicable {
+                        continue;
+                    }
+                    applicable += 1;
+                    if u.regs == 0 {
+                        missing += 1;
+                    }
+                }
+                assert_eq!(missing, 0, "{}", r.launch.name);
+                assert_eq!(check_cuda(&[r], true), 0);
+                for c in [None, Some(at(13, 1))] {
+                    assert_eq!(usage_for(&r, c), r.usage);
+                }
+                let mut nvcc130 = r.usage;
+                if r.launch.name == "tf_q35_attn_rows8_mt2" {
+                    nvcc130[3].regs = 243;
+                }
+                assert_eq!(usage_for(&r, Some(at(13, 0))), nvcc130);
+                assert_eq!(usage_for(&r, Some(at(13, 2))), NONE);
+                let usage = usage_for(&r, Some(at(13, 3)));
+                if r.launch.min_sm == 120 {
+                    assert!(usage[3].regs > 0 && usage[4].regs > 0);
+                    let mut checked = r;
+                    checked.usage = usage;
+                    assert_eq!(check_cuda(&[checked], true), 0);
+                } else {
+                    assert_eq!(usage, NONE);
+                }
+                assert_eq!(usage_for(&r, Some(at(14, 0))), NONE);
+                let mut unmeasured = r;
+                unmeasured.usage = NONE;
+                assert_eq!(check_cuda(&[unmeasured], true), applicable);
+            }
+        }
+    }
+}
+
+
+/// MOSS-Image's image decoder launches: geometry recorded, thirteen usages
+/// measured.
+///
+/// Upstream: `moss_image_decoder_records.zig`.
+pub mod moss_image_decoder_records {
+    use super::*;
+
+    /// Upstream: `moss_image_decoder_records.zig:24  pub const records`.
+    pub fn records() -> [CudaRecord; 13] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_unpack",
+            symbol: "tf_md_unpack",
+            image: "moss_image_decoder",
+            threads: 256,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 14,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 14,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 14,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_gemm",
+            symbol: "tf_md_gemm",
+            image: "moss_image_decoder",
+            threads: 256,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 62,
+                static_: 8512,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 58,
+                static_: 8512,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 58,
+                static_: 8512,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 59,
+                static_: 8512,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 59,
+                static_: 8512,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_conv3x3",
+            symbol: "tf_md_conv3x3",
+            image: "moss_image_decoder",
+            threads: 256,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 57,
+                static_: 29952,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 70,
+                static_: 29952,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 70,
+                static_: 29952,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 55,
+                static_: 29952,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 55,
+                static_: 29952,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_group_part 32 channels",
+            symbol: "tf_md_group_part",
+            image: "moss_image_decoder",
+            threads: 32,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 25,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_group_part 96 channels",
+            symbol: "tf_md_group_part",
+            image: "moss_image_decoder",
+            threads: 96,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 25,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_group_part 192 channels",
+            symbol: "tf_md_group_part",
+            image: "moss_image_decoder",
+            threads: 192,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 25,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_group_part 384 channels",
+            symbol: "tf_md_group_part",
+            image: "moss_image_decoder",
+            threads: 384,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 25,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 28,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 1536,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_group_finish",
+            symbol: "tf_md_group_finish",
+            image: "moss_image_decoder",
+            threads: 1024,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 31,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 38,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 38,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 38,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 38,
+                static_: 0,
+                bound: 0,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_norm 32 channels",
+            symbol: "tf_md_norm",
+            image: "moss_image_decoder",
+            threads: 32,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 18,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 18,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_norm 96 channels",
+            symbol: "tf_md_norm",
+            image: "moss_image_decoder",
+            threads: 96,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 18,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 18,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_norm 192 channels",
+            symbol: "tf_md_norm",
+            image: "moss_image_decoder",
+            threads: 192,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 18,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 18,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_norm 384 channels",
+            symbol: "tf_md_norm",
+            image: "moss_image_decoder",
+            threads: 384,
+            ..CudaLaunch::default()
+        },
+        usage: [
+
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 16,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 18,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 18,
+                static_: 0,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "moss image decoder tf_md_softmax",
+            symbol: "tf_md_softmax",
+            image: "moss_image_decoder",
+            threads: 256,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 27,
+                static_: 32,
+                bound: 256,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        ..CudaRecord::default()
+    },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream has no walk; this one pins the count and the two
+        /// per-channel loops' thread counts.
+        #[test]
+        fn the_decoder_records_are_whole() {
+            let records = records();
+            assert_eq!(records.len(), 13);
+            for r in &records {
+                if r.launch.symbol == "tf_md_group_part" {
+                    assert!(matches!(r.launch.threads, 32 | 96 | 192 | 384));
+                    assert_eq!(r.usage[0].regs, 25);
+                }
+                if r.launch.symbol == "tf_md_norm" {
+                    assert!(matches!(r.launch.threads, 32 | 96 | 192 | 384));
+                    assert_eq!(r.usage[0].bound, 1024);
+                }
+            }
+        }
+    }
+}
+

@@ -913,3 +913,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** Each release's records live in a `LazyLock` (a `Vec<Override>` for 13.2 and 13.3, the five-element array for 13.4), and the `CudaSet` list is a `LazyLock<Vec<CudaSet<'static>>>` handed out by `cuda_sets()` as a slice. `set_for`/`usage_for` read it; the selection logic stays in private `set_for_in`/`usage_for_in` helpers over an explicit set list so the walks keep synthetic cases.
 
 **Consequences:** The borrow is genuinely static, no leaking or unsafe, and one initialization happens on first use. Callers cannot mutate the sets; a test that needs a different set list calls the private helper.
+
+## ADR-056: A record's flags are part of its value
+
+**Context:** A `CudaRecord` is a launch, five SM usages and three flags (`later_pending`, `geometry_pending`, `optional_shared`). The first script-generated tables copied only the launch and the usage, so the flags silently stayed default. `usage_for` reads `later_pending` to reset a record's usage for compilers at or past 13.2, so a dropped flag changes the answer for every later compiler.
+
+**Decision:** The generator parses the flags from each Zig row and emits them before `..CudaRecord::default()`. A verification pass regenerates every ported module that has a Zig source and compares the per-flag `true` counts with the Rust module, so a future omission fails loudly rather than silently.
+
+**Consequences:** 149 flags were restored across 17 modules. Generated rows now spell their flags; Rust's struct update keeps the rest default. The pass is a script, not a committed test, because it reads the upstream tree.
