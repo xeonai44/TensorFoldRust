@@ -7435,3 +7435,9 @@ Gate: living 54 / 0, workspace 2729 / 0, strict all-target clippy clean, check c
 `living/editor.zig`'s `Editor` → `crates/living/src/editor.rs`: the config and site seam (`EditorTrainer`), the phase enum, the editor state (per-layer kept keys and history, the fact's examples with answers first, the stay set, per-example keys/base/now, the nudge's Adam buffer and size), `begin`, the phase machine (`kept_once` reading the stay rows' keys, `facts_once` sizing and reading each fact's key and subject residual, `read`, `target_once` nudging the target layer with Adam, its bound and early stop, `edits_once`, `edit` writing the rank-one change through the sites and measuring its loss, `settle`, `next`) and the bf16 widening. `fold` (the shard host's codes/addRounded/commit) is noted as following with that host. Upstream has no walk for the machine; the port adds one driving a whole lesson to its edits.
 
 Gate: living 55 / 0, workspace 2730 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-thirty-second tranche of the synced census -- the editor fold)
+
+`living/editor.zig`'s `fold` → `crates/living/src/editor.rs`: the shard host seam (`Codes` and `EditorHost` with `codes`, `add_rounded`, `commit`), each layer's rounded change -- the rank-one delta from the site factors, the held second moment and its diagonal add, the fresh codes rounded and the changed count logged -- and the publish pass that only runs once every layer rounded. The editor walk now folds with a fake host (three commits, the words replaced).
+
+Gate: living 55 / 0, workspace 2730 / 0, strict all-target clippy clean, check clean, doc clean.
