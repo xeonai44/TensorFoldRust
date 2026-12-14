@@ -380,6 +380,7 @@ mod tests {
 
     use crate::families;
     use crate::family::{Layers, Layout};
+    use crate::lesson_examples::Example;
     use crate::pocket_load::PocketLoadHost;
 
     #[derive(Debug)]
@@ -479,6 +480,40 @@ mod tests {
         assert_eq!(p.learned.len(), 1);
         assert!(p.retired_lessons.is_empty());
         assert_eq!(p.used[0], 3);
+    }
+
+    /// A lesson begun: the pocket loaded, checkpointed and its split planned.
+    #[test]
+    fn the_lesson_begins_over_its_examples() {
+        let family = families::QWEN4_EXP;
+        let ids = [1u32, 2, 3, 4];
+        let ex = Example {
+            ids: &ids,
+            start: 3,
+            decide: 2,
+            subject: 1,
+            ..Example::default()
+        };
+        let mut p = Buffers::new(64, 64, 0);
+        let mut host = Host;
+        p.begin(
+            &mut host,
+            &family,
+            crate::pocket::Lesson {
+                answered: &[ex],
+                prompts: &[],
+                held: &[],
+                steady: &[],
+                causal: false,
+            },
+        )
+        .expect("begun");
+        assert_eq!(p.phase, crate::pocket::Phase::Read);
+        assert_eq!(p.hidden, 64);
+        assert_eq!(p.split, [0, 10, 0]);
+        assert!(!p.locate.enabled);
+        assert_eq!(p.answered.len(), 1);
+        assert!(p.snap.valid);
     }
 
 }
