@@ -7509,3 +7509,9 @@ Gate: living 65 / 0, workspace 2740 / 0, strict all-target clippy clean, check c
 `living/pocket.zig`'s remaining methods → `crates/living/src/pocket.rs`: `open` (the forward's start row a layer), `roundSlot`, `asWritten` and `save`, delegating to the ported round and save modules with the family's flags; the values machine now calls the owner's `open`. A walk rounds, writes and saves a slot over the fake host. The owner's method surface is now complete for the ported state.
 
 Gate: living 66 / 0, workspace 2741 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-forty-fourth tranche of the synced census -- the unified host)
+
+`living/host.rs` (new) → the host a whole lesson drives: one `Host` trait and one error type over the surface `whole.zig`'s `Hooks` calls (the layout, the pocket read/upload/save pairs, the save's begin and finish, the codes, the rounded add and the commit), with `LoadView`, `PocketView`, `SaveView` and `EditView` adapting it to each already-ported seam. Views rather than blanket impls keep coherence with the existing test fakes. A walk forwards through all four views.
+
+Gate: living 67 / 0, workspace 2742 / 0, strict all-target clippy clean, check clean, doc clean.
