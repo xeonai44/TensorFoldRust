@@ -78,6 +78,14 @@ pub fn key_row(ex: &Example<'_>, key: Key) -> Option<usize> {
     }
 }
 
+/// Neuron `n` of `slot`'s row in `which`, `d` values.
+///
+/// Upstream: `pocket.zig:215  neuron` (the family's neuron count is a
+/// parameter here, since the family config is not ported).
+pub fn neuron(which: &mut [f32], neurons: usize, slot: usize, n: usize, d: usize) -> &mut [f32] {
+    &mut which[(slot * neurons + n) * d..][..d]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +128,12 @@ mod tests {
         };
         assert_eq!(learned.key, Key::Subject);
         assert_eq!(Mode::Both, Mode::Both);
+        let mut rows = [0f32; 4 * 3 * 2];
+        for (i, v) in rows.iter_mut().enumerate() {
+            *v = i as f32;
+        }
+        neuron(&mut rows, 3, 1, 2, 2).copy_from_slice(&[7.0, 8.0]);
+        assert_eq!(rows[(3 + 2) * 2..][..2], [7.0, 8.0]);
+        assert_eq!(rows[(3 + 1) * 2..][..2], [8.0, 9.0]);
     }
 }

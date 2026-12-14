@@ -6976,3 +6976,9 @@ Gate: living 9 / 0, workspace 2632 / 0, strict all-target clippy clean, check cl
 `living/pocket.zig` (the keying records and row rules) → `crates/living/src/pocket.rs`: the owner's first Rust cut -- the fire keys (reply, subject, value), the keying modes, the learned-neuron record, and the row rules (`subjectRow`, `valueRow`, `keyRow`). The owner's buffers, upload, lesson flow and the `pocket_joint`/`pocket_shrink.act` consumers follow. Upstream has no walk for these helpers; the port adds one.
 
 Gate: living 10 / 0, workspace 2633 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-sixty-sixth tranche of the synced census -- the pocket row view)
+
+`living/pocket.zig` (`neuron`) → `crates/living/src/pocket.rs`: the neuron row view -- neuron `n` of `slot`'s row in a f32 buffer, `d` values -- with the family's neuron count a parameter, since the family config is not ported. The port's walk checks the view writes one row and leaves its neighbor.
+
+Gate: living 10 / 0, workspace 2633 / 0, strict all-target clippy clean, check clean, doc clean.
