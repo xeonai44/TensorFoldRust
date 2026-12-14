@@ -244,6 +244,12 @@ pub struct Buffers {
     pub learned: Vec<Learned>,
     /// The last retire's (slot, neuron), put back if the newer fact fails.
     pub retired: Vec<[usize; 2]>,
+    /// [retired, 2, D]: their input and output weights from before.
+    pub retired_w: Vec<f32>,
+    /// Lessons retired before the last retire, which a put-back returns to.
+    pub retired_marks: usize,
+    /// A retire is in flight.
+    pub retire_pending: bool,
     /// The rows each fired on, its fact's key rows.
     pub pos: Vec<u16>,
     /// Lessons a newer fact replaced: their answers no longer stay.
@@ -340,6 +346,9 @@ impl Buffers {
             reuse_deleted: false,
             learned: Vec::new(),
             retired: Vec::new(),
+            retired_w: Vec::new(),
+            retired_marks: 0,
+            retire_pending: false,
             pos: Vec::new(),
             retired_lessons: Vec::new(),
             lesson: 0,
@@ -404,6 +413,12 @@ impl Buffers {
     pub fn up_at_mut(&mut self, slot: usize, n: usize) -> &mut [f32] {
         let d = self.hidden;
         &mut self.up[(slot * self.neurons + n) * d..][..d]
+    }
+
+    /// Neuron `n` of `slot`'s down row.
+    pub fn down_at(&self, slot: usize, n: usize) -> &[f32] {
+        let d = self.hidden;
+        &self.down[(slot * self.neurons + n) * d..][..d]
     }
 
     /// Neuron `n` of `slot`'s down row, mutably.
@@ -564,6 +579,112 @@ impl Buffers {
         }
         let on = (rest * named + asked / 2) / asked;
         [rest - on, on, on_value]
+    }
+
+    /// A replaced fact's neurons, (layer, neuron) each, zeroed where they
+    /// sit; their places stay taken.
+    ///
+    /// Upstream: `pocket.zig:240  pub fn retire`.
+    ///
+    /// # Errors
+    /// The pocket load's or the host's refusal.
+    pub fn retire<H: crate::pocket_forget::ForgetHost>(
+        &mut self,
+        host: &mut H,
+        family: &crate::family::Family,
+        gone: &[[u16; 2]],
+    ) -> Result<(), crate::pocket_load::LoadError<<H as PocketHost>::Error>> {
+        crate::pocket_load::load(self, host, family)?;
+        let d = self.hidden;
+        self.retired.reserve(gone.len());
+        self.retired_w.reserve(gone.len() * 2 * d);
+        self.retired_lessons.reserve(self.learned.len());
+        self.retire_pending = true;
+        self.retired.clear();
+        self.retired_w.clear();
+        self.retired_marks = self.retired_lessons.len();
+        'removing: for g in gone {
+            let Some(slot) = self.moe.iter().position(|x| *x == g[0] as usize) else {
+                continue;
+            };
+            let k = g[1] as usize;
+            if k >= self.used[slot] {
+                continue;
+            }
+            if self
+                .retired
+                .iter()
+                .any(|old| old[0] == slot && old[1] == k)
+            {
+                continue 'removing;
+            }
+            for e in &self.learned {
+                if e.slot == slot && e.neuron == k && !self.retired_lessons.contains(&e.lesson) {
+                    self.retired_lessons.push(e.lesson);
+                }
+            }
+            self.retired.push([slot, k]);
+            let up = self.up_at(slot, k).to_vec();
+            let down = self.down_at(slot, k).to_vec();
+            self.retired_w.extend_from_slice(&up);
+            self.retired_w.extend_from_slice(&down);
+            self.up_at_mut(slot, k).fill(0.0);
+            self.down_at_mut(slot, k).fill(0.0);
+            let layer = self.moe[slot] as u32;
+            self.upload(
+                host,
+                layer,
+                slot,
+                family.neuron.inputs() == 2,
+                family.neuron.sharp,
+            )
+            .map_err(crate::pocket_load::LoadError::Host)?;
+        }
+        self.retire_pending = false;
+        eprintln!("slide pocket: {} neurons of replaced facts zeroed", gone.len());
+        Ok(())
+    }
+
+    /// The last retire undone: its neurons as they were (the fact that
+    /// replaced theirs was not learned).
+    ///
+    /// Upstream: `pocket.zig:267  pub fn unretire`.
+    ///
+    /// # Errors
+    /// The pocket load's or the host's refusal.
+    pub fn unretire<H: crate::pocket_forget::ForgetHost>(
+        &mut self,
+        host: &mut H,
+        family: &crate::family::Family,
+    ) -> Result<(), crate::pocket_load::LoadError<<H as PocketHost>::Error>> {
+        crate::pocket_load::load(self, host, family)?;
+        let d = self.hidden;
+        self.retire_pending = true;
+        for (i, r) in self.retired.clone().into_iter().enumerate() {
+            let at = (r[0] * self.neurons + r[1]) * d;
+            let up = self.retired_w[2 * i * d..][..d].to_vec();
+            let down = self.retired_w[(2 * i + 1) * d..][..d].to_vec();
+            self.up[at..][..d].copy_from_slice(&up);
+            self.down[at..][..d].copy_from_slice(&down);
+            let layer = self.moe[r[0]] as u32;
+            self.upload(
+                host,
+                layer,
+                r[0],
+                family.neuron.inputs() == 2,
+                family.neuron.sharp,
+            )
+            .map_err(crate::pocket_load::LoadError::Host)?;
+        }
+        eprintln!(
+            "slide pocket: {} neurons of replaced facts put back",
+            self.retired.len()
+        );
+        self.retired_lessons.truncate(self.retired_marks);
+        self.retired.clear();
+        self.retired_w.clear();
+        self.retire_pending = false;
+        Ok(())
     }
 
     /// Starts a lesson over the given examples: loads the pocket, checkpoints
