@@ -7144,3 +7144,11 @@ Gate: core 681 / 0, workspace 2670 / 0, strict all-target clippy clean, check cl
 `registry_union.zig`'s generic union gains `impl Record for CudaRecord` (the existing trait-based port is kept), and `registry_joins.rs` gains the hand-written `dsv41_pending` join: the two pending tables filtered against `landed_cuda` by image and symbol, in order. The join is hand-written because it calls `registry_union::extra`, which the generator does not express; a walk pins that every joined record is unowned and that their order is the additional list's.
 
 Gate: core 682 / 0, workspace 2671 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-ninetieth tranche of the synced census -- the last CUDA inputs and all_cuda)
+
+Four record modules → `crates/core/src/contract/registry_family_records.rs`: `moetile_records` (four shared-down launches with their register helper; upstream's walk mirrored), `nvfp4_tile_pending` (two K32 expert tiles with no measured usage), `qmmf_many_records` (six grouped NVFP4 tiles from the rows/cluster loops, with `regsFor`) and `qmmf_prompt_records` (four 128x128 prompt kernels plus the two K32 ones). Each has a walk; the two qmmf files' upstream walks are mirrored.
+
+`registry_joins.rs` gains the hand-written `all_cuda` over every family, landed and pending record, the trees and rows and the affine verify table, with a walk that it holds exactly its components. `registry_joins.zig` is now whole: every join is represented, `cuda_sets_after` with the compiler sets in `registry_cuda_sets`.
+
+Gate: core 688 / 0, workspace 2677 / 0, strict all-target clippy clean, check clean, doc clean.
