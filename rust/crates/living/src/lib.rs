@@ -4,5 +4,6 @@
 
 pub mod lesson_examples;
 pub mod memory;
+pub mod pocket;
 pub mod pocket_clock;
 pub mod pocket_shrink;
