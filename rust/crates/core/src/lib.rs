@@ -91,6 +91,7 @@ pub mod ocr_html;
 pub mod nvfp4_round;
 pub mod rows_peak_allocator;
 pub mod rows_image;
+pub mod save_guard;
 pub mod tfq5_vectors;
 pub mod train_mode;
 pub mod runtime_lora_config;

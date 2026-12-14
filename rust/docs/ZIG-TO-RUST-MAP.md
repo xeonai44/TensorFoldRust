@@ -7196,3 +7196,9 @@ Gate: living 20 / 0, workspace 2686 / 0, strict all-target clippy clean, check c
 `living/pocket_pack.zig` → `crates/living/src/pocket_pack.rs`: the `PackedTrainer` seam (whether and how much a pass holds, and the pass itself), `fits` (as many sequences as fit, at least one), an example's sequence, the whole-model turn, and `read` batching examples into passes. Upstream has no walk; the port adds one over the packing rule and the pass loop.
 
 Gate: living 24 / 0, workspace 2690 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-ninety-seventh tranche of the synced census -- the save guard)
+
+`core/save_guard.zig` → `crates/core/src/save_guard.rs`: the pending-save marker -- its name, `check` (refuse while the marker is in the folder, not following symlinks), `begin` (create it exclusively, write the retry-or-roll-back note, sync file and folder; an existing marker is kept and the folder synced) and `finish` (sync, remove, sync; a failed last sync re-begins the marker). The error set is a `SaveGuardError` enum implementing `Error`, with the uncertain-save variant and the I/O cause; folder syncs are skipped on Windows as upstream does. Upstream has no walk; the port adds one over the marker's life in a temp folder.
+
+Gate: core 690 / 0, workspace 2691 / 0, strict all-target clippy clean, check clean, doc clean.
