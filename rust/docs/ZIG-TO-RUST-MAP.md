@@ -7354,3 +7354,11 @@ Gate: living 41 / 0, workspace 2716 / 0, strict all-target clippy clean, check c
 `living/pocket_quiet.zig` → `crates/living/src/pocket_quiet.rs`: earlier facts' neurons that fire on the open fact's questions refitted to stay silent there -- the subject skip, the firing measure over the fact's and held rows, the saved refit state, the held-fixed rows (this fact's own, or a conversation row read above the bar), the refit's fit with the other rows relabelled, the undo when it forgets its own fact or spreads, and the accepted write-back, gate refresh and upload. Both upstream walks are mirrored (the new fact's rows and the conversation chain), with the seeded PRNG as a documented deterministic stand-in.
 
 Gate: living 43 / 0, workspace 2718 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-twentieth tranche of the synced census -- the answer prefixes)
+
+`living/pocket.zig`'s joint list → `crates/living/src/pocket.rs`: earlier facts' neurons whose outputs are fitted with the open fact's.
+
+`living/pocket_prefix.zig` → `crates/living/src/pocket_prefix.rs`: a fact's answers' prompts run once -- `Prefixes` (the kept rows, slots, skipped rows and the input-weights digest), `begin`, `round` (a new digest resets the prefixes), `release`, `use_` (a seen prefix of at least 16 rows draws a slot within the trainer's maximum, the drawn sequences get their skip and slot, and the fresh prefixes are primed in packed passes) and `learn` (the rows before the first open neuron fires, bounded by the decision row and the nudges), behind a `PrefixTrainer` seam (`prefixes_most`, `prefix_slots`, `normed`). The port adds a walk over the slot draw, the priming pass, the row skip and the digest reset.
+
+Gate: living 44 / 0, workspace 2719 / 0, strict all-target clippy clean, check clean, doc clean.

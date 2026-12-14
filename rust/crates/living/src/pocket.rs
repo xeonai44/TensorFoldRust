@@ -233,6 +233,8 @@ pub struct Buffers {
     /// The writer did not reproduce the live values.
     pub saved_mismatch: bool,
     pub taken: Vec<Taken>,
+    /// Earlier facts' neurons, their outputs fitted with the open fact's.
+    pub joint: Vec<Taken>,
 }
 
 impl Buffers {
@@ -282,6 +284,7 @@ impl Buffers {
             save_pending: false,
             saved_mismatch: false,
             taken: Vec::new(),
+            joint: Vec::new(),
         }
     }
 
