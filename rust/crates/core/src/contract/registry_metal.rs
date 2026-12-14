@@ -10343,6 +10343,7 @@ pub mod row_wide_records {
         #[test]
         fn the_wide_rows_cover_every_symbol() {
             let records = records();
+            assert_eq!(crate::contract::registry::check_metal(&records, true), 0);
             assert_eq!(records.len(), 36);
             assert!(records.iter().all(|r| r.threads == 64 && r.reserved == 64));
             assert!(
@@ -10474,6 +10475,7 @@ pub mod nemotron_ssd_records {
         #[test]
         fn the_ssd_records_are_whole() {
             let records = records();
+            assert_eq!(crate::contract::registry::check_metal(&records, true), 0);
             assert_eq!(records.len(), 5);
             assert!(records.iter().all(|r| r.threads == 256 && r.reserved == 256));
         }
@@ -10654,6 +10656,7 @@ pub mod nemotron_prompt_mask_records {
         #[test]
         fn the_masked_prompts_cover_every_variant() {
             assert_eq!(records().len(), 19);
+            assert_eq!(crate::contract::registry::check_metal(&records(), true), 0);
         }
     }
 }
@@ -11056,6 +11059,7 @@ pub mod q27_stack_records {
         #[test]
         fn the_stack_stays_within_the_qk_envelope() {
             let records = records();
+            assert_eq!(crate::contract::registry::check_metal(&records, true), 0);
             assert_eq!(records.len(), 48);
             for r in &records {
                 if r.name.ends_with("tf_qk") {
@@ -11286,6 +11290,7 @@ pub mod nemotron_attention_records {
         #[test]
         fn the_nemotron_attention_records_are_whole() {
             let records = records();
+            assert_eq!(crate::contract::registry::check_metal(&records, true), 0);
             assert_eq!(records.len(), 26);
             assert_eq!(records.iter().filter(|r| r.unbuildable).count(), 8);
         }
@@ -11380,6 +11385,8 @@ pub mod delta_slots_records {
         #[test]
         fn the_slot_and_column_tables_are_whole() {
             assert_eq!(records().len(), 5);
+            assert_eq!(crate::contract::registry::check_metal(&records(), true), 0);
+            assert_eq!(crate::contract::registry::check_metal(&columns(), true), 0);
             assert_eq!(columns().len(), 3);
         }
     }
@@ -11793,6 +11800,7 @@ pub mod idol_records {
         #[test]
         fn the_idol_launches_are_whole() {
             assert_eq!(records().len(), 24 + 9 + 8 + 10);
+            assert_eq!(crate::contract::registry::check_metal(&records(), true), 0);
         }
     }
 }
@@ -12315,6 +12323,7 @@ pub mod inkling2_vision_metal_records {
         #[test]
         fn the_vision_tower_records_are_whole() {
             let records = records();
+            assert_eq!(crate::contract::registry::check_metal(&records, true), 0);
             assert_eq!(records.len(), 26);
             for r in &records {
                 if r.name.contains("ik2_gemm_") && !r.name.ends_with("_rows") {
