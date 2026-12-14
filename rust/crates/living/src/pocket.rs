@@ -148,6 +148,77 @@ impl Buffers {
     }
 }
 
+/// The host a pocket uploads its rows to.
+///
+/// Upstream: `pocket.zig:387  upload`'s `host` parameter (its `pocket` and
+/// `pocketSwiglu` calls).
+pub trait PocketHost {
+    /// Why an upload failed.
+    type Error;
+
+    /// Slot `layer`'s neurons into the forward: relu^2 as u.
+    ///
+    /// # Errors
+    /// The host's refusal.
+    fn pocket(
+        &mut self,
+        layer: u32,
+        up: &[f32],
+        down: &[f32],
+        used: usize,
+    ) -> Result<(), Self::Error>;
+
+    /// SwiGLU as its gate rows and up rows u / sharp.
+    ///
+    /// # Errors
+    /// The host's refusal.
+    fn pocket_swiglu(
+        &mut self,
+        layer: u32,
+        gate: &[f32],
+        up: &[f32],
+        down: &[f32],
+        used: usize,
+    ) -> Result<(), Self::Error>;
+}
+
+impl Buffers {
+    /// Slot `slot`'s neurons into the forward.
+    ///
+    /// Upstream: `pocket.zig:387  pub fn upload`. The family's `swiglu` flag and
+    /// `sharp` scale are parameters here.
+    ///
+    /// # Errors
+    /// The host's refusal.
+    pub fn upload<H: PocketHost>(
+        &mut self,
+        host: &mut H,
+        layer: u32,
+        slot: usize,
+        swiglu: bool,
+        sharp: f32,
+    ) -> Result<(), H::Error> {
+        let n = self.neurons * self.hidden;
+        if swiglu {
+            crate::neuron::up_row(sharp, &self.up[slot * n..][..n], &mut self.scratch[..n]);
+            host.pocket_swiglu(
+                layer,
+                &self.gate[slot * n..][..n],
+                &self.scratch[..n],
+                &self.down[slot * n..][..n],
+                self.used[slot],
+            )
+        } else {
+            host.pocket(
+                layer,
+                &self.up[slot * n..][..n],
+                &self.down[slot * n..][..n],
+                self.used[slot],
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +282,50 @@ mod tests {
         };
         buffers.taken.push(taken);
         assert_eq!(buffers.taken[0].key, Key::Reply);
+
+        #[derive(Default)]
+        struct Recorder {
+            calls: Vec<(u32, Vec<f32>, Vec<f32>, usize)>,
+        }
+        impl PocketHost for Recorder {
+            type Error = ();
+            fn pocket(
+                &mut self,
+                layer: u32,
+                up: &[f32],
+                down: &[f32],
+                used: usize,
+            ) -> Result<(), ()> {
+                self.calls.push((layer, up.to_vec(), down.to_vec(), used));
+                Ok(())
+            }
+            fn pocket_swiglu(
+                &mut self,
+                layer: u32,
+                gate: &[f32],
+                up: &[f32],
+                down: &[f32],
+                used: usize,
+            ) -> Result<(), ()> {
+                assert_eq!(gate.len(), up.len());
+                self.calls.push((layer, up.to_vec(), down.to_vec(), used));
+                Ok(())
+            }
+        }
+        let mut buffers = Buffers::new(2, 3, 1);
+        buffers.up[..6].fill(8.0);
+        buffers.used[0] = 2;
+        let mut host = Recorder::default();
+        buffers
+            .upload(&mut host, 7, 0, false, 16.0)
+            .expect("uploaded");
+        assert_eq!(host.calls[0].0, 7);
+        assert_eq!(host.calls[0].1, [8.0; 6]);
+        assert_eq!(host.calls[0].3, 2);
+        buffers
+            .upload(&mut host, 8, 0, true, 16.0)
+            .expect("uploaded");
+        assert_eq!(host.calls[1].1, [0.5; 6]);
+        assert_eq!(buffers.scratch[..6], [0.5; 6]);
     }
 }

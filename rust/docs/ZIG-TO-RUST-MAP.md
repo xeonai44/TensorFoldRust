@@ -6994,3 +6994,9 @@ Gate: living 10 / 0, workspace 2633 / 0, strict all-target clippy clean, check c
 `living/neuron.zig` (the pure functions) → `crates/living/src/neuron.rs`: a pocket neuron's activation -- the logistic, SiLU and tanh-form GELU, the activation kinds (relu^2, SwiGLU, gated GELU), `act` (the kind at input z with its gate zz), and the gate/up row conversions (`gate_row`, `up_row`, `from_up`), the family's `Neuron` config flattened into the kind and the sharp scale. Upstream's walk is mirrored (a SwiGLU neuron written as sharp u fires as relu^2 within 1e-6), plus the row round trip.
 
 Gate: living 11 / 0, workspace 2634 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-sixty-ninth tranche of the synced census -- the pocket upload seam)
+
+`living/pocket.zig` (`upload`) → `crates/living/src/pocket.rs`: the host seam -- the `PocketHost` trait (pocket and pocket_swiglu) standing in for Zig's `host: anytype`, and `Buffers::upload` (the slot's up/down rows, the SwiGLU up row written into scratch as u / sharp beside the gate rows, or the plain u, then the host call with the layer and used count). The family's `swiglu` flag and `sharp` scale are parameters. The port's walk records both calls and checks the sharpened scratch.
+
+Gate: living 11 / 0, workspace 2634 / 0, strict all-target clippy clean, check clean, doc clean.
