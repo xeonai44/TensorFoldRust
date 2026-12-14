@@ -9028,3 +9028,762 @@ mod join_tests {
         );
     }
 }
+
+/// Upstream: `hy4_experts_records.zig`.
+pub mod hy4_experts_records {
+    use super::*;
+
+    /// Upstream: `hy4_experts_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 3] {
+        [
+            MetalLaunch {
+                name: "hy4 units affine_mm q4 map-ignored-glu tf_affine_gather_glu_32",
+                threads: 128,
+                tg_memory: 9728,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units affine_mm q8 mlx-sigmoid tf_affine_gather_glu_32",
+                threads: 128,
+                tg_memory: 9728,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units affine_mm q8 map-ignored-scatter tf_affine_gather_scatter_32",
+                threads: 128,
+                tg_memory: 9728,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `hy4_rows_records.zig`.
+pub mod hy4_rows_records {
+    use super::*;
+
+    /// Upstream: `hy4_rows_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 15] {
+        [
+            MetalLaunch {
+                name: "hy4 rows tf_hy4_rows_r2_q4",
+                threads: 128,
+                tg_memory: 0,
+                m1: 384,
+                m2: 384,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 rows tf_hy4_rows_r2_q8",
+                threads: 128,
+                tg_memory: 0,
+                m1: 384,
+                m2: 384,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 rows bad-tail tf_hy4_rows_r2_q4",
+                threads: 128,
+                tg_memory: 0,
+                m1: 384,
+                m2: 384,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 rows tf_hy4_argmax",
+                threads: 1024,
+                tg_memory: 256,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 rows bad-tie tf_hy4_argmax",
+                threads: 1024,
+                tg_memory: 256,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 rows bad-nan tf_hy4_argmax",
+                threads: 1024,
+                tg_memory: 256,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 engram tf_hy4_engram_lookup",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 engram bad-scale tf_hy4_engram_lookup",
+                threads: 32,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 engram tf_hy4_engram_apply",
+                threads: 128,
+                tg_memory: 80,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 engram bad-gain tf_hy4_engram_apply",
+                threads: 128,
+                tg_memory: 80,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 engram tf_hy4_engram_gather",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 engram bad-group tf_hy4_engram_gather",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 embed_norm tf_embed_b4_g64",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 embed_norm tf_embed_b8_g64",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 embed_norm bad-round tf_embed_b4_g64",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+#[cfg(test)]
+mod metal_hy4_experts_records {
+    use super::*;
+
+    #[test]
+    fn the_metal_batch_is_whole() {
+        assert_eq!(hy4_experts_records::records().len(), 3);
+        assert_eq!(hy4_rows_records::records().len(), 15);
+    }
+}
+
+/// Upstream: `hy4_lane_records.zig`.
+pub mod hy4_lane_records {
+    use super::*;
+
+    /// The served widths `[n, k, K splits]`: the dense projections, then the
+    /// q/kv inputs and the queries at 64 and 32 heads.
+    ///
+    /// Upstream: `hy4_lane_records.zig:6  pub const shapes`.
+    pub const SHAPES: [[u32; 3]; 11] = [
+        [3072, 16384, 8],
+        [3072, 8192, 8],
+        [1536, 3072, 4],
+        [3072, 1536, 2],
+        [13824, 3072, 4],
+        [3072, 13824, 8],
+        [120832, 3072, 4],
+        [17984, 3072, 4],
+        [9792, 3072, 4],
+        [16384, 1024, 2],
+        [8192, 1024, 2],
+    ];
+
+    /// Reg threadgroup bytes: later splits' 16 x 32 fp32 partials, plus
+    /// inline sums' K splits x groups a split x 16 rows.
+    #[cfg(test)]
+    fn reg_bytes(k: u32, sk: u32, sums: bool) -> u32 {
+        let groups = k / 64;
+        (sk - 1) * 2048
+            + if sums {
+                sk * groups.div_ceil(sk) * 16 * 4
+            } else {
+                0
+            }
+    }
+
+    /// Upstream: `hy4_lane_records.zig:17  pub const records`.
+    pub fn records() -> [MetalLaunch; 66] {
+        [
+            MetalLaunch {
+                name: "hy4 units lane q4 n3072 k16384 sk8 tf_lane_reg",
+                threads: 256,
+                tg_memory: 14336,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n3072 k16384 sk8 inline tf_lane_reg",
+                threads: 256,
+                tg_memory: 30720,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n3072 k16384 sk8 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n3072 k8192 sk8 tf_lane_reg",
+                threads: 256,
+                tg_memory: 14336,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n3072 k8192 sk8 inline tf_lane_reg",
+                threads: 256,
+                tg_memory: 22528,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n3072 k8192 sk8 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n1536 k3072 sk4 tf_lane_reg",
+                threads: 128,
+                tg_memory: 6144,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n1536 k3072 sk4 inline tf_lane_reg",
+                threads: 128,
+                tg_memory: 9216,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n1536 k3072 sk4 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n3072 k1536 sk2 tf_lane_reg",
+                threads: 64,
+                tg_memory: 2048,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n3072 k1536 sk2 inline tf_lane_reg",
+                threads: 64,
+                tg_memory: 3584,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n3072 k1536 sk2 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n13824 k3072 sk4 tf_lane_reg",
+                threads: 128,
+                tg_memory: 6144,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n13824 k3072 sk4 inline tf_lane_reg",
+                threads: 128,
+                tg_memory: 9216,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n13824 k3072 sk4 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n3072 k13824 sk8 tf_lane_reg",
+                threads: 256,
+                tg_memory: 14336,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n3072 k13824 sk8 inline tf_lane_reg",
+                threads: 256,
+                tg_memory: 28160,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n3072 k13824 sk8 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n120832 k3072 sk4 tf_lane_reg",
+                threads: 128,
+                tg_memory: 6144,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n120832 k3072 sk4 inline tf_lane_reg",
+                threads: 128,
+                tg_memory: 9216,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n120832 k3072 sk4 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n17984 k3072 sk4 tf_lane_reg",
+                threads: 128,
+                tg_memory: 6144,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n17984 k3072 sk4 inline tf_lane_reg",
+                threads: 128,
+                tg_memory: 9216,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n17984 k3072 sk4 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n9792 k3072 sk4 tf_lane_reg",
+                threads: 128,
+                tg_memory: 6144,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n9792 k3072 sk4 inline tf_lane_reg",
+                threads: 128,
+                tg_memory: 9216,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n9792 k3072 sk4 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n16384 k1024 sk2 tf_lane_reg",
+                threads: 64,
+                tg_memory: 2048,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n16384 k1024 sk2 inline tf_lane_reg",
+                threads: 64,
+                tg_memory: 3072,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n16384 k1024 sk2 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n8192 k1024 sk2 tf_lane_reg",
+                threads: 64,
+                tg_memory: 2048,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n8192 k1024 sk2 inline tf_lane_reg",
+                threads: 64,
+                tg_memory: 3072,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q4 n8192 k1024 sk2 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n3072 k16384 sk8 tf_lane_reg",
+                threads: 256,
+                tg_memory: 14336,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n3072 k16384 sk8 inline tf_lane_reg",
+                threads: 256,
+                tg_memory: 30720,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n3072 k16384 sk8 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n3072 k8192 sk8 tf_lane_reg",
+                threads: 256,
+                tg_memory: 14336,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n3072 k8192 sk8 inline tf_lane_reg",
+                threads: 256,
+                tg_memory: 22528,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n3072 k8192 sk8 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n1536 k3072 sk4 tf_lane_reg",
+                threads: 128,
+                tg_memory: 6144,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n1536 k3072 sk4 inline tf_lane_reg",
+                threads: 128,
+                tg_memory: 9216,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n1536 k3072 sk4 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n3072 k1536 sk2 tf_lane_reg",
+                threads: 64,
+                tg_memory: 2048,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n3072 k1536 sk2 inline tf_lane_reg",
+                threads: 64,
+                tg_memory: 3584,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n3072 k1536 sk2 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n13824 k3072 sk4 tf_lane_reg",
+                threads: 128,
+                tg_memory: 6144,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n13824 k3072 sk4 inline tf_lane_reg",
+                threads: 128,
+                tg_memory: 9216,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n13824 k3072 sk4 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n3072 k13824 sk8 tf_lane_reg",
+                threads: 256,
+                tg_memory: 14336,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n3072 k13824 sk8 inline tf_lane_reg",
+                threads: 256,
+                tg_memory: 28160,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n3072 k13824 sk8 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n120832 k3072 sk4 tf_lane_reg",
+                threads: 128,
+                tg_memory: 6144,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n120832 k3072 sk4 inline tf_lane_reg",
+                threads: 128,
+                tg_memory: 9216,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n120832 k3072 sk4 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n17984 k3072 sk4 tf_lane_reg",
+                threads: 128,
+                tg_memory: 6144,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n17984 k3072 sk4 inline tf_lane_reg",
+                threads: 128,
+                tg_memory: 9216,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n17984 k3072 sk4 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n9792 k3072 sk4 tf_lane_reg",
+                threads: 128,
+                tg_memory: 6144,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n9792 k3072 sk4 inline tf_lane_reg",
+                threads: 128,
+                tg_memory: 9216,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n9792 k3072 sk4 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n16384 k1024 sk2 tf_lane_reg",
+                threads: 64,
+                tg_memory: 2048,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n16384 k1024 sk2 inline tf_lane_reg",
+                threads: 64,
+                tg_memory: 3072,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n16384 k1024 sk2 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n8192 k1024 sk2 tf_lane_reg",
+                threads: 64,
+                tg_memory: 2048,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n8192 k1024 sk2 inline tf_lane_reg",
+                threads: 64,
+                tg_memory: 3072,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "hy4 units lane q8 n8192 k1024 sk2 tf_lane_sums",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// The materialized rows follow the shapes and the register formula.
+        #[test]
+        fn the_lane_rows_follow_the_shapes() {
+            let records = records();
+            assert_eq!(records.len(), SHAPES.len() * 2 * 3);
+            for (i, s) in SHAPES.iter().enumerate() {
+                let row = records[3 * i];
+                assert_eq!(row.threads, 32 * s[2]);
+                assert_eq!(row.tg_memory, reg_bytes(s[1], s[2], false));
+                assert_eq!(records[3 * i + 1].tg_memory, reg_bytes(s[1], s[2], true));
+            }
+        }
+    }
+}
+
+/// Upstream: `hy4_records.zig`.
+pub mod hy4_records {
+    use super::*;
+
+    /// Upstream: `hy4_records.zig:2  pub const metal`.
+    pub fn metal() -> Vec<MetalLaunch> {
+        let mut out = hy4_index_records::records().to_vec();
+        out.extend_from_slice(&hy4_project_records::records());
+        out.extend_from_slice(&hy4_attend_records::records());
+        out.extend_from_slice(&hy4_nax_records::records());
+        out.extend_from_slice(&hy4_ihc_records::records());
+        out.extend_from_slice(&hy4_route_records::records());
+        out.extend_from_slice(&hy4_experts_records::records());
+        out.extend_from_slice(&hy4_rows_records::records());
+        out.extend_from_slice(&hy4_lane_records::records());
+        out
+    }
+}
+
+#[cfg(test)]
+mod hy4_join_tests {
+    use super::*;
+
+    /// The join holds every group once.
+    #[test]
+    fn the_hy4_join_is_whole() {
+        assert_eq!(
+            hy4_records::metal().len(),
+            hy4_index_records::records().len()
+                + hy4_project_records::records().len()
+                + hy4_attend_records::records().len()
+                + hy4_nax_records::records().len()
+                + hy4_ihc_records::records().len()
+                + hy4_route_records::records().len()
+                + hy4_experts_records::records().len()
+                + hy4_rows_records::records().len()
+                + hy4_lane_records::records().len()
+        );
+    }
+}
