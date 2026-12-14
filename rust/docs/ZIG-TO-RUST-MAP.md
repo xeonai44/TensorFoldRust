@@ -6964,3 +6964,9 @@ Gate: core 645 / 0, workspace 2630 / 0, strict all-target clippy clean, check cl
 `living/pocket_clock.zig` → `crates/living/src/pocket_clock.rs`: where a pocket lesson's round spends its time -- the five phases (read, fit, values, judge, check), the pass/row count, the clock (per-phase seconds, passes and rows, the round number) with `add` (one phase's step) and `end` (the round's line, then the reset with the next round), and `now` (the system clock's seconds; Rust has no suspend-aware clock). Upstream has no walk; the port adds one (the accumulation and the reset).
 
 Gate: living 8 / 0, workspace 2631 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-sixty-fourth tranche of the synced census -- the pocket shrink half)
+
+`living/pocket_shrink.zig` (the action and state half) → `crates/living/src/pocket_shrink.rs`: a provisional removal's action (none, next, keep, restore) and state (the staged position, the pending flag, the used count and the saved input row) with `reset`; `act` needs the Pocket owner, which is not ported yet. Upstream has no walk; the port adds one (the reset leaves the saved row and count).
+
+Gate: living 9 / 0, workspace 2632 / 0, strict all-target clippy clean, check clean, doc clean.
