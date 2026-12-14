@@ -7252,3 +7252,9 @@ Gate: living 28 / 0, workspace 2698 / 0, strict all-target clippy clean, check c
 `living/pocket_fit.zig` → `crates/living/src/pocket_fit.rs`: a pocket neuron's input weights by Adam on squared hinges -- the margin, steps and rate, the read-row kinds and the fit summary, bf16 widening with the lane-ordered dot/axpy/norm helpers (Zig's four-accumulator order kept), `fit_layer` (a slot's rows side by side), and `fit`: the scale, the per-kind counts, the fresh direction from the fact mean less the silent rows' mean, the fixed rows' twice-run Gram-Schmidt, the per-kind weighted hinge gradients, Adam with bias correction, the projection of each step off the fixed span, and the final summary with `u` scaled back. Rust owns the buffers, so Zig's allocator and its failure path (zeroed weights, a saturated `fires`) are gone; the eight-argument signatures are grouped into `SlotRows` and `FitSettings`. Upstream's seeded-PRNG walk is mirrored with a documented deterministic stand-in.
 
 Gate: living 29 / 0, workspace 2699 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fifth tranche of the synced census -- the causal placement selection)
+
+`living/pocket_locate.zig` (its selection and state) → `crates/living/src/pocket_locate.rs`: the placement's floor, ceiling and question count, the probe's layer/row, the per-lesson state, and `select` -- largest positive drops first, at least two and at most ten layers, ties to the earlier layer, non-finite scores refused and a pocket below the floor refused; a `LocateError` enum implements `Error`. `logit`, `answers` and `once` read the owner and the trainer and follow with them. Upstream's selection walk is mirrored; the probe half of the same test needs the owner.
+
+Gate: living 30 / 0, workspace 2700 / 0, strict all-target clippy clean, check clean, doc clean.
