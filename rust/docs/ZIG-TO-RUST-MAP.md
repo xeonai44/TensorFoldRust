@@ -7465,3 +7465,9 @@ Gate: living 59 / 0, workspace 2734 / 0, strict all-target clippy clean, check c
 `living/pocket.zig`'s remaining read helpers → `crates/living/src/pocket.rs`: `kindFor` (a read row keyed by its own key, else steady or other) and `logSources` (each key's first neuron, its firing share by source -- answers, short and long wordings, held-out answers, conversations -- with the highest other-prompt read logged). The port adds walks for the kind mapping and the log over a labelled row.
 
 Gate: living 60 / 0, workspace 2735 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-thirty-seventh tranche of the synced census -- one joint state)
+
+`living/pocket_joint.zig`'s staging → `crates/living/src/pocket_joint.rs`: `Joint` no longer carries a lifetime -- its steady conversations and replayed answers are owned examples -- and `Buffers` holds one `Joint` instead of separate joint, output and answer lists, which `pocket_prefix` and `pocket_values` read through. The duplication is gone before `pocket_place.all` is written.
+
+Gate: living 60 / 0, workspace 2735 / 0, strict all-target clippy clean, check clean, doc clean.

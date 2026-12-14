@@ -427,12 +427,12 @@ where
         let at = (x.slot * p.neurons + x.neuron) * d;
         p.down[at..][..d].copy_from_slice(&vals[j * d..][..d]);
     }
-    for (j, x) in p.joint.iter().enumerate() {
+    for (j, x) in p.joint.joint.iter().enumerate() {
         let at = (x.slot * p.neurons + x.neuron) * d;
         p.down[at..][..d].copy_from_slice(&vals[(taken + j) * d..][..d]);
     }
-    for j in 0..taken + p.joint.len() {
-        let x = if j < taken { p.taken[j] } else { p.joint[j - taken] };
+    for j in 0..taken + p.joint.joint.len() {
+        let x = if j < taken { p.taken[j] } else { p.joint.joint[j - taken] };
         let layer = p.moe[x.slot] as u32;
         p.upload(
             host,
@@ -504,7 +504,7 @@ fn absorb<T: ValueTrainer>(
         p.values.joint += got.loss;
     } else {
         p.values.kept += got.loss;
-        let at = dr.which - p.answered.len() - p.joint_answers.len();
+        let at = dr.which - p.answered.len() - p.joint.joint_answers.len();
         p.values.keep_loss[at] = got.loss;
     }
     let n_taken = p.taken.len();
@@ -530,8 +530,8 @@ fn absorb<T: ValueTrainer>(
     // the earlier neurons on its subject, in the forward unscaled, pushed by
     // every answer whose subject row they read
     if masks[1] != 0 {
-        for jj in 0..p.joint.len() {
-            let x = p.joint[jj];
+        for jj in 0..p.joint.joint.len() {
+            let x = p.joint.joint[jj];
             let j = n_taken + jj;
             let l = p.moe[x.slot];
             let z = dot_bf16(p.up_at(x.slot, x.neuron), t.normed(l, sp.row(rows[1])));
@@ -564,7 +564,7 @@ where
     H: PocketHost<Error = <T as PackedTrainer>::Error>,
 {
     let d = p.hidden;
-    let k = p.taken.len() + p.joint.len();
+    let k = p.taken.len() + p.joint.joint.len();
     if p.values.judging {
         return judge_once(p, t, host, family);
     }
@@ -577,10 +577,10 @@ where
         p.values.prefixes = prefixes;
     }
     let take = BATCH.min(p.answered.len());
-    let joins = JOINT_BATCH.min(p.joint_answers.len());
+    let joins = JOINT_BATCH.min(p.joint.joint_answers.len());
     let keeps = KEEP_BATCH.min(p.keeps.len());
     // the answers to stay come after both
-    let kept_from = p.answered.len() + p.joint_answers.len();
+    let kept_from = p.answered.len() + p.joint.joint_answers.len();
     let mut drawn: Vec<Drawn> = Vec::with_capacity(take + joins + keeps);
     if p.values.keep_loss.len() != p.keeps.len() {
         p.values.keep_loss.clear();
@@ -605,10 +605,10 @@ where
                 &mut p.values.joint_order,
                 &mut p.values.joint_drawn,
                 &mut p.values.shuffles,
-                p.joint_answers.len(),
+                p.joint.joint_answers.len(),
             );
             which = p.answered.len() + e;
-            ex = p.joint_answers[e].as_example();
+            ex = p.joint.joint_answers[e].as_example();
             let subject = crate::pocket::key_row(&ex, Key::Subject);
             rows = [ex.decide as usize, subject.unwrap_or(0), 0];
             on = [false, subject.is_some(), false];
@@ -641,7 +641,7 @@ where
                 masks[x.key as usize] |= 1u64 << p.moe[x.slot];
             }
         }
-        for x in &p.joint {
+        for x in &p.joint.joint {
             if on[1] {
                 masks[1] |= 1u64 << p.moe[x.slot];
             }
@@ -765,7 +765,7 @@ where
     let loss = p.values.held_loss / p.held.len() as f32;
     p.values.judging = false;
     p.at = 0;
-    let k = p.taken.len() + p.joint.len();
+    let k = p.taken.len() + p.joint.joint.len();
     let mut vals = p.values.adam[..k * p.hidden].to_vec();
     if loss < p.values.best_held {
         p.values.best_held = loss;
