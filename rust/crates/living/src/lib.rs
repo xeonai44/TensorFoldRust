@@ -8,6 +8,7 @@ pub mod affine;
 pub mod choice;
 pub mod family;
 pub mod learn_shape;
+pub mod host;
 pub mod lesson_examples;
 pub mod lesson_route;
 pub mod memory;
