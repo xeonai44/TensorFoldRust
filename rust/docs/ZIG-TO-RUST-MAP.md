@@ -7459,3 +7459,9 @@ Gate: living 57 / 0, workspace 2732 / 0, strict all-target clippy clean, check c
 `living/pocket.zig`'s writes → `crates/living/src/pocket.rs`: `take` (a free neuron from the vacancy rule, the slot's count raised, the taken record, the up weights, the gate refreshed, the output zeroed, the fit summary logged, the fact rows staged in `pos`, and the learned record with its lesson and subject) and `find_keeps` (other answers where the subject neurons fire, each at its strongest row, kept as they were). The arguments are grouped into `FitInput`, `keeping` joins the owner, and a `VacancyError` carries the full-slot refusal. Two walks pin the taken record and the keeps.
 
 Gate: living 59 / 0, workspace 2734 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-thirty-sixth tranche of the synced census -- the read sources)
+
+`living/pocket.zig`'s remaining read helpers → `crates/living/src/pocket.rs`: `kindFor` (a read row keyed by its own key, else steady or other) and `logSources` (each key's first neuron, its firing share by source -- answers, short and long wordings, held-out answers, conversations -- with the highest other-prompt read logged). The port adds walks for the kind mapping and the log over a labelled row.
+
+Gate: living 60 / 0, workspace 2735 / 0, strict all-target clippy clean, check clean, doc clean.

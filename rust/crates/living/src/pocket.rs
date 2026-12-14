@@ -154,6 +154,20 @@ pub struct Refit {
     pub neuron: usize,
 }
 
+/// What read row `l` is to neurons keyed `key`: their own key rows as read,
+/// every other row one they stay silent on.
+///
+/// Upstream: `pocket.zig:70  pub fn kindFor`.
+pub fn kind_for(l: Label, key: Key) -> Kind {
+    if l.key == Some(key) {
+        l.kind
+    } else if l.kind == Kind::Steady {
+        Kind::Steady
+    } else {
+        Kind::Other
+    }
+}
+
 /// The subject's last token row, when it names one.
 ///
 /// Upstream: `pocket.zig:36  pub fn subjectRow`.
@@ -792,6 +806,51 @@ impl Buffers {
         }
     }
 
+    /// Logs each key's first neuron's firing share by source: answers, short
+    /// and long wordings, held-out answers.
+    ///
+    /// Upstream: `pocket.zig:423  pub fn logSources`.
+    pub fn log_sources(&self, d: usize, m: usize, kinds: &[Kind]) {
+        let n = self.slots();
+        for x in &self.taken {
+            if x.neuron + 1 != self.used[x.slot] {
+                continue;
+            }
+            let k = x.key as usize;
+            let mut on = [0usize; 5];
+            let mut all = [0usize; 5];
+            // the highest it reads on another prompt in a conversation
+            let mut quiet_most: f32 = f32::NEG_INFINITY;
+            let u = self.up_at(x.slot, x.neuron);
+            for (l, i) in self.labels.iter().zip(0..) {
+                let kind = kinds[k * m + i];
+                let ex = self.pick_read(l.ex as usize).expect("a labelled read").ex;
+                let at = (i * n + x.slot) * d;
+                if kind == Kind::Steady && ex.context > 0 {
+                    quiet_most = quiet_most.max(crate::pocket_fit::dot_bf16(u, &self.rows[at..][..d]));
+                }
+                if kind != Kind::Fact && kind != Kind::Held {
+                    continue;
+                }
+                let src: usize = if ex.context > 0 {
+                    4
+                } else if (l.ex as usize) < self.answered.len() {
+                    0
+                } else if (l.ex as usize) < self.answered.len() + self.prompts.len() {
+                    if ex.ids.len() > 60 { 2 } else { 1 }
+                } else {
+                    3
+                };
+                all[src] += 1;
+                on[src] += (crate::pocket_fit::dot_bf16(u, &self.rows[at..][..d]) >= 0.5) as usize;
+            }
+            eprintln!(
+                "slide pocket: layer {} at the {:?} fires on answers {}/{}, short wordings {}/{}, long ones {}/{}, held-out {}/{}, in a conversation {}/{} (other prompts there at most {:.2})",
+                self.moe[x.slot], x.key, on[0], all[0], on[1], all[1], on[2], all[2], on[3], all[3], on[4], all[4], quiet_most
+            );
+        }
+    }
+
     /// Takes neuron `k` of slot `j` for `key` with input weights `u`, the
     /// fit summary, and the row kinds.
     ///
@@ -928,6 +987,26 @@ fn legacy_candidate(l: usize, layers: usize, key: Key) -> bool {
 mod tests {
     use super::*;
 
+    /// A read row is keyed by its own key, else steady or other.
+    #[test]
+    fn the_read_kinds_follow_the_key() {
+        let l = Label {
+            kind: crate::pocket_fit::Kind::Held,
+            key: Some(Key::Subject),
+            ex: 0,
+            row: 0,
+        };
+        assert_eq!(kind_for(l, Key::Subject), crate::pocket_fit::Kind::Held);
+        assert_eq!(kind_for(l, Key::Reply), crate::pocket_fit::Kind::Other);
+        let st = Label {
+            kind: crate::pocket_fit::Kind::Steady,
+            key: None,
+            ex: 0,
+            row: 0,
+        };
+        assert_eq!(kind_for(st, Key::Reply), crate::pocket_fit::Kind::Steady);
+    }
+
     /// Taking a neuron records it and its fit's fact rows.
     #[test]
     fn taking_a_neuron_records_it() {
@@ -985,6 +1064,7 @@ mod tests {
             row: 1,
         });
         b.find_keeps(1, &crate::families::NEMOTRON_H);
+        b.log_sources(1, b.labels.len(), &[crate::pocket_fit::Kind::Fact, crate::pocket_fit::Kind::None]);
         assert_eq!(b.keeps.len(), 1);
         assert_eq!(b.keeps[0].row, 1);
         assert_eq!(b.keeps[0].ex.ids, ids);
