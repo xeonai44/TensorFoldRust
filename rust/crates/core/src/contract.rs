@@ -10,6 +10,7 @@ pub mod fatbin_zstd;
 pub mod gates;
 pub mod limits;
 pub mod measurements;
+pub mod reference_threads;
 pub mod registry;
 pub mod registry_cuda_sets;
 pub mod registry_extra;
