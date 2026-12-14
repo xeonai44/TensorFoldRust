@@ -897,3 +897,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** `qwen4_130_sm121::usage(name: &str)` finds the row at runtime and panics when it is absent, with upstream's message; every other SM keeps `Usage::default()`. The Rust `Row` keeps upstream's name plus one usage, not a five-SM `Override`.
 
 **Consequences:** Callers in the record tables pass literal names, so a typo fails the first test that builds the table; a missing receipt cannot silently become zero usage. The panic is a programming error, not input-dependent, so it is not a `Result`.
+
+## ADR-054: The join resolver is keyed by upstream names
+
+**Context:** `registry_joins.zig` joins tables that the port keeps in different places: nested modules generated per Zig file, top-level functions in combined files (`registry_learning::cuda_132`, `registry_int4::cuda_133`), and joined `Vec`s rather than fixed arrays. A resolver keyed by Rust module layout would have to know every such placement.
+
+**Decision:** The generator keys its table by the upstream `(file stem, declaration)` pair. A ported table registers under its module name; a top-level function registers under the file named by the `Upstream:` doc immediately above it; a `Vec` return is a component with no known length. Components are normalized before matching (the generic `.records(registry.CudaRecord)` argument is dropped), and a join is emitted only when every component resolves and all share one element type. Its Rust return is `Vec<T>`.
+
+**Consequences:** The resolver follows the Zig source rather than the Rust layout, so moving a table between Rust files does not change which joins resolve, and an unported table simply blocks its join. The length walk still proves a join holds exactly its components even when a component's length is only known at runtime.
