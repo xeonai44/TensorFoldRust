@@ -7338,3 +7338,11 @@ Gate: living 39 / 0, workspace 2714 / 0, strict all-target clippy clean, check c
 `living/pocket_read.zig`'s planning → `crates/living/src/pocket_read.rs`: `plan` (the reply, subject and value rows labelled, every other row either a left-free subject row or one to stay silent on, with a conversation's rows read every `every`-th and Zig's short-circuit modulus kept) and `keep` (a labelled row's normalized inputs at every learned layer staged into the rows, then the label) behind a `ReadTrainer` seam. `again`, `once` and `tapOne` follow with the trainer's taps. The port adds a walk over the planned labels and the kept rows.
 
 Gate: living 40 / 0, workspace 2715 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-eighteenth tranche of the synced census -- the read phase)
+
+`living/pocket.zig`'s lesson phase → `crates/living/src/pocket.rs`: the `Phase` enum and `next` (the values state's restart follows with `pocket_values`), and the `Seen` read state.
+
+`living/pocket_read.zig`'s phase → `crates/living/src/pocket_read.rs`: `Seen` (fingerprints, the weights' digest, whether the read was whole, the conversations), the `ReadPass` seam (pass spans, whether tapping exists, the tapped rows), the byte-exact Wyhash of an example and of the pocket's weights, `again` (rows kept only when the pocket and their list are as found), `tap_one` (planned rows stable-sorted, a shared row tapped once, the trainer's taps staged per label) and `once` (examples batched to a pass, conversation rows primed by taps, every planned row kept and each example fingerprinted). The `TF_SLIDE_TAP_CHECK` diagnostic is noted as unported. The walk drives both the packed and the tapped path and then `again`'s keep and reset.
+
+Gate: living 41 / 0, workspace 2716 / 0, strict all-target clippy clean, check clean, doc clean.
