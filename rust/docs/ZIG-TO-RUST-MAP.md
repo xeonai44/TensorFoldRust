@@ -7398,3 +7398,9 @@ Gate: living 49 / 0, workspace 2724 / 0, strict all-target clippy clean, check c
 `living/pocket_forget.zig`'s snapshot → `crates/living/src/pocket_forget.rs`: `Kept` (whether a delete is held or a put-back is stale, the changed slots, their saved up/down/gate rows and counts, the learned records and the marks) with `clear`, and the three readers `pending`, `stale` and `settle`. The cut and put-back (`forget`, `cut`, `settled`, `unforget`) follow with the host seam. The port adds a walk over the snapshot's readers and its clearing.
 
 Gate: living 50 / 0, workspace 2725 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-twenty-sixth tranche of the synced census -- the delete and put-back)
+
+`living/pocket_forget.zig`'s cut and put-back → `crates/living/src/pocket_forget.rs`: `forget` (the snapshot, the held-neuron scan, the records and marks saved, the snapshot invalidated, the cut, and a whole put-back when it fails), `cut` (input and gate rows zeroed, the learned records removed with their lessons retired, the layer rounded twice and refused if it moves, free top neurons trimmed, the layer uploaded) and `unforget` (the bit-for-bit restore, every layer uploaded with the first failure kept as stale). A `ForgetHost` joins the load and upload seams, and `ForgetError<E>` implements `Error`. The walk exercises a delete and its put-back over a fake host.
+
+Gate: living 51 / 0, workspace 2726 / 0, strict all-target clippy clean, check clean, doc clean.

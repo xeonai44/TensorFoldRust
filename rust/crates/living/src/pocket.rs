@@ -321,6 +321,12 @@ impl Buffers {
         &mut self.up[(slot * self.neurons + n) * d..][..d]
     }
 
+    /// Neuron `n` of `slot`'s gate row, mutably.
+    pub fn gate_at_mut(&mut self, slot: usize, n: usize) -> &mut [f32] {
+        let d = self.hidden;
+        &mut self.gate[(slot * self.neurons + n) * d..][..d]
+    }
+
     /// Neuron `n` of `slot`'s gate row.
     pub fn gate_at(&self, slot: usize, n: usize) -> &[f32] {
         let d = self.hidden;
