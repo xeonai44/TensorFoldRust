@@ -7,4 +7,5 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+serde_json = "1"
 tensorfold-core = { path = "../core" }
