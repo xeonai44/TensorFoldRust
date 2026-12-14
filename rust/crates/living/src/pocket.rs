@@ -32,6 +32,19 @@ pub enum Mode {
     Both,
 }
 
+/// Where a lesson is.
+///
+/// Upstream: `pocket.zig`'s `phase` field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Phase {
+    Read,
+    Fit,
+    Values,
+    Check,
+    #[default]
+    Done,
+}
+
 /// Neurons a fact takes, at the layers that tell its questions apart best.
 ///
 /// Upstream: `pocket.zig:26  const per_fact`.
@@ -191,6 +204,10 @@ pub struct Buffers {
     pub silencing: bool,
     /// [read, slots, D]: each read row's inputs at every slot.
     pub rows: Vec<u16>,
+    /// What the last read phase read.
+    pub read: crate::pocket_read::Seen,
+    /// Where the lesson is.
+    pub phase: Phase,
     /// The key mode as asked.
     pub mode: Mode,
     /// Some neurons before the answer's value.
@@ -239,6 +256,8 @@ impl Buffers {
             strict: true,
             silencing: false,
             rows: Vec::new(),
+            read: crate::pocket_read::Seen::default(),
+            phase: Phase::Done,
             mode: Mode::Auto,
             valuing: false,
             save_pending: false,
@@ -373,6 +392,15 @@ impl Buffers {
         }
         let on = (rest * named + asked / 2) / asked;
         [rest - on, on, on_value]
+    }
+
+    /// Moves to `phase`, rewinding the read cursor (the values state's
+    /// restart follows with `pocket_values`).
+    ///
+    /// Upstream: `pocket.zig:318  pub fn next`.
+    pub fn next(&mut self, phase: Phase) {
+        self.phase = phase;
+        self.at = 0;
     }
 
     /// The i-th read example, in the order the lesson lists them: its own

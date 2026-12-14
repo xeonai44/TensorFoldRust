@@ -4,15 +4,70 @@
 //! Partial port of `zig/src/living/pocket_read.zig` (232 lines): the row
 //! planning and keeping. `again` and `once` follow with the trainer's taps.
 
+use tensorfold_core::wyhash::Wyhash;
+
 use crate::lesson_examples::Example;
-use crate::pocket::{Buffers, Key, Label};
+use crate::pocket::{Buffers, Key, Label, Phase};
 use crate::pocket_fit::Kind;
+use crate::pocket_pack::{self as pack, PackedTrainer};
+use crate::train_mode::{Mode, Result as StepResult, Seq, Span};
 
 /// Every third row of another prompt is one the fact's neurons stay silent
 /// on.
 ///
 /// Upstream: `pocket_read.zig:13  const stride`.
 const STRIDE: usize = 3;
+
+/// Every eighth row of a conversation before a question, read with the first
+/// question asked after it.
+///
+/// Upstream: `pocket_read.zig:14  const sample`.
+const SAMPLE: usize = 8;
+
+/// What the last read phase read: each example's fingerprint, the pocket's
+/// weights then, whether it read to its end.
+///
+/// Upstream: `pocket_read.zig:17  pub const Seen`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    pub keys: Vec<u64>,
+    pub state: u64,
+    pub whole: bool,
+    /// The conversations whose own rows were read (each with its first
+    /// question).
+    pub talks: Vec<u64>,
+}
+
+/// An example and what it is to the fact, as one number.
+fn key(ex: &Example<'_>, kind: Kind) -> u64 {
+    let mut h = Wyhash::init(kind as u8 as u64);
+    for id in ex.ids {
+        h.update(&id.to_ne_bytes());
+    }
+    for v in [ex.start, ex.decide, ex.subject, ex.value, ex.context] {
+        h.update(&v.to_ne_bytes());
+    }
+    h.final_()
+}
+
+/// The pocket's weights as one number.
+fn state(p: &Buffers, swiglu: bool) -> u64 {
+    let mut h = Wyhash::init(0);
+    for field in [&p.up, &p.down] {
+        for v in field {
+            h.update(&v.to_ne_bytes());
+        }
+    }
+    for v in &p.used {
+        h.update(&(*v as u64).to_ne_bytes());
+    }
+    if swiglu {
+        for v in &p.gate {
+            h.update(&v.to_ne_bytes());
+        }
+    }
+    h.final_()
+}
 
 /// A read row: its place in its example and what it is to the fact.
 ///
@@ -28,6 +83,55 @@ pub trait ReadTrainer {
     /// The rows staged for `layer` at read row `row`, as the forward
     /// normalized them.
     fn normed(&self, layer: usize, row: usize) -> &[u16];
+}
+
+/// The trainer surface a whole read phase uses.
+pub trait ReadPass: ReadTrainer + PackedTrainer {
+    /// The pass spans, one a sequence.
+    fn pass_spans(&self) -> &[Span];
+
+    /// Whether the trainer can tap rows (upstream's `@hasDecl`).
+    fn tapping(&self) -> bool {
+        false
+    }
+
+    /// The normalized rows a tap reads: `want`'s rows over `moe`'s layers.
+    ///
+    /// # Errors
+    /// The trainer's refusal.
+    fn tap_rows(
+        &mut self,
+        ids: &[u32],
+        context: usize,
+        want: &[u32],
+        moe: &[usize],
+        out: &mut [u16],
+    ) -> Result<(), Self::Error>;
+}
+
+/// Whether a lesson begun again keeps the last read's rows: all of them when
+/// the pocket and their list are as it found; returns how many.
+///
+/// Upstream: `pocket_read.zig:34  pub fn again`.
+pub fn again(p: &mut Buffers, swiglu: bool) -> usize {
+    let now = state(p, swiglu);
+    if p.read.whole && p.read.state == now {
+        let same = p.read.keys.iter().enumerate().all(|(i, k)| {
+            p.pick_read(i)
+                .map(|got| key(&got.ex, got.kind) == *k)
+                .unwrap_or(false)
+        });
+        if same {
+            let kept = p.read.keys.len();
+            p.read.whole = false;
+            return kept;
+        }
+    }
+    p.read.keys.clear();
+    p.read.talks.clear();
+    p.read.state = now;
+    p.read.whole = false;
+    0
 }
 
 /// Plans one example's read rows: its reply, subject and value rows, then
@@ -164,6 +268,127 @@ pub fn keep<T: ReadTrainer>(p: &mut Buffers, t: &T, r: usize, l: Label) {
     p.labels.push(l);
 }
 
+/// One conversation example read by the trainer's taps.
+///
+/// Upstream: `pocket_read.zig:109  fn tapOne`. The `TF_SLIDE_TAP_CHECK`
+/// diagnostic is not ported.
+///
+/// # Errors
+/// The trainer's refusal.
+pub fn tap_one<T: ReadPass>(
+    p: &mut Buffers,
+    t: &mut T,
+    ex: &Example<'_>,
+    kind: Kind,
+    which: u32,
+) -> Result<(), T::Error> {
+    let mut h = Wyhash::init(0);
+    for id in &ex.ids[..ex.context as usize] {
+        h.update(&id.to_ne_bytes());
+    }
+    let talk = h.final_();
+    let fresh = !p.read.talks.contains(&talk);
+    if fresh {
+        p.read.talks.push(talk);
+    }
+    let mut rows = Vec::new();
+    plan(
+        p,
+        ex,
+        kind,
+        which,
+        ex.context as usize,
+        if fresh { SAMPLE } else { 0 },
+        &mut rows,
+    );
+    rows.sort_by_key(|r| r.row);
+    // a row two labels share (a reply row that is also its value's) tapped
+    // once, read by both
+    let mut want: Vec<u32> = Vec::new();
+    for r in &rows {
+        if want.last() != Some(&r.row) {
+            want.push(r.row);
+        }
+    }
+    let per = p.moe.len() * p.hidden;
+    let mut got = vec![0u16; want.len() * per];
+    // the rows a pass reads: all but the last token, which only a pass's
+    // target reads
+    t.tap_rows(
+        &ex.ids[..ex.ids.len() - 1],
+        ex.context as usize,
+        &want,
+        &p.moe,
+        &mut got,
+    )?;
+    let mut at: usize = 0;
+    for r in rows {
+        while want[at] != r.row {
+            at += 1;
+        }
+        p.rows.extend_from_slice(&got[at * per..][..per]);
+        p.labels.push(r.l);
+    }
+    Ok(())
+}
+
+/// As many of the next examples as one pass holds, side by side (one in a
+/// conversation alone, by taps); then the fit; false while more remain.
+///
+/// Upstream: `pocket_read.zig:57  pub fn once`.
+///
+/// # Errors
+/// The trainer's refusal.
+pub fn once<T: ReadPass>(p: &mut Buffers, t: &mut T) -> Result<bool, T::Error> {
+    let per_pass = t.pass_spans().len();
+    let tapping = t.tapping();
+    let Some(first) = p.pick_read(p.at) else {
+        p.read.whole = true;
+        p.next(Phase::Fit);
+        return Ok(false);
+    };
+    let first_kind = first.kind;
+    if tapping && first.ex.context > 0 {
+        let ids = first.ex.ids.to_vec();
+        let ex = Example { ids: &ids, ..first.ex };
+        let which = p.at as u32;
+        tap_one(p, t, &ex, first_kind, which)?;
+        p.read.keys.push(key(&ex, first_kind));
+        p.at += 1;
+        return Ok(false);
+    }
+    let mut seqs: Vec<Seq<'_>> = Vec::with_capacity(per_pass);
+    let mut kinds: Vec<Kind> = Vec::with_capacity(per_pass);
+    while seqs.len() < per_pass {
+        let Some(got) = p.pick_read(p.at + seqs.len()) else {
+            break;
+        };
+        if tapping && got.ex.context > 0 {
+            break;
+        }
+        seqs.push(pack::seq(&got.ex));
+        kinds.push(got.kind);
+    }
+    let m = pack::fits(t, &seqs);
+    let mut out = vec![StepResult::default(); m];
+    t.pass(&seqs[..m], Mode::Keys, pack::TURN, &mut out[..m])?;
+    let mut rows = Vec::new();
+    for (i, kind) in kinds.iter().copied().enumerate().take(m) {
+        let got = p.pick_read(p.at + i).expect("a read example");
+        let ids = got.ex.ids.to_vec();
+        let ex = Example { ids: &ids, ..got.ex };
+        rows.clear();
+        plan(p, &ex, kind, (p.at + i) as u32, 0, 0, &mut rows);
+        for r in rows.iter().copied() {
+            let at = t.pass_spans()[i].at + r.row as usize;
+            keep(p, t, at, r.l);
+        }
+        p.read.keys.push(key(&ex, kind));
+    }
+    p.at += m;
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,4 +444,139 @@ mod tests {
         assert_eq!(p.labels.len(), 1);
         assert_eq!(p.rows, [7u16]);
     }
+
+    #[derive(Default)]
+    struct Fake {
+        spans: Vec<Span>,
+        normed: Vec<u16>,
+        taps: usize,
+        passes: Vec<usize>,
+    }
+
+    impl PackedTrainer for Fake {
+        type Error = ();
+
+        fn packs(&self) -> bool {
+            true
+        }
+
+        fn spans(&self) -> usize {
+            self.spans.len()
+        }
+
+        fn pack(&self) -> usize {
+            4
+        }
+
+        fn pass(
+            &mut self,
+            seqs: &[Seq<'_>],
+            _mode: Mode,
+            _turn: crate::lesson_route::Turn,
+            out: &mut [StepResult],
+        ) -> Result<(), ()> {
+            self.passes.push(seqs.len());
+            for o in out {
+                *o = StepResult::default();
+            }
+            Ok(())
+        }
+    }
+
+    impl ReadTrainer for Fake {
+        fn normed(&self, _layer: usize, row: usize) -> &[u16] {
+            &self.normed[row..row + 1]
+        }
+    }
+
+    impl ReadPass for Fake {
+        fn pass_spans(&self) -> &[Span] {
+            &self.spans
+        }
+
+        fn tapping(&self) -> bool {
+            true
+        }
+
+        fn tap_rows(
+            &mut self,
+            _ids: &[u32],
+            _context: usize,
+            want: &[u32],
+            _moe: &[usize],
+            out: &mut [u16],
+        ) -> Result<(), ()> {
+            self.taps += 1;
+            for (i, _) in want.iter().enumerate() {
+                out[i] = i as u16;
+            }
+            Ok(())
+        }
+    }
+
+    /// Upstream's read walk needs the real trainer; this one pins the pass
+    /// batching, the tap path and the begin-again check.
+    #[test]
+    fn the_read_phase_batches_taps_and_begins_again() {
+        let ids = [0u32, 1, 2, 3];
+        let ex = Example {
+            ids: &ids,
+            start: 3,
+            decide: 2,
+            subject: 1,
+            value: 3,
+            ..Example::default()
+        };
+        let mut p = Buffers::new(1, 1, 1);
+        p.moe.push(0);
+        p.answered.push(crate::lesson_examples::Owned::from(&ex));
+        p.answered.push(crate::lesson_examples::Owned::from(&ex));
+        let mut t = Fake {
+            spans: vec![
+                Span {
+                    at: 0,
+                    rows: 3,
+                    ..Span::default()
+                };
+                2
+            ],
+            normed: vec![5u16; 16],
+            ..Fake::default()
+        };
+        // one pass holds one sequence (two would take six rows of four)
+        assert!(!once(&mut p, &mut t).expect("a read"));
+        assert_eq!(t.passes, [1]);
+        assert_eq!(p.at, 1);
+        assert!(!p.labels.is_empty());
+
+        // a conversation example goes by taps
+        let talk_ids = [9u32, 8, 7, 6, 5];
+        let talk = Example {
+            ids: &talk_ids,
+            start: 4,
+            decide: 3,
+            context: 2,
+            ..Example::default()
+        };
+        p.answered.clear();
+        p.answered.push(crate::lesson_examples::Owned::from(&talk));
+        p.at = 0;
+        assert!(!once(&mut p, &mut t).expect("a tap"));
+        assert_eq!(t.taps, 1);
+
+        // a begun-again lesson keeps its rows only if the pocket and list match
+        p.read.whole = true;
+        p.read.state = state(&p, false);
+        p.read.keys.clear();
+        assert_eq!(again(&mut p, false), 0);
+        p.read.whole = true;
+        p.read.keys = (0..p.answered.len() + p.labels.len())
+            .filter_map(|i| p.pick_read(i).map(|g| key(&g.ex, g.kind)))
+            .collect();
+        let n = p.read.keys.len();
+        p.read.state = state(&p, false);
+        assert_eq!(again(&mut p, false), n);
+        assert!(!p.read.whole);
+    }
+
 }
