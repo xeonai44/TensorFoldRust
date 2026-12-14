@@ -7278,3 +7278,9 @@ Gate: core 696 / 0, workspace 2704 / 0, strict all-target clippy clean, check cl
 `living/widths.zig` → `crates/living/src/widths.rs`: the first served matrix whose effective affine width differs from the family's writable one -- the mismatch summary, a `WidthsError` enum implementing `Error` (no widths, bad config), the quantization block lookup, `width` with its u8/u16 range checks, and `matrix` matching a config entry to a tensor name after stripping the family's aliases (a bool inherits the global width, a false one falls back to the family's quant only for residual members, an empty module dict is refused, a null is refused). The layer-kind walk and the embedding/head checks follow families' `kinds`/`scoped`. serde_json stands in for std.json; upstream's full config walk is mirrored.
 
 Gate: living 32 / 0, workspace 2705 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-ninth tranche of the synced census -- the lesson choice)
+
+`living/choice.zig` → `crates/living/src/choice.rs`: a lesson's block per layer -- the steady rows' and the fact's answer rows' second moments, `add` (each row's outer product, the opening answer row weighted by the rows after it), `reset`, and `choose` weighing the fact against the steady rows per layer. The owner's allocator is gone (Rust owns the buffers) and the layer workers share the buffers through `std::thread::scope` over disjoint chunks. Upstream has no walk; the port adds one (a dominant fact axis over an identity steady moment).
+
+Gate: living 33 / 0, workspace 2706 / 0, strict all-target clippy clean, check clean, doc clean.
