@@ -6,8 +6,8 @@
 //! usage-override lookup (`usageFor`) follows when its pending-record tables
 //! land.
 
-use super::limits::{self, Nvcc};
-use super::registry_shared_attention::{CudaRecord, Override};
+use super::limits::{self, Nvcc, Usage};
+use super::registry_shared_attention::{CudaRecord, NONE, Override};
 use super::registry_target::{TargetDecision, target_decision};
 
 /// The nvcc release `cuda`'s usage records come from: the compiler that
@@ -53,6 +53,60 @@ pub fn set_for(release: Option<Nvcc>, sets: &[CudaSet<'_>]) -> Nvcc {
         at = s.release;
     }
     at
+}
+
+/// A record's usage on every SM for images built by `release` (None: an
+/// image that names no compiler, cuda's).
+///
+/// Upstream: `registry.zig:232  pub fn usageFor`. The global `cuda_sets` are
+/// a parameter here until `registry_cuda_sets` lands.
+pub fn usage_for(
+    r: &CudaRecord,
+    release: Option<Nvcc>,
+    sets: &[CudaSet<'_>],
+) -> [Usage; limits::SMS.len()] {
+    if super::registry_prompt::exl3_prompt_owns(r.launch.name) {
+        return NONE;
+    }
+    if let Some(v) = release {
+        if v.major == 13 && v.minor == 0 {
+            if let Some(u) = super::measurements::main_130::lookup(r.launch.name) {
+                return u;
+            }
+        }
+    }
+    let mut u = r.usage;
+    let Some(rel) = release else {
+        return u;
+    };
+    if r.later_pending
+        && !newer(
+            Nvcc {
+                major: 13,
+                minor: 2,
+            },
+            rel,
+        )
+    {
+        u = NONE;
+    }
+    if u.iter().all(|v| v.regs == 0) {
+        match super::measurements::pending_132::lookup(r.launch.name, rel) {
+            Some(pending) => u = pending,
+            None => return u,
+        }
+    }
+    for s in sets {
+        if newer(s.release, rel) {
+            break;
+        }
+        for o in s.usage {
+            if o.name == r.launch.name {
+                u = o.usage;
+            }
+        }
+    }
+    u
 }
 
 /// Gate 5's planted CUDA controls: a launch past its `__launch_bounds__`, one
@@ -224,6 +278,79 @@ mod tests {
 
         // Each control fails on every one of the five SMs.
         assert_eq!(check_cuda(&cuda_controls(), true), 2 * limits::SMS.len());
+    }
+
+    /// Upstream's usage walks need the full record join; this one pins the
+    /// pending and override rules over the ported tables.
+    #[test]
+    fn the_usage_follows_releases_and_overrides() {
+        let pending = CudaRecord {
+            launch: limits::CudaLaunch {
+                name: "tf_gdn_norm_back",
+                symbol: "tf_gdn_norm_back",
+                image: "gdn_train",
+                threads: 128,
+                ..limits::CudaLaunch::default()
+            },
+            later_pending: true,
+            ..CudaRecord::default()
+        };
+        let at_131 = limits::Nvcc {
+            major: 13,
+            minor: 1,
+        };
+        assert_eq!(usage_for(&pending, Some(at_131), &[]), NONE);
+        let at_132 = limits::Nvcc {
+            major: 13,
+            minor: 2,
+        };
+        assert_eq!(
+            usage_for(&pending, Some(at_132), &[]),
+            super::super::measurements::pending_132::lookup("tf_gdn_norm_back", at_132)
+                .unwrap_or(NONE)
+        );
+
+        let exl3 = CudaRecord {
+            launch: limits::CudaLaunch {
+                name: "exl3_experts tf_exl3_prompt_gu",
+                symbol: "tf_exl3_prompt_gu",
+                image: "exl3_experts",
+                threads: 256,
+                ..limits::CudaLaunch::default()
+            },
+            ..CudaRecord::default()
+        };
+        assert_eq!(usage_for(&exl3, Some(at_132), &[]), NONE);
+
+        let main = CudaRecord {
+            launch: limits::CudaLaunch {
+                name: "qwen35_loop sum",
+                symbol: "qwen35_loop_sum",
+                image: "qwen35_loop",
+                threads: 256,
+                ..limits::CudaLaunch::default()
+            },
+            ..CudaRecord::default()
+        };
+        let at_130 = limits::Nvcc {
+            major: 13,
+            minor: 0,
+        };
+        assert_eq!(
+            usage_for(&main, Some(at_130), &[])[0],
+            super::super::measurements::main_130::lookup("qwen35_loop sum").expect("a receipt")[0]
+        );
+
+        let plain = good();
+        let set = CudaSet {
+            release: at_132,
+            usage: &[Override {
+                name: "k",
+                usage: NONE,
+            }],
+        };
+        assert_eq!(usage_for(&plain, Some(at_132), &[set]), NONE);
+        assert_eq!(usage_for(&plain, Some(at_131), &[set]), plain.usage);
     }
 
     /// Upstream has no walk for the release selection; this one pins it.
