@@ -2,9 +2,8 @@
 //! the limits its compiles recorded.
 //!
 //! Partial port of `zig/src/core/contract/registry.zig` (529 lines): the
-//! release selection, the per-record check and the planted controls. The
-//! usage-override lookup (`usageFor`) follows when its pending-record tables
-//! land.
+//! release selection, the usage-override lookup, the per-record check and the
+//! planted controls.
 
 use super::limits::{self, Nvcc, Usage};
 use super::registry_shared_attention::{CudaRecord, NONE, Override};
@@ -39,9 +38,13 @@ pub fn newer(x: Nvcc, y: Nvcc) -> bool {
 /// The release whose records a compiler's images are checked against: the
 /// newest set at or below it, else cuda's.
 ///
-/// Upstream: `registry.zig:222  pub fn setFor`. The global `cuda_sets` are a
-/// parameter here until `registry_cuda_sets` lands.
-pub fn set_for(release: Option<Nvcc>, sets: &[CudaSet<'_>]) -> Nvcc {
+/// Upstream: `registry.zig:222  pub fn setFor`.
+pub fn set_for(release: Option<Nvcc>) -> Nvcc {
+    set_for_in(release, super::registry_cuda_sets::cuda_sets())
+}
+
+/// `set_for` over an explicit list of sets.
+fn set_for_in(release: Option<Nvcc>, sets: &[CudaSet<'_>]) -> Nvcc {
     let mut at = CUDA_RELEASE;
     let Some(rel) = release else {
         return at;
@@ -58,9 +61,13 @@ pub fn set_for(release: Option<Nvcc>, sets: &[CudaSet<'_>]) -> Nvcc {
 /// A record's usage on every SM for images built by `release` (None: an
 /// image that names no compiler, cuda's).
 ///
-/// Upstream: `registry.zig:232  pub fn usageFor`. The global `cuda_sets` are
-/// a parameter here until `registry_cuda_sets` lands.
-pub fn usage_for(
+/// Upstream: `registry.zig:232  pub fn usageFor`.
+pub fn usage_for(r: &CudaRecord, release: Option<Nvcc>) -> [Usage; limits::SMS.len()] {
+    usage_for_in(r, release, super::registry_cuda_sets::cuda_sets())
+}
+
+/// `usage_for` over an explicit list of sets.
+fn usage_for_in(
     r: &CudaRecord,
     release: Option<Nvcc>,
     sets: &[CudaSet<'_>],
@@ -299,13 +306,13 @@ mod tests {
             major: 13,
             minor: 1,
         };
-        assert_eq!(usage_for(&pending, Some(at_131), &[]), NONE);
+        assert_eq!(usage_for_in(&pending, Some(at_131), &[]), NONE);
         let at_132 = limits::Nvcc {
             major: 13,
             minor: 2,
         };
         assert_eq!(
-            usage_for(&pending, Some(at_132), &[]),
+            usage_for_in(&pending, Some(at_132), &[]),
             super::super::measurements::pending_132::lookup("tf_gdn_norm_back", at_132)
                 .unwrap_or(NONE)
         );
@@ -320,7 +327,7 @@ mod tests {
             },
             ..CudaRecord::default()
         };
-        assert_eq!(usage_for(&exl3, Some(at_132), &[]), NONE);
+        assert_eq!(usage_for_in(&exl3, Some(at_132), &[]), NONE);
 
         let main = CudaRecord {
             launch: limits::CudaLaunch {
@@ -337,7 +344,7 @@ mod tests {
             minor: 0,
         };
         assert_eq!(
-            usage_for(&main, Some(at_130), &[])[0],
+            usage_for_in(&main, Some(at_130), &[])[0],
             super::super::measurements::main_130::lookup("qwen35_loop sum").expect("a receipt")[0]
         );
 
@@ -349,8 +356,8 @@ mod tests {
                 usage: NONE,
             }],
         };
-        assert_eq!(usage_for(&plain, Some(at_132), &[set]), NONE);
-        assert_eq!(usage_for(&plain, Some(at_131), &[set]), plain.usage);
+        assert_eq!(usage_for_in(&plain, Some(at_132), &[set]), NONE);
+        assert_eq!(usage_for_in(&plain, Some(at_131), &[set]), plain.usage);
     }
 
     /// Upstream has no walk for the release selection; this one pins it.
@@ -372,9 +379,9 @@ mod tests {
                 usage: &[],
             },
         ];
-        assert_eq!(set_for(None, &sets), CUDA_RELEASE);
+        assert_eq!(set_for_in(None, &sets), CUDA_RELEASE);
         assert_eq!(
-            set_for(
+            set_for_in(
                 Some(limits::Nvcc {
                     major: 13,
                     minor: 1
@@ -384,7 +391,7 @@ mod tests {
             CUDA_RELEASE
         );
         assert_eq!(
-            set_for(
+            set_for_in(
                 Some(limits::Nvcc {
                     major: 13,
                     minor: 2
@@ -397,7 +404,7 @@ mod tests {
             }
         );
         assert_eq!(
-            set_for(
+            set_for_in(
                 Some(limits::Nvcc {
                     major: 14,
                     minor: 0
