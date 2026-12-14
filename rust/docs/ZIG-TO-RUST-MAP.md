@@ -7174,3 +7174,11 @@ Gate: living 13 / 0, core 689 / 0, workspace 2679 / 0, strict all-target clippy 
 `living/learn_shape.zig` → `crates/living/src/learn_shape.rs`: the block of ranks a lesson adds, the maximum rank and block count, the scale, the sketched directions and candidates, Adam's settings with `hyper_at` (the rate halving every 60 steps, three times at most), the 1/sqrt(in) direction length and the squared unit. Upstream has no walk; the port adds one over the halving schedule and its cap.
 
 Gate: living 14 / 0, workspace 2680 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-ninety-fourth tranche of the synced census -- the family model)
+
+`living/family.zig` → `crates/living/src/family.rs`: what a family hands Living Weights -- the activation (relu^2, SwiGLU, GeGLU), a neuron's kind and input count, the quantized storage, the MTP head, tensor names and config keys, the layer-pattern enum, the widths a loader admits, and `Family` with `up_input`, `expert_base` (a `String` where upstream fills a caller buffer), `expert_layer` and `check` (a `FamilyError` in place of Zig's error set); the 128-layer bitset and `Layout` with its ordered `list` and `from_experts`. Upstream's four family walks are mirrored over local test families.
+
+`living/families.zig` → `crates/living/src/families.rs`: the four served descriptors (Nemotron H, its Omni scope variant, Qwen3.8 Flash Next, dense Qwen3.8-27B), `by_model_type`, `kinds` (the layer letters from a pattern, a block list or the every-layer rule), `scoped` and `int_field`; serde_json stands in for std.json. Upstream's walk is mirrored.
+
+Gate: living 19 / 0, workspace 2685 / 0, strict all-target clippy clean, check clean, doc clean.
