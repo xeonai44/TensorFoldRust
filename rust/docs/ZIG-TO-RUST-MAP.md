@@ -7292,3 +7292,9 @@ Gate: living 33 / 0, workspace 2706 / 0, strict all-target clippy clean, check c
 With that, `pocket_selection`'s upstream walk is mirrored in full (the mode, value-neuron and answer-share cases across the three family descriptors), replacing the earlier counting-only stand-in.
 
 Gate: living 33 / 0, workspace 2706 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-eleventh tranche of the synced census -- the reference threads)
+
+`core/contract/reference_threads.zig` → `crates/core/src/contract/reference_threads.rs`: bounded scheduling of independent contract-reference jobs -- the worker cap, the spawn mode, `count` (at least one, at most the cap and the items) and `run` (one scoped thread a job where spawning succeeds, the job run inline where the mode says it fails, the first job run after the others are started, every worker joined). Zig's `builtin.single_threaded` target has no Rust equivalent here, noted in the docs. Upstream's partition walk is mirrored over five sizes and the three modes.
+
+Gate: core 697 / 0, workspace 2707 / 0, strict all-target clippy clean, check clean, doc clean.
