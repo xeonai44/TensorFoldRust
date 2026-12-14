@@ -7491,3 +7491,9 @@ Gate: living 62 / 0, workspace 2737 / 0, strict all-target clippy clean, check c
 `living/pocket.zig`'s `undo` → `crates/living/src/pocket.rs`: the checkpoint restore first (and when it succeeds, shrink reset, the refit and joint staging cleared), else the learned and pos lists truncated to their baselines, the taken neurons unwound backwards (rows zeroed, each slot's count lowered, layers uploaded), every refitted neuron restored from its saved rows, the joint neurons put back and the staging cleared. `Joint::put_back` now takes only the owner (no double borrow), and the owner keeps `restore_pending`. The walk covers the unwind and the checkpoint path over the fake host.
 
 Gate: living 63 / 0, workspace 2738 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-forty-first tranche of the synced census -- the placement pass)
+
+`living/pocket_locate.zig`'s pass → `crates/living/src/pocket_locate.rs`: the `LocateTrainer` seam (the forward's probe and a causal logit), a `LocatePassError<E>` implementing `Error`, `logit` (one diagnostic forward with the probe set and reset, an answer row or active probe refused, a non-finite loss refused) and `once` (a forward a unit over up to eight answer rows, per-layer baseline and altered logit drops, averaged scores, the `select` re-split preserving the requested key shares, the logged summary and the done flag). The port adds a walk driving the pass.
+
+Gate: living 64 / 0, workspace 2739 / 0, strict all-target clippy clean, check clean, doc clean.
