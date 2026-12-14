@@ -13940,6 +13940,16 @@ pub mod ricursive_prep_records {
 mod batch_tests {
     use super::*;
 
+    /// The single-record shard and its pending usage.
+    #[test]
+    fn the_single_record_shard() {
+        let cuda = qwen_exlr8_records::cuda();
+        assert_eq!(cuda.len(), 1);
+        assert_eq!(cuda[0].launch.image, "qwen36_mtp");
+        assert_eq!(cuda[0].usage, NONE);
+        assert!(cuda[0].later_pending);
+    }
+
     /// The latest batch of family tables compiles and holds its records.
     #[test]
     fn the_latest_family_tables_are_whole() {
@@ -37425,5 +37435,30 @@ mod batch_ricursive_tp2_draft_records {
         assert_eq!(glm_cuda_records::cuda_132().len(), 11);
         assert_eq!(glm_cuda_records::cuda_133().len(), 10);
         assert_eq!(nvcc_133_records::cuda_133().len(), 291);
+    }
+}
+
+/// Upstream: `qwen_exlr8_records.zig`.
+pub mod qwen_exlr8_records {
+    use super::*;
+
+    /// Raw HF MTP norm/rope preserves FP32 1+w; compiler resources remain
+    /// pending until a device build records them.
+    ///
+    /// Upstream: `qwen_exlr8_records.zig:3  pub const cuda`.
+    pub fn cuda() -> [CudaRecord; 1] {
+        [CudaRecord {
+            launch: CudaLaunch {
+                name: "tf_q36m_norm_rope_raw",
+                symbol: "tf_q36m_norm_rope_raw",
+                image: "qwen36_mtp",
+                threads: 32,
+                min_sm: 80,
+                ..CudaLaunch::default()
+            },
+            usage: NONE,
+            later_pending: true,
+            ..CudaRecord::default()
+        }]
     }
 }
