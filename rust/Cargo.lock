@@ -2034,6 +2034,9 @@ dependencies = [
 [[package]]
 name = "tensorfold-ling"
 version = "0.1.0-phase0"
+dependencies = [
+ "sha2",
+]
 
 [[package]]
 name = "tensorfold-living"

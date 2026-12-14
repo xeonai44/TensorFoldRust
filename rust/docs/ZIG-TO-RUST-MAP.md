@@ -7316,3 +7316,9 @@ Gate: living 37 / 0, workspace 2711 / 0, strict all-target clippy clean, check c
 `living/probe.zig` → `crates/living/src/probe.rs`: a measure of how far vectors fitted at a few layers bring a fact back -- the `ProbeTrainer` seam (the model's shape, the nudge rows, the staged gradient, one target pass, the gradient at the nudged rows and a layer's residual), the probe's row choice, and `Probe` itself: `begin` (the subject row at MoE layers 13 to 25, then windows of three MoE layers two apart), the per-pass `step` (stage the vectors, run the nudged pass, accumulate the pushed gradient, the first round's residual sizes, then Adam with reach, weight decay and the furthest-size bound), the judging round that counts returning answers, and the logged summary. The four state regions are disjoint borrows instead of Zig's raw slices. The toy trainer in the walk owns its buffers, so no `unsafe` is needed. The real trainer's walk is noted as unported; the port adds one over the setup windows and one pass.
 
 Gate: living 38 / 0, workspace 2712 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fifteenth tranche of the synced census -- the step digest)
+
+`families/ling/cpu_step_hash.zig` → `crates/ling/src/cpu_step_hash.rs`: read-only SHA-256 fingerprints of full logits as little-endian f32 bits (`to_le_bytes`, so the endian fast path disappears) and the chained digest sequence. Upstream's walk is mirrored (signed zero hashed, the values unmodified, a bit flip changing the digest, the chained sequence). `tensorfold-ling` takes the workspace `sha2`.
+
+Gate: workspace 2713 / 0, strict all-target clippy clean, check clean, doc clean.
