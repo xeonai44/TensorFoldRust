@@ -5,7 +5,7 @@
 //! over the ported Pocket pieces; `putBack` follows with the host seam.
 
 use crate::lesson_examples::Example;
-use crate::pocket::{Key, Learned, Taken, key_row};
+use crate::pocket::{Buffers, Key, Learned, PocketHost, Taken, key_row};
 
 /// What the open fact shares with earlier ones.
 ///
@@ -84,6 +84,36 @@ impl<'e> Joint<'e> {
             group.len(),
             self.joint_answers.len()
         );
+    }
+
+    /// The earlier neurons as they were before the open fact fitted them
+    /// (its lesson undone).
+    ///
+    /// Upstream: `pocket_joint.zig:38  pub fn putBack`.
+    ///
+    /// # Errors
+    /// The host's refusal.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_back<H: PocketHost>(
+        &mut self,
+        down: &mut [f32],
+        neurons: usize,
+        d: usize,
+        buffers: &mut Buffers,
+        host: &mut H,
+        layers: &[u32],
+        swiglu: bool,
+        sharp: f32,
+    ) -> Result<(), H::Error> {
+        for (j, x) in self.joint.iter().enumerate() {
+            let at = (x.slot * neurons + x.neuron) * d;
+            down[at..at + d].copy_from_slice(&self.joint_down[j * d..][..d]);
+            buffers.upload(host, layers[x.slot], x.slot, swiglu, sharp)?;
+        }
+        self.joint.clear();
+        self.joint_down.clear();
+        self.joint_answers.clear();
+        Ok(())
     }
 
     /// Their outputs as the fit starts, after the open fact's (which start at
@@ -165,5 +195,49 @@ mod tests {
         no_answer.find(&learned, &down, neurons, d);
         assert!(no_answer.joint.is_empty());
         assert!(no_answer.joint_answers.is_empty());
+
+        #[derive(Default)]
+        struct Recorder {
+            calls: Vec<u32>,
+        }
+        impl PocketHost for Recorder {
+            type Error = ();
+            fn pocket(&mut self, layer: u32, _: &[f32], _: &[f32], _: usize) -> Result<(), ()> {
+                self.calls.push(layer);
+                Ok(())
+            }
+            fn pocket_swiglu(
+                &mut self,
+                layer: u32,
+                _: &[f32],
+                _: &[f32],
+                _: &[f32],
+                _: usize,
+            ) -> Result<(), ()> {
+                self.calls.push(layer);
+                Ok(())
+            }
+        }
+        let mut host = Recorder::default();
+        let mut buffers = Buffers::new(2, 3, 2);
+        let mut down_now = vec![0f32; neurons * 2 * d];
+        let mut restore = j;
+        restore
+            .put_back(
+                &mut down_now,
+                neurons,
+                d,
+                &mut buffers,
+                &mut host,
+                &[7, 9],
+                false,
+                1.0,
+            )
+            .expect("put back");
+        assert_eq!(host.calls, [7, 7]);
+        assert_eq!(down_now[2..4], down[2..4]);
+        assert!(restore.joint.is_empty());
+        assert!(restore.joint_down.is_empty());
+        assert!(restore.joint_answers.is_empty());
     }
 }

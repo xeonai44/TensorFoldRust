@@ -7006,3 +7006,9 @@ Gate: living 11 / 0, workspace 2634 / 0, strict all-target clippy clean, check c
 `living/pocket_joint.zig` (`find` and `seed`) → `crates/living/src/pocket_joint.rs`: the staging record for earlier facts on the open fact's subject -- the joining flag, split shares, subjects, learned-before mark, retired lessons, the replay list and its lesson names, and the staged neurons, their saved down rows and replayed answers, with `find` (shared-subject lessons grouped, replayed answers kept only for those lessons, nothing staged without an answer, the log line) and `seed` (the saved rows into the value buffer after the open fact's). `put_back` follows with the host seam. The port's walk checks the staging, the early returns and the seed copy.
 
 Gate: living 12 / 0, workspace 2635 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-seventy-first tranche of the synced census -- the pocket joint restore)
+
+`living/pocket_joint.zig` (`putBack`) → `crates/living/src/pocket_joint.rs`: the restore -- each staged neuron's saved down row written back into the value buffer and its slot re-uploaded through the host seam (the family's swiglu/sharp and the slot's layer list are parameters), then the staging lists cleared. The port's walk records the host calls and the restored rows.
+
+Gate: living 12 / 0, workspace 2635 / 0, strict all-target clippy clean, check clean, doc clean.
