@@ -8945,6 +8945,8 @@ mod tests {
         assert_eq!(bytehinge_cuda_records::cuda_134().len(), 2);
         assert_eq!(ernie5_5_records::cuda().len(), 16);
         assert_eq!(moss_image_cuda_records::cuda().len(), 5);
+        assert_eq!(flashnext_attn_lanes_pending::records().len(), 6);
+        assert_eq!(flashnext_heads_records::records().len(), 6);
     }
 }
 
@@ -45941,3 +45943,496 @@ pub mod hy4_route_rows_records {
     }
 }
 
+
+
+/// Upstream: `flashnext_attn_lanes_pending.zig`.
+pub mod flashnext_attn_lanes_pending {
+    use super::*;
+
+    /// Upstream: `flashnext_attn_lanes_pending.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 6] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "flashnext_attn fn_attn_prep_lanes",
+            symbol: "fn_attn_prep_lanes",
+            image: "flashnext_attn",
+            threads: 256,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 32,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 38,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 38,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 36,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 36,
+                static_: 128,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "flashnext_attn fn_qsa_pool_lanes",
+            symbol: "fn_qsa_pool_lanes",
+            image: "flashnext_attn",
+            threads: 128,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 32,
+                static_: 1152,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 1152,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 1152,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 1152,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 40,
+                static_: 1152,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "flashnext_attn fn_qsa_scores_lanes",
+            symbol: "fn_qsa_scores_lanes",
+            image: "flashnext_attn",
+            threads: 256,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 225,
+                static_: 16384,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 225,
+                static_: 16384,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 225,
+                static_: 16384,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 220,
+                static_: 16384,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 220,
+                static_: 16384,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "flashnext_attn fn_attn_chunks_lanes",
+            symbol: "fn_attn_chunks_lanes",
+            image: "flashnext_attn",
+            threads: 128,
+            dynamic: 77312,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 95,
+                static_: 768,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 95,
+                static_: 768,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 95,
+                static_: 768,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 72,
+                static_: 768,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 72,
+                static_: 768,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "flashnext_attn fn_attn_merge_lanes",
+            symbol: "fn_attn_merge_lanes",
+            image: "flashnext_attn",
+            threads: 256,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 28,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 30,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "flashnext_batch fn_qsa_select_lanes",
+            symbol: "fn_qsa_select_lanes",
+            image: "flashnext_batch",
+            threads: 1024,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 32,
+                static_: 1168,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 50,
+                static_: 1168,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 50,
+                static_: 1168,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 44,
+                static_: 1168,
+                bound: 1024,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 44,
+                static_: 1168,
+                bound: 1024,
+                ..Usage::default()
+            },
+        ],
+        ..CudaRecord::default()
+    },
+        ]
+    }
+}
+
+/// Upstream: `flashnext_heads_records.zig`.
+pub mod flashnext_heads_records {
+    use super::*;
+
+    /// Upstream: `flashnext_heads_records.zig` `pub const records`.
+    pub fn records() -> [CudaRecord; 6] {
+        [
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "flashnext_batch fn_gdn_front_h8",
+            symbol: "fn_gdn_front_h8",
+            image: "flashnext_batch",
+            threads: 256,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 26,
+                static_: 1024,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 1024,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 1024,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 32,
+                static_: 1024,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 32,
+                static_: 1024,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "flashnext_batch fn_gdn_norm_h8",
+            symbol: "fn_gdn_norm_h8",
+            image: "flashnext_batch",
+            threads: 128,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 24,
+                static_: 528,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 528,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 26,
+                static_: 528,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 24,
+                static_: 528,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 24,
+                static_: 528,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "flashnext_batch fn_gdn_rows_h8",
+            symbol: "fn_gdn_rows_h8",
+            image: "flashnext_batch",
+            threads: 128,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 64,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "flashnext_batch fn_gdn_rows_to_h8",
+            symbol: "fn_gdn_rows_to_h8",
+            image: "flashnext_batch",
+            threads: 128,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 64,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            };
+            SMS.len()
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "flashnext_batch fn_gdn_chain_tpr_h8",
+            symbol: "fn_gdn_chain_tpr_h8",
+            image: "flashnext_batch",
+            threads: 256,
+            dynamic: 49664,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 129,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 129,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 129,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 156,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 156,
+                static_: 0,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+    CudaRecord {
+        launch: CudaLaunch {
+            name: "flashnext_batch fn_gdn_fused_h8",
+            symbol: "fn_gdn_fused_h8",
+            image: "flashnext_batch",
+            threads: 384,
+            dynamic: 82496,
+            opt_in: true,
+            ..CudaLaunch::default()
+        },
+        usage: [
+            Usage {
+                regs: 168,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 166,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 168,
+                static_: 0,
+                bound: 384,
+                ..Usage::default()
+            },
+        ],
+        later_pending: true,
+        ..CudaRecord::default()
+    },
+        ]
+    }
+}
