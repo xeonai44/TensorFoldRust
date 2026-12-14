@@ -7188,3 +7188,11 @@ Gate: living 19 / 0, workspace 2685 / 0, strict all-target clippy clean, check c
 `living/train_mode.zig` → `crates/living/src/train_mode.rs`: what a step does -- the nine modes and `reads` (the input-only ones), the nudge (three rows after their masks' layers), the answer result, a pass's sequence with its defaults, the span of each sequence with its row mapping, and `answers` packing the answer rows for the head. Upstream has no walk; the port adds one over the reading modes, a span row and the packed rows.
 
 Gate: living 20 / 0, workspace 2686 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-ninety-sixth tranche of the synced census -- lesson routing and packed passes)
+
+`living/lesson_route.zig` → `crates/living/src/lesson_route.rs`: how rows meet lessons -- the latch slots and trainer slot, the segment cap, the 128-block `Acting` bitset, a turn, the latch flags, a training pass's route, and the `repr(C)` `Route` (a segment's first row, rows, decision row clamped to -1..none and slot; `add`, `later`, `decision`), the `Runs` of taught rows (an untaught stream splits them) and `latched`. All three upstream walks are mirrored.
+
+`living/pocket_pack.zig` → `crates/living/src/pocket_pack.rs`: the `PackedTrainer` seam (whether and how much a pass holds, and the pass itself), `fits` (as many sequences as fit, at least one), an example's sequence, the whole-model turn, and `read` batching examples into passes. Upstream has no walk; the port adds one over the packing rule and the pass loop.
+
+Gate: living 24 / 0, workspace 2690 / 0, strict all-target clippy clean, check clean, doc clean.
