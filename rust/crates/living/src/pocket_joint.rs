@@ -94,22 +94,19 @@ impl Joint {
     ///
     /// # Errors
     /// The host's refusal.
-    #[allow(clippy::too_many_arguments)]
     pub fn put_back<H: PocketHost>(
         &mut self,
-        down: &mut [f32],
-        neurons: usize,
-        d: usize,
         buffers: &mut Buffers,
         host: &mut H,
-        layers: &[u32],
         swiglu: bool,
         sharp: f32,
     ) -> Result<(), H::Error> {
+        let d = buffers.hidden;
         for (j, x) in self.joint.iter().enumerate() {
-            let at = (x.slot * neurons + x.neuron) * d;
-            down[at..at + d].copy_from_slice(&self.joint_down[j * d..][..d]);
-            buffers.upload(host, layers[x.slot], x.slot, swiglu, sharp)?;
+            let at = (x.slot * buffers.neurons + x.neuron) * d;
+            buffers.down[at..at + d].copy_from_slice(&self.joint_down[j * d..][..d]);
+            let layer = buffers.moe[x.slot] as u32;
+            buffers.upload(host, layer, x.slot, swiglu, sharp)?;
         }
         self.joint.clear();
         self.joint_down.clear();
@@ -222,22 +219,15 @@ mod tests {
         }
         let mut host = Recorder::default();
         let mut buffers = Buffers::new(2, 3, 2);
-        let mut down_now = vec![0f32; neurons * 2 * d];
+        buffers.moe = vec![7, 9];
+        buffers.hidden = d;
+        buffers.down = down.clone();
         let mut restore = j;
         restore
-            .put_back(
-                &mut down_now,
-                neurons,
-                d,
-                &mut buffers,
-                &mut host,
-                &[7, 9],
-                false,
-                1.0,
-            )
+            .put_back(&mut buffers, &mut host, false, 1.0)
             .expect("put back");
         assert_eq!(host.calls, [7, 7]);
-        assert_eq!(down_now[2..4], down[2..4]);
+        assert_eq!(buffers.down[2..4], down[2..4]);
         assert!(restore.joint.is_empty());
         assert!(restore.joint_down.is_empty());
         assert!(restore.joint_answers.is_empty());
