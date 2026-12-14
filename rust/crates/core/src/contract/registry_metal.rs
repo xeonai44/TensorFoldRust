@@ -9787,3 +9787,291 @@ mod hy4_join_tests {
         );
     }
 }
+
+/// Upstream: `row_wide_records.zig`.
+pub mod row_wide_records {
+    use super::*;
+
+    /// Wide row launches reserve their 64 threads in source; no measured
+    /// compiler limits are inferred.
+    ///
+    /// Upstream: `row_wide_records.zig:4  pub const records` (the nested
+    /// comptime loops over width, sum type and style expanded).
+    pub fn records() -> [MetalLaunch; 36] {
+        [
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_q2_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_relu2_q2_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_strided_q2_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_q2_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_relu2_q2_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_strided_q2_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_q3_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_relu2_q3_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_strided_q3_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_q3_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_relu2_q3_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_strided_q3_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_q4_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_relu2_q4_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_strided_q4_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_q4_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_relu2_q4_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_strided_q4_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_q5_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_relu2_q5_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_strided_q5_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_q5_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_relu2_q5_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_strided_q5_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_q6_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_relu2_q6_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_strided_q6_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_q6_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_relu2_q6_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_strided_q6_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_q8_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_relu2_q8_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_strided_q8_f32",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_q8_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_relu2_q8_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "row projection wide tf_row_projection_wide_strided_q8_bf16",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream: `row_wide_records.zig:16  test "wide row launch
+        /// declarations cover all new symbols and fit every Apple family"` -
+        /// its checkMetal is unported, so this pins the count and the names.
+        #[test]
+        fn the_wide_rows_cover_every_symbol() {
+            let records = records();
+            assert_eq!(records.len(), 36);
+            assert!(records.iter().all(|r| r.threads == 64 && r.reserved == 64));
+            assert!(
+                records
+                    .iter()
+                    .any(|r| r.name == "row projection wide tf_row_projection_wide_q2_f32")
+            );
+            assert!(records.iter().any(|r| r.name == "row projection wide tf_row_projection_wide_strided_q8_bf16"));
+        }
+    }
+}
