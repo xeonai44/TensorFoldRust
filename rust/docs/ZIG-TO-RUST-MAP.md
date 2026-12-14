@@ -7272,3 +7272,9 @@ Gate: living 31 / 0, workspace 2701 / 0, strict all-target clippy clean, check c
 A count audit of every script-generated record table against its Zig source found seven tables emitted empty where upstream has rows: `muse_cuda_records` (46 launches through its `rec` helper), `h3_image_cuda_records` (19), `qwen_int8_tiles_records` (3), `qwen4_moe_records` (11), `qwen_prompt_coop_records` (8), `qwen_prompt_split_records` (8, its `comptimePrint` symbols expanded) and `dsv41_exl3_rows_records` (5). All are filled in `registry_family_records.rs`/`registry_metal.rs` with count walks. `int4_records` was missing its three prompt launches (18 → 21) and their dynamic shared-memory values; `sensenova_mhc_records` landed with its cross-constant `pre_norm_tg_memory` and upstream's `checkMetal` walk. Every remaining empty table was checked against upstream and is genuinely empty there (`inkling2_*` 13.2/13.3, `qwen_served` 13.2).
 
 Gate: core 696 / 0, workspace 2704 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-eighth tranche of the synced census -- the admission widths)
+
+`living/widths.zig` → `crates/living/src/widths.rs`: the first served matrix whose effective affine width differs from the family's writable one -- the mismatch summary, a `WidthsError` enum implementing `Error` (no widths, bad config), the quantization block lookup, `width` with its u8/u16 range checks, and `matrix` matching a config entry to a tensor name after stripping the family's aliases (a bool inherits the global width, a false one falls back to the family's quant only for residual members, an empty module dict is refused, a null is refused). The layer-kind walk and the embedding/head checks follow families' `kinds`/`scoped`. serde_json stands in for std.json; upstream's full config walk is mirrored.
+
+Gate: living 32 / 0, workspace 2705 / 0, strict all-target clippy clean, check clean, doc clean.
