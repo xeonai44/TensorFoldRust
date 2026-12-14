@@ -7310,3 +7310,9 @@ Gate: living 36 / 0, workspace 2710 / 0, strict all-target clippy clean, check c
 `living/router.zig` → `crates/living/src/router.rs`: Fisher directions per layer between the fact and steady scatters (ridge on the mean diagonal), leave-one-out scores for every row, steady prompts standardized without their own row, layer shares from the median separation (the best dozen averaged, above the steady mean), each left-out question's average, the need bar (half the gap, or what most facts reach on overlap), and the `apart`/`score` reader. The owner's allocator is gone and the layer workers share buffers through `std::thread::scope`; `RouterError` implements `Error`. Upstream's seeded-PRNG walk is mirrored with a documented deterministic stand-in.
 
 Gate: living 37 / 0, workspace 2711 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fourteenth tranche of the synced census -- the probe)
+
+`living/probe.zig` → `crates/living/src/probe.rs`: a measure of how far vectors fitted at a few layers bring a fact back -- the `ProbeTrainer` seam (the model's shape, the nudge rows, the staged gradient, one target pass, the gradient at the nudged rows and a layer's residual), the probe's row choice, and `Probe` itself: `begin` (the subject row at MoE layers 13 to 25, then windows of three MoE layers two apart), the per-pass `step` (stage the vectors, run the nudged pass, accumulate the pushed gradient, the first round's residual sizes, then Adam with reach, weight decay and the furthest-size bound), the judging round that counts returning answers, and the logged summary. The four state regions are disjoint borrows instead of Zig's raw slices. The toy trainer in the walk owns its buffers, so no `unsafe` is needed. The real trainer's walk is noted as unported; the port adds one over the setup windows and one pass.
+
+Gate: living 38 / 0, workspace 2712 / 0, strict all-target clippy clean, check clean, doc clean.
