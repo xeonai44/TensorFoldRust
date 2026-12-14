@@ -7384,3 +7384,9 @@ Gate: living 46 / 0, workspace 2721 / 0, strict all-target clippy clean, check c
 `living/shards.zig` (its quantization round) → `crates/living/src/shards.rs`: one layer's pocket rounded in place as the writer hands it back -- every input row quantized on its own groups and read back, every output column likewise, plain or fixed-grid, with a `PocketError::BadPocket` implementing `Error`, and `round_slot` for the owner's slot (SwiGLU's u through the up rows it is written as). The shard writer follows with the shard-edit I/O seam. The port adds two walks (a rounded layer is a fixed point with the width/group refusals; the slot path over a SwiGLU family).
 
 Gate: living 48 / 0, workspace 2723 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-twenty-fourth tranche of the synced census -- the round checks)
+
+`living/pocket_round.zig` → `crates/living/src/pocket_round.rs`: the landed shard encoder plus finite-value and second-round stability checks before judgement -- `layer` (group/width validation, finiteness before and after the fixed round, the SwiGLU two-input split), `as_written` (each used slot rounded then uploaded through the host), `slot` (the up rows staged, the copies rounded, a layer that rounds again refused, the up rows recovered and re-checked) and a `RoundError<E>` implementing `Error` (the slot path widened into the host's error type). Upstream has no walk; the port adds one over the refusals and the slot path.
+
+Gate: living 49 / 0, workspace 2724 / 0, strict all-target clippy clean, check clean, doc clean.
