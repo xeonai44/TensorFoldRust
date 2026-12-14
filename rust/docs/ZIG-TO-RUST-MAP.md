@@ -6898,3 +6898,9 @@ Gate: core 632 / 0, workspace 2616 / 0, strict all-target clippy clean, check cl
 `core/contract/int4_records.zig` → `crates/core/src/contract/registry_int4.rs`: `fn_int4`'s launches -- the group size, the prompt kernels' dynamic shared-memory sizes, the 18 records (each launch's name and mangled `int4_kernel` symbol expanded from the comptime helper, 128 threads, min SM 80, with its five-SM usage) and the 12 nvcc 13.3 overrides. The table is a function because Rust's `Default` is not const. Upstream has no walk; the port adds one.
 
 Gate: core 633 / 0, workspace 2617 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-fifty-third tranche of the synced census -- the Qwen EXL8 norm record)
+
+`core/contract/qwen_exlr8_records.zig` → `crates/core/src/contract/registry_family_records.rs` (`qwen_exlr8_records`): the raw HF MTP norm/rope launch (32 threads, min SM 80, no recorded usage, later pending). The generic generator cannot read its one-line table, so it was hand-written; a walk pins the single record.
+
+Gate: core 634 / 0, workspace 2618 / 0, strict all-target clippy clean, check clean, doc clean.
