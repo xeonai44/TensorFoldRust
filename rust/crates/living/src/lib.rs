@@ -2,6 +2,7 @@
 //!
 //! Port of `zig/src/living/`.
 
+pub mod editor;
 pub mod families;
 pub mod affine;
 pub mod choice;
