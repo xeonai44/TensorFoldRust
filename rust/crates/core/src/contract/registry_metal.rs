@@ -263,3 +263,640 @@ mod tests {
         assert_eq!(tree_round_metal_records::records().len(), 2);
     }
 }
+
+/// Upstream: `grouped_records.zig`.
+pub mod grouped_records {
+    use super::*;
+
+    /// Upstream: `grouped_records.zig` `pub const metal`.
+    pub fn metal() -> [MetalLaunch; 5] {
+        [
+            MetalLaunch {
+                name: "flashnext grouped gx_pick",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext grouped gx_list",
+                threads: 512,
+                tg_memory: 7488,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext grouped gx_gateup",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext grouped gx_down_one",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext grouped gx_down_tile",
+                threads: 64,
+                tg_memory: 1280,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `ling_route_records.zig`.
+pub mod ling_route_records {
+    use super::*;
+
+    /// Upstream: `ling_route_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 1] {
+        [MetalLaunch {
+            name: "metal ling route tf_ling_route",
+            threads: 32,
+            tg_memory: 0,
+            m1: 1024,
+            m2: 1024,
+            ..MetalLaunch::default()
+        }]
+    }
+}
+
+/// Upstream: `flashnext_pending.zig`.
+pub mod flashnext_pending {
+    use super::*;
+
+    /// Upstream: `flashnext_pending.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 7] {
+        [
+            MetalLaunch {
+                name: "flashnext vision fz_mask_rows",
+                threads: 256,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext vision fn_attn_prep_mrope",
+                threads: 256,
+                tg_memory: 1056,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext rotary target custom_kernel_q4_attn_prep_63a42a6cd8e0434a_bfloat16_t_int32_t_float_float_float_floatc_floatc_bfloat16_t_bfloat16_t_bfloat16_t",
+                threads: 256,
+                tg_memory: 1056,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext rotary mtp custom_kernel_q4_attn_prep_63a42a6cd8e0434a_bfloat16_t_int32_t_float_float_float_floatc_floatc_bfloat16_t_bfloat16_t_bfloat16_t",
+                threads: 256,
+                tg_memory: 1056,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext rotary pooled custom_kernel_q4_idx_pool_6d826f5ebecec197_bfloat16_t_int32_tc_float_floatc_floatc_bfloat16_t",
+                threads: 128,
+                tg_memory: 528,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext rotary absolute fz_idx_pool_abs",
+                threads: 128,
+                tg_memory: 528,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext rotary positioned fz_idx_pool_pos",
+                threads: 128,
+                tg_memory: 528,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `gemma_attention_records.zig`.
+pub mod gemma_attention_records {
+    use super::*;
+
+    /// Upstream: `gemma_attention_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 6] {
+        [
+            MetalLaunch {
+                name: "gemma4 31B attention sliding gemma_prompt_attention",
+                threads: 128,
+                tg_memory: 17920,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "gemma4 31B attention global gemma_prompt_attention",
+                threads: 256,
+                tg_memory: 18432,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "gemma4 31B attention global gemma_decode_attention",
+                threads: 128,
+                tg_memory: 8192,
+                reserved: 128,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "gemma4 12B attention sliding gemma_prompt_attention",
+                threads: 128,
+                tg_memory: 17920,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "gemma4 12B attention global gemma_prompt_attention",
+                threads: 256,
+                tg_memory: 18432,
+                reserved: 256,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "gemma4 12B attention global gemma_decode_attention",
+                threads: 128,
+                tg_memory: 8192,
+                reserved: 128,
+                offline: false,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `glm_tap_records.zig`.
+pub mod glm_tap_records {
+    use super::*;
+
+    /// Upstream: `glm_tap_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 1] {
+        [MetalLaunch {
+            name: "glm tap glm_tap_mean_ring",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            m1: 256,
+            m2: 256,
+            ..MetalLaunch::default()
+        }]
+    }
+}
+
+/// Upstream: `inkling2_sample_metal_records.zig`.
+pub mod inkling2_sample_metal_records {
+    use super::*;
+
+    /// Upstream: `inkling2_sample_metal_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 7] {
+        [
+            MetalLaunch {
+                name: "metal inkling2 sample tf_sample_full_f32",
+                threads: 1024,
+                tg_memory: 9760,
+                reserved: 1024,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 sample tf_sample_full_ids_f32",
+                threads: 1024,
+                tg_memory: 9760,
+                reserved: 1024,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 sample tf_topk_slices_f32",
+                threads: 512,
+                tg_memory: 12304,
+                reserved: 512,
+                m1: 512,
+                m2: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 sample tf_ink2_topk_rule_f32",
+                threads: 64,
+                tg_memory: 17168,
+                reserved: 64,
+                m1: 64,
+                m2: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 sample tf_ink2_topk_rule_ids_f32",
+                threads: 64,
+                tg_memory: 17168,
+                reserved: 64,
+                m1: 64,
+                m2: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 sample tf_ink2_rule_1024_f32",
+                threads: 1024,
+                tg_memory: 13472,
+                reserved: 1024,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 sample tf_ink2_rule_1024_ids_f32",
+                threads: 1024,
+                tg_memory: 13472,
+                reserved: 1024,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `inkling2_small_metal_records.zig`.
+pub mod inkling2_small_metal_records {
+    use super::*;
+
+    /// Upstream: `inkling2_small_metal_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 7] {
+        [
+            MetalLaunch {
+                name: "metal inkling2 small embed_norm tf_ink2_small_embed_norm",
+                threads: 256,
+                tg_memory: 48,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 small ar tf_ink2_small_ar",
+                threads: 256,
+                tg_memory: 656,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 small conv_dynamic tf_ink2_small_conv_dynamic",
+                threads: 256,
+                tg_memory: 128,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 small router tf_ink2_small_router",
+                threads: 256,
+                tg_memory: 4688,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 small logits tf_ink2_small_logits",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 small attention_partial tf_ink2_small_attention_partial",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 small capture_tap tf_ink2_small_capture_tap",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `ling_mla_records.zig`.
+pub mod ling_mla_records {
+    use super::*;
+
+    /// Upstream: `ling_mla_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 3] {
+        [
+            MetalLaunch {
+                name: "metal ling mla tf_ling_mla_rope_cache",
+                threads: 32,
+                tg_memory: 256,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal ling mla tf_ling_mla_rope_q",
+                threads: 32,
+                tg_memory: 256,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal ling mla tf_ling_mla_gate_expand",
+                threads: 128,
+                tg_memory: 0,
+                m1: 1024,
+                m2: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `inkling2_loop_metal_records.zig`.
+pub mod inkling2_loop_metal_records {
+    use super::*;
+
+    /// Upstream: `inkling2_loop_metal_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 9] {
+        [
+            MetalLaunch {
+                name: "metal inkling2 loop messages tf_inkling2_loop_messages",
+                threads: 256,
+                tg_memory: 144,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 loop gates tf_inkling2_loop_gates",
+                threads: 256,
+                tg_memory: 9552,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 loop norm tf_inkling2_loop_norm",
+                threads: 256,
+                tg_memory: 80,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 loop down tf_inkling2_loop_down",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 loop apply tf_inkling2_loop_apply",
+                threads: 256,
+                tg_memory: 256,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 loop roles_norm tf_inkling2_loop_roles_norm",
+                threads: 256,
+                tg_memory: 80,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 loop roles_zeta tf_inkling2_loop_roles_zeta",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 loop roles_blend tf_inkling2_loop_roles_blend",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 loop gates roles tf_inkling2_loop_gates_roles",
+                threads: 256,
+                tg_memory: 9552,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `glm_mtp_records.zig`.
+pub mod glm_mtp_records {
+    use super::*;
+
+    /// Upstream: `glm_mtp_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 4] {
+        [
+            MetalLaunch {
+                name: "glm mtp glm_mtp_prep_4b",
+                threads: 1024,
+                tg_memory: 512,
+                reserved: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm mtp glm_mtp_prep_8b",
+                threads: 1024,
+                tg_memory: 512,
+                reserved: 1024,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm mtp glm_head_top1_4b_one",
+                threads: 128,
+                tg_memory: 64,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "glm mtp glm_reduce_top1",
+                threads: 1024,
+                tg_memory: 256,
+                reserved: 1024,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `inkling2_tree_metal_records.zig`.
+pub mod inkling2_tree_metal_records {
+    use super::*;
+
+    /// Upstream: `inkling2_tree_metal_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 4] {
+        [
+            MetalLaunch {
+                name: "metal inkling2 tree conv_static tf_ink2_conv_static_tree",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 tree conv_dynamic tf_ink2_conv_dynamic_tree",
+                threads: 256,
+                tg_memory: 128,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 tree keep_kv tf_ink2_keep_kv",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 tree keep_conv tf_ink2_keep_conv",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `inkling2_dflash2_metal_records.zig`.
+pub mod inkling2_dflash2_metal_records {
+    use super::*;
+
+    /// Upstream: `inkling2_dflash2_metal_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 11] {
+        [
+            MetalLaunch {
+                name: "metal inkling2 dflash2 embed tf_ink2_df2_embed",
+                threads: 256,
+                tg_memory: 32,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dflash2 norm tf_ink2_df2_norm",
+                threads: 256,
+                tg_memory: 32,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dflash2 norm16 tf_ink2_df2_norm16",
+                threads: 256,
+                tg_memory: 32,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dflash2 conv tf_ink2_df2_conv",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dflash2 ctx_kv tf_ink2_df2_ctx_kv",
+                threads: 32,
+                tg_memory: 512,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dflash2 block_qkv tf_ink2_df2_block_qkv",
+                threads: 32,
+                tg_memory: 512,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dflash2 attend tf_ink2_df2_attend",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dflash2 attend_merge tf_ink2_df2_attend_merge",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dflash2 silu_mul tf_ink2_df2_silu_mul",
+                threads: 256,
+                tg_memory: 0,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dflash2 topk16 tf_ink2_df2_topk16",
+                threads: 512,
+                tg_memory: 10080,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "metal inkling2 dflash2 walk tf_ink2_df2_walk",
+                threads: 256,
+                tg_memory: 528,
+                reserved: 256,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+#[cfg(test)]
+mod metal_grouped_records {
+    use super::*;
+
+    #[test]
+    fn the_metal_batch_is_whole() {
+        assert_eq!(grouped_records::metal().len(), 5);
+        assert_eq!(ling_route_records::records().len(), 1);
+        assert_eq!(flashnext_pending::records().len(), 7);
+        assert_eq!(gemma_attention_records::records().len(), 6);
+        assert_eq!(glm_tap_records::records().len(), 1);
+        assert_eq!(inkling2_sample_metal_records::records().len(), 7);
+        assert_eq!(inkling2_small_metal_records::records().len(), 7);
+        assert_eq!(ling_mla_records::records().len(), 3);
+        assert_eq!(inkling2_loop_metal_records::records().len(), 9);
+        assert_eq!(glm_mtp_records::records().len(), 4);
+        assert_eq!(inkling2_tree_metal_records::records().len(), 4);
+        assert_eq!(inkling2_dflash2_metal_records::records().len(), 11);
+    }
+}
