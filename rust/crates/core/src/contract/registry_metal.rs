@@ -2845,6 +2845,14 @@ pub mod h3_image_records {
             },
         ]
     }
+
+    /// Upstream: `h3_image_records.zig:29  pub const records`.
+    pub fn records() -> Vec<MetalLaunch> {
+        let mut out = encoder().to_vec();
+        out.extend_from_slice(&prompt());
+        out.extend_from_slice(&decoder());
+        out
+    }
 }
 
 /// Upstream: `glm_rows_records.zig`.
@@ -3526,6 +3534,277 @@ pub mod qwen27_prompt_records {
                 ..MetalLaunch::default()
             },
         ]
+    }
+
+    /// The 32 matrix-pipeline launches, two functions a form.
+    ///
+    /// Upstream: `qwen27_prompt_records.zig:16  fn build`.
+    fn build() -> [MetalLaunch; 32] {
+        [
+        MetalLaunch {
+            name: "qwen27 prompt sg contiguous g6h4 q27_attn_prompt_sg_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg contiguous g6h4 q27_attn_prompt_sg_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg contiguous g6h2 q27_attn_prompt_sg_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg contiguous g6h2 q27_attn_prompt_sg_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg contiguous g16h2 q27_attn_prompt_sg_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg contiguous g16h2 q27_attn_prompt_sg_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg contiguous g4h4 q27_attn_prompt_sg_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg contiguous g4h4 q27_attn_prompt_sg_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg paged g6h4 q27_attn_prompt_sg_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg paged g6h4 q27_attn_prompt_sg_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg paged g6h2 q27_attn_prompt_sg_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg paged g6h2 q27_attn_prompt_sg_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg paged g16h2 q27_attn_prompt_sg_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg paged g16h2 q27_attn_prompt_sg_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg paged g4h4 q27_attn_prompt_sg_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt sg paged g4h4 q27_attn_prompt_sg_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: true,
+            adapts: true,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 contiguous g6h4 q27_attn_prompt_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 contiguous g6h4 q27_attn_prompt_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 contiguous g6h2 q27_attn_prompt_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 contiguous g6h2 q27_attn_prompt_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 contiguous g16h2 q27_attn_prompt_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 contiguous g16h2 q27_attn_prompt_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 contiguous g4h4 q27_attn_prompt_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 contiguous g4h4 q27_attn_prompt_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 paged g6h4 q27_attn_prompt_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 paged g6h4 q27_attn_prompt_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 paged g6h2 q27_attn_prompt_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 paged g6h2 q27_attn_prompt_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 paged g16h2 q27_attn_prompt_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 paged g16h2 q27_attn_prompt_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 paged g4h4 q27_attn_prompt_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "qwen27 prompt m5 paged g4h4 q27_attn_prompt_masked_8",
+            threads: 256,
+            tg_memory: 16384,
+            offline: false,
+            adapts: false,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+
+    /// Upstream: `qwen27_prompt_records.zig:7  pub const records`.
+    pub fn records() -> Vec<MetalLaunch> {
+        let mut out = build().to_vec();
+        out.extend_from_slice(&causal_records());
+        out
     }
 }
 
