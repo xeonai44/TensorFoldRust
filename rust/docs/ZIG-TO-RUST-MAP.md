@@ -7216,3 +7216,11 @@ Gate: living 25 / 0, workspace 2692 / 0, strict all-target clippy clean, check c
 `core/mapped_rows.zig` → `crates/core/src/mapped_rows.rs`: rows a lookup will read from a mapped table, advised to the OS first -- the page range, the platform page size, whether the platform advises at all, the injected `Advise` call (the kernel `madvise` stays the platform layer's, as in FlashNext's host pages, because this module has no `unsafe`), and `Ahead` collecting rows' whole pages, merging them into sorted runs (overlapping and touching joined) and advising each once before forgetting them. Upstream has no walk; the port adds one over the rounding, the joining and the send.
 
 Gate: core 691 / 0, workspace 2693 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousandth tranche of the synced census -- the pocket checkpoint)
+
+`living/pocket.zig`'s checkpoint fields → `crates/living/src/pocket.rs`: the owner keeps `pos`, `retired_lessons`, `lesson`, `learned_before`/`pos_before` and its `snap`.
+
+`living/pocket_mark.zig` → `crates/living/src/pocket_mark.rs`: a lesson's complete checkpoint -- `Snap<L>` (weights, gates, slots, learned and retired metadata, the counters; Rust's drop replaces upstream's `deinit`), `mark` (copies them and validates), `restore` (puts them back, re-uploads every used slot through the family's flags and refuses a state that did not come back; `RestoreError<E>` implements `Error`) and `hash` (Zig Wyhash over the rows and slot counts, fed little-endian, through the existing `wyhash` module). Upstream has no walk; the port adds one over the checkpoint's life and the digest's sensitivity.
+
+Gate: living 26 / 0, workspace 2694 / 0, strict all-target clippy clean, check clean, doc clean.
