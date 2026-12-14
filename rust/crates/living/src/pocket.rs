@@ -55,6 +55,18 @@ pub const PER_FACT: usize = 10;
 /// Upstream: `pocket.zig:27  const value_neurons`.
 pub const VALUE_NEURONS: usize = 4;
 
+/// One lesson's examples, as [`Buffers::begin`] takes them.
+#[derive(Clone, Copy, Debug)]
+pub struct Lesson<'a> {
+    pub answered: &'a [Example<'a>],
+    pub prompts: &'a [Example<'a>],
+    pub held: &'a [Example<'a>],
+    pub steady: &'a [&'a [Example<'a>]],
+    /// Whether the trainer can read a causal logit (Zig's `causalLogit`
+    /// declaration).
+    pub causal: bool,
+}
+
 /// A neuron as placed: its layer, its index there and its key.
 ///
 /// Upstream: `pocket.zig:39  pub const Placed`.
@@ -258,6 +270,10 @@ pub struct Buffers {
     pub values: crate::pocket_values::State,
     /// What the last delete changed, kept to put back.
     pub forgot: crate::pocket_forget::Kept,
+    /// [joint, D]: the earlier facts' outputs before, put back by an undo.
+    pub joint_down: Vec<f32>,
+    /// Where the lesson's time goes.
+    pub clock: crate::pocket_clock::Clock,
     /// Where the lesson is.
     pub phase: Phase,
     /// The key mode as asked.
@@ -326,6 +342,8 @@ impl Buffers {
             read: crate::pocket_read::Seen::default(),
             values: crate::pocket_values::State::default(),
             forgot: crate::pocket_forget::Kept::default(),
+            joint_down: Vec::new(),
+            clock: crate::pocket_clock::Clock::default(),
             phase: Phase::Done,
             mode: Mode::Auto,
             valuing: false,
@@ -523,6 +541,74 @@ impl Buffers {
         }
         let on = (rest * named + asked / 2) / asked;
         [rest - on, on, on_value]
+    }
+
+    /// Starts a lesson over the given examples: loads the pocket, checkpoints
+    /// it, plans its key split and read phase.
+    ///
+    /// Upstream: `pocket.zig:284  pub fn begin`.
+    ///
+    /// # Errors
+    /// The pocket load's refusal.
+    pub fn begin<H: crate::pocket_forget::ForgetHost>(
+        &mut self,
+        host: &mut H,
+        family: &crate::family::Family,
+        lesson: Lesson<'_>,
+    ) -> Result<(), crate::pocket_load::LoadError<<H as PocketHost>::Error>> {
+        let Lesson {
+            answered,
+            prompts,
+            held,
+            steady,
+            causal,
+        } = lesson;
+        crate::pocket_load::load(self, host, family)?;
+        crate::pocket_mark::mark(self);
+        self.answered = answered.iter().map(Owned::from).collect();
+        self.prompts = prompts.iter().map(Owned::from).collect();
+        self.held = held.iter().map(Owned::from).collect();
+        self.steady = steady.iter().map(|xs| xs.iter().map(Owned::from).collect()).collect();
+        let legacy = std::env::var("TF_SLIDE_PLACEMENT").is_ok_and(|v| v == "legacy");
+        self.locate.enabled = causal && !legacy;
+        self.shrink.reset();
+        let against = self.against.clone();
+        self.split = if !against.is_empty() {
+            [0, PER_FACT, 0]
+        } else {
+            let lists: Vec<&[Example<'_>]> = vec![answered, prompts];
+            self.pick_split(&lists, answered)
+        };
+        {
+            let lists: Vec<&[Example<'_>]> = vec![answered, prompts];
+            crate::pocket_selection::log(self, &lists, answered);
+        }
+        eprintln!(
+            "slide pocket: the fact's neurons: {} at the reply's first row, {} at its questions' subject, {} before its answer's value",
+            self.split[0], self.split[1], self.split[2]
+        );
+        self.taken.clear();
+        self.keeps.clear();
+        let kept = crate::pocket_read::again(self, family.neuron.inputs() == 2);
+        if kept == 0 {
+            self.rows.clear();
+            self.labels.clear();
+            self.subjects.clear();
+            self.leads.clear();
+        }
+        // the last fact's refits stay with it: kept with it, or already put
+        // back by its undo
+        self.refits.clear();
+        self.refit_up.clear();
+        self.joint.clear();
+        self.joint_down.clear();
+        self.refit_gate.clear();
+        self.learned_before = self.learned.len();
+        self.pos_before = self.pos.len();
+        self.clock = crate::pocket_clock::Clock::default();
+        self.next(Phase::Read);
+        self.at = kept;
+        Ok(())
     }
 
     /// Moves to the values phase.

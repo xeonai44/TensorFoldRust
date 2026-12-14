@@ -7447,3 +7447,9 @@ Gate: living 55 / 0, workspace 2730 / 0, strict all-target clippy clean, check c
 `living/pocket.zig`'s small owner methods → `crates/living/src/pocket.rs`: `Placed` and `Progress`, `more`, `empty`, `recalled`, `progress` (each phase's unit count, the placement's included), `reads` and `placed`; and `pocket_locate::answers` (a correction's existing belief, else the fact's answers). The port adds a walk over the placement, emptiness, recall and per-phase progress.
 
 Gate: living 56 / 0, workspace 2731 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-thirty-fourth tranche of the synced census -- the lesson begins)
+
+`living/pocket.zig`'s `begin` → `crates/living/src/pocket.rs`: a lesson started over its examples -- the pocket loaded and checkpointed, the example lists taken, placement enabled only for a causal trainer unless `TF_SLIDE_PLACEMENT=legacy`, the shrink reset, the key split (a correction's subject-only split or `pick_split`), the selection log, the previous fact's staging cleared, the read rows kept only when the last read still holds, the learned/pos baselines marked, the clock reset and the read phase entered at the kept row. `Buffers` gains the lesson clock and the staged joint outputs, and the eight parameters are grouped into a `Lesson` struct. The walk begins a lesson over a fake host and pins the split, the placement flag, the phase and the checkpoint.
+
+Gate: living 57 / 0, workspace 2732 / 0, strict all-target clippy clean, check clean, doc clean.
