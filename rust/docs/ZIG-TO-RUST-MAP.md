@@ -7423,3 +7423,9 @@ Gate: living 52 / 0, workspace 2727 / 0, strict all-target clippy clean, check c
 `living/pocket_dump.zig` → `crates/living/src/pocket_dump.rs`: a lesson's read rows written for offline study -- the bf16 row blob, the labels file (kind, key, example, row, token and the token before it), the examples file (kind, start, decide, subject, value and ids) and the summary line, with `std::fs` paths instead of Zig's sentinel buffers and an `io::Result`. Upstream has no walk; the port adds one over the three files' contents in a temp folder.
 
 Gate: living 53 / 0, workspace 2728 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-thirtieth tranche of the synced census -- the editor solves)
+
+`living/editor.zig`'s solves → `crates/living/src/editor.rs`: `second_moment` (the kept rows' held moment plus the history's, returning the fold's diagonal add), `solve` (preconditioned CG on the held matrix with its Jacobi diagonal, 400 steps, non-finite outputs cleared) and `apply`. The thread fan-out is gone -- each column's sum is over the rows in order either way -- so the results are the same. Upstream's `solve` walk is mirrored. The `Editor` state machine and its trainer/host seams follow.
+
+Gate: living 54 / 0, workspace 2729 / 0, strict all-target clippy clean, check clean, doc clean.
