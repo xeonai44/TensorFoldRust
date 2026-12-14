@@ -7202,3 +7202,11 @@ Gate: living 24 / 0, workspace 2690 / 0, strict all-target clippy clean, check c
 `core/save_guard.zig` → `crates/core/src/save_guard.rs`: the pending-save marker -- its name, `check` (refuse while the marker is in the folder, not following symlinks), `begin` (create it exclusively, write the retry-or-roll-back note, sync file and folder; an existing marker is kept and the folder synced) and `finish` (sync, remove, sync; a failed last sync re-begins the marker). The error set is a `SaveGuardError` enum implementing `Error`, with the uncertain-save variant and the I/O cause; folder syncs are skipped on Windows as upstream does. Upstream has no walk; the port adds one over the marker's life in a temp folder.
 
 Gate: core 690 / 0, workspace 2691 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-ninety-eighth tranche of the synced census -- the pocket load)
+
+`living/pocket.zig`'s owner fields → `crates/living/src/pocket.rs`: `Buffers` gains the learned layers (`moe`) and the model's layer count.
+
+`living/pocket_load.zig` → `crates/living/src/pocket_load.rs`: a pocket's neurons read once from the shards at the layers the layout learns at -- the `PocketLoadHost` seam (the layout and the plain/SwiGLU reads), the 64-layer mask limit, the per-layer resize and read, the SwiGLU up rows recovered from the handed-over scratch, and the clearing of everything written when a read fails. The error is a `LoadError<E>` enum implementing `Error`. Upstream has no walk; the port adds one (the layout order, the recovered rows, idempotence, the refusal).
+
+Gate: living 25 / 0, workspace 2692 / 0, strict all-target clippy clean, check clean, doc clean.
