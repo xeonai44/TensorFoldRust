@@ -7224,3 +7224,11 @@ Gate: core 691 / 0, workspace 2693 / 0, strict all-target clippy clean, check cl
 `living/pocket_mark.zig` → `crates/living/src/pocket_mark.rs`: a lesson's complete checkpoint -- `Snap<L>` (weights, gates, slots, learned and retired metadata, the counters; Rust's drop replaces upstream's `deinit`), `mark` (copies them and validates), `restore` (puts them back, re-uploads every used slot through the family's flags and refuses a state that did not come back; `RestoreError<E>` implements `Error`) and `hash` (Zig Wyhash over the rows and slot counts, fed little-endian, through the existing `wyhash` module). Upstream has no walk; the port adds one over the checkpoint's life and the digest's sensitivity.
 
 Gate: living 26 / 0, workspace 2694 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-first tranche of the synced census -- the pocket save)
+
+`living/pocket.zig`'s save fields → `crates/living/src/pocket.rs`: the staged shrink, `save_pending` and `saved_mismatch`.
+
+`living/pocket_save.zig` → `crates/living/src/pocket_save.rs`: persistence separate from lesson rejection -- the `PocketSaveHost` seam (begin/finish as default no-ops in place of Zig's `@hasDecl`, the plain and SwiGLU writers), staging the writer inputs, recovering the up rows and byte-comparing them (so a NaN equals itself, as upstream's byte compare), the pending-shrink refusal, and the deliberate `save_pending` carry on failure with `saved_mismatch` set when the writer did not reproduce the live values; `SaveError<E>` implements `Error`. Upstream has no walk; the port adds one over the staged fields and the refusal.
+
+Gate: living 27 / 0, workspace 2695 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -131,6 +131,12 @@ pub struct Buffers {
     pub pos_before: usize,
     /// A lesson's complete checkpoint, restored when a newer fact fails.
     pub snap: crate::pocket_mark::Snap<Learned>,
+    /// The one staged removal.
+    pub shrink: crate::pocket_shrink::State,
+    /// A save is in flight.
+    pub save_pending: bool,
+    /// The writer did not reproduce the live values.
+    pub saved_mismatch: bool,
     pub taken: Vec<Taken>,
 }
 
@@ -157,6 +163,9 @@ impl Buffers {
             learned_before: 0,
             pos_before: 0,
             snap: crate::pocket_mark::Snap::new(),
+            shrink: crate::pocket_shrink::State::default(),
+            save_pending: false,
+            saved_mismatch: false,
             taken: Vec::new(),
         }
     }
