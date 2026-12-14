@@ -3269,3 +3269,223 @@ mod metal_inkling2_dense_metal_records {
         assert_eq!(moss_image_records::records().len(), 28);
     }
 }
+
+/// Upstream: `fsr_records.zig`.
+pub mod fsr_records {
+    use super::*;
+
+    /// Upstream: `fsr_records.zig:3  pub const route_memory`.
+    pub const ROUTE_MEMORY: u32 = 2 * 320 * 4;
+    /// Upstream: `fsr_records.zig:4  pub const gather_memory`.
+    pub const GATHER_MEMORY: u32 = 64 * (64 + 16 / 2) * 2;
+
+    /// Upstream: `fsr_records.zig:5  pub const metal`.
+    pub fn metal() -> [MetalLaunch; 15] {
+        [
+            MetalLaunch {
+                name: "flashnext FSR recorded custom_kernel_qa_expert_gateup_fd30a642315017a8_bfloat16_t_float_uint32_t_bfloat16_t_bfloat16_t_uint32_t_bfloat16_t_bfloat16_t_uint32_t_bfloat16_t_bfloat16_t_uint32_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_float",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR recorded custom_kernel_qa_expert_down_y_346a3e7c6008e1ac_bfloat16_t_uint32_t_uint32_t_bfloat16_t_bfloat16_t_uint32_t_bfloat16_t_bfloat16_t_int32_tc_bfloat16_t",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR fz_xgu",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR fz_xdown",
+                threads: 128,
+                tg_memory: 0,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR fz_route",
+                threads: 512,
+                tg_memory: 2560,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR tf_gather_qmm6_nax_32",
+                threads: 128,
+                tg_memory: 9216,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR tf_gather_qmm6_nax_64",
+                threads: 128,
+                tg_memory: 9216,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR tf_gather_qmm6_nax_128",
+                threads: 128,
+                tg_memory: 9216,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR tf_gather_gu6_nax_32",
+                threads: 128,
+                tg_memory: 18432,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR tf_gather_gu6_nax_64",
+                threads: 128,
+                tg_memory: 18432,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR tf_gather_qmmw_nax_32",
+                threads: 128,
+                tg_memory: 9216,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR tf_gather_qmmw_nax_64",
+                threads: 128,
+                tg_memory: 9216,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR tf_gather_qmmw_nax_128",
+                threads: 128,
+                tg_memory: 9216,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR tf_gather_guw_nax_32",
+                threads: 128,
+                tg_memory: 18432,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext FSR tf_gather_guw_nax_64",
+                threads: 128,
+                tg_memory: 18432,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+/// Upstream: `prompt_index_records.zig`.
+pub mod prompt_index_records {
+    use super::*;
+
+    /// Upstream: `prompt_index_records.zig:4  pub const metal`.
+    pub fn metal() -> [MetalLaunch; 10] {
+        [
+            MetalLaunch {
+                name: "flashnext prompt index tf_gather_qmmw_nax_32",
+                threads: 128,
+                tg_memory: 9216,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext prompt index tf_gather_qmmw_nax_64",
+                threads: 128,
+                tg_memory: 9216,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext prompt index tf_gather_qmmw_nax_128",
+                threads: 128,
+                tg_memory: 9216,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext prompt index tf_gather_guw_nax_32",
+                threads: 128,
+                tg_memory: 18432,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext prompt index tf_gather_guw_nax_64",
+                threads: 128,
+                tg_memory: 18432,
+                reserved: 128,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext grouped index gx_pick",
+                threads: 32,
+                tg_memory: 0,
+                reserved: 32,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext grouped index gx_list",
+                threads: 512,
+                tg_memory: 7488,
+                reserved: 512,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext grouped index gx_gateup",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext grouped index gx_down_one",
+                threads: 64,
+                tg_memory: 0,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+            MetalLaunch {
+                name: "flashnext grouped index gx_down_tile",
+                threads: 64,
+                tg_memory: 1280,
+                reserved: 64,
+                ..MetalLaunch::default()
+            },
+        ]
+    }
+}
+
+#[cfg(test)]
+mod fsr_tests {
+    use super::*;
+
+    /// The derived shared-memory constants and both tables.
+    #[test]
+    fn the_gather_tables_are_whole() {
+        assert_eq!(fsr_records::GATHER_MEMORY, 9216);
+        assert_eq!(fsr_records::ROUTE_MEMORY, 2560);
+        assert_eq!(fsr_records::metal().len(), 15);
+        assert_eq!(prompt_index_records::metal().len(), 10);
+        assert_eq!(
+            prompt_index_records::metal()[0].tg_memory,
+            fsr_records::GATHER_MEMORY
+        );
+    }
+}
