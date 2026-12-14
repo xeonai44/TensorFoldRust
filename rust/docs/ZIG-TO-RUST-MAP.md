@@ -7453,3 +7453,9 @@ Gate: living 56 / 0, workspace 2731 / 0, strict all-target clippy clean, check c
 `living/pocket.zig`'s `begin` → `crates/living/src/pocket.rs`: a lesson started over its examples -- the pocket loaded and checkpointed, the example lists taken, placement enabled only for a causal trainer unless `TF_SLIDE_PLACEMENT=legacy`, the shrink reset, the key split (a correction's subject-only split or `pick_split`), the selection log, the previous fact's staging cleared, the read rows kept only when the last read still holds, the learned/pos baselines marked, the clock reset and the read phase entered at the kept row. `Buffers` gains the lesson clock and the staged joint outputs, and the eight parameters are grouped into a `Lesson` struct. The walk begins a lesson over a fake host and pins the split, the placement flag, the phase and the checkpoint.
 
 Gate: living 57 / 0, workspace 2732 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-thirty-fifth tranche of the synced census -- taking neurons)
+
+`living/pocket.zig`'s writes → `crates/living/src/pocket.rs`: `take` (a free neuron from the vacancy rule, the slot's count raised, the taken record, the up weights, the gate refreshed, the output zeroed, the fit summary logged, the fact rows staged in `pos`, and the learned record with its lesson and subject) and `find_keeps` (other answers where the subject neurons fire, each at its strongest row, kept as they were). The arguments are grouped into `FitInput`, `keeping` joins the owner, and a `VacancyError` carries the full-slot refusal. Two walks pin the taken record and the keeps.
+
+Gate: living 59 / 0, workspace 2734 / 0, strict all-target clippy clean, check clean, doc clean.

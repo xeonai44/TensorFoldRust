@@ -3,7 +3,25 @@
 //!
 //! Port of `zig/src/living/pocket_vacancy.zig` (12 lines).
 
+use std::fmt;
+
 use crate::pocket::Buffers;
+
+/// Why no neuron could be had.
+///
+/// Upstream: `pocket_vacancy.zig`'s `error.PocketFull`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VacancyError {
+    PocketFull,
+}
+
+impl fmt::Display for VacancyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("pocket full")
+    }
+}
+
+impl std::error::Error for VacancyError {}
 
 /// The next free neuron of `slot`: when reuse is on, a silent interior one
 /// that no live lesson and no pending retirement owns; else the first unused,
