@@ -7417,3 +7417,9 @@ Gate: living 52 / 0, workspace 2727 / 0, strict all-target clippy clean, check c
 `living/pocket_values.zig`'s check → `crates/living/src/pocket_values.rs`: `check_once` (the first held-out answer verified against the forward, every held answer batch-read in loss mode, the recalled ones counted and each logged, then the done phase) and `verify_forward` (the lowest taken neuron's row, two target passes with the down row zeroed and restored, the forward's added vector against `act(x) v`, the cosine logged). The values walk now drives the check to the done phase.
 
 Gate: living 52 / 0, workspace 2727 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-twenty-ninth tranche of the synced census -- the lesson dump)
+
+`living/pocket_dump.zig` → `crates/living/src/pocket_dump.rs`: a lesson's read rows written for offline study -- the bf16 row blob, the labels file (kind, key, example, row, token and the token before it), the examples file (kind, start, decide, subject, value and ids) and the summary line, with `std::fs` paths instead of Zig's sentinel buffers and an `io::Result`. Upstream has no walk; the port adds one over the three files' contents in a temp folder.
+
+Gate: living 53 / 0, workspace 2728 / 0, strict all-target clippy clean, check clean, doc clean.
