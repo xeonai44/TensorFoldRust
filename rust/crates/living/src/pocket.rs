@@ -1,0 +1,124 @@
+//! The living Pocket owner.
+//!
+//! Partial port of `zig/src/living/pocket.zig`: the keying records and the row
+//! rules. The owner itself (its neuron buffers, upload and lesson flow) follows.
+
+use crate::lesson_examples::Example;
+
+/// Where a neuron fires: the reply's first row, the named subject's last
+/// token, or the row before the answer's value.
+///
+/// Upstream: `pocket.zig:30  pub const Key`.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Reply = 0,
+    Subject = 1,
+    Value = 2,
+}
+
+/// Keying: auto gives the subject the share of questions naming it (if half
+/// or more), the rest to the reply.
+///
+/// Upstream: `pocket.zig:33  pub const Mode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Auto,
+    Reply,
+    Subject,
+    /// Half at the subject, half at the reply (relation-aware).
+    Both,
+}
+
+/// One neuron a fact took.
+///
+/// Upstream: `pocket.zig:42  pub const Learned`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Learned {
+    pub slot: usize,
+    pub neuron: usize,
+    pub key: Key,
+    pub start: usize,
+    pub count: usize,
+    pub subject: u32,
+    pub lesson: u32,
+}
+
+/// The subject's last token row, when it names one.
+///
+/// Upstream: `pocket.zig:36  pub fn subjectRow`.
+pub fn subject_row(ex: &Example<'_>) -> Option<usize> {
+    if ex.subject > 0 && (ex.subject as usize) < ex.start as usize {
+        Some(ex.subject as usize)
+    } else {
+        None
+    }
+}
+
+/// The row whose next token begins the answer's value (None: it never says
+/// it).
+///
+/// Upstream: `pocket.zig:41  pub fn valueRow`.
+pub fn value_row(ex: &Example<'_>) -> Option<usize> {
+    if ex.value > 0 && ex.value + 1 >= ex.start && (ex.value as usize) + 1 < ex.ids.len() {
+        Some(ex.value as usize)
+    } else {
+        None
+    }
+}
+
+/// The row of `ex` that neurons keyed `key` fire at.
+///
+/// Upstream: `pocket.zig:194  keyRow`.
+pub fn key_row(ex: &Example<'_>, key: Key) -> Option<usize> {
+    match key {
+        Key::Reply => Some(ex.decide as usize),
+        Key::Subject => subject_row(ex),
+        Key::Value => value_row(ex),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Upstream has no walk for these helpers; this one pins each key's row
+    /// and the absent cases.
+    #[test]
+    fn the_key_rows_follow_the_example() {
+        let ids = [0u32; 20];
+        let ex = Example {
+            ids: &ids,
+            start: 10,
+            decide: 8,
+            subject: 4,
+            value: 12,
+            ..Example::default()
+        };
+        assert_eq!(subject_row(&ex), Some(4));
+        assert_eq!(value_row(&ex), Some(12));
+        assert_eq!(key_row(&ex, Key::Reply), Some(8));
+        assert_eq!(key_row(&ex, Key::Subject), Some(4));
+        assert_eq!(key_row(&ex, Key::Value), Some(12));
+        let none = Example {
+            ids: &ids,
+            start: 2,
+            decide: 1,
+            ..Example::default()
+        };
+        assert_eq!(subject_row(&none), None);
+        assert_eq!(value_row(&none), None);
+        assert_eq!(key_row(&none, Key::Subject), None);
+        let learned = Learned {
+            slot: 1,
+            neuron: 2,
+            key: Key::Subject,
+            start: 3,
+            count: 4,
+            subject: 5,
+            lesson: 6,
+        };
+        assert_eq!(learned.key, Key::Subject);
+        assert_eq!(Mode::Both, Mode::Both);
+    }
+}

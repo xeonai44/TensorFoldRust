@@ -6970,3 +6970,9 @@ Gate: living 8 / 0, workspace 2631 / 0, strict all-target clippy clean, check cl
 `living/pocket_shrink.zig` (the action and state half) → `crates/living/src/pocket_shrink.rs`: a provisional removal's action (none, next, keep, restore) and state (the staged position, the pending flag, the used count and the saved input row) with `reset`; `act` needs the Pocket owner, which is not ported yet. Upstream has no walk; the port adds one (the reset leaves the saved row and count).
 
 Gate: living 9 / 0, workspace 2632 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-sixty-fifth tranche of the synced census -- the pocket keying records)
+
+`living/pocket.zig` (the keying records and row rules) → `crates/living/src/pocket.rs`: the owner's first Rust cut -- the fire keys (reply, subject, value), the keying modes, the learned-neuron record, and the row rules (`subjectRow`, `valueRow`, `keyRow`). The owner's buffers, upload, lesson flow and the `pocket_joint`/`pocket_shrink.act` consumers follow. Upstream has no walk for these helpers; the port adds one.
+
+Gate: living 10 / 0, workspace 2633 / 0, strict all-target clippy clean, check clean, doc clean.
