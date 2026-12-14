@@ -4088,6 +4088,293 @@ pub mod nvfp4_fact_records {
             },
         ]
     }
+
+
+    /// Upstream: `nvfp4_fact_records.zig` `pub const cuda_132`.
+    pub fn cuda_132() -> [Override; 8] {
+        [
+    Override {
+        name: "nvfp4_experts decode waves gate-up",
+        usage: [
+            Usage {
+                regs: 101,
+                static_: 34816,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 106,
+                static_: 34816,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 134,
+                static_: 34816,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 129,
+                static_: 34816,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 126,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+    },
+    Override {
+        name: "nvfp4_experts decode waves down f32",
+        usage: [
+            Usage {
+                regs: 79,
+                static_: 25600,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 82,
+                static_: 25600,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 101,
+                static_: 25600,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 107,
+                static_: 25600,
+                bound: 128,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 96,
+                static_: 0,
+                bound: 128,
+                ..Usage::default()
+            },
+        ],
+    },
+    Override {
+        name: "nvfp4_experts decode waves gate-up, 1 warp",
+        usage: [
+            Usage {
+                regs: 103,
+                static_: 8704,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 103,
+                static_: 8704,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 140,
+                static_: 8704,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 124,
+                static_: 8704,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 126,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+    },
+    Override {
+        name: "nvfp4_experts decode gate-up, 1 warp",
+        usage: [
+            Usage {
+                regs: 103,
+                static_: 8704,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 103,
+                static_: 8704,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 139,
+                static_: 8704,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 124,
+                static_: 8704,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 126,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+    },
+    Override {
+        name: "nvfp4_experts decode down f32, 1 warp",
+        usage: [
+            Usage {
+                regs: 80,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 102,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 103,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 79,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+    },
+    Override {
+        name: "nvfp4_experts decode down bf16, 1 warp",
+        usage: [
+            Usage {
+                regs: 80,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 102,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 103,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 79,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+    },
+    Override {
+        name: "nvfp4_experts decode up relu2, 1 warp",
+        usage: [
+            Usage {
+                regs: 80,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 88,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 102,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 103,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 79,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+    },
+    Override {
+        name: "nvfp4_experts decode waves down f32, 1 warp",
+        usage: [
+            Usage {
+                regs: 80,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 90,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 103,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 103,
+                static_: 6400,
+                bound: 32,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 95,
+                static_: 0,
+                bound: 32,
+                ..Usage::default()
+            },
+        ],
+    },
+        ]
+    }
 }
 
 /// Upstream: `nvfp4_experts32_records.zig`.
@@ -38884,6 +39171,124 @@ pub mod paging_pending {
                 ],
                 ..CudaRecord::default()
             },
+        ]
+    }
+
+
+    /// Upstream: `paging_pending.zig` `pub const cuda_132`.
+    pub fn cuda_132() -> [Override; 2] {
+        [
+    Override {
+        name: "paging tf_nemo_attn_chunk_segs",
+        usage: [
+            Usage {
+                regs: 78,
+                static_: 45568,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 97,
+                static_: 45568,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 97,
+                static_: 45568,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 118,
+                static_: 45568,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 118,
+                static_: 45568,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+    },
+    Override {
+        name: "paging tf_nemo_attn_merge_segs",
+        usage: [
+            Usage {
+                regs: 32,
+                static_: 8192,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 8192,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 8192,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 35,
+                static_: 8192,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 35,
+                static_: 8192,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+    },
+        ]
+    }
+
+    /// Upstream: `paging_pending.zig` `pub const cuda_133`.
+    pub fn cuda_133() -> [Override; 1] {
+        [
+    Override {
+        name: "paging tf_nemo_attn_merge_segs",
+        usage: [
+            Usage {
+                regs: 32,
+                static_: 8192,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 8192,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 39,
+                static_: 8192,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 34,
+                static_: 8192,
+                bound: 256,
+                ..Usage::default()
+            },
+            Usage {
+                regs: 34,
+                static_: 8192,
+                bound: 256,
+                ..Usage::default()
+            },
+        ],
+    },
         ]
     }
 }
