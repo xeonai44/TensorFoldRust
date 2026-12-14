@@ -12325,3 +12325,1519 @@ pub mod inkling2_vision_metal_records {
         }
     }
 }
+
+
+/// Upstream: `dsv41_attn_records.zig`.
+pub mod dsv41_attn_records {
+    use super::*;
+
+    /// Upstream: `dsv41_attn_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 14] {
+        [
+        MetalLaunch {
+            name: "dsv41 attn decode f32 tf_dsv41_attn_dec_f32",
+            threads: 160,
+            tg_memory: 12352,
+            reserved: 160,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn decode bf16 tf_dsv41_attn_dec_bf16",
+            threads: 160,
+            tg_memory: 12352,
+            reserved: 160,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn decode prefetch f32 tf_dsv41_attn_dec_pf_f32",
+            threads: 160,
+            tg_memory: 12352,
+            reserved: 160,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn decode prefetch bf16 tf_dsv41_attn_dec_pf_bf16",
+            threads: 160,
+            tg_memory: 12352,
+            reserved: 160,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn decode segs bf16 tf_dsv41_attn_dec_segs_bf16",
+            threads: 160,
+            tg_memory: 12352,
+            reserved: 160,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn decode segs prefetch bf16 tf_dsv41_attn_dec_segs_pf_bf16",
+            threads: 160,
+            tg_memory: 12352,
+            reserved: 160,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn decode swa bf16 tf_dsv41_attn_dec_swa_bf16",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn decode swa prefetch bf16 tf_dsv41_attn_dec_swa_pf_bf16",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn decode segs swa bf16 tf_dsv41_attn_dec_segs_swa_bf16",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn decode segs swa prefetch bf16 tf_dsv41_attn_dec_segs_swa_pf_bf16",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn decode 2sg prefetch bf16 tf_dsv41_attn_dec_2sg_pf_bf16",
+            threads: 64,
+            tg_memory: 2576,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn decode segs 2sg prefetch bf16 tf_dsv41_attn_dec_segs_2sg_pf_bf16",
+            threads: 64,
+            tg_memory: 2576,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn prompt f32 tf_dsv41_attn_pre_f32",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 attn prompt bf16 tf_dsv41_attn_pre_bf16",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_cand_records.zig`.
+pub mod dsv41_cand_records {
+    use super::*;
+
+    /// Upstream: `dsv41_cand_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 2] {
+        [
+        MetalLaunch {
+            name: "dsv41 cand tf_cand",
+            threads: 1024,
+            tg_memory: 8592,
+            reserved: 1024,
+            m1: 1024,
+            m2: 1024,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 cand segs tf_cand_segs",
+            threads: 1024,
+            tg_memory: 8592,
+            reserved: 1024,
+            m1: 1024,
+            m2: 1024,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_compress_records.zig`.
+pub mod dsv41_compress_records {
+    use super::*;
+
+    /// Upstream: `dsv41_compress_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 6] {
+        [
+        MetalLaunch {
+            name: "dsv41 compress pool tf_dsv41_c_pool2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 compress fp4 round trip tf_dsv41_c_fp4rt",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 compress fp4 pack tf_dsv41_c_fp4pack",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 compress pool segs tf_dsv41_c_pool2_segs",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 compress fp4 round trip segs tf_dsv41_c_fp4rt_segs",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 compress fp4 pack segs tf_dsv41_c_fp4pack_segs",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_dspark_records.zig`.
+pub mod dsv41_dspark_records {
+    use super::*;
+
+    /// Upstream: `dsv41_dspark_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 1] {
+        [
+        MetalLaunch {
+            name: "dsv41 dspark attn tf_dsv41_attn_dspark_bf16",
+            threads: 512,
+            tg_memory: 4096,
+            reserved: 512,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_engram_records.zig`.
+pub mod dsv41_engram_records {
+    use super::*;
+
+    /// Upstream: `dsv41_engram_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 4] {
+        [
+        MetalLaunch {
+            name: "dsv41 engram embed tf_dsv41_engram_embed",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 engram aq tf_dsv41_engram_aq",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 engram gate tf_dsv41_engram_gate",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 engram add tf_dsv41_engram_add",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_exl3_rows_records.zig`.
+pub mod dsv41_exl3_rows_records {
+    use super::*;
+
+    /// Upstream: `dsv41_exl3_rows_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 0] {
+        [
+
+        ]
+    }
+}
+
+/// Upstream: `dsv41_experts_records.zig`.
+pub mod dsv41_experts_records {
+    use super::*;
+
+    /// Upstream: `dsv41_experts_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 11] {
+        [
+        MetalLaunch {
+            name: "dsv41 experts plan tf_dsv41_route_plan",
+            threads: 1024,
+            tg_memory: 12544,
+            m1: 1024,
+            m2: 1024,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 experts up r1 tf_dsv41_xp_up_r1",
+            threads: 256,
+            tg_memory: 5888,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 experts up r2 tf_dsv41_xp_up_r2",
+            threads: 256,
+            tg_memory: 11776,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 experts up r4 tf_dsv41_xp_up_r4",
+            threads: 256,
+            tg_memory: 23552,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 experts quant tf_dsv41_xp_quant",
+            threads: 32,
+            tg_memory: 0,
+            m1: 1024,
+            m2: 1024,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 experts up coded one tf_dsv41_xp_upc_one",
+            threads: 256,
+            tg_memory: 13568,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 experts up coded rows tf_dsv41_xp_upc_rows",
+            threads: 256,
+            tg_memory: 1024,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 experts down one tf_dsv41_xp_down_one",
+            threads: 256,
+            tg_memory: 7680,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 experts down rows tf_dsv41_xp_down_rows",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 experts combine tf_dsv41_xp_combine",
+            threads: 256,
+            tg_memory: 0,
+            m1: 1024,
+            m2: 1024,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 experts combine f32 tf_dsv41_xp_combine_f32",
+            threads: 256,
+            tg_memory: 0,
+            m1: 1024,
+            m2: 1024,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_fold_records.zig`.
+pub mod dsv41_fold_records {
+    use super::*;
+
+    /// Upstream: `dsv41_fold_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 3] {
+        [
+        MetalLaunch {
+            name: "dsv41 fold combpost tf_dsv41_o_combpost",
+            threads: 64,
+            tg_memory: 0,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fold prenorm tf_dsv41_o_prenorm",
+            threads: 1024,
+            tg_memory: 20512,
+            reserved: 1024,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fold postnorm tf_dsv41_o_postnorm",
+            threads: 1024,
+            tg_memory: 20512,
+            reserved: 1024,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_fp8_mma_records.zig`.
+pub mod dsv41_fp8_mma_records {
+    use super::*;
+
+    /// Upstream: `dsv41_fp8_mma_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 2] {
+        [
+        MetalLaunch {
+            name: "dsv41 fp8 mma tf_dsv41_fp8_mma_f32",
+            threads: 128,
+            tg_memory: 18432,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 mma tf_dsv41_fp8_mma_bf16",
+            threads: 128,
+            tg_memory: 18432,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_glue_records.zig`.
+pub mod dsv41_glue_records {
+    use super::*;
+
+    /// Upstream: `dsv41_glue_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 9] {
+        [
+        MetalLaunch {
+            name: "dsv41 glue rms bf16w tf_dsv41_rms_bf16w",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue rms f32w tf_dsv41_rms_f32w",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue embed tf_dsv41_embed",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue join tf_dsv41_moe_join",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue mean tf_dsv41_hc_mean",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue rope tf_dsv41_rope",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue fp8 round trip tf_dsv41_fp8_rt",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue fp4 e8m0 round trip tf_dsv41_fp4_rt32",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue fp4 e4m3 round trip tf_dsv41_fp4_rt16",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_glue_tmp_records.zig`.
+pub mod dsv41_glue_tmp_records {
+    use super::*;
+
+    /// Upstream: `dsv41_glue_tmp_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 14] {
+        [
+        MetalLaunch {
+            name: "dsv41 glue_tmp rmsnorm tf_dsv41_g_rmsnorm",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp rope tf_dsv41_g_rope",
+            threads: 64,
+            tg_memory: 0,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp fp4pack tf_dsv41_g_fp4pack",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp fp4rt tf_dsv41_g_fp4rt",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp pool2 tf_dsv41_g_pool2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp mv f32 tf_dsv41_g_mv_f32",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp mv bf16 tf_dsv41_g_mv_bf16",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp cand tf_dsv41_g_cand",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp hcmix tf_dsv41_g_hcmix",
+            threads: 256,
+            tg_memory: 128,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp hcpre tf_dsv41_g_hcpre",
+            threads: 64,
+            tg_memory: 0,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp hcpost tf_dsv41_g_hcpost",
+            threads: 64,
+            tg_memory: 0,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp scatter tf_dsv41_g_scatter",
+            threads: 64,
+            tg_memory: 0,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp embed tf_dsv41_g_embed",
+            threads: 64,
+            tg_memory: 0,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 glue_tmp hcmean tf_dsv41_g_hcmean",
+            threads: 64,
+            tg_memory: 0,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_hc_records.zig`.
+pub mod dsv41_hc_records {
+    use super::*;
+
+    /// Upstream: `dsv41_hc_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 3] {
+        [
+        MetalLaunch {
+            name: "dsv41 hc mix tf_dsv41_hc_mix",
+            threads: 256,
+            tg_memory: 800,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 hc pre tf_dsv41_hc_pre",
+            threads: 64,
+            tg_memory: 0,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 hc post tf_dsv41_hc_post",
+            threads: 64,
+            tg_memory: 0,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_index_records.zig`.
+pub mod dsv41_index_records {
+    use super::*;
+
+    /// Upstream: `dsv41_index_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 3] {
+        [
+        MetalLaunch {
+            name: "dsv41 ix scores tf_dsv41_ix_scores",
+            threads: 128,
+            tg_memory: 0,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 ix scores tf_dsv41_ix_scores_dec",
+            threads: 256,
+            tg_memory: 16640,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 ix scores segs tf_dsv41_ix_scores_dec_segs",
+            threads: 256,
+            tg_memory: 16640,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_mv_mma_records.zig`.
+pub mod dsv41_mv_mma_records {
+    use super::*;
+
+    /// Upstream: `dsv41_mv_mma_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 2] {
+        [
+        MetalLaunch {
+            name: "dsv41 mv mma tf_dsv41_mv_mma_f32",
+            threads: 128,
+            tg_memory: 16384,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv mma tf_dsv41_mv_mma_bf16",
+            threads: 128,
+            tg_memory: 16384,
+            reserved: 128,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_route_records.zig`.
+pub mod dsv41_route_records {
+    use super::*;
+
+    /// Upstream: `dsv41_route_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 4] {
+        [
+        MetalLaunch {
+            name: "dsv41 route backbone tf_dsv41_route_select",
+            threads: 32,
+            tg_memory: 0,
+            m1: 832,
+            m2: 832,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 route drafter tf_dsv41_route_select",
+            threads: 32,
+            tg_memory: 0,
+            m1: 1024,
+            m2: 1024,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 route backbone gate plan tf_dsv41_route_gate_plan",
+            threads: 1024,
+            tg_memory: 15456,
+            reserved: 1024,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 route drafter gate plan tf_dsv41_route_gate_plan",
+            threads: 1024,
+            tg_memory: 15456,
+            reserved: 1024,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_topk512_records.zig`.
+pub mod dsv41_topk512_records {
+    use super::*;
+
+    /// Upstream: `dsv41_topk512_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 1] {
+        [
+        MetalLaunch {
+            name: "dsv41 topk512 tf_topk512",
+            threads: 1024,
+            tg_memory: 8592,
+            reserved: 1024,
+            m1: 1024,
+            m2: 1024,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_vision_records.zig`.
+pub mod dsv41_vision_records {
+    use super::*;
+
+    /// Upstream: `dsv41_vision_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 6] {
+        [
+        MetalLaunch {
+            name: "dsv41 vision epilogue tf_dsv41_vis_epi",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 vision qkv rope tf_dsv41_vis_qkv",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 vision attention tf_dsv41_vis_attn",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 vision swiglu tf_dsv41_vis_swiglu",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 vision unshuffle tf_dsv41_vis_unshuffle",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 vision merge tf_dsv41_vis_merge",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_x3_records.zig`.
+pub mod dsv41_x3_records {
+    use super::*;
+
+    /// Upstream: `dsv41_x3_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 3] {
+        [
+        MetalLaunch {
+            name: "dsv41 x3 up tf_dsv41_x3_up",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 x3 down tf_dsv41_x3_down",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 x3 act tf_dsv41_x3_act",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_xmma_records.zig`.
+pub mod dsv41_xmma_records {
+    use super::*;
+
+    /// Upstream: `dsv41_xmma_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 8] {
+        [
+        MetalLaunch {
+            name: "dsv41 xmma tiles tf_dsv41_xm_tiles",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 xmma quant tf_dsv41_xm_quant",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 xmma up tf_dsv41_xm_up",
+            threads: 64,
+            tg_memory: 4096,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 xmma down tf_dsv41_xm_down",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 xmma units quant tf_dsv41_xu_quant",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 xmma units up tf_dsv41_xu_up",
+            threads: 512,
+            tg_memory: 16384,
+            reserved: 512,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 xmma units dprep tf_dsv41_xu_dprep",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 xmma units down tf_dsv41_xu_down",
+            threads: 512,
+            tg_memory: 16384,
+            reserved: 512,
+            offline: false,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+#[cfg(test)]
+mod metal_dsv41_records {
+    use super::*;
+
+    #[test]
+    fn the_dsv41_metal_batch_is_whole() {
+        assert_eq!(dsv41_attn_records::records().len(), 14);
+        assert_eq!(dsv41_cand_records::records().len(), 2);
+        assert_eq!(dsv41_compress_records::records().len(), 6);
+        assert_eq!(dsv41_dspark_records::records().len(), 1);
+        assert_eq!(dsv41_engram_records::records().len(), 4);
+        assert_eq!(dsv41_exl3_rows_records::records().len(), 0);
+        assert_eq!(dsv41_experts_records::records().len(), 11);
+        assert_eq!(dsv41_fold_records::records().len(), 3);
+        assert_eq!(dsv41_fp8_mma_records::records().len(), 2);
+        assert_eq!(dsv41_glue_records::records().len(), 9);
+        assert_eq!(dsv41_glue_tmp_records::records().len(), 14);
+        assert_eq!(dsv41_hc_records::records().len(), 3);
+        assert_eq!(dsv41_index_records::records().len(), 3);
+        assert_eq!(dsv41_mv_mma_records::records().len(), 2);
+        assert_eq!(dsv41_route_records::records().len(), 4);
+        assert_eq!(dsv41_topk512_records::records().len(), 1);
+        assert_eq!(dsv41_vision_records::records().len(), 6);
+        assert_eq!(dsv41_x3_records::records().len(), 3);
+        assert_eq!(dsv41_xmma_records::records().len(), 8);
+    }
+}
+
+
+/// Upstream: `dsv41_fp8_records.zig`.
+pub mod dsv41_fp8_records {
+    use super::*;
+
+    /// Upstream: `dsv41_fp8_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 12] {
+        [
+        MetalLaunch {
+            name: "dsv41 fp8 rows part a tf_dsv41_fp8_a_r1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 rows part a tf_dsv41_fp8_a_r2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 rows part a tf_dsv41_fp8_a_r4",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 rows part a tf_dsv41_fp8_a_r8",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 rows part a tf_dsv41_fp8_a_r16",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 rows part b tf_dsv41_fp8_b_r1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 rows part b tf_dsv41_fp8_b_r2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 rows part b tf_dsv41_fp8_b_r4",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 rows part b tf_dsv41_fp8_b_r8",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 rows part b tf_dsv41_fp8_b_r16",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 rows finish tf_dsv41_fp8_finish_f32",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 rows finish tf_dsv41_fp8_finish_bf16",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_fp8_tile_records.zig`.
+pub mod dsv41_fp8_tile_records {
+    use super::*;
+
+    /// Upstream: `dsv41_fp8_tile_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 8] {
+        [
+        MetalLaunch {
+            name: "dsv41 fp8 tile tf_dsv41_fp8_tile_r8_c8_f32",
+            threads: 512,
+            tg_memory: 18432,
+            reserved: 512,
+            m1: 512,
+            m2: 512,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 tile tf_dsv41_fp8_tile_r8_c8_bf16",
+            threads: 512,
+            tg_memory: 18432,
+            reserved: 512,
+            m1: 512,
+            m2: 512,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 tile tf_dsv41_fp8_tile_r16_c8_f32",
+            threads: 512,
+            tg_memory: 18432,
+            reserved: 512,
+            m1: 512,
+            m2: 512,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 tile tf_dsv41_fp8_tile_r16_c8_bf16",
+            threads: 512,
+            tg_memory: 18432,
+            reserved: 512,
+            m1: 512,
+            m2: 512,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 tile tf_dsv41_fp8_tile_r8_c16_f32",
+            threads: 512,
+            tg_memory: 18432,
+            reserved: 512,
+            m1: 512,
+            m2: 512,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 tile tf_dsv41_fp8_tile_r8_c16_bf16",
+            threads: 512,
+            tg_memory: 18432,
+            reserved: 512,
+            m1: 512,
+            m2: 512,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 tile tf_dsv41_fp8_tile_r16_c16_f32",
+            threads: 512,
+            tg_memory: 18432,
+            reserved: 512,
+            m1: 512,
+            m2: 512,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fp8 tile tf_dsv41_fp8_tile_r16_c16_bf16",
+            threads: 512,
+            tg_memory: 18432,
+            reserved: 512,
+            m1: 512,
+            m2: 512,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_mv_records.zig`.
+pub mod dsv41_mv_records {
+    use super::*;
+
+    /// Upstream: `dsv41_mv_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 24] {
+        [
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_bf16w_f32o_r1c1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_bf16w_f32o_r2c1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_bf16w_f32o_r4c1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_bf16w_f32o_r4c2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_bf16w_f32o_r8c2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_bf16w_f32o_r16c2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_bf16w_bf16o_r1c1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_bf16w_bf16o_r2c1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_bf16w_bf16o_r4c1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_bf16w_bf16o_r4c2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_bf16w_bf16o_r8c2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_bf16w_bf16o_r16c2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_f32w_f32o_r1c1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_f32w_f32o_r2c1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_f32w_f32o_r4c1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_f32w_f32o_r4c2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_f32w_f32o_r8c2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_f32w_f32o_r16c2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_f32w_bf16o_r1c1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_f32w_bf16o_r2c1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_f32w_bf16o_r4c1",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_f32w_bf16o_r4c2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_f32w_bf16o_r8c2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 mv tf_dsv41_mv_f32w_bf16o_r16c2",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_fused_records.zig`.
+pub mod dsv41_fused_records {
+    use super::*;
+
+    /// Upstream: `dsv41_fused_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 22] {
+        [
+        MetalLaunch {
+            name: "dsv41 fused hc part tf_dsv41_f_hcmix_part",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused hc fin tf_dsv41_f_hcmix_fin",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused kv tf_dsv41_f_kv",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused swiglu tf_dsv41_f_swiglu",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused joinpost tf_dsv41_f_joinpost",
+            threads: 64,
+            tg_memory: 0,
+            reserved: 64,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused pre a v20 tf_dsv41_f_pre_a_v20",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused pre a v32 tf_dsv41_f_pre_a_v32",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused pre b tf_dsv41_f_pre_b",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused actq tf_dsv41_f_actq",
+            threads: 256,
+            tg_memory: 0,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused kv segs tf_dsv41_f_kv_segs",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused prenorm v1 tf_dsv41_f_prenorm_v1",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused prenorm v2 tf_dsv41_f_prenorm_v2",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused prenorm v5 tf_dsv41_f_prenorm_v5",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused prenorm v8 tf_dsv41_f_prenorm_v8",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused prenorm v20 tf_dsv41_f_prenorm_v20",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused prenorm v32 tf_dsv41_f_prenorm_v32",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused normq v1 tf_dsv41_f_normq_v1",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused normq v2 tf_dsv41_f_normq_v2",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused normq v5 tf_dsv41_f_normq_v5",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused normq v8 tf_dsv41_f_normq_v8",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused normq v20 tf_dsv41_f_normq_v20",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        MetalLaunch {
+            name: "dsv41 fused normq v32 tf_dsv41_f_normq_v32",
+            threads: 256,
+            tg_memory: 32,
+            reserved: 256,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// Upstream: `dsv41_exl3_records.zig`.
+pub mod dsv41_exl3_records {
+    use super::*;
+
+    /// Upstream: `dsv41_exl3_records.zig` `pub const records`.
+    pub fn records() -> [MetalLaunch; 1] {
+        [
+        MetalLaunch {
+            name: "dsv41 exl3 row tf_exl3_matmul_row",
+            threads: 32,
+            tg_memory: 0,
+            reserved: 32,
+            ..MetalLaunch::default()
+        },
+        ]
+    }
+}
+
+/// DeepSeek V4.1's Metal launches: the family's record modules chained.
+///
+/// Upstream: `dsv41_metal_records.zig`.
+pub mod dsv41_metal_records {
+    use super::*;
+
+    /// Upstream: `dsv41_metal_records.zig:20  pub const records`.
+    pub fn records() -> Vec<MetalLaunch> {
+        let mut head = dsv41_fp8_records::records().to_vec();
+        head.extend_from_slice(&dsv41_fp8_mma_records::records());
+        head.extend_from_slice(&dsv41_fp8_tile_records::records());
+        head.extend_from_slice(&dsv41_topk512_records::records());
+        head.extend_from_slice(&dsv41_attn_records::records());
+        head.extend_from_slice(&dsv41_experts_records::records());
+        head.extend_from_slice(&dsv41_index_records::records());
+        head.extend_from_slice(&dsv41_engram_records::records());
+        head.extend_from_slice(&dsv41_glue_records::records());
+        head.extend_from_slice(&dsv41_compress_records::records());
+        head.extend_from_slice(&dsv41_cand_records::records());
+        head.extend_from_slice(&dsv41_xmma_records::records());
+        head.extend_from_slice(&dsv41_mv_records::records());
+        head.extend_from_slice(&dsv41_mv_mma_records::records());
+        head.extend_from_slice(&dsv41_x3_records::records());
+        head.extend_from_slice(&dsv41_hc_records::records());
+        head.extend_from_slice(&dsv41_fold_records::records());
+        head.extend_from_slice(&dsv41_glue_tmp_records::records());
+        head.extend_from_slice(&dsv41_fused_records::records());
+        head.extend_from_slice(&dsv41_route_records::records());
+        head.extend_from_slice(&dsv41_dspark_records::records());
+        head.extend_from_slice(&dsv41_vision_records::records());
+        head.extend_from_slice(&dsv41_exl3_records::records());
+        head.extend_from_slice(&dsv41_exl3_rows_records::records());
+        head
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream has no walk; this one pins the join to its components.
+        #[test]
+        fn the_dsv41_join_is_whole() {
+            assert_eq!(
+                records().len(),
+                dsv41_fp8_records::records().len() + dsv41_fp8_mma_records::records().len() + dsv41_fp8_tile_records::records().len() + dsv41_topk512_records::records().len() + dsv41_attn_records::records().len() + dsv41_experts_records::records().len() + dsv41_index_records::records().len() + dsv41_engram_records::records().len() + dsv41_glue_records::records().len() + dsv41_compress_records::records().len() + dsv41_cand_records::records().len() + dsv41_xmma_records::records().len() + dsv41_mv_records::records().len() + dsv41_mv_mma_records::records().len() + dsv41_x3_records::records().len() + dsv41_hc_records::records().len() + dsv41_fold_records::records().len() + dsv41_glue_tmp_records::records().len() + dsv41_fused_records::records().len() + dsv41_route_records::records().len() + dsv41_dspark_records::records().len() + dsv41_vision_records::records().len() + dsv41_exl3_records::records().len() + dsv41_exl3_rows_records::records().len()
+            );
+        }
+    }
+}
