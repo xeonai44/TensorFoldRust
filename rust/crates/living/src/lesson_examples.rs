@@ -318,6 +318,44 @@ pub fn of_learner<T: Trainer>(has_pockets: bool, whole: bool, is_pocket: bool) -
     reads_conversations::<T>(has_pockets && whole && is_pocket)
 }
 
+/// An example whose token ids it owns, for an owner that outlives the
+/// lesson it read them from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Owned {
+    pub ids: Vec<u32>,
+    pub start: u32,
+    pub decide: u32,
+    pub subject: u32,
+    pub value: u32,
+    pub context: u32,
+}
+
+impl Owned {
+    /// A copy of `ex`.
+    pub fn from(ex: &Example<'_>) -> Owned {
+        Owned {
+            ids: ex.ids.to_vec(),
+            start: ex.start,
+            decide: ex.decide,
+            subject: ex.subject,
+            value: ex.value,
+            context: ex.context,
+        }
+    }
+
+    /// The borrowed view.
+    pub fn as_example(&self) -> Example<'_> {
+        Example {
+            ids: &self.ids,
+            start: self.start,
+            decide: self.decide,
+            subject: self.subject,
+            value: self.value,
+            context: self.context,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

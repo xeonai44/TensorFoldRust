@@ -7322,3 +7322,11 @@ Gate: living 38 / 0, workspace 2712 / 0, strict all-target clippy clean, check c
 `families/ling/cpu_step_hash.zig` → `crates/ling/src/cpu_step_hash.rs`: read-only SHA-256 fingerprints of full logits as little-endian f32 bits (`to_le_bytes`, so the endian fast path disappears) and the chained digest sequence. Upstream's walk is mirrored (signed zero hashed, the values unmodified, a bit flip changing the digest, the chained sequence). `tensorfold-ling` takes the workspace `sha2`.
 
 Gate: workspace 2713 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-sixteenth tranche of the synced census -- the owner's read lists)
+
+`living/lesson_examples.zig` gains `Owned`: an example whose token ids it owns, with the borrowed view, for an owner that outlives the lesson.
+
+`living/pocket.zig`'s read fields → `crates/living/src/pocket.rs`: the open fact's answers, more wordings, held-out answers, steady conversations, the labelled rows and the read cursor, plus `Label` and `pick_read` (the i-th example in the lesson's order, fact rows first, then held-out, then steady). The port copies the few examples instead of threading a lifetime through every `Buffers` user. Upstream has no walk for `pickRead`; the port adds one over the four lists.
+
+Gate: living 39 / 0, workspace 2714 / 0, strict all-target clippy clean, check clean, doc clean.
