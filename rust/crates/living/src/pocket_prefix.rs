@@ -200,7 +200,7 @@ pub fn learn<T: PrefixTrainer>(
                 break 'rows;
             }
         }
-        for x in &p.joint {
+        for x in &p.joint.joint {
             if dot_bf16(p.up_at(x.slot, x.neuron), t.normed(p.moe[x.slot], row)) > 0.0 {
                 skip = r;
                 break 'rows;

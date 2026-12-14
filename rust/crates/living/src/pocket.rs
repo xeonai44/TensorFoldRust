@@ -295,8 +295,6 @@ pub struct Buffers {
     pub values: crate::pocket_values::State,
     /// What the last delete changed, kept to put back.
     pub forgot: crate::pocket_forget::Kept,
-    /// [joint, D]: the earlier facts' outputs before, put back by an undo.
-    pub joint_down: Vec<f32>,
     /// Where the lesson's time goes.
     pub clock: crate::pocket_clock::Clock,
     /// Where the lesson is.
@@ -312,12 +310,11 @@ pub struct Buffers {
     /// The writer did not reproduce the live values.
     pub saved_mismatch: bool,
     pub taken: Vec<Taken>,
-    /// Earlier facts' neurons, their outputs fitted with the open fact's.
-    pub joint: Vec<Taken>,
+    /// Earlier facts' neurons, their outputs and answers, fitted with the
+    /// open fact's.
+    pub joint: crate::pocket_joint::Joint,
     /// Old answers of a correction, owned by the enclosing lesson.
     pub against: Vec<Owned>,
-    /// Earlier facts' answers fitted with the open fact's.
-    pub joint_answers: Vec<Owned>,
     /// Other prompts' answers its subject neurons fire on, to stay.
     pub keeps: Vec<Keep>,
     /// Half a step's answers to stay are those that read worst.
@@ -369,7 +366,7 @@ impl Buffers {
             read: crate::pocket_read::Seen::default(),
             values: crate::pocket_values::State::default(),
             forgot: crate::pocket_forget::Kept::default(),
-            joint_down: Vec::new(),
+            joint: crate::pocket_joint::Joint::default(),
             clock: crate::pocket_clock::Clock::default(),
             phase: Phase::Done,
             keeping: true,
@@ -378,9 +375,7 @@ impl Buffers {
             save_pending: false,
             saved_mismatch: false,
             taken: Vec::new(),
-            joint: Vec::new(),
             against: Vec::new(),
-            joint_answers: Vec::new(),
             keeps: Vec::new(),
             worst: false,
             back: 0,
@@ -628,8 +623,8 @@ impl Buffers {
         // back by its undo
         self.refits.clear();
         self.refit_up.clear();
-        self.joint.clear();
-        self.joint_down.clear();
+        self.joint.joint.clear();
+        self.joint.joint_down.clear();
         self.refit_gate.clear();
         self.learned_before = self.learned.len();
         self.pos_before = self.pos.len();

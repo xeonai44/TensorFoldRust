@@ -4,27 +4,27 @@
 //! Port of `zig/src/living/pocket_joint.zig` (46 lines) as a staging record
 //! over the ported Pocket pieces; `putBack` follows with the host seam.
 
-use crate::lesson_examples::Example;
+use crate::lesson_examples::Owned;
 use crate::pocket::{Buffers, Key, Learned, PocketHost, Taken, key_row};
 
 /// What the open fact shares with earlier ones.
 ///
 /// Upstream: `pocket_joint.zig`'s `p` fields and its staging lists.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Joint<'e> {
+pub struct Joint {
     pub joining: bool,
     pub split: [usize; 3],
     pub subjects: Vec<u32>,
     pub learned_before: usize,
     pub retired_lessons: Vec<u32>,
-    pub steady: Vec<Vec<Example<'e>>>,
+    pub steady: Vec<Vec<Owned>>,
     pub replay_lessons: Vec<u32>,
     pub joint: Vec<Taken>,
     pub joint_down: Vec<f32>,
-    pub joint_answers: Vec<Example<'e>>,
+    pub joint_answers: Vec<Owned>,
 }
 
-impl<'e> Joint<'e> {
+impl Joint {
     /// The earlier subject neurons the open fact shares its subject with,
     /// their replayed answers, their outputs as now.
     ///
@@ -48,7 +48,7 @@ impl<'e> Joint<'e> {
                 group.push(e.lesson);
             }
         }
-        let replay: &[Example<'e>] = if self.steady.len() > 2 {
+        let replay: &[Owned] = if self.steady.len() > 2 {
             &self.steady[2]
         } else {
             &[]
@@ -57,8 +57,9 @@ impl<'e> Joint<'e> {
             if i >= self.replay_lessons.len() || !group.contains(&self.replay_lessons[i]) {
                 continue;
             }
-            if key_row(ex, Key::Subject).is_some() {
-                self.joint_answers.push(*ex);
+            let ex = ex.as_example();
+            if key_row(&ex, Key::Subject).is_some() {
+                self.joint_answers.push(Owned::from(&ex));
             }
         }
         // Without their answers to hold them, earlier outputs would only bend
@@ -129,6 +130,7 @@ impl<'e> Joint<'e> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lesson_examples::Example;
 
     /// Upstream has no walk; this one pins the shared-subject staging, the
     /// early returns and the seed copy.
@@ -170,7 +172,7 @@ mod tests {
             split: [0, 1, 0],
             subjects: vec![5],
             learned_before: 2,
-            steady: vec![vec![], vec![], vec![ex]],
+            steady: vec![vec![], vec![], vec![Owned::from(&ex)]],
             replay_lessons: vec![1],
             ..Joint::default()
         };
