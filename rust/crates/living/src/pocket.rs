@@ -99,8 +99,8 @@ pub struct Taken {
 /// The owner's per-slot neuron rows and bookkeeping.
 ///
 /// Partial port of `pocket.zig`'s `Self` fields: the buffers `upload`,
-/// `pocket_joint` and `pocket_shrink.act` read. The host and the lesson flow
-/// follow.
+/// `pocket_joint`, `pocket_shrink.act` and `pocket_vacancy.next` read. The
+/// host and the lesson flow follow.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Buffers {
     pub hidden: usize,
@@ -110,6 +110,12 @@ pub struct Buffers {
     pub gate: Vec<f32>,
     pub scratch: Vec<f32>,
     pub used: Vec<usize>,
+    /// Opt-in reuse of silent interior neurons left by checked deletion.
+    pub reuse_deleted: bool,
+    /// Every neuron a fact took, this session.
+    pub learned: Vec<Learned>,
+    /// The last retire's (slot, neuron), put back if the newer fact fails.
+    pub retired: Vec<[usize; 2]>,
     pub taken: Vec<Taken>,
 }
 
@@ -125,6 +131,9 @@ impl Buffers {
             gate: vec![0.0; rows],
             scratch: vec![0.0; rows],
             used: vec![0; slots],
+            reuse_deleted: false,
+            learned: Vec::new(),
+            retired: Vec::new(),
             taken: Vec::new(),
         }
     }

@@ -7160,3 +7160,11 @@ Gate: core 688 / 0, workspace 2677 / 0, strict all-target clippy clean, check cl
 The module walks that pinned fields because `checkMetal` was unported now run it too: Idol, Nemotron SSD, the masked prompts, the q27 stack, Inkling 2 vision, DeltaNet's slots and columns, Nemotron attention, the wide rows and the weight-only Metal table. Every one fits.
 
 Gate: core 689 / 0, workspace 2678 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, nine-hundred-ninety-second tranche of the synced census -- the pocket vacancy)
+
+`living/pocket.zig`'s owner bookkeeping → `crates/living/src/pocket.rs`: `Buffers` now carries `reuse_deleted`, the session's `learned` neurons and the last retire's `retired` (slot, neuron) pairs, beside the rows it already held.
+
+`living/pocket_vacancy.zig` → `crates/living/src/pocket_vacancy.rs`: `next` -- when reuse is on, the first silent interior neuron that no live lesson and no pending retirement owns, else the first unused, else none. The port adds a walk that pins the search, both owners, the full-slot quirk (reuse still finds a silent neuron) and an untouched slot.
+
+Gate: living 13 / 0, core 689 / 0, workspace 2679 / 0, strict all-target clippy clean, check clean, doc clean.
