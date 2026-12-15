@@ -1586,6 +1586,56 @@ mod tests {
             .expect("done"));
     }
 
+    /// Upstream: `pocket_key_test.zig:8  test "a fact keys as many neurons on
+    /// its subject as the share of its questions that name it, at least
+    /// half, else none"`.
+    #[test]
+    fn a_fact_keys_by_the_share_of_questions_naming_its_subject() {
+        let ids = [1u32, 2, 7, 3, 4, 5];
+        let named = Example {
+            ids: &ids,
+            start: 4,
+            decide: 3,
+            subject: 2,
+            ..Example::default()
+        };
+        let plain = Example {
+            ids: &ids,
+            start: 4,
+            decide: 3,
+            ..Example::default()
+        };
+        let mut p = Buffers::new(1, 64, 1);
+        assert_eq!(p.pick_split(&[&[named, plain], &[]], &[]), [5, 5, 0]);
+        assert_eq!(p.pick_split(&[&[named, named], &[named]], &[]), [0, 10, 0]);
+        assert_eq!(p.pick_split(&[&[named, named, plain]], &[]), [3, 7, 0]);
+        assert_eq!(p.pick_split(&[&[named, plain, plain]], &[]), [10, 0, 0]);
+        assert_eq!(p.pick_split(&[&[]], &[]), [10, 0, 0]);
+        // answers whose value comes after row 4: none there unless asked,
+        // then four, the rest shared as before
+        let valued = Example {
+            ids: &ids,
+            start: 4,
+            decide: 3,
+            subject: 2,
+            value: 4,
+            ..Example::default()
+        };
+        assert_eq!(
+            p.pick_split(&[&[valued, valued]], &[valued, valued]),
+            [0, 10, 0]
+        );
+        p.valuing = true;
+        assert_eq!(
+            p.pick_split(&[&[valued, valued]], &[valued, valued]),
+            [0, 6, 4]
+        );
+        p.mode = Mode::Subject;
+        assert_eq!(p.pick_split(&[&[named, plain, plain]], &[]), [0, 10, 0]);
+        p.mode = Mode::Reply;
+        assert_eq!(p.pick_split(&[&[named, named]], &[]), [10, 0, 0]);
+    }
+
     /// A read row is keyed by its own key, else steady or other.
     #[test]
     fn the_read_kinds_follow_the_key() {
@@ -1604,6 +1654,44 @@ mod tests {
             row: 0,
         };
         assert_eq!(kind_for(st, Key::Reply), crate::pocket_fit::Kind::Steady);
+        // Upstream: `pocket_key_test.zig:30`'s other cases
+        let fact = Label {
+            kind: crate::pocket_fit::Kind::Fact,
+            key: Some(Key::Subject),
+            ex: 0,
+            row: 2,
+        };
+        assert_eq!(kind_for(fact, Key::Subject), crate::pocket_fit::Kind::Fact);
+        assert_eq!(kind_for(fact, Key::Reply), crate::pocket_fit::Kind::Other);
+        let held = Label {
+            kind: crate::pocket_fit::Kind::Held,
+            key: Some(Key::Reply),
+            ex: 3,
+            row: 7,
+        };
+        assert_eq!(kind_for(held, Key::Reply), crate::pocket_fit::Kind::Held);
+        let steady = Label {
+            kind: crate::pocket_fit::Kind::Steady,
+            key: Some(Key::Reply),
+            ex: 1,
+            row: 9,
+        };
+        assert_eq!(kind_for(steady, Key::Subject), crate::pocket_fit::Kind::Steady);
+        let none = Label {
+            kind: crate::pocket_fit::Kind::None,
+            key: Some(Key::Subject),
+            ex: 1,
+            row: 4,
+        };
+        assert_eq!(kind_for(none, Key::Subject), crate::pocket_fit::Kind::None);
+        assert_eq!(kind_for(none, Key::Reply), crate::pocket_fit::Kind::Other);
+        let other = Label {
+            kind: crate::pocket_fit::Kind::Other,
+            key: None,
+            ex: 1,
+            row: 5,
+        };
+        assert_eq!(kind_for(other, Key::Subject), crate::pocket_fit::Kind::Other);
     }
 
     /// Taking a neuron records it and its fit's fact rows.
