@@ -66,6 +66,447 @@ pub mod experimental {
     }
 }
 
+pub mod load_policy {
+    //! The --confidential loader policy: once confined, libraries load from
+    //! the engine's folder, system folders or a list.
+    //!
+    //! Port of `zig/src/platform/load_policy.zig` (122 lines). Zig reaches
+    //! libc's `realpath` and `_NSGetExecutablePath` directly; the port uses
+    //! `std::fs::canonicalize` and `std::env::current_exe`, the safe std
+    //! equivalents (ADR-061), and keeps the policy's global state in atomics
+    //! and a `OnceLock`.
+
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    /// The fixed system folders a confined macOS process loads from; Linux
+    /// has none, only [`RUNTIME_NAMES`].
+    ///
+    /// Upstream: `load_policy.zig:6  pub const system_folders`.
+    #[cfg(target_os = "macos")]
+    pub const SYSTEM_FOLDERS: &[&str] = &["/usr/lib/", "/System/Library/"];
+    /// The fixed system folders a confined macOS process loads from; Linux
+    /// has none, only [`RUNTIME_NAMES`].
+    #[cfg(not(target_os = "macos"))]
+    pub const SYSTEM_FOLDERS: &[&str] = &[];
+
+    /// The bare names a confined Linux process may hand the loader: libc,
+    /// and the CUDA driver, NVML, NCCL and cuBLAS.
+    ///
+    /// Upstream: `load_policy.zig:9  pub const runtime_names`.
+    pub const RUNTIME_NAMES: [&str; 8] = [
+        "libc.so.6",
+        "libcuda.so.1",
+        "libnvidia-ml.so.1",
+        "libnccl.so.2",
+        "libcublas.so.13",
+        "libcublasLt.so.13",
+        "libcublas.so",
+        "libcublasLt.so",
+    ];
+
+    static CONFINED: AtomicBool = AtomicBool::new(false);
+
+    /// How many loads the policy has refused, so a test sees a load it never
+    /// reached the loader for.
+    ///
+    /// Upstream: `load_policy.zig:16  pub var refusals`.
+    pub static REFUSALS: AtomicU32 = AtomicU32::new(0);
+
+    /// The engine's folders: the executable's, and ../lib beside it.
+    static FOLDERS: OnceLock<Vec<String>> = OnceLock::new();
+
+    /// From here on every load goes through [`allows`]: the engine's folder
+    /// is the executable's, and ../lib beside it.
+    ///
+    /// Upstream: `load_policy.zig:21  pub fn confine`.
+    pub fn confine() {
+        if let Some(dir) = executable_dir() {
+            let mut list = vec![dir.to_string_lossy().into_owned()];
+            if let Some(path) = resolve(&[list[0].as_str(), "..", "lib"]) {
+                let path = target(&path).unwrap_or_else(|| PathBuf::from(path));
+                list.push(path.to_string_lossy().into_owned());
+            }
+            let _ = FOLDERS.set(list);
+        }
+        CONFINED.store(true, Ordering::Release);
+    }
+
+    /// Tests only: back to unconfined, so one test's confinement doesn't
+    /// refuse the next test's loads.
+    ///
+    /// Upstream: `load_policy.zig:38  pub fn release`.
+    pub fn release() {
+        CONFINED.store(false, Ordering::Release);
+    }
+
+    /// Upstream: `load_policy.zig:42  pub fn isConfined`.
+    pub fn is_confined() -> bool {
+        CONFINED.load(Ordering::Acquire)
+    }
+
+    /// Whether `path` may load now: always outside confidential mode, else as
+    /// [`allowed_in`] the engine's folders says.
+    ///
+    /// Upstream: `load_policy.zig:47  pub fn allows`.
+    pub fn allows(path: &str) -> bool {
+        if !is_confined() {
+            return true;
+        }
+        let folders = FOLDERS.get().map(Vec::as_slice).unwrap_or(&[]);
+        if allowed_in(folders, path) {
+            return true;
+        }
+        REFUSALS.fetch_add(1, Ordering::Relaxed);
+        eprintln!(
+            "--confidential loads no library from outside the engine's folder: refused {path}"
+        );
+        false
+    }
+
+    /// A bare name only from [`RUNTIME_NAMES`]; a path by the file its own
+    /// spelling opens, inside a listed folder.
+    ///
+    /// Upstream: `load_policy.zig:56  pub fn allowedIn`.
+    pub fn allowed_in(engine: &[String], path: &str) -> bool {
+        if !path.contains('/') {
+            return RUNTIME_NAMES.contains(&path);
+        }
+        const AT_EXE: &str = "@executable_path/";
+        let spelled: String = if let Some(rest) = path.strip_prefix(AT_EXE) {
+            match engine.first() {
+                Some(dir) => format!("{dir}/{rest}"),
+                None => return false,
+            }
+        } else if path.starts_with('/') {
+            path.to_string()
+        } else {
+            return false; // a relative path: read from the working dir
+        };
+        let Some(p) = target(&spelled) else {
+            // no such file on disk: only dyld's shared cache serves one, by
+            // its exact spelling in a system folder
+            if dotted(&spelled) {
+                return false;
+            }
+            return SYSTEM_FOLDERS
+                .iter()
+                .any(|folder| spelled.starts_with(folder));
+        };
+        if engine
+            .iter()
+            .any(|folder| folder.len() > 1 && inside(folder, &p))
+        {
+            return true;
+        }
+        SYSTEM_FOLDERS
+            .iter()
+            .any(|folder| p.starts_with(Path::new(folder)))
+    }
+
+    /// Whether a path has a `.` or `..` part or an empty one, whose meaning
+    /// depends on the folders on disk.
+    ///
+    /// Upstream: `load_policy.zig:79  fn dotted`.
+    fn dotted(path: &str) -> bool {
+        path[1..]
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    }
+
+    /// The file `path` names after every symlink is followed; none: no such
+    /// file, which the loader cannot open either.
+    ///
+    /// Upstream: `load_policy.zig:86  fn target` (libc's `realpath`).
+    #[cfg(windows)]
+    fn target(path: &str) -> Option<PathBuf> {
+        let _ = path;
+        None
+    }
+
+    /// The file `path` names after every symlink is followed; none: no such
+    /// file, which the loader cannot open either.
+    ///
+    /// Upstream: `load_policy.zig:86  fn target` (libc's `realpath`).
+    #[cfg(not(windows))]
+    fn target(path: &str) -> Option<PathBuf> {
+        std::fs::canonicalize(path).ok()
+    }
+
+    /// Whether `path` is strictly under `folder`.
+    ///
+    /// Upstream: `load_policy.zig:96  fn inside`.
+    fn inside(folder: &str, path: &Path) -> bool {
+        let folder = Path::new(folder);
+        path != folder && path.starts_with(folder)
+    }
+
+    /// The parts joined with `..` and `.` resolved in text, as one absolute
+    /// path; none: no absolute first part.
+    ///
+    /// Upstream: `load_policy.zig:101  fn resolve` (std.fs.path.resolvePosix).
+    fn resolve(parts: &[&str]) -> Option<String> {
+        if parts.is_empty() || parts[0].is_empty() || !parts[0].starts_with('/') {
+            return None;
+        }
+        let mut out: Vec<&str> = Vec::new();
+        for part in parts {
+            for piece in part.split('/') {
+                match piece {
+                    "" | "." => {}
+                    ".." => {
+                        out.pop();
+                    }
+                    x => out.push(x),
+                }
+            }
+        }
+        Some(format!("/{}", out.join("/")))
+    }
+
+    /// The executable's folder, as the platform names it.
+    ///
+    /// Upstream: `load_policy.zig:109  fn executableDir`.
+    #[cfg(target_os = "linux")]
+    fn executable_dir() -> Option<PathBuf> {
+        std::fs::read_link("/proc/self/exe")
+            .ok()?
+            .parent()
+            .map(Path::to_path_buf)
+    }
+
+    /// The executable's folder, as the platform names it.
+    ///
+    /// Upstream: `load_policy.zig:109  fn executableDir`.
+    #[cfg(target_os = "macos")]
+    fn executable_dir() -> Option<PathBuf> {
+        std::fs::canonicalize(std::env::current_exe().ok()?)
+            .ok()?
+            .parent()
+            .map(Path::to_path_buf)
+    }
+
+    /// The executable's folder, as the platform names it.
+    ///
+    /// Upstream: `load_policy.zig:109  fn executableDir`.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn executable_dir() -> Option<PathBuf> {
+        None
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::sync::Mutex;
+
+        /// The policy's confinement is process-global; the walks that set it
+        /// take turns.
+        static POLICY: Mutex<()> = Mutex::new(());
+
+        /// A real folder tree under the temporary directory, removed on
+        /// drop. Upstream's `t.tmpDir`.
+        struct Tree {
+            root: PathBuf,
+        }
+
+        impl Tree {
+            fn new(name: &str) -> Tree {
+                let root = std::env::temp_dir()
+                    .join(format!("tf-load-policy-{}-{name}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&root);
+                std::fs::create_dir_all(&root).expect("temp root");
+                Tree {
+                    root: std::fs::canonicalize(root).expect("real root"),
+                }
+            }
+
+            fn at(&self, rest: &str) -> String {
+                self.root.join(rest).to_string_lossy().into_owned()
+            }
+
+            fn dir(&self, rest: &str) {
+                std::fs::create_dir_all(self.root.join(rest)).expect("dir");
+            }
+
+            fn file(&self, rest: &str) {
+                let path = self.root.join(rest);
+                std::fs::create_dir_all(path.parent().expect("parent")).expect("parent");
+                std::fs::write(path, rest).expect("file");
+            }
+
+            #[cfg(unix)]
+            fn link(&self, to: &Path, rest: &str) {
+                let path = self.root.join(rest);
+                std::fs::create_dir_all(path.parent().expect("parent")).expect("parent");
+                std::os::unix::fs::symlink(to, path).expect("symlink");
+            }
+        }
+
+        impl Drop for Tree {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.root);
+            }
+        }
+
+        /// Upstream: `confidential_libraries_test.zig:31  test "confidential:
+        /// a library loads from the engine's folder, never from Homebrew, a
+        /// relative path or a .. escape"`.
+        #[cfg(unix)]
+        #[test]
+        fn a_library_loads_from_the_engines_folder_only() {
+            let x = Tree::new("engine");
+            for d in ["engine/bin", "engine/lib", "engine/libx", "outside/sub"] {
+                x.dir(d);
+            }
+            for f in [
+                "engine/lib/libtfgrammar.so",
+                "engine/lib/libtfvideo.dylib",
+                "engine/libx/libtfgrammar.so",
+                "outside/libtfgrammar.so",
+            ] {
+                x.file(f);
+            }
+            let folders = vec![x.at("engine/bin"), x.at("engine/lib")];
+            for rest in [
+                "engine/lib/libtfgrammar.so",
+                "engine/bin/../lib/libtfgrammar.so",
+            ] {
+                assert!(allowed_in(&folders, &x.at(rest)), "{rest}");
+            }
+            assert!(allowed_in(
+                &folders,
+                "@executable_path/../lib/libtfvideo.dylib"
+            ));
+            for rest in [
+                "engine/lib/../../outside/libtfgrammar.so",
+                "engine/libx/libtfgrammar.so",
+                "engine/lib",
+            ] {
+                assert!(!allowed_in(&folders, &x.at(rest)), "{rest}"); // libx only starts like the engine's lib
+            }
+            for path in [
+                "/opt/homebrew/opt/jpeg-turbo/lib/libturbojpeg.0.dylib",
+                "/usr/local/opt/webp/lib/libwebpdecoder.3.dylib",
+                "/usr/local/lib/libmcdma-rpc.dylib",
+                "@executable_path/../../outside/libtfgrammar.so",
+                "lib/libtfgrammar.so",
+                "./libtfgrammar.so",
+                "",
+            ] {
+                assert!(!allowed_in(&folders, path), "{path}");
+            }
+        }
+
+        /// Upstream: `confidential_libraries_test.zig:62  test "confidential:
+        /// a bare name loads only when it is a listed GPU runtime, a codec's
+        /// never"`.
+        #[test]
+        fn a_bare_name_loads_only_when_it_is_a_listed_runtime() {
+            let engine = vec!["/opt/tf/bin".to_string(), "/opt/tf/lib".to_string()];
+            for name in [
+                "libcuda.so.1",
+                "libnvidia-ml.so.1",
+                "libnccl.so.2",
+                "libcublas.so.13",
+                "libcublasLt.so.13",
+                "libc.so.6",
+            ] {
+                assert!(allowed_in(&engine, name), "{name}");
+            }
+            for name in [
+                "libturbojpeg.so.0",
+                "libwebpdecoder.so.3",
+                "libpdfium.so",
+                "libtfvideo.so",
+                "libtfgrammar.so",
+                "librocblas.so.5",
+                "libm.so.6",
+            ] {
+                assert!(!allowed_in(&engine, name), "{name}");
+            }
+        }
+
+        /// Upstream: `confidential_libraries_test.zig:72  test "confidential:
+        /// macOS system libraries load from their fixed folders, Linux has
+        /// none"`.
+        #[test]
+        fn system_libraries_load_from_their_fixed_folders() {
+            let engine = vec!["/opt/tf/bin".to_string(), "/opt/tf/lib".to_string()];
+            let darwin = cfg!(target_os = "macos");
+            assert_eq!(darwin, allowed_in(&engine, "/usr/lib/libSystem.B.dylib"));
+            assert_eq!(
+                darwin,
+                allowed_in(&engine, "/System/Library/PrivateFrameworks/X.framework/X")
+            );
+            assert!(!allowed_in(
+                &engine,
+                "/usr/lib/../local/lib/libturbojpeg.0.dylib"
+            ));
+        }
+
+        /// Upstream: `confidential_libraries_test.zig:82  test "confidential:
+        /// without the flag every load is the loader's, as before"`.
+        #[test]
+        fn without_the_flag_every_load_passes() {
+            let _turn = POLICY.lock().expect("policy");
+            release();
+            assert!(!is_confined());
+            assert!(allows(
+                "/opt/homebrew/opt/jpeg-turbo/lib/libturbojpeg.0.dylib"
+            ));
+            assert!(allows("libm.so.6"));
+        }
+
+        /// Upstream: `confidential_libraries_test.zig:91  test "confidential:
+        /// once confined, the real loader refuses a library it would
+        /// otherwise open"` -- its policy half: the refusal is counted and a
+        /// listed runtime still passes (there is no loader to open).
+        #[test]
+        fn once_confined_the_policy_refuses_and_counts() {
+            let _turn = POLICY.lock().expect("policy");
+            confine();
+            let before = REFUSALS.load(Ordering::Relaxed);
+            assert!(!allows(
+                "/opt/homebrew/opt/jpeg-turbo/lib/libturbojpeg.0.dylib"
+            ));
+            assert!(REFUSALS.load(Ordering::Relaxed) > before);
+            assert!(allows("libc.so.6"));
+            release();
+        }
+
+        /// Upstream: `confidential_libraries_test.zig:130  test
+        /// "confidential: a symlink inside the engine's folder is judged by
+        /// its target, so one pointing out is refused"`.
+        #[cfg(unix)]
+        #[test]
+        fn a_symlink_is_judged_by_its_target() {
+            let x = Tree::new("links");
+            x.dir("engine/lib");
+            x.dir("outside/sub");
+            x.file("engine/lib/libtfgrammar.so");
+            x.file("outside/libevil.so");
+            let outside = x.root.join("outside/libevil.so");
+            x.link(&outside, "engine/lib/libescape.so");
+            x.link(Path::new("libtfgrammar.so"), "engine/lib/libalias.so");
+            let folder = x.at("engine/lib");
+            let here = vec![folder.clone()];
+            assert!(allowed_in(&here, &format!("{folder}/libtfgrammar.so")));
+            assert!(allowed_in(&here, &format!("{folder}/libalias.so"))); // a link that stays inside
+            assert!(!allowed_in(&here, &format!("{folder}/libescape.so")));
+            // a folder link then `..`: the text says lib/libtfgrammar.so,
+            // the loader opens outside/libtfgrammar.so
+            x.file("outside/libtfgrammar.so");
+            let sub = x.root.join("outside/sub");
+            x.link(&sub, "engine/lib/door");
+            assert!(!allowed_in(
+                &here,
+                &format!("{folder}/door/../libtfgrammar.so")
+            ));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::experimental;
@@ -74,8 +515,17 @@ mod tests {
     fn the_gated_family_refuses_unless_opted_in() {
         // upstream carries no test in the file; the walk pins the gate
         assert_eq!(experimental::refusal("qwen3_5", None), None);
-        assert_eq!(experimental::refusal("deepseek_v4", None), Some(experimental::DEEPSEEK_MESSAGE));
-        assert_eq!(experimental::refusal("deepseek_v41", Some("other")), Some(experimental::DEEPSEEK_MESSAGE));
-        assert_eq!(experimental::refusal("deepseek_v41", Some("deepseek")), None);
+        assert_eq!(
+            experimental::refusal("deepseek_v4", None),
+            Some(experimental::DEEPSEEK_MESSAGE)
+        );
+        assert_eq!(
+            experimental::refusal("deepseek_v41", Some("other")),
+            Some(experimental::DEEPSEEK_MESSAGE)
+        );
+        assert_eq!(
+            experimental::refusal("deepseek_v41", Some("deepseek")),
+            None
+        );
     }
 }
