@@ -7645,3 +7645,9 @@ Gate: workspace 2751 / 0, strict all-target clippy clean, check clean, doc clean
 `living/trainer.rs` gains the site frame, aim and need write. `living/learner.zig`'s build → `crates/living/src/learner.rs`: `sketch`, `join`, `fit_with`, `order`, `build_once` (the sketch/project/ask script ending in the choice, the opened site block, the optional router fit, attach and start) and `route` (fit fact against near/swap/other, aim each layer, set the block's need, keep the overlapping prompts it can act on), with a `BuildError<E>` carrying the router's, the choice's or the trainer's error. A walk drives a routed lesson through the script to its steps phase.
 
 Gate: living 77 / 0, workspace 2752 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-sixty-sixth tranche of the synced census -- the reroute)
+
+`living/whole.zig`'s reroute → `crates/living/src/whole.rs`: an answer the checks found moved is solved again from the lesson's own copy -- the extra kept answers, the owned lesson restored, then a pocket undo and start, or (for an edit) the site block restored, attached and the edit started; `open_empty` and `start_edit` are ported alongside, with a `RerouteError<E>` and an `EditError` implementing `Error`. The host walk reroutes a lesson back into its pocket phase.
+
+Gate: living 77 / 0, workspace 2752 / 0, strict all-target clippy clean, check clean, doc clean. (One workspace run hit the pre-existing `prompt_imprint` flake; the rerun was clean.)
