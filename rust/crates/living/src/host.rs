@@ -375,5 +375,10 @@ mod tests {
         assert_eq!(l.asks.len(), 5);
         assert_eq!(l.asks[0].len(), 3);
         l.ready(&mut h).expect("already ready");
+
+        // the whole flow starts a pocket lesson on the ready trainer
+        crate::whole::start_pocket(&mut l, &mut h, &crate::families::QWEN4_EXP).expect("started");
+        assert!(l.pocketed);
+        assert_eq!(l.phase, crate::learner::Phase::Pocket);
     }
 }

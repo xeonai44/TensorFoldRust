@@ -366,6 +366,8 @@ pub struct Buffers {
     /// Earlier facts' neurons, their outputs and answers, fitted with the
     /// open fact's.
     pub joint: crate::pocket_joint::Joint,
+    /// The lesson each replayed answer came from.
+    pub replay_lessons: Vec<u32>,
     /// Old answers of a correction, owned by the enclosing lesson.
     pub against: Vec<Owned>,
     /// Other prompts' answers its subject neurons fire on, to stay.
@@ -423,6 +425,7 @@ impl Buffers {
             values: crate::pocket_values::State::default(),
             forgot: crate::pocket_forget::Kept::default(),
             joint: crate::pocket_joint::Joint::default(),
+            replay_lessons: Vec::new(),
             clock: crate::pocket_clock::Clock::default(),
             phase: Phase::Done,
             keeping: true,
