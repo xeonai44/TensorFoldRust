@@ -1,8 +1,172 @@
 //! Living Weights' lessons: one learner for every family and backend.
 //!
 //! Partial port of `zig/src/living/learner.zig` (582 lines): the lesson phase,
-//! step result and report types. The `Learner` state itself follows with its
-//! trainer and host seams.
+//! step result and report types, and the `Learner` state. Its lesson flow
+//! follows with the host seams.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::choice::Choice;
+use crate::lesson_examples::Owned;
+use crate::lesson_route::Acting;
+use crate::pocket::Buffers;
+use crate::pocket_fit::Kind;
+use crate::trainer::Trainer;
+use crate::whole::Method;
+
+/// One example of a step: the fact's answer or one the lesson must leave as
+/// it was, and whether Adam steps after it.
+///
+/// Upstream: `learner.zig:582  const Turn`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turn {
+    pub ex: Owned,
+    pub fact: bool,
+    pub last: bool,
+}
+
+/// One prompt a router reads once: cut after its decision row.
+///
+/// Upstream: `learner.zig:579  const Asked`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    pub ex: Owned,
+    pub kind: Kind,
+    pub full: Option<Owned>,
+}
+
+/// The lessons over a host: its trainer, the open lesson and the phases.
+///
+/// Upstream: `learner.zig:50  pub fn Learner(comptime H: type)`.
+///
+/// Partial: the open lesson and its owned copy, the probe and the edit state
+/// follow with the host seams. The examples the owner keeps are owned, so no
+/// lifetime runs through it.
+#[derive(Debug)]
+pub struct Learner<T: Trainer> {
+    pub trainer: Option<T>,
+    pub phase: Phase,
+    /// This round's examples in order, Adam after each.
+    pub plan: Vec<Turn>,
+    /// The plan's next example.
+    pub at: usize,
+    /// The round's summed loss.
+    pub loss: f32,
+    /// Earlier lessons' questions, owned.
+    pub replay: Vec<Owned>,
+    /// [replay]: the lesson each came from.
+    pub replay_of: Vec<u32>,
+    /// Replay but the lessons of facts a newer one replaced.
+    pub live: Vec<Owned>,
+    /// [live]: the lesson each came from.
+    pub live_of: Vec<u32>,
+    /// The last lesson's questions, joining replay when the next begins.
+    pub last: Vec<Owned>,
+    /// The last lesson's number, which its neurons record.
+    pub last_lesson: u32,
+    /// Lessons begun so far.
+    pub lessons: u32,
+    /// The last lesson's rounds still in the weights.
+    pub kept_rounds: u32,
+    /// The last lesson opened the block now last in the change.
+    pub opened: bool,
+    /// Examples a new lesson has sketched or projected so far.
+    pub built: usize,
+    /// The new block's directions, as its examples are projected.
+    pub choice: Option<Choice>,
+    pub can_undo: bool,
+    /// Rounds begun, which seeds each round's order.
+    pub rounds: u64,
+    /// Each prompt's earlier lessons acting on its reply.
+    pub bits: HashMap<u64, Acting>,
+    /// [kind][layers]: decision rows along the candidates.
+    pub asks: Vec<Vec<Vec<f32>>>,
+    /// The open lesson's router overlaps other prompts.
+    pub topic: bool,
+    /// Answers the open lesson acts on and must leave as they were.
+    pub keeps: Vec<Owned>,
+    /// The round's fact steps.
+    pub done: u32,
+    /// The lesson's answers, plain then thinking.
+    pub answers: Vec<Owned>,
+    /// Each prompt a router reads once.
+    pub routing: Vec<Asked>,
+    /// The prompts in `routing`.
+    pub seen: HashSet<u64>,
+    /// Lessons edit the weights: they act on every row, no router.
+    pub whole: bool,
+    /// Answers a check found moved, kept by the next solve too.
+    pub extra: Vec<Owned>,
+    /// What an edit keeps: keep, near, earlier lessons, others, extra.
+    pub stay: [Vec<Owned>; 5],
+    /// The open edit came back when its held questions were asked.
+    pub edited: bool,
+    /// How a whole lesson changes the model.
+    pub method: Method,
+    /// Every MoE layer's pocket of learned neurons.
+    pub pockets: Buffers,
+    /// The last lesson put neurons in the pocket.
+    pub pocketed: bool,
+    /// A lesson's lists as this learner reads them.
+    pub plain: [Vec<Owned>; 4],
+}
+
+impl<T: Trainer> Default for Learner<T> {
+    fn default() -> Learner<T> {
+        Learner {
+            trainer: None,
+            phase: Phase::Idle,
+            plan: Vec::new(),
+            at: 0,
+            loss: 0.0,
+            replay: Vec::new(),
+            replay_of: Vec::new(),
+            live: Vec::new(),
+            live_of: Vec::new(),
+            last: Vec::new(),
+            last_lesson: 0,
+            lessons: 0,
+            kept_rounds: 0,
+            opened: false,
+            built: 0,
+            choice: None,
+            can_undo: false,
+            rounds: 0,
+            bits: HashMap::new(),
+            asks: Vec::new(),
+            topic: false,
+            keeps: Vec::new(),
+            done: 0,
+            answers: Vec::new(),
+            routing: Vec::new(),
+            seen: HashSet::new(),
+            whole: std::env::var_os("TF_SLIDE_ROUTED").is_none(),
+            extra: Vec::new(),
+            stay: std::array::from_fn(|_| Vec::new()),
+            edited: false,
+            method: crate::whole::method(),
+            pockets: Buffers::default(),
+            pocketed: false,
+            plain: std::array::from_fn(|_| Vec::new()),
+        }
+    }
+}
+
+impl<T: Trainer> Learner<T> {
+    /// A learner with no trainer yet.
+    ///
+    /// Upstream: `learner.zig:101  pub fn init`.
+    pub fn new() -> Learner<T> {
+        Learner::default()
+    }
+
+    /// Abandons the open lesson.
+    ///
+    /// Upstream: `learner.zig:230  pub fn abort`.
+    pub fn abort(&mut self) {
+        self.phase = Phase::Idle;
+    }
+}
 
 /// A lesson's phases.
 ///
@@ -79,5 +243,124 @@ mod tests {
             Report::Failed("no key".to_string()),
             Report::Failed("no key".to_string())
         );
+    }
+
+    /// Upstream has no walk; this one pins the learner's defaults and abort.
+    #[test]
+    fn a_learner_starts_idle_and_aborts() {
+        struct Never {
+            probe: crate::pocket_locate::Probe,
+        }
+        impl crate::pocket_pack::PackedTrainer for Never {
+            type Error = ();
+
+            fn packs(&self) -> bool {
+                false
+            }
+
+            fn span_count(&self) -> usize {
+                0
+            }
+
+            fn pack(&self) -> usize {
+                0
+            }
+
+            fn pass(
+                &mut self,
+                _: &[crate::train_mode::Seq<'_>],
+                _: crate::train_mode::Mode,
+                _: crate::lesson_route::Turn,
+                _: &mut [crate::train_mode::Result],
+            ) -> Result<(), ()> {
+                Ok(())
+            }
+        }
+        impl crate::trainer::Trainer for Never {
+            fn normed(&self, _: usize, _: usize) -> &[u16] {
+                &[]
+            }
+            fn pass_spans(&self) -> &[crate::train_mode::Span] {
+                &[]
+            }
+            fn prefixes_most(&self) -> usize {
+                0
+            }
+            fn prefix_slots(&mut self, _: u32) -> Result<(), ()> {
+                Ok(())
+            }
+            fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
+                &mut self.probe
+            }
+            fn causal_logit(
+                &mut self,
+                _: &crate::lesson_examples::Example<'_>,
+                _: Option<usize>,
+                _: usize,
+            ) -> Result<f32, ()> {
+                Ok(0.0)
+            }
+            fn config(&self) -> crate::trainer::Config {
+                crate::trainer::Config::default()
+            }
+            fn set_nudge(&mut self, _: crate::train_mode::Nudge) {}
+            fn delta(&mut self) -> &mut [f32] {
+                &mut []
+            }
+            fn push(&self) -> &[f32] {
+                &[]
+            }
+            fn step(
+                &mut self,
+                _: &[u32],
+                _: u32,
+                _: crate::train_mode::Mode,
+                _: crate::lesson_route::Turn,
+            ) -> Result<crate::train_mode::Result, ()> {
+                Ok(crate::train_mode::Result::default())
+            }
+            fn residual(&self, _: usize, _: usize) -> &[u16] {
+                &[]
+            }
+            fn key(&self, _: usize, _: usize) -> &[u16] {
+                &[]
+            }
+            fn sites_first(&self) -> usize {
+                0
+            }
+            fn sites_cap(&self) -> usize {
+                0
+            }
+            fn site(&mut self, _: usize) -> crate::editor::Site<'_> {
+                crate::editor::Site {
+                    a: &mut [],
+                    b: &mut [],
+                    in_dim: 0,
+                    out_dim: 0,
+                }
+            }
+            fn attach(&mut self) {}
+            fn tap_rows(
+                &mut self,
+                _: &[u32],
+                _: usize,
+                _: &[u32],
+                _: &[usize],
+                _: &mut [u16],
+            ) -> Result<(), ()> {
+                Ok(())
+            }
+        }
+        let mut l: Learner<Never> = Learner::new();
+        // the Never trainer is only a type witness
+        let _ = Never {
+            probe: crate::pocket_locate::Probe::default(),
+        };
+        assert_eq!(l.phase, Phase::Idle);
+        assert!(l.trainer.is_none());
+        assert!(l.pockets.hidden == 0);
+        l.phase = Phase::Steps;
+        l.abort();
+        assert_eq!(l.phase, Phase::Idle);
     }
 }
