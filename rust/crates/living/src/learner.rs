@@ -422,6 +422,88 @@ impl<T: Trainer> Learner<T> {
         }
     }
 
+    /// The round's shuffled steps: a plain and a thinking answer, then kept
+    /// ones (four for an edit), then Adam.
+    ///
+    /// Upstream: `learner.zig:553  fn schedule`. The shuffle is a
+    /// deterministic stand-in for Zig's seeded PRNG.
+    pub fn schedule(&mut self, steps: u32) {
+        self.rounds += 1;
+        let mut seed = self.rounds;
+        let mut below = move |n: usize| -> usize {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed as usize) % n.max(1)
+        };
+        let train: Vec<crate::lesson_examples::Example<'_>> =
+            self.lesson.train.iter().map(Owned::as_example).collect();
+        let think_src: Vec<crate::lesson_examples::Example<'_>> = if !self.lesson.think.is_empty()
+        {
+            self.lesson.think.iter().map(Owned::as_example).collect()
+        } else {
+            self.lesson.train.iter().map(Owned::as_example).collect()
+        };
+        let keep_src: Vec<crate::lesson_examples::Example<'_>> =
+            self.keeps.iter().map(Owned::as_example).collect();
+        let mut plain = crate::lesson_examples::Deck::new(&[&train]);
+        let mut think = crate::lesson_examples::Deck::new(&[&think_src]);
+        let mut keeps = crate::lesson_examples::Deck::new(&[&keep_src]);
+        self.plan.clear();
+        // an edit reaches every answer
+        let keeping: usize = if keeps.cards.is_empty() {
+            0
+        } else if self.whole {
+            4
+        } else {
+            1
+        };
+        for _ in 0..steps {
+            let ex = plain.draw(&mut below);
+            self.plan.push(Turn {
+                ex: Owned::from(&ex),
+                fact: true,
+                last: false,
+            });
+            let ex = think.draw(&mut below);
+            self.plan.push(Turn {
+                ex: Owned::from(&ex),
+                fact: true,
+                last: keeping == 0,
+            });
+            for j in 0..keeping {
+                let ex = keeps.draw(&mut below);
+                self.plan.push(Turn {
+                    ex: Owned::from(&ex),
+                    fact: false,
+                    last: j + 1 == keeping,
+                });
+            }
+        }
+    }
+
+    /// A round's steps from the open block as it is now, which an undo comes
+    /// back to.
+    ///
+    /// Upstream: `learner.zig:219  fn start`.
+    ///
+    /// # Errors
+    /// The trainer's refusal while keeping its site block.
+    pub fn start(&mut self, t: &mut T) -> Result<(), T::Error> {
+        let steps = self
+            .lesson
+            .steps
+            .clamp(1, crate::lesson_examples::MAX_STEPS);
+        self.schedule(steps);
+        t.sites_keep();
+        self.can_undo = true;
+        self.at = 0;
+        self.done = 0;
+        self.loss = 0.0;
+        self.phase = Phase::Steps;
+        Ok(())
+    }
+
     /// Abandons the open lesson.
     ///
     /// Upstream: `learner.zig:230  pub fn abort`.
@@ -779,6 +861,44 @@ mod tests {
         fn projected(&self, _layer: usize, _row: usize) -> &[f32] {
             &self.projected
         }
+    }
+
+    /// A round plans two fact steps and four kept ones per step in whole mode.
+    #[test]
+    fn the_round_is_scheduled() {
+        let a = [1u32, 2];
+        let b = [3u32, 4];
+        let c = [5u32, 6];
+        fn ex(ids: &[u32]) -> crate::lesson_examples::Example<'_> {
+            crate::lesson_examples::Example {
+                ids,
+                ..Default::default()
+            }
+        }
+        let mut l: Learner<Quiet> = Learner::new();
+        l.lesson.train = vec![Owned::from(&ex(&a)), Owned::from(&ex(&b))];
+        l.lesson.think = vec![Owned::from(&ex(&b))];
+        l.keeps = vec![Owned::from(&ex(&c))];
+        l.whole = true;
+        l.lesson.steps = 2;
+        l.schedule(2);
+        assert_eq!(l.plan.len(), 12);
+        assert_eq!(l.plan.iter().filter(|t| !t.fact).count(), 8);
+        assert_eq!(l.plan.iter().filter(|t| t.last).count(), 2);
+        assert!(
+            l.plan
+                .iter()
+                .filter(|t| !t.fact)
+                .all(|t| t.ex.ids == c)
+        );
+        let mut t = Quiet {
+            probe: crate::pocket_locate::Probe::default(),
+            projected: Vec::new(),
+        };
+        l.start(&mut t).expect("started");
+        assert_eq!(l.phase, Phase::Steps);
+        assert!(l.can_undo);
+        assert_eq!(l.plan.len(), 12);
     }
 
     /// A routed pass reads its bits and a prompt is routed once.
