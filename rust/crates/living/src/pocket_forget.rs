@@ -250,6 +250,7 @@ fn cut<H: ForgetHost>(
             }
         }
     }
+    let swiglu = family.neuron.inputs() == 2;
     for slot in p.forgot.slots.clone() {
         // the layer as its next save writes it, so the checks after this read
         // what the shards will hold
@@ -257,14 +258,18 @@ fn cut<H: ForgetHost>(
         // a rounded layer a save would round to the same bits
         let was_up = p.up[slot * n..][..n].to_vec();
         let was_down = p.down[slot * n..][..n].to_vec();
-        let was_gate = p.gate[slot * n..][..n].to_vec();
+        let was_gate = if swiglu {
+            p.gate[slot * n..][..n].to_vec()
+        } else {
+            Vec::new()
+        };
         crate::shards::round_slot(p, slot, family).map_err(|_| ForgetError::BadPocket)?;
         let again = |was: &[f32], now: &[f32]| {
             was.len() == now.len() && was.iter().zip(now).all(|(x, y)| x.to_bits() == y.to_bits())
         };
         if !again(&was_up, &p.up[slot * n..][..n])
             || !again(&was_down, &p.down[slot * n..][..n])
-            || !again(&was_gate, &p.gate[slot * n..][..n])
+            || (swiglu && !again(&was_gate, &p.gate[slot * n..][..n]))
         {
             return Err(ForgetError::LayerRoundsAgain);
         }

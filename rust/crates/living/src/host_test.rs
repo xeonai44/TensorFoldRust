@@ -24,9 +24,10 @@ const LAYERS: usize = 8;
 
 /// The toy's one error type: the shrink's, or an injected save failure.
 #[derive(Debug)]
-enum ToyError {
+pub(crate) enum ToyError {
     Shrink(crate::pocket_shrink::Error),
     InjectedSave,
+    UploadFailed,
 }
 
 impl std::fmt::Display for ToyError {
@@ -34,6 +35,7 @@ impl std::fmt::Display for ToyError {
         match self {
             ToyError::Shrink(e) => write!(f, "{e}"),
             ToyError::InjectedSave => f.write_str("injected save failure"),
+            ToyError::UploadFailed => f.write_str("upload failed"),
         }
     }
 }
@@ -67,7 +69,7 @@ impl Rng {
 
 /// A trainer with the pocket's hooks and nothing of routed blocks.
 #[derive(Default)]
-struct Toy {
+pub(crate) struct Toy {
     spans: Vec<Span>,
     pack: usize,
     count: Count,
@@ -84,7 +86,7 @@ struct Toy {
 }
 
 impl Toy {
-    fn new() -> Toy {
+    pub(crate) fn new() -> Toy {
         Toy {
             pack: 64,
             from: vec![u32::MAX; LAYERS],
