@@ -937,3 +937,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** Every generated table is checked against its Zig source on three counts: the number of entries (a table the generator could not read must be skipped, never emitted empty), the per-field `true` flags, and any field the source writes through an identifier (each is resolved or the file is rejected). When a generator cannot resolve a file, it is hand-ported with upstream's walk instead.
 
 **Consequences:** Seven empty tables and the int4 prompt rows were restored, and the empty tables that remain are each verified empty upstream. The check is a script over the upstream tree, not a committed test, because the Rust workspace does not contain the Zig sources.
+
+## ADR-059: The correction harness shares its forward through a cell
+
+**Context:** `living/correction_test.zig`'s `Toy` trainer holds `*P` (the pocket) and its `logits` reads the pocket's live rows while the pocket is driving it (`p.step(&m, ...)`). Rust cannot alias one owner mutably that way, and a safe self-referential struct holding both is not expressible.
+
+**Decision:** the forward the pocket uploads into lives in `Rc<RefCell<Forward>>`. The device host (`PocketHost`/`PocketLoadHost`) writes it on every upload and reads it for loads; the trainer reads it for its logits; the pocket stays a separate owner. Each borrow is short and never spans a call into the other side (the device never calls the trainer, the trainer never calls the device). Where a walk mutates the pocket directly instead of uploading, the harness mirrors the pocket into the forward (`mirror`).
+
+**Consequences:** no `unsafe` and no self-referential type; the walks read the same live forward upstream's `Toy` reads. The mirror has to be refreshed at direct-mutation points (`place`, the planted-wrong-layer setup), while the values loop keeps it exact through `put`'s uploads.
