@@ -122,7 +122,7 @@ mod tests {
         }
 
         fn pack(&self) -> usize {
-            0
+            64
         }
 
         fn pass(
@@ -318,11 +318,14 @@ mod tests {
         type Error = ();
 
         fn layout(&self) -> Layout {
+            let mut learn = crate::family::Layers::empty();
+            learn.set(0);
             Layout {
                 hidden: 4,
                 width: 2,
                 layers: 3,
-                ..Layout::default()
+                widen: learn,
+                learn,
             }
         }
 
@@ -495,7 +498,31 @@ mod tests {
         assert_eq!(l.phase, crate::learner::Phase::Pocket);
         assert_eq!(l.answers.len(), 1);
         l.trainer = Some(t);
-        assert_eq!(l.phase, crate::learner::Phase::Pocket);
-        assert!(l.pocketed);
+
+        // an audit reads the live pocket without opening a lesson
+        l.phase = crate::learner::Phase::Idle;
+        l.whole = true;
+        l.method = crate::whole::Method::Pocket;
+        let mut audit = crate::pocket_audit::Audit::init(&mut l, &mut h, &crate::families::QWEN4_EXP)
+            .expect("an audit");
+        let prompt = [1u32, 2, 3, 4];
+        let neurons = [crate::pocket_audit::NeuronRef {
+            layer: 0,
+            neuron: 0,
+        }];
+        let mut out = [crate::pocket_audit::Fired::default(); 1];
+        let mut t = l.trainer.take().expect("the trainer is ready");
+        audit
+            .read(&mut t, &prompt, &neurons, &mut out, &crate::families::QWEN4_EXP, 4096)
+            .expect("read");
+        l.trainer = Some(t);
+        assert_eq!(out[0].activation, 0.0);
+        let mut t = l.trainer.take().expect("the trainer is ready");
+        assert!(matches!(
+            audit.read(&mut t, &[], &neurons, &mut out, &crate::families::QWEN4_EXP, 4096),
+            Err(crate::pocket_audit::AuditError::PromptTooLong)
+        ));
+        l.trainer = Some(t);
+        assert_eq!(l.phase, crate::learner::Phase::Idle);
     }
 }
