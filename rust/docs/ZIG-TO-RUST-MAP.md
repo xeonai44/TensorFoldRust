@@ -7621,3 +7621,9 @@ Gate: living 74 / 0, workspace 2749 / 0, strict all-target clippy clean, check c
 `living/whole.zig`'s edit → `crates/living/src/whole.rs`: `edit_once` -- the acting set for the open edit, one editor step, and at its end the held answers recalled with the block in the forward, the kept-round count and the learned report. The whole walk runs an edit with no held answers to its unrecalled end.
 
 Gate: living 74 / 0, workspace 2749 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-sixty-second tranche of the synced census -- the round's plan)
+
+`living/learner.zig`'s `schedule` and `start` → `crates/living/src/learner.rs`: the round's shuffled steps (a plain and a thinking answer, then kept ones -- four for an edit, one for a routed lesson -- from decks, with the deterministic PRNG stand-in) and the round begun (the step count clamped to the cap, the plan scheduled, the site block kept, the steps phase entered). The port adds a walk over the plan's shape, its kept-only entries and the started phase.
+
+Gate: living 75 / 0, workspace 2750 / 0, strict all-target clippy clean, check clean, doc clean.
