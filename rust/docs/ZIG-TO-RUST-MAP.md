@@ -7743,3 +7743,9 @@ Gate: living 95 / 0, workspace 2770 / 0, strict all-target clippy clean, check c
 `living/pocket_forget_test.zig`'s next walks → `crates/living/src/pocket_forget_test.rs`: a lesson begun before a delete, then undone, never brings back what the delete cut (the invalidated checkpoint keeps the cut); a delete put back restores every bit (weights, counts, records, baseline, retired lessons) in the pocket and the forward device, a second put-back changing nothing; and a save after the last fact is deleted writes the emptied pocket while an untaught model stays unwritten (driving `whole::save`).
 
 Gate: living 98 / 0, workspace 2773 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-eighty-first tranche of the synced census -- the multi-fact delete and its failures)
+
+`living/pocket_forget_test.zig`'s last portable walks → `crates/living/src/pocket_forget_test.rs`: a multi-fact delete over four neurons spanning two facts and a retained neighbour (one cut, then a put-back restoring every weight and record with the forward device matching), and upload-failure injection (a failing upload at either changed layer leaves the pocket and forward untouched and a retry succeeds; a device that takes no upload leaves the delete stale but recoverable until one lands). The allocation-failure loop is not portable and is noted in the module.
+
+Gate: living 100 / 0, workspace 2775 / 0, strict all-target clippy clean, check clean, doc clean.
