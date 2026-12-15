@@ -72,11 +72,23 @@ impl Refusal {
 /// never kept.
 ///
 /// Upstream: `handover.zig:35  pub const Made`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Made {
     pub id: Id,
     pub token: Token,
     pub scope: u64,
+}
+
+impl fmt::Debug for Made {
+    /// The token is a secret: its debug form is redacted, so a log line
+    /// cannot leak it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Made")
+            .field("id", &self.id)
+            .field("token", &"<redacted>")
+            .field("scope", &self.scope)
+            .finish()
+    }
 }
 
 /// The scope a request's id and token reach, or why not.
@@ -442,6 +454,21 @@ mod tests {
         assert_eq!(parse_hex::<32>(&h), Some(t));
         assert_eq!(parse_hex::<32>(&h[..10]), None);
         assert_eq!(parse_hex::<16>("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"), None);
+    }
+
+    /// Upstream has no walk; this one pins that the debug form keeps the
+    /// token out (a derived one would print it).
+    #[test]
+    fn the_made_debug_form_redacts_the_token() {
+        let made = Made {
+            id: [1; 16],
+            token: [0xde; 32],
+            scope: 5,
+        };
+        let text = format!("{made:?}");
+        assert!(text.contains("<redacted>"), "{text}");
+        assert!(!text.contains("222"), "{text}"); // 0xde
+        assert!(text.contains("scope: 5"), "{text}");
     }
 
     /// Upstream has no walk; this one pins the platform gate.
