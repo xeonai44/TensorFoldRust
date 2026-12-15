@@ -14,7 +14,8 @@ use crate::pocket::{Buffers, Key, Phase, PocketHost};
 use crate::pocket_correction::{self, CorrectionTrainer};
 use crate::pocket_fit::{dot_bf16, norm_bf16};
 use crate::pocket_pack::{self as pack, PackedTrainer};
-use crate::pocket_prefix::{self as prefix, Prefixes, PrefixTrainer};
+use crate::pocket_prefix::{self as prefix, Prefixes};
+use crate::trainer::Trainer;
 use crate::pocket_round;
 use crate::subspace;
 use crate::train_mode::{Mode, Nudge, Result as StepResult, Seq, Span};
@@ -282,7 +283,7 @@ pub fn unit(round: usize, at: usize) -> f32 {
 }
 
 /// The trainer surface the values steps drive.
-pub trait ValueTrainer: PrefixTrainer {
+pub trait ValueTrainer: Trainer {
     /// The gradient at nudge row `i`, key `key`, layer `layer`.
     fn push_at(&self, i: usize, key: usize, layer: usize) -> &[f32];
 
@@ -312,9 +313,6 @@ pub trait ValueTrainer: PrefixTrainer {
         mode: Mode,
         turn: Turn,
     ) -> Result<StepResult, Self::Error>;
-
-    /// The pass spans, one a sequence.
-    fn pass_spans(&self) -> &[Span];
 }
 
 /// Why a values step failed.
@@ -379,7 +377,7 @@ impl<T: ValueTrainer> CorrectionTrainer for T {
     }
 
     fn normed(&self, layer: usize, row: usize) -> &[u16] {
-        <T as PrefixTrainer>::normed(self, layer, row)
+        <T as Trainer>::normed(self, layer, row)
     }
 }
 
@@ -1029,7 +1027,7 @@ mod tests {
         }
     }
 
-    impl PrefixTrainer for Fake {
+    impl Trainer for Fake {
         fn prefixes_most(&self) -> usize {
             8
         }
@@ -1040,6 +1038,21 @@ mod tests {
 
         fn normed(&self, _layer: usize, row: usize) -> &[u16] {
             &self.normed[row..row + 1]
+        }
+
+        fn tap_rows(
+            &mut self,
+            _ids: &[u32],
+            _context: usize,
+            _want: &[u32],
+            _moe: &[usize],
+            _out: &mut [u16],
+        ) -> Result<(), ()> {
+            Ok(())
+        }
+
+        fn pass_spans(&self) -> &[Span] {
+            &self.spans
         }
     }
 
@@ -1074,10 +1087,6 @@ mod tests {
             _turn: Turn,
         ) -> Result<StepResult, ()> {
             Ok(StepResult::default())
-        }
-
-        fn pass_spans(&self) -> &[Span] {
-            &self.spans
         }
     }
 

@@ -414,6 +414,14 @@ mod tests {
         ) -> Result<(), ()> {
             Ok(())
         }
+
+        fn prefixes_most(&self) -> usize {
+            0
+        }
+
+        fn prefix_slots(&mut self, _n: u32) -> Result<(), ()> {
+            Ok(())
+        }
     }
 
     /// Upstream's read walk needs the full owner; this one pins the planned
@@ -521,6 +529,13 @@ mod tests {
             for (i, _) in want.iter().enumerate() {
                 out[i] = i as u16;
             }
+            Ok(())
+        }
+        fn prefixes_most(&self) -> usize {
+            0
+        }
+
+        fn prefix_slots(&mut self, _n: u32) -> Result<(), ()> {
             Ok(())
         }
     }

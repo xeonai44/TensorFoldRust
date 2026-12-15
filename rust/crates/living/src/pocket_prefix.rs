@@ -5,7 +5,8 @@
 
 use crate::pocket::Buffers;
 use crate::pocket_fit::dot_bf16;
-use crate::pocket_pack::{self as pack, PackedTrainer};
+use crate::pocket_pack as pack;
+use crate::trainer::Trainer;
 use crate::train_mode::{Mode, Result as StepResult, Seq, Span};
 
 /// Rows a prefix must hold to be worth a slot.
@@ -51,21 +52,6 @@ impl Prefixes {
     }
 }
 
-/// The trainer surface a prefix round uses.
-pub trait PrefixTrainer: PackedTrainer {
-    /// How many prefix slots a pass holds.
-    fn prefixes_most(&self) -> usize;
-
-    /// Sets the prefix slots a pass reserves.
-    ///
-    /// # Errors
-    /// The trainer's refusal.
-    fn prefix_slots(&mut self, n: u32) -> Result<(), Self::Error>;
-
-    /// The rows staged for `layer` at read row `row`, bf16.
-    fn normed(&self, layer: usize, row: usize) -> &[u16];
-}
-
 /// A round of outputs begun: the prefixes found kept while the pocket's
 /// input weights are as they were found under.
 ///
@@ -96,7 +82,7 @@ pub fn round(p: &mut Buffers, s: &mut Prefixes) {
 ///
 /// # Errors
 /// The trainer's refusal.
-pub fn release<T: PrefixTrainer>(t: &mut T, s: &mut Prefixes) -> Result<(), T::Error> {
+pub fn release<T: Trainer>(t: &mut T, s: &mut Prefixes) -> Result<(), T::Error> {
     t.prefix_slots(0)?;
     for k in s.list.iter_mut() {
         k.slot = None;
@@ -112,7 +98,7 @@ pub fn release<T: PrefixTrainer>(t: &mut T, s: &mut Prefixes) -> Result<(), T::E
 ///
 /// # Errors
 /// A pass of more than 32 sequences, or the trainer's refusal.
-pub fn use_<T: PrefixTrainer>(
+pub fn use_<T: Trainer>(
     t: &mut T,
     s: &mut Prefixes,
     seqs: &mut [Seq<'_>],
@@ -172,7 +158,7 @@ pub fn use_<T: PrefixTrainer>(
 /// fires, its decision, answer and nudges.
 ///
 /// Upstream: `pocket_prefix.zig:87  pub fn learn`.
-pub fn learn<T: PrefixTrainer>(
+pub fn learn<T: Trainer>(
     p: &mut Buffers,
     t: &T,
     s: &mut Prefixes,
@@ -213,6 +199,7 @@ pub fn learn<T: PrefixTrainer>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pocket_pack::PackedTrainer;
     use crate::pocket::Taken;
 
     #[derive(Default)]
@@ -252,7 +239,7 @@ mod tests {
         }
     }
 
-    impl PrefixTrainer for Fake {
+    impl Trainer for Fake {
         fn prefixes_most(&self) -> usize {
             8
         }
@@ -264,6 +251,21 @@ mod tests {
 
         fn normed(&self, _layer: usize, row: usize) -> &[u16] {
             &self.normed[row..row + 1]
+        }
+
+        fn pass_spans(&self) -> &[Span] {
+            &[]
+        }
+
+        fn tap_rows(
+            &mut self,
+            _ids: &[u32],
+            _context: usize,
+            _want: &[u32],
+            _moe: &[usize],
+            _out: &mut [u16],
+        ) -> Result<(), ()> {
+            Ok(())
         }
     }
 
