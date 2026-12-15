@@ -81,6 +81,28 @@ impl<E: std::error::Error + 'static> std::error::Error for RestoreError<E> {
     }
 }
 
+/// Why a checkpoint was refused.
+///
+/// Upstream: `pocket.zig:154  mark`'s error set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkError {
+    /// A shrink removal is staged.
+    ShrinkPending,
+    /// A put-back or save is unresolved.
+    PocketUnresolved,
+}
+
+impl fmt::Display for MarkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            MarkError::ShrinkPending => f.write_str("shrink pending"),
+            MarkError::PocketUnresolved => f.write_str("pocket unresolved"),
+        }
+    }
+}
+
+impl std::error::Error for MarkError {}
+
 /// Copies the owner's mutable state into its checkpoint and marks it valid.
 ///
 /// Upstream: `pocket_mark.zig:16  pub fn mark`.

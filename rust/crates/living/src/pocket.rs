@@ -690,6 +690,29 @@ impl Buffers {
         crate::pocket_save::save(self, host, family)
     }
 
+    /// Checkpoints the owner's state, refusing while a removal or put-back
+    /// is unresolved.
+    ///
+    /// Upstream: `pocket.zig:153  pub fn mark`.
+    ///
+    /// # Errors
+    /// A pending shrink, or an unresolved put-back.
+    pub fn mark(&mut self) -> Result<(), crate::pocket_mark::MarkError> {
+        if self.shrink.pending {
+            return Err(crate::pocket_mark::MarkError::ShrinkPending);
+        }
+        if self.restore_pending
+            || self.retire_pending
+            || self.saved_mismatch
+            || self.save_pending
+            || self.forgot.stale
+        {
+            return Err(crate::pocket_mark::MarkError::PocketUnresolved);
+        }
+        crate::pocket_mark::mark(self);
+        Ok(())
+    }
+
     /// The open fact's neurons back to zero and free, and the earlier
     /// neurons it fitted again as they were.
     ///

@@ -7675,3 +7675,9 @@ Gate: workspace 2752 / 0, strict all-target clippy clean, check clean, doc clean
 `living/pocket_key_test.zig` → `crates/living/src/pocket.rs`'s tests: the key split across modes and value neurons (including the shared remainder) and the read-row kind mapping (`fact`, `held`, `steady`, `none`, `other`) for each key. Both upstream walks are mirrored.
 
 Gate: living 78 / 0, workspace 2753 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-seventy-first tranche of the synced census -- the shrink walks)
+
+`living/pocket_shrink_test.zig` → `crates/living/src/pocket_shrink.rs`'s tests: a staged removal restored bit for bit (checked by the pocket digest), then kept -- the taken list, per-slot counts, the older learned record, the zeroed up and kept down rows -- and an undo restoring counts and metadata exactly; and an upload failure leaving the removal pending and recoverable, the undo failing with it and healing once the host recovers. The owner gained its `mark` wrapper (refusing a pending shrink or unresolved put-back) with `MarkError`, as upstream's `Pocket.mark` does. Both upstream walks pass first try.
+
+Gate: living 80 / 0, workspace 2755 / 0, strict all-target clippy clean, check clean, doc clean.
