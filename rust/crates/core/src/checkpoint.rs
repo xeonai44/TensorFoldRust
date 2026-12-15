@@ -4,14 +4,14 @@
 //! Port of `zig/src/core/checkpoint.zig` (the reading side; the `U8 image` writer at
 //! checkpoint.zig:124 is a test helper there and returns with the engines that use it).
 
+use tensorfold_safetensors::safetensors::Entry;
+use tensorfold_safetensors::{DType, Error as StError, SafeTensors, Tensor};
 use memmap2::Mmap;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tensorfold_safetensors::safetensors::Entry;
-use tensorfold_safetensors::{DType, Error as StError, SafeTensors, Tensor};
 
 #[derive(Debug)]
 pub enum OpenError {
@@ -32,19 +32,9 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OpenError::NoShards => f.write_str("the model folder has no safetensors files"),
-            OpenError::MissingShard(name) => write!(
-                f,
-                "the weight map names {} but the folder does not hold it",
-                name
-            ),
-            OpenError::LeftoverShard(name) => write!(
-                f,
-                "{} is a model safetensors file the index does not name",
-                name
-            ),
-            OpenError::BadIndex => {
-                f.write_str("model.safetensors.index.json is not the expected shape")
-            }
+            OpenError::MissingShard(name) => write!(f, "the weight map names {} but the folder does not hold it", name),
+            OpenError::LeftoverShard(name) => write!(f, "{} is a model safetensors file the index does not name", name),
+            OpenError::BadIndex => f.write_str("model.safetensors.index.json is not the expected shape"),
             OpenError::Shard(path, err) => write!(f, "{}: {}", path.display(), err),
             OpenError::Io(path, err) => write!(f, "{}: {}", path.display(), err),
         }
@@ -71,11 +61,7 @@ pub struct UnexpectedTensor(pub String);
 
 impl std::fmt::Display for UnexpectedTensor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}: the dtype or shape differs from the expected",
-            self.0
-        )
+        write!(f, "{}: the dtype or shape differs from the expected", self.0)
     }
 }
 
@@ -128,11 +114,10 @@ fn shard_at_impl(path: &Path, prefix: Option<&str>) -> Result<Shard, OpenError> 
     let st = {
         let bytes: &'static [u8] = unsafe { std::slice::from_raw_parts(map.as_ptr(), map.len()) };
         match prefix {
-            Some(p) => SafeTensors::parse_prefix(bytes, p)
-                .map_err(|e| OpenError::Shard(path.to_path_buf(), e))?,
-            None => {
-                SafeTensors::parse(bytes).map_err(|e| OpenError::Shard(path.to_path_buf(), e))?
+            Some(p) => {
+                SafeTensors::parse_prefix(bytes, p).map_err(|e| OpenError::Shard(path.to_path_buf(), e))?
             }
+            None => SafeTensors::parse(bytes).map_err(|e| OpenError::Shard(path.to_path_buf(), e))?,
         }
     };
     Ok(Shard {
@@ -249,7 +234,8 @@ impl Checkpoint {
         if !t.is(dtype, shape) {
             eprintln!(
                 "{name}: {:?} {:?}, expected {dtype:?} {shape:?}",
-                t.dtype, t.shape
+                t.dtype,
+                t.shape
             );
             return Err(UnexpectedTensor(name.to_string()));
         }
@@ -337,10 +323,7 @@ pub fn shard_name(name: &str) -> bool {
             return false;
         }
         let stem = part.split('.').next().unwrap_or(part);
-        if ["CON", "PRN", "AUX", "NUL"]
-            .iter()
-            .any(|reserved| stem.eq_ignore_ascii_case(reserved))
-        {
+        if ["CON", "PRN", "AUX", "NUL"].iter().any(|reserved| stem.eq_ignore_ascii_case(reserved)) {
             return false;
         }
         if stem.len() == 4 && matches!(stem.as_bytes()[3], b'1'..=b'9') {
@@ -642,7 +625,6 @@ mod tests {
         assert_eq!(ckpt.shard_paths().count(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
-
     /// Writes the index's weight map.
     fn index(dir: &Path, map: &str) {
         fs::write(
