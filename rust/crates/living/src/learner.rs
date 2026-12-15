@@ -241,7 +241,7 @@ impl<T: Trainer> Learner<T> {
         let now: Vec<Owned> = own(answers).iter().map(Owned::from).collect();
         if self.opened && self.kept_rounds == 0 {
             let first = t.sites_first();
-            t.clear_site_need(first / BLOCK);
+            t.set_site_need(first / BLOCK, 0.0);
             t.sites_close();
             t.attach();
         }
@@ -494,6 +494,246 @@ impl<T: Trainer> Learner<T> {
         }
     }
 
+    /// One project/sketch pass for an example.
+    fn sketch(
+        &mut self,
+        t: &mut T,
+        ex: &crate::lesson_examples::Example<'_>,
+        mode: crate::train_mode::Mode,
+    ) -> Result<Step, T::Error> {
+        self.pass(t, ex, mode, false)?;
+        Ok(Step {
+            done: false,
+            ..Default::default()
+        })
+    }
+
+    /// Layer k's decision rows of the prompts of kinds `of`, one after
+    /// another.
+    fn join(&self, of: &[Kind], k: usize) -> Vec<f32> {
+        let mut out = Vec::new();
+        for kind in of {
+            out.extend_from_slice(&self.asks[*kind as usize][k]);
+        }
+        out
+    }
+
+    /// A router fitted on the prompts of kinds `pos` against those of kinds
+    /// `neg`, layer by layer.
+    fn fit_with(&self, pos: &[Kind], neg: &[Kind]) -> Result<crate::router::Fit, crate::router::RouterError> {
+        let layers = self.asks.first().map(|x| x.len()).unwrap_or(0);
+        let facts: Vec<Vec<f32>> = (0..layers).map(|k| self.join(pos, k)).collect();
+        let steady: Vec<Vec<f32>> = (0..layers).map(|k| self.join(neg, k)).collect();
+        let fact_refs: Vec<&[f32]> = facts.iter().map(|v| v.as_slice()).collect();
+        let steady_refs: Vec<&[f32]> = steady.iter().map(|v| v.as_slice()).collect();
+        crate::router::fit(&fact_refs, &steady_refs)
+    }
+
+    /// Where routing prompt `r` sits among the decision rows of its kind.
+    fn order(&self, r: &Asked) -> usize {
+        let mut i = 0;
+        for x in &self.routing {
+            if x.ex.ids == r.ex.ids {
+                return i;
+            }
+            if x.kind == r.kind {
+                i += 1;
+            }
+        }
+        unreachable!("a routing prompt is in its list")
+    }
+
+    /// One example at a time: sketched, projected, routing rows copied; then
+    /// the block chosen, its router fitted.
+    ///
+    /// Upstream: `learner.zig:335  fn buildOnce`.
+    ///
+    /// # Errors
+    /// The trainer's refusal, or the choice's or the router's.
+    pub fn build_once(&mut self, t: &mut T) -> Result<Step, BuildError<T::Error>> {
+        let layers = t.config().layers;
+        // an edit of the weights also keeps the questions about others, and
+        // reads every wording of the fact's
+        let stay_src: [Vec<Owned>; 4] = [
+            self.lesson.keep.clone(),
+            self.lesson.near.clone(),
+            self.replay.clone(),
+            self.lesson.unasked.clone(),
+        ];
+        let fact_src: [Vec<Owned>; 2] = [self.answers.clone(), self.lesson.asked.clone()];
+        let stay_views: Vec<Vec<crate::lesson_examples::Example<'_>>> = stay_src
+            .iter()
+            .map(|xs| xs.iter().map(Owned::as_example).collect())
+            .collect();
+        let fact_views: Vec<Vec<crate::lesson_examples::Example<'_>>> = fact_src
+            .iter()
+            .map(|xs| xs.iter().map(Owned::as_example).collect())
+            .collect();
+        let stay_all: Vec<&[crate::lesson_examples::Example<'_>]> =
+            stay_views.iter().map(|v| v.as_slice()).collect();
+        let fact_all: Vec<&[crate::lesson_examples::Example<'_>]> =
+            fact_views.iter().map(|v| v.as_slice()).collect();
+        let stay: &[&[crate::lesson_examples::Example<'_>]] = if self.whole {
+            &stay_all
+        } else {
+            &stay_all[..3]
+        };
+        let facts: &[&[crate::lesson_examples::Example<'_>]] = if self.whole {
+            &fact_all
+        } else {
+            &fact_all[..1]
+        };
+        let steady = crate::lesson_examples::total(stay);
+        let nfacts = crate::lesson_examples::total(facts);
+        let asked = self.routing.clone();
+        let mut i = self.built;
+        self.built += 1;
+        if i < steady {
+            let ex = crate::lesson_examples::pick(stay, i);
+            return self
+                .sketch(t, &ex, crate::train_mode::Mode::Avoid)
+                .map_err(BuildError::Trainer);
+        }
+        i -= steady;
+        if i < nfacts {
+            let ex = crate::lesson_examples::pick(facts, i);
+            return self
+                .sketch(t, &ex, crate::train_mode::Mode::Seek)
+                .map_err(BuildError::Trainer);
+        }
+        i -= nfacts;
+        if i == 0 {
+            t.sites_frame();
+            self.choice.as_mut().expect("a choice").reset();
+        }
+        if i < steady {
+            let ex = crate::lesson_examples::pick(stay, i);
+            self.pass(t, &ex, crate::train_mode::Mode::Project, false)
+                .map_err(BuildError::Trainer)?;
+            let rows: Vec<Vec<f32>> = (0..layers)
+                .map(|k| t.projected(k, ex.ids.len() - 1).to_vec())
+                .collect();
+            let c = self.choice.as_mut().expect("a choice");
+            for (k, row) in rows.iter().enumerate() {
+                c.add(k, row, false, ex.start as usize - 1);
+            }
+            return Ok(Step {
+                done: false,
+                ..Default::default()
+            });
+        }
+        i -= steady;
+        if i < nfacts {
+            let ex = crate::lesson_examples::pick(facts, i);
+            self.pass(t, &ex, crate::train_mode::Mode::Project, false)
+                .map_err(BuildError::Trainer)?;
+            let c = self.choice.as_mut().expect("a choice");
+            for k in 0..layers {
+                let rows = t.projected(k, ex.ids.len() - 1);
+                // a weight edit: the question's rows, evenly; a routed
+                // block: the answer, its first row heavily
+                if self.whole {
+                    c.add(k, &rows[..(ex.decide as usize + 1) * crate::learn_shape::CANDIDATES], true, usize::MAX);
+                } else {
+                    c.add(k, &rows[(ex.start as usize - 1) * crate::learn_shape::CANDIDATES..], true, 0);
+                }
+            }
+            return Ok(Step {
+                done: false,
+                ..Default::default()
+            });
+        }
+        i -= nfacts;
+        if i < asked.len() {
+            let r = asked[i].clone();
+            let ex = r.ex.as_example();
+            self.pass(t, &ex, crate::train_mode::Mode::Project, false)
+                .map_err(BuildError::Trainer)?;
+            self.ask(t, &r);
+            return Ok(Step {
+                done: false,
+                ..Default::default()
+            });
+        }
+        self.choice.as_mut().expect("a choice")
+            .choose()
+            .map_err(BuildError::Subspace)?;
+        let coef = self.choice.as_ref().expect("a choice").coef.clone();
+        t.sites_open(&coef).map_err(BuildError::Trainer)?;
+        self.opened = true;
+        if !self.whole {
+            self.route(t)?;
+        }
+        t.attach();
+        self.start(t).map_err(BuildError::Trainer)?;
+        Ok(Step {
+            done: false,
+            ..Default::default()
+        })
+    }
+
+    /// The open block's router: if facts don't stand apart it acts on what
+    /// most clear, learning to leave the rest.
+    ///
+    /// Upstream: `learner.zig:378  fn route`.
+    ///
+    /// # Errors
+    /// The router's refusal.
+    pub fn route(&mut self, t: &mut T) -> Result<(), BuildError<T::Error>> {
+        let fit = self
+            .fit_with(&[Kind::Fact], &[Kind::Near, Kind::Swap, Kind::Other])
+            .map_err(BuildError::Router)?;
+        let layers = fit.weight.len();
+        for k in 0..layers {
+            t.sites_aim(
+                k,
+                &fit.dir[k * crate::learn_shape::CANDIDATES..][..crate::learn_shape::CANDIDATES],
+                fit.weight[k],
+                fit.mean[k],
+            );
+        }
+        let block = t.sites_first() / BLOCK;
+        t.set_site_need(block, if fit.reads > 0 { fit.need.max(1e-3) } else { 0.0 });
+        self.topic = !fit.apart();
+        let mut kept = 0;
+        let mut unanswered = 0;
+        if self.topic {
+            for r in self.routing.clone() {
+                if r.kind == Kind::Fact {
+                    continue;
+                }
+                let rows = &self.asks[r.kind as usize];
+                let at = self.order(&r);
+                let parts: Vec<&[f32]> = rows.iter().map(|x| x.as_slice()).collect();
+                if fit.score(&parts, at) < fit.need {
+                    continue;
+                }
+                let Some(full) = &r.full else {
+                    unanswered += 1;
+                    continue;
+                };
+                self.keeps.push(full.clone());
+                kept += 1;
+            }
+        }
+        eprintln!(
+            "slide: lesson {}'s router reads {} layers and acts on a reply that scores {:.2} there: of its fact's questions left out of the fit, most scored at least {:.2} (the oddest {:.2}); of the other prompts, at most {:.2}{}",
+            block + 1,
+            fit.reads,
+            fit.need,
+            fit.fact_low,
+            fit.fact_least,
+            fit.steady_high,
+            if fit.apart() { "" } else { " (they overlap)" }
+        );
+        if self.topic {
+            eprintln!(
+                "slide: it also takes {kept} answered prompts, which it learns to leave as they were, and {unanswered} questions it has no answer for"
+            );
+        }
+        Ok(())
+    }
+
     /// One planned step: a pass in gradient mode, or the last one in learn
     /// mode followed by Adam and a held-out check.
     ///
@@ -603,6 +843,39 @@ pub enum Phase {
     Pocket,
     Retire,
     Shrink,
+}
+
+/// Why building a routed block failed.
+///
+/// Upstream: `learner.zig`'s build error set.
+#[derive(Debug)]
+pub enum BuildError<E> {
+    /// The router's refusal.
+    Router(crate::router::RouterError),
+    /// The choice's refusal.
+    Subspace(crate::subspace::SubspaceError),
+    /// The trainer's refusal.
+    Trainer(E),
+}
+
+impl<E: fmt::Display> fmt::Display for BuildError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BuildError::Router(e) => write!(f, "{e}"),
+            BuildError::Subspace(e) => write!(f, "{e}"),
+            BuildError::Trainer(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for BuildError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            BuildError::Router(e) => Some(e),
+            BuildError::Subspace(e) => Some(e),
+            BuildError::Trainer(e) => Some(e),
+        }
+    }
 }
 
 /// Why a lesson step failed.
@@ -790,7 +1063,7 @@ mod tests {
                 &[]
             }
 
-            fn clear_site_need(&mut self, _block: usize) {}
+            fn set_site_need(&mut self, _block: usize, _value: f32) {}
 
             fn sites_close(&mut self) {}
             fn tap_rows(
@@ -823,6 +1096,10 @@ mod tests {
         fn projected(&self, _layer: usize, _row: usize) -> &[f32] {
             &[]
         }
+
+        fn sites_frame(&mut self) {}
+
+        fn sites_aim(&mut self, _layer: usize, _dir: &[f32], _weight: f32, _mean: f32) {}
 }
         let mut l: Learner<Never> = Learner::new();
         // the Never trainer is only a type witness
@@ -930,7 +1207,7 @@ mod tests {
             &[]
         }
 
-        fn clear_site_need(&mut self, _block: usize) {}
+        fn set_site_need(&mut self, _block: usize, _value: f32) {}
         fn sites_close(&mut self) {}
         fn tap_rows(
             &mut self,
@@ -962,6 +1239,53 @@ mod tests {
         fn projected(&self, _layer: usize, _row: usize) -> &[f32] {
             &self.projected
         }
+    
+        fn sites_frame(&mut self) {}
+
+        fn sites_aim(&mut self, _layer: usize, _dir: &[f32], _weight: f32, _mean: f32) {}
+}
+
+    /// The build script runs its phases and opens the block.
+    #[test]
+    fn the_block_is_built_and_routed() {
+        let ids = [1u32, 2, 3, 4];
+        let ex = crate::lesson_examples::Example {
+            ids: &ids,
+            start: 3,
+            decide: 2,
+            subject: 1,
+            ..Default::default()
+        };
+        let mut l: Learner<Quiet> = Learner::new();
+        l.trainer = Some(Quiet {
+            probe: crate::pocket_locate::Probe::default(),
+            projected: vec![0.0; crate::learn_shape::CANDIDATES * 8],
+        });
+        l.choice = Some(crate::choice::Choice::new(1));
+        l.asks = vec![vec![Vec::new(); 1]; 4];
+        l.answers = vec![Owned::from(&ex)];
+        l.lesson.train = vec![Owned::from(&ex)];
+        l.lesson.steps = 1;
+        l.whole = false;
+        for kind in [Kind::Fact, Kind::Fact, Kind::Other, Kind::Other, Kind::Other] {
+            l.routing.push(Asked {
+                ex: Owned::from(&ex),
+                kind,
+                full: Some(Owned::from(&ex)),
+            });
+        }
+        let mut t = Quiet {
+            probe: crate::pocket_locate::Probe::default(),
+            projected: vec![0.0; crate::learn_shape::CANDIDATES * 8],
+        };
+        for _ in 0..20 {
+            l.build_once(&mut t).expect("a build step");
+            if l.phase == Phase::Steps {
+                break;
+            }
+        }
+        assert!(l.opened);
+        assert_eq!(l.phase, Phase::Steps);
     }
 
     /// A planned round steps through its turns and settles at the end.

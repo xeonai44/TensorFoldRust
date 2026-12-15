@@ -207,7 +207,7 @@ mod tests {
             &[]
         }
 
-        fn clear_site_need(&mut self, _block: usize) {}
+        fn set_site_need(&mut self, _block: usize, _value: f32) {}
 
         fn sites_close(&mut self) {}
 
@@ -241,6 +241,10 @@ mod tests {
         fn projected(&self, _layer: usize, _row: usize) -> &[f32] {
             &[]
         }
+
+        fn sites_frame(&mut self) {}
+
+        fn sites_aim(&mut self, _layer: usize, _dir: &[f32], _weight: f32, _mean: f32) {}
 }
 
     #[derive(Default)]
