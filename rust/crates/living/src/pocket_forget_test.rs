@@ -21,6 +21,7 @@ fn round_layers(up: &mut [f32], down: &mut [f32]) {
 
 /// The backend: the pocket as the shards loaded it, and each layer's live
 /// copy as the forward reads it.
+#[derive(Clone)]
 struct Device {
     loaded_up: [Vec<f32>; LAYERS],
     loaded_down: [Vec<f32>; LAYERS],
@@ -393,4 +394,120 @@ fn a_save_after_the_last_delete_writes_the_emptied_pocket() {
     assert!(crate::whole::save(&mut l, &mut t, &mut h, &F).expect("saved"));
     assert_eq!(h.saves, 1);
     assert!(!crate::pocket_forget::pending(&l.pockets));
+}
+
+/// The pocket's state a delete may change, copied.
+#[derive(Clone)]
+struct Copy {
+    up: Vec<f32>,
+    down: Vec<f32>,
+    used: Vec<usize>,
+    learned: Vec<Learned>,
+    learned_before: usize,
+    retired: Vec<u32>,
+}
+
+impl Copy {
+    fn of(p: &Buffers) -> Copy {
+        Copy {
+            up: p.up.clone(),
+            down: p.down.clone(),
+            used: p.used.clone(),
+            learned: p.learned.clone(),
+            learned_before: p.learned_before,
+            retired: p.retired_lessons.clone(),
+        }
+    }
+
+    fn expect_same(&self, p: &Buffers) {
+        self.expect_fields(p);
+        assert!(!crate::pocket_forget::pending(p));
+    }
+
+    /// The pocket in memory as copied, its snapshot kept or not.
+    fn expect_fields(&self, p: &Buffers) {
+        assert_eq!(self.up, p.up);
+        assert_eq!(self.down, p.down);
+        assert_eq!(self.used, p.used);
+        assert_eq!(self.learned, p.learned);
+        assert_eq!(self.learned_before, p.learned_before);
+        assert_eq!(self.retired, p.retired_lessons);
+    }
+}
+
+/// The forward's layers as the device holds them, for the pocket's slots.
+fn expect_live(before: &Device, now: &Device) {
+    for l in 0..LAYERS - 1 {
+        assert_eq!(before.up[l], now.up[l]);
+        assert_eq!(before.down[l], now.down[l]);
+        assert_eq!(before.used[l], now.used[l]);
+    }
+}
+
+/// Upstream: `pocket_forget_test.zig:321  test "multi-fact delete: one cut
+/// restores every weight and record of two facts and their retained
+/// neighbour"`.
+#[test]
+fn a_multi_fact_delete_restores_every_weight_and_record() {
+    let mut h = Device::default();
+    let mut p = Buffers::default();
+    three(&mut h, &mut p);
+    let at = 2 * p.hidden;
+    let row = p.down[at..][..p.hidden].to_vec();
+    for v in p.down[at..][..p.hidden].iter_mut() {
+        *v *= 1.001;
+    }
+    p.upload(&mut h, 0, 0, false, F.neuron.sharp).expect("uploaded");
+    let _ = row;
+    let before = Copy::of(&p);
+    let live = h.clone();
+    let both = [[0u16, 0], [1, 0], [0, 1], [2, 0]];
+    assert_eq!(crate::pocket_forget::forget(&mut p, &mut h, &F, &both).expect("forgotten"), 4);
+    for g in both {
+        let at = (g[0] as usize * p.neurons + g[1] as usize) * p.hidden;
+        assert!(p.up[at..][..p.hidden].iter().all(|v| *v == 0.0));
+    }
+    assert_eq!(before.up[2 * p.hidden..3 * p.hidden], p.up[at..][..p.hidden]);
+    assert_eq!(crate::pocket_forget::unforget(&mut p, &mut h, &F).expect("put back"), 3);
+    before.expect_same(&p);
+    expect_live(&live, &h);
+}
+
+/// Upstream: `pocket_forget_test.zig:350  test "an allocation or an upload
+/// that fails anywhere in a delete leaves the pocket and the forward as they
+/// were"` -- its upload-failure and failing-device parts; the allocation loop
+/// is not portable (Rust has no failing allocator).
+#[test]
+fn an_upload_failure_leaves_the_pocket_and_forward_as_they_were() {
+    for at in [1usize, 2] {
+        let mut h = Device::default();
+        let mut p = Buffers::default();
+        three(&mut h, &mut p);
+        let before = Copy::of(&p);
+        let live = h.clone();
+        h.fail_at = h.uploads + at;
+        assert!(crate::pocket_forget::forget(&mut p, &mut h, &F, &B_NEURONS).is_err());
+        before.expect_same(&p);
+        expect_live(&live, &h);
+        // and a retry goes through
+        assert_eq!(
+            crate::pocket_forget::forget(&mut p, &mut h, &F, &B_NEURONS).expect("retried"),
+            2
+        );
+    }
+    // a device that takes no upload: put back in memory, the snapshot kept
+    // and the pocket stale until one lands
+    let mut h = Device::default();
+    let mut p = Buffers::default();
+    three(&mut h, &mut p);
+    let before = Copy::of(&p);
+    let live = h.clone();
+    h.failing = true;
+    assert!(crate::pocket_forget::forget(&mut p, &mut h, &F, &B_NEURONS).is_err());
+    before.expect_fields(&p);
+    assert!(crate::pocket_forget::stale(&p) && crate::pocket_forget::pending(&p));
+    h.failing = false;
+    assert_eq!(crate::pocket_forget::unforget(&mut p, &mut h, &F).expect("put back"), 2);
+    before.expect_same(&p);
+    expect_live(&live, &h);
 }
