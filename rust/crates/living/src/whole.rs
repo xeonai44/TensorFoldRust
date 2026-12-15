@@ -224,17 +224,10 @@ pub fn start_pocket<T: Trainer, H: Host<Trainer = T>>(
 ///
 /// # Errors
 /// The trainer's refusal.
-pub fn edit_once<T: Trainer>(l: &mut Learner<T>) -> Result<crate::learner::Step, T::Error> {
-    let acting = {
-        let t = l.trainer.as_ref().expect("the trainer is ready");
-        let mut acting = l.kept_lessons(t);
-        acting.set(t.sites_first() / crate::learn_shape::BLOCK);
-        acting
-    };
-    let done = {
-        let t = l.trainer.as_mut().expect("the trainer is ready");
-        l.edits.step(t, acting)?
-    };
+pub fn edit_once<T: Trainer>(l: &mut Learner<T>, t: &mut T) -> Result<crate::learner::Step, T::Error> {
+    let mut acting = l.kept_lessons(t);
+    acting.set(t.sites_first() / crate::learn_shape::BLOCK);
+    let done = l.edits.step(t, acting)?;
     if !done {
         return Ok(crate::learner::Step {
             done: false,
@@ -243,7 +236,7 @@ pub fn edit_once<T: Trainer>(l: &mut Learner<T>) -> Result<crate::learner::Step,
         });
     }
     l.phase = crate::learner::Phase::Idle;
-    l.edited = l.recalled(true)?;
+    l.edited = l.recalled(t, true)?;
     l.kept_rounds = l.edited as u32;
     Ok(crate::learner::Step {
         done: true,
@@ -264,15 +257,9 @@ pub fn edit_once<T: Trainer>(l: &mut Learner<T>) -> Result<crate::learner::Step,
 ///
 /// # Errors
 /// The trainer's refusal.
-pub fn probe_once<T: Trainer>(l: &mut Learner<T>) -> Result<crate::learner::Step, T::Error> {
-    let acting = {
-        let t = l.trainer.as_ref().expect("the trainer is ready");
-        l.kept_lessons(t)
-    };
-    let done = {
-        let t = l.trainer.as_mut().expect("the trainer is ready");
-        l.probe.step(t, acting)?
-    };
+pub fn probe_once<T: Trainer>(l: &mut Learner<T>, t: &mut T) -> Result<crate::learner::Step, T::Error> {
+    let acting = l.kept_lessons(t);
+    let done = l.probe.step(t, acting)?;
     if !done {
         return Ok(crate::learner::Step {
             done: false,
@@ -514,6 +501,7 @@ impl<E: std::error::Error + 'static> std::error::Error for WholeSaveError<E> {
 /// The pocket's restore or save, or the trainer's refusal.
 pub fn save<T, H>(
     l: &mut Learner<T>,
+    t: &mut T,
     host: &mut H,
     family: &Family,
 ) -> Result<bool, WholeSaveError<<H as PocketHost>::Error>>
@@ -546,7 +534,7 @@ where
         return Ok(true);
     }
     let held = l.owned.held.clone();
-    let back = l.recalls(&held, false).map_err(WholeSaveError::Trainer)?;
+    let back = l.recalls(t, &held, false).map_err(WholeSaveError::Trainer)?;
     eprintln!(
         "slide pocket: the learned neurons are in the model's shards ({bytes} bytes); the last fact's held-out answers {} with them as written",
         if back {
@@ -596,6 +584,7 @@ impl<E: std::error::Error + 'static> std::error::Error for SettleError<E> {
 /// The pocket's restore, the edit's fold, or the trainer's refusal.
 pub fn settle<T, H>(
     l: &mut Learner<T>,
+    t: &mut T,
     host: &mut H,
     family: &Family,
 ) -> Result<(), SettleError<<H as PocketHost>::Error>>
@@ -612,7 +601,7 @@ where
         l.pocketed = false;
         return Ok(());
     }
-    fold_open(l, host).map_err(SettleError::Fold)
+    fold_open(l, t, host).map_err(SettleError::Fold)
 }
 
 /// Why folding an edit open failed.
@@ -653,6 +642,7 @@ impl<E: std::error::Error + 'static> std::error::Error for FoldError<E> {
 /// The fold's round, or the trainer's refusal.
 pub fn fold_open<T, H>(
     l: &mut Learner<T>,
+    t: &mut T,
     host: &mut H,
 ) -> Result<(), FoldError<<H as PocketHost>::Error>>
 where
@@ -663,19 +653,13 @@ where
         return Ok(());
     }
     l.edits.settle();
-    {
-        let t = l.trainer.as_mut().expect("the trainer is ready");
-        l.edits.fold(t, host).map_err(FoldError::Trainer)?;
-    }
-    {
-        let t = l.trainer.as_mut().expect("the trainer is ready");
-        t.sites_close();
-        t.attach();
-    }
+    l.edits.fold(t, host).map_err(FoldError::Trainer)?;
+    t.sites_close();
+    t.attach();
     l.opened = false;
     l.can_undo = false;
     let held = l.owned.held.clone();
-    let back = l.recalls(&held, false).map_err(FoldError::Trainer)?;
+    let back = l.recalls(t, &held, false).map_err(FoldError::Trainer)?;
     eprintln!(
         "slide: the edit is in the model's own codes, live and in its shards; its held questions {} with no block",
         if back { "come back" } else { "do not come back" }
@@ -794,6 +778,7 @@ fn start_edit<T: Trainer>(l: &mut Learner<T>) -> Result<(), EditError> {
 /// The pocket's undo or load, the edit's start, or the trainer's refusal.
 pub fn reroute<T, H>(
     l: &mut Learner<T>,
+    t: &mut T,
     host: &mut H,
     family: &Family,
 ) -> Result<crate::learner::Step, RerouteError<<H as PocketHost>::Error>>
@@ -814,11 +799,8 @@ where
             start_pocket(l, host, family).map_err(RerouteError::Load)?;
         }
         _ => {
-            {
-                let t = l.trainer.as_mut().expect("the trainer is ready");
-                t.sites_restore();
-                t.attach();
-            }
+            t.sites_restore();
+            t.attach();
             start_edit(l).map_err(RerouteError::Edit)?;
         }
     }
@@ -1110,26 +1092,28 @@ mod tests {
         l.trainer = Some(Never {
             probe: crate::pocket_locate::Probe::default(),
         });
-        let step = probe_once(&mut l).expect("probed");
+        let mut t = l.trainer.take().expect("the trainer is ready");
+        let step = probe_once(&mut l, &mut t).expect("probed");
         assert!(step.done);
         assert!(matches!(step.report, Some(crate::learner::Report::Failed(_))));
         assert_eq!(l.phase, crate::learner::Phase::Idle);
 
         // no held answer comes back through a trainer that never recalls
-        assert!(!l.recalls(&[], false).expect("nothing held"));
+        assert!(!l.recalls(&mut t, &[], false).expect("nothing held"));
         let ids = [1u32, 2, 3];
         let ex = crate::lesson_examples::Example {
             ids: &ids,
             ..Default::default()
         };
         assert!(!l
-            .recalls(&[crate::lesson_examples::Owned::from(&ex)], false)
+            .recalls(&mut t, &[crate::lesson_examples::Owned::from(&ex)], false)
             .expect("not recalled"));
 
         // an edit with no held answers finishes unrecalled
-        let step = edit_once(&mut l).expect("edit");
+        let step = edit_once(&mut l, &mut t).expect("edit");
         assert!(step.done);
         assert!(!l.edited);
         assert_eq!(l.kept_rounds, 0);
+        l.trainer = Some(t);
     }
 }

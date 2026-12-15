@@ -56,6 +56,17 @@ pub trait Host:
     /// # Errors
     /// The host's refusal.
     fn commit(&mut self, layer: usize) -> Result<(), <Self as PocketHost>::Error>;
+
+    /// Writes the trainer's open block to the model's shards; returns the
+    /// bytes.
+    ///
+    /// # Errors
+    /// The host's refusal.
+    fn write(
+        &mut self,
+        t: &mut Self::Trainer,
+        ranks: usize,
+    ) -> Result<usize, <Self as PocketHost>::Error>;
 }
 
 /// A host is an editor host.
@@ -370,6 +381,10 @@ mod tests {
             self.committed += 1;
             Ok(())
         }
+
+        fn write(&mut self, _t: &mut FakeTrainer, _ranks: usize) -> Result<usize, ()> {
+            Ok(0)
+        }
     }
 
     /// A host is every narrow seam, and a learner makes its trainer once.
@@ -406,9 +421,13 @@ mod tests {
         crate::whole::start_pocket(&mut l, &mut h, &crate::families::QWEN4_EXP).expect("started");
         assert!(l.pocketed);
         assert_eq!(l.phase, crate::learner::Phase::Pocket);
-        assert!(crate::whole::save(&mut l, &mut h, &crate::families::QWEN4_EXP).expect("saved"));
-        crate::whole::settle(&mut l, &mut h, &crate::families::QWEN4_EXP).expect("settled");
-        crate::whole::reroute(&mut l, &mut h, &crate::families::QWEN4_EXP).expect("rerouted");
+        let mut t = l.trainer.take().expect("the trainer is ready");
+        assert!(crate::whole::save(&mut l, &mut t, &mut h, &crate::families::QWEN4_EXP).expect("saved"));
+        crate::whole::settle(&mut l, &mut t, &mut h, &crate::families::QWEN4_EXP).expect("settled");
+        l.trainer = Some(t);
+        let mut t = l.trainer.take().expect("the trainer is ready");
+        crate::whole::reroute(&mut l, &mut t, &mut h, &crate::families::QWEN4_EXP).expect("rerouted");
+        l.trainer = Some(t);
         assert_eq!(l.phase, crate::learner::Phase::Pocket);
         assert!(l.pocketed);
     }

@@ -7651,3 +7651,9 @@ Gate: living 77 / 0, workspace 2752 / 0, strict all-target clippy clean, check c
 `living/whole.zig`'s reroute → `crates/living/src/whole.rs`: an answer the checks found moved is solved again from the lesson's own copy -- the extra kept answers, the owned lesson restored, then a pocket undo and start, or (for an edit) the site block restored, attached and the edit started; `open_empty` and `start_edit` are ported alongside, with a `RerouteError<E>` and an `EditError` implementing `Error`. The host walk reroutes a lesson back into its pocket phase.
 
 Gate: living 77 / 0, workspace 2752 / 0, strict all-target clippy clean, check clean, doc clean. (One workspace run hit the pre-existing `prompt_imprint` flake; the rerun was clean.)
+
+## Ported (Phase 3, one-thousand-and-sixty-seventh tranche of the synced census -- the dispatch)
+
+The trainer is threaded explicitly through the learner and whole helpers (`recalled`/`recalls`, `probe_once`, `edit_once`, `fold_open`, `save`, `settle`, `reroute`), `Host` gains `write` (the routed block into the model's shards), and `living/learner.zig`'s `rerouteOnce`, `learner_save.once` and `advance` land: every phase dispatches to its unit (the undo and drop branches trying the whole undo first), with an `AdvanceError<E>` joining the sub-errors and implementing `Error`.
+
+Gate: workspace 2752 / 0, strict all-target clippy clean, check clean, doc clean.
