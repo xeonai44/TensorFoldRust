@@ -7819,3 +7819,9 @@ Gate: nemotron 81 / 0, workspace 2818 / 0, strict all-target clippy clean, check
 `core/attention_precision.zig` → `crates/core/src/attention_precision.rs`: source selection for the shared M5 attention product -- the environment name and the define, **`parse`** (only an explicit `1` enables the mode; unset and `0` keep the existing product; anything else refuses), **`requested`** (the process environment), **`source`** (the fragments expanded with an explicit mode: the older-chip SIMD define, the opt-in define, or nothing, so contracts never inherit a caller's environment) and **`hash_mode`** (the kept-state identity separates the opt-in from the default). The port takes and returns UTF-8 text where Zig works in bytes. Tests mirror the file's three walks: the parse table, the source modes and the identity.
 
 Gate: core 728 / 0, workspace 2821 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-ninety-fourth tranche of the synced census -- checkpoint index bindings)
+
+`core/checkpoint_bindings.zig` → `crates/core/src/checkpoint.rs` (extended): the index binding check as **`Checkpoint::validate_bindings`** -- a folder without an index has nothing to check; the weight map (`checkpoint_names::weight_map`) assigns each selected tensor to the actual shard it is mapped to, refusing one that names a shard the folder lacks or that the shard does not hold, and every loaded tensor's own shard must be the one the index binds it to (checked in both directions), with a prefix filter for a prefix-loaded view. **`BindingsError`** (the index's I/O and shape, plus `IndexTensorShardMismatch`) implements `Error`; the mismatch logs outside tests. Tests: a consistent index passes, swapped bindings are refused, a prefix view is judged only against what it loaded, and a plain unindexed folder passes.
+
+Gate: core 730 / 0, workspace 2823 / 0, strict all-target clippy clean, check clean, doc clean.
