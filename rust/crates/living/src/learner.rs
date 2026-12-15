@@ -955,6 +955,68 @@ impl<T: Trainer> Learner<T> {
         })
     }
 
+    /// The step after a failure: the site block restored, an unkept pocket
+    /// taken out, a save marked uncertain, and the failure reported.
+    ///
+    /// Upstream: `learner_failure.zig:5  pub fn failed`.
+    fn failed<H>(
+        l: &mut Learner<T>,
+        t: &mut T,
+        host: &mut H,
+        family: &crate::family::Family,
+        operation: Phase,
+        e: &AdvanceError<<T as crate::pocket_pack::PackedTrainer>::Error>,
+    ) -> Step
+    where
+        T: Trainer,
+        H: crate::host::Host<Trainer = T>
+            + crate::pocket::PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+        <T as crate::pocket_pack::PackedTrainer>::Error: fmt::Display,
+    {
+        if operation == Phase::Steps {
+            t.sites_restore();
+        }
+        let mut stale = false;
+        if l.whole
+            && l.pocketed
+            && operation != Phase::Retire
+            && operation != Phase::Save
+            && l.pockets.undo(host, family).is_err()
+        {
+            stale = true;
+        }
+        if operation == Phase::Save && l.method == Method::Pocket {
+            l.pockets.save_pending = true;
+        }
+        l.phase = Phase::Idle;
+        Step {
+            done: true,
+            changed: true,
+            stale,
+            report: Some(Report::Failed(format!("{e}"))),
+        }
+    }
+
+    /// One step of the open lesson, a failure reported rather than raised.
+    ///
+    /// Upstream: `learner.zig:236  pub fn step`.
+    pub fn step<H>(&mut self, t: &mut T, host: &mut H, family: &crate::family::Family) -> Step
+    where
+        T: crate::pocket::LessonTrainer,
+        H: crate::host::Host<Trainer = T>
+            + crate::pocket::PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+        <T as crate::pocket_pack::PackedTrainer>::Error:
+            From<crate::pocket_shrink::Error> + fmt::Display,
+    {
+        let operation = self.phase;
+        let mut s = match self.advance(t, host, family) {
+            Ok(s) => s,
+            Err(e) => Self::failed(self, t, host, family, operation, &e),
+        };
+        s.stale = s.stale || crate::whole::stale(self);
+        s
+    }
+
     /// One phase's unit.
     ///
     /// Upstream: `learner.zig:246  fn advance`.
