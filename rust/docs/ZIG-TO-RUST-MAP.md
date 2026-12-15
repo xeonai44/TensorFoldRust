@@ -7527,3 +7527,9 @@ Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check c
 `living/trainer.rs` (new) → the unified trainer surface, grown a module at a time: `Trainer` over the packed passes with the read phase's `normed`, `pass_spans`, `tapping` and `tap_rows`. `pocket_read` migrates onto it -- its own `ReadTrainer`/`ReadPass` are gone and its functions and test fakes take the one trait. The other seams migrate in later tranches, after which the packed trait folds in and the narrow traits disappear.
 
 Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-forty-seventh tranche of the synced census -- the one trainer, second stage)
+
+`living/trainer.rs` gains the prefix slots. `pocket_prefix` drops its own trait and takes the one `Trainer`; `pocket_values` becomes `ValueTrainer: Trainer` and its duplicated span accessor is removed, so no call is ambiguous. The test fakes merge onto the one trait.
+
+Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check clean, doc clean.

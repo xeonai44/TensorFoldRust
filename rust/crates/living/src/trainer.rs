@@ -33,4 +33,13 @@ pub trait Trainer: PackedTrainer {
         moe: &[usize],
         out: &mut [u16],
     ) -> Result<(), Self::Error>;
+
+    /// How many prefix slots a pass holds.
+    fn prefixes_most(&self) -> usize;
+
+    /// Sets the prefix slots a pass reserves.
+    ///
+    /// # Errors
+    /// The trainer's refusal.
+    fn prefix_slots(&mut self, n: u32) -> Result<(), Self::Error>;
 }

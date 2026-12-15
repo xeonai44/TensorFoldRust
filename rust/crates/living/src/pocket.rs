@@ -1399,10 +1399,6 @@ mod tests {
             &self.normed[row..row + 1]
         }
 
-        fn pass_spans(&self) -> &[crate::train_mode::Span] {
-            &self.spans
-        }
-
         fn tap_rows(
             &mut self,
             _ids: &[u32],
@@ -1413,9 +1409,7 @@ mod tests {
         ) -> Result<(), ()> {
             Ok(())
         }
-    }
 
-    impl crate::pocket_prefix::PrefixTrainer for LessonFake {
         fn prefixes_most(&self) -> usize {
             8
         }
@@ -1424,12 +1418,10 @@ mod tests {
             Ok(())
         }
 
-        fn normed(&self, layer: usize, row: usize) -> &[u16] {
-            crate::trainer::Trainer::normed(self, layer, row)
+        fn pass_spans(&self) -> &[crate::train_mode::Span] {
+            &self.spans
         }
     }
-
-
 
     impl crate::pocket_locate::LocateTrainer for LessonFake {
         fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
@@ -1475,10 +1467,6 @@ mod tests {
             _turn: crate::lesson_route::Turn,
         ) -> Result<crate::train_mode::Result, ()> {
             Ok(crate::train_mode::Result::default())
-        }
-
-        fn pass_spans(&self) -> &[crate::train_mode::Span] {
-            &self.spans
         }
     }
 
