@@ -7813,3 +7813,9 @@ Gate: h3 7 / 0, workspace 2816 / 0, strict all-target clippy clean, check clean,
 `families/nemotron/cuda_prompt_hooks.zig` → `crates/nemotron/src/cuda_engine.rs` (extended): the hooks a prompt pass takes -- **`Cancel`** gains `yields` (a background pass's hook) and **`background`**, **`Keep`** gains `cut` (every row ends a chunk, the marks test's reference), and **`Taps`** is the per-chunk callback (`rows` normed final hidden states at `hidden`, from prompt row `row`) typed against the crate's own `Error`. The `*anyopaque` context pointers of the Zig records are the closures the port's `Cancel`/`Keep` already used. A walk pins the defaults, `now`/`background` and the callbacks. Upstream has no walk in the file. A follow-up restored the two existing files' own formatting (the first commit had run rustfmt over them whole), so their diff is only the hooks and the walk.
 
 Gate: nemotron 81 / 0, workspace 2818 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-ninety-third tranche of the synced census -- attention precision)
+
+`core/attention_precision.zig` → `crates/core/src/attention_precision.rs`: source selection for the shared M5 attention product -- the environment name and the define, **`parse`** (only an explicit `1` enables the mode; unset and `0` keep the existing product; anything else refuses), **`requested`** (the process environment), **`source`** (the fragments expanded with an explicit mode: the older-chip SIMD define, the opt-in define, or nothing, so contracts never inherit a caller's environment) and **`hash_mode`** (the kept-state identity separates the opt-in from the default). The port takes and returns UTF-8 text where Zig works in bytes. Tests mirror the file's three walks: the parse table, the source modes and the identity.
+
+Gate: core 728 / 0, workspace 2821 / 0, strict all-target clippy clean, check clean, doc clean.
