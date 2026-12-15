@@ -993,6 +993,7 @@ mod tests {
         normed: Vec<u16>,
         residual: Vec<u16>,
         from: Vec<u32>,
+        probe: crate::pocket_locate::Probe,
     }
 
     impl PackedTrainer for Fake {
@@ -1054,6 +1055,19 @@ mod tests {
         fn pass_spans(&self) -> &[Span] {
             &self.spans
         }
+        fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
+            &mut self.probe
+        }
+
+        fn causal_logit(
+            &mut self,
+            _ex: &crate::lesson_examples::Example<'_>,
+            _layer: Option<usize>,
+            _row: usize,
+        ) -> Result<f32, ()> {
+            Ok(0.0)
+        }
+
     }
 
     impl ValueTrainer for Fake {
@@ -1147,6 +1161,7 @@ mod tests {
             normed: vec![0x3f80; 64 * 8],
             residual: vec![0x3f80; 64],
             from: Vec::new(),
+            probe: crate::pocket_locate::Probe::default(),
         };
         let mut host = NoHost;
         assert!(

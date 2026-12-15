@@ -367,6 +367,7 @@ mod tests {
 
     struct Taps {
         normed: Vec<u16>,
+        probe: crate::pocket_locate::Probe,
     }
 
     impl PackedTrainer for Taps {
@@ -422,6 +423,19 @@ mod tests {
         fn prefix_slots(&mut self, _n: u32) -> Result<(), ()> {
             Ok(())
         }
+        fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
+            &mut self.probe
+        }
+
+        fn causal_logit(
+            &mut self,
+            _ex: &crate::lesson_examples::Example<'_>,
+            _layer: Option<usize>,
+            _row: usize,
+        ) -> Result<f32, ()> {
+            Ok(0.0)
+        }
+
     }
 
     /// Upstream's read walk needs the full owner; this one pins the planned
@@ -460,6 +474,7 @@ mod tests {
         assert_eq!(p.leads, [1]);
         let t = Taps {
             normed: vec![7u16; 8],
+            probe: crate::pocket_locate::Probe::default(),
         };
         keep(&mut p, &t, 0, rows[0].l);
         assert_eq!(p.labels.len(), 1);
@@ -472,6 +487,7 @@ mod tests {
         normed: Vec<u16>,
         taps: usize,
         passes: Vec<usize>,
+        probe: crate::pocket_locate::Probe,
     }
 
     impl PackedTrainer for Fake {
@@ -538,6 +554,19 @@ mod tests {
         fn prefix_slots(&mut self, _n: u32) -> Result<(), ()> {
             Ok(())
         }
+        fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
+            &mut self.probe
+        }
+
+        fn causal_logit(
+            &mut self,
+            _ex: &crate::lesson_examples::Example<'_>,
+            _layer: Option<usize>,
+            _row: usize,
+        ) -> Result<f32, ()> {
+            Ok(0.0)
+        }
+
     }
 
     /// Upstream's read walk needs the real trainer; this one pins the pass

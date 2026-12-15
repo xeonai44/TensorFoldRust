@@ -5,6 +5,8 @@
 //! `pocket_correction`, `pocket_locate`, `probe` and `editor` declared
 //! separately, as `whole.zig`'s `Hooks` and `learner.zig` see one trainer.
 
+use crate::lesson_examples::Example;
+use crate::pocket_locate::Probe;
 use crate::pocket_pack::PackedTrainer;
 use crate::train_mode::Span;
 
@@ -42,4 +44,18 @@ pub trait Trainer: PackedTrainer {
     /// # Errors
     /// The trainer's refusal.
     fn prefix_slots(&mut self, n: u32) -> Result<(), Self::Error>;
+
+    /// The forward's probe state.
+    fn probe(&mut self) -> &mut Probe;
+
+    /// Raw correct-answer logits, averaged over its tokens.
+    ///
+    /// # Errors
+    /// The trainer's refusal.
+    fn causal_logit(
+        &mut self,
+        ex: &Example<'_>,
+        layer: Option<usize>,
+        row: usize,
+    ) -> Result<f32, Self::Error>;
 }
