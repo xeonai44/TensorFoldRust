@@ -180,6 +180,25 @@ impl<T: Trainer> Learner<T> {
         Learner::default()
     }
 
+    /// The trainer, made the first time a lesson or audit needs it.
+    ///
+    /// Upstream: `learner.zig:191  pub fn ready`. The trainer's whole-mode
+    /// mark follows with the routed path.
+    ///
+    /// # Errors
+    /// The host's refusal.
+    pub fn ready<H: crate::host::Host<Trainer = T>>(&mut self, host: &mut H) -> Result<(), H::Error> {
+        if self.trainer.is_some() {
+            return Ok(());
+        }
+        let layers = host.layers();
+        self.choice = Some(Choice::new(layers));
+        self.trainer = Some(host.trainer()?);
+        eprintln!("slide: the trainer is ready");
+        self.asks = vec![vec![Vec::new(); layers]; 5];
+        Ok(())
+    }
+
     /// Rounds a lesson's end: its answers owned for the next replay, the
     /// last lesson's questions rotated into the replay, the counters
     /// advanced.
