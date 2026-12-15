@@ -272,9 +272,9 @@ impl<T: Trainer> Learner<T> {
     ///
     /// # Errors
     /// The trainer's refusal.
-    pub fn recalled(&mut self, open: bool) -> Result<bool, T::Error> {
+    pub fn recalled(&mut self, t: &mut T, open: bool) -> Result<bool, T::Error> {
         let held = self.lesson.held.clone();
-        self.recalls(&held, open)
+        self.recalls(t, &held, open)
     }
 
     /// Whether every one of `held` comes back, the open lesson acting when
@@ -286,6 +286,7 @@ impl<T: Trainer> Learner<T> {
     /// The trainer's refusal.
     pub fn recalls(
         &mut self,
+        t: &mut T,
         held: &[Owned],
         open: bool,
     ) -> Result<bool, T::Error> {
@@ -295,7 +296,6 @@ impl<T: Trainer> Learner<T> {
         for owned in held {
             let ex = owned.as_example();
             let bits = {
-                let t = self.trainer.as_ref().expect("the trainer is ready");
                 let mut bits = if self.whole {
                     self.kept_lessons(t)
                 } else {
@@ -306,19 +306,16 @@ impl<T: Trainer> Learner<T> {
                 }
                 bits
             };
-            let got = {
-                let t = self.trainer.as_mut().expect("the trainer is ready");
-                t.step(
-                    ex.ids,
-                    ex.start,
-                    crate::train_mode::Mode::Loss,
-                    crate::lesson_route::Turn {
-                        decide: ex.decide,
-                        bits,
-                        whole: self.whole,
-                    },
-                )?
-            };
+            let got = t.step(
+                ex.ids,
+                ex.start,
+                crate::train_mode::Mode::Loss,
+                crate::lesson_route::Turn {
+                    decide: ex.decide,
+                    bits,
+                    whole: self.whole,
+                },
+            )?;
             if !got.recalled {
                 return Ok(false);
             }
@@ -734,6 +731,240 @@ impl<T: Trainer> Learner<T> {
         Ok(())
     }
 
+    /// A taken question: a topic lesson keeps its answer for the next round;
+    /// a strict one refits its router without it.
+    ///
+    /// Upstream: `learner.zig:415  fn rerouteOnce`.
+    ///
+    /// # Errors
+    /// The whole reroute's, the trainer's or the router's.
+    pub fn reroute_once<H>(
+        &mut self,
+        t: &mut T,
+        host: &mut H,
+        family: &crate::family::Family,
+    ) -> Result<Step, AdvanceError<<T as crate::pocket_pack::PackedTrainer>::Error>>
+    where
+        H: crate::host::Host<Trainer = T>
+            + crate::pocket::PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+    {
+        if self.whole {
+            return crate::whole::reroute(self, t, host, family).map_err(AdvanceError::Reroute);
+        }
+        if self.topic {
+            for ex in &self.lesson.kept {
+                self.keeps.push(ex.clone());
+            }
+            self.phase = Phase::Idle;
+            return Ok(Step {
+                done: true,
+                ..Default::default()
+            });
+        }
+        if self.built < self.lesson.unasked.len() {
+            let ex = self.lesson.unasked[self.built].clone();
+            self.built += 1;
+            let routed = crate::lesson_examples::Example {
+                ids: &ex.ids[..ex.decide as usize + 2],
+                start: ex.decide + 1,
+                decide: ex.decide,
+                ..Default::default()
+            };
+            self.pass(t, &routed, crate::train_mode::Mode::Project, false)
+                .map_err(AdvanceError::Host)?;
+            let r = Asked {
+                ex: Owned::from(&routed),
+                kind: Kind::Swap,
+                full: None,
+            };
+            self.ask(t, &r);
+            return Ok(Step {
+                done: false,
+                ..Default::default()
+            });
+        }
+        self.phase = Phase::Idle;
+        self.route(t).map_err(AdvanceError::Build)?;
+        t.attach();
+        Ok(Step {
+            done: true,
+            changed: true,
+            ..Default::default()
+        })
+    }
+
+    /// The save phase: the whole lesson into the model's shards, or the
+    /// routed blocks beside them.
+    ///
+    /// Upstream: `learner_save.zig:9  pub fn once`.
+    ///
+    /// # Errors
+    /// The save's, the fold's, or the host's refusal.
+    pub fn save_once<H>(
+        &mut self,
+        t: &mut T,
+        host: &mut H,
+        family: &crate::family::Family,
+    ) -> Result<Step, AdvanceError<<T as crate::pocket_pack::PackedTrainer>::Error>>
+    where
+        H: crate::host::Host<Trainer = T>
+            + crate::pocket::PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+    {
+        self.phase = Phase::Idle;
+        if self.trainer.is_none() {
+            return Ok(Step {
+                done: true,
+                ..Default::default()
+            });
+        }
+        if self.whole {
+            if !crate::whole::save(self, t, host, family).map_err(AdvanceError::Save)? {
+                crate::whole::fold_open(self, t, host).map_err(AdvanceError::Fold)?;
+            }
+            return Ok(Step {
+                done: true,
+                changed: true,
+                ..Default::default()
+            });
+        }
+        let ranks = {
+            let base = t.sites_rank();
+            if self.opened && self.kept_rounds == 0 {
+                base - crate::learn_shape::BLOCK
+            } else {
+                base
+            }
+        };
+        if ranks == 0 {
+            return Ok(Step {
+                done: true,
+                ..Default::default()
+            });
+        }
+        let bytes = host.write(t, ranks).map_err(AdvanceError::Host)?;
+        eprintln!(
+            "slide: {} lessons beside the model's shards, a file each with its router: {bytes} bytes written",
+            ranks / crate::learn_shape::BLOCK
+        );
+        Ok(Step {
+            done: true,
+            ..Default::default()
+        })
+    }
+
+    /// One phase's unit.
+    ///
+    /// Upstream: `learner.zig:246  fn advance`.
+    ///
+    /// # Errors
+    /// Whatever the phase's unit refuses.
+    pub fn advance<H>(
+        &mut self,
+        t: &mut T,
+        host: &mut H,
+        family: &crate::family::Family,
+    ) -> Result<Step, AdvanceError<<T as crate::pocket_pack::PackedTrainer>::Error>>
+    where
+        T: crate::pocket::LessonTrainer,
+        H: crate::host::Host<Trainer = T>
+            + crate::pocket::PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+        <T as crate::pocket_pack::PackedTrainer>::Error:
+            From<crate::pocket_shrink::Error> + fmt::Display,
+    {
+        match self.phase {
+            Phase::Idle => Ok(Step {
+                done: true,
+                ..Default::default()
+            }),
+            Phase::Undo => {
+                self.phase = Phase::Idle;
+                if self.whole && crate::whole::undo(self, host, family).map_err(AdvanceError::Restore)? {
+                    return Ok(Step {
+                        done: true,
+                        changed: true,
+                        ..Default::default()
+                    });
+                }
+                if !self.can_undo {
+                    return Ok(Step {
+                        done: true,
+                        ..Default::default()
+                    });
+                }
+                t.sites_restore();
+                self.can_undo = false;
+                self.kept_rounds = self.kept_rounds.saturating_sub(1);
+                Ok(Step {
+                    done: true,
+                    changed: true,
+                    ..Default::default()
+                })
+            }
+            Phase::Build => self.build_once(t).map_err(AdvanceError::Build),
+            Phase::Steps => self.step_once(t).map_err(AdvanceError::Lesson),
+            Phase::Reroute => self.reroute_once(t, host, family),
+            Phase::Drop => {
+                self.phase = Phase::Idle;
+                if self.whole && crate::whole::undo(self, host, family).map_err(AdvanceError::Restore)? {
+                    return Ok(Step {
+                        done: true,
+                        changed: true,
+                        ..Default::default()
+                    });
+                }
+                if !self.opened {
+                    return Ok(Step {
+                        done: true,
+                        ..Default::default()
+                    });
+                }
+                self.kept_rounds = 0;
+                self.settle_last(t, &[]);
+                Ok(Step {
+                    done: true,
+                    changed: true,
+                    ..Default::default()
+                })
+            }
+            Phase::Save => self.save_once(t, host, family),
+            Phase::Shrink => {
+                self.phase = Phase::Idle;
+                crate::whole::shrink(self, host, family).map_err(AdvanceError::Host)
+            }
+            Phase::Retire => {
+                self.phase = Phase::Idle;
+                let lesson = self.lesson.clone();
+                if self.whole {
+                    if let Some(step) = crate::whole::retire(self, host, family, &lesson)
+                        .map_err(AdvanceError::Retire)?
+                    {
+                        return Ok(step);
+                    }
+                }
+                Ok(Step {
+                    done: true,
+                    ..Default::default()
+                })
+            }
+            Phase::Edit => crate::whole::edit_once(self, t).map_err(AdvanceError::Host),
+            Phase::Probe => crate::whole::probe_once(self, t).map_err(AdvanceError::Host),
+            Phase::Pocket => crate::whole::pocket_once(self, host, family).map_err(AdvanceError::Values),
+            Phase::Again => {
+                self.phase = Phase::Idle;
+                Ok(Step {
+                    done: true,
+                    report: Some(Report::Learned {
+                        recalled: self.edited,
+                        steps: 0,
+                        loss: self.edits.last_loss,
+                        candidate: false,
+                    }),
+                    ..Default::default()
+                })
+            }
+        }
+    }
+
     /// One planned step: a pass in gradient mode, or the last one in learn
     /// mode followed by Adam and a held-out check.
     ///
@@ -771,7 +1002,7 @@ impl<T: Trainer> Learner<T> {
         }
         let end = self.at == self.plan.len();
         let back = (self.done as usize % CHECK_EVERY == 0 || end)
-            && self.recalled(true).map_err(LessonError::Trainer)?;
+            && self.recalled(t, true).map_err(LessonError::Trainer)?;
         if !back && !end {
             return Ok(Step {
                 done: false,
@@ -874,6 +1105,63 @@ impl<E: std::error::Error + 'static> std::error::Error for BuildError<E> {
             BuildError::Router(e) => Some(e),
             BuildError::Subspace(e) => Some(e),
             BuildError::Trainer(e) => Some(e),
+        }
+    }
+}
+
+/// Why a phase step failed.
+///
+/// Upstream: `learner.zig`'s error set over every phase.
+#[derive(Debug)]
+pub enum AdvanceError<E> {
+    /// The checkpoint restore.
+    Restore(crate::pocket_mark::RestoreError<E>),
+    /// The routed build.
+    Build(BuildError<E>),
+    /// The planned steps.
+    Lesson(LessonError<E>),
+    /// A reroute.
+    Reroute(crate::whole::RerouteError<E>),
+    /// The save.
+    Save(crate::whole::WholeSaveError<E>),
+    /// Folding an edit open.
+    Fold(crate::whole::FoldError<E>),
+    /// A retire.
+    Retire(crate::whole::RetireError<E>),
+    /// The pocket lesson.
+    Values(crate::pocket::StepError<E>),
+    /// The host's refusal.
+    Host(E),
+}
+
+impl<E: fmt::Display> fmt::Display for AdvanceError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AdvanceError::Restore(e) => write!(f, "{e}"),
+            AdvanceError::Build(e) => write!(f, "{e}"),
+            AdvanceError::Lesson(e) => write!(f, "{e}"),
+            AdvanceError::Reroute(e) => write!(f, "{e}"),
+            AdvanceError::Save(e) => write!(f, "{e}"),
+            AdvanceError::Fold(e) => write!(f, "{e}"),
+            AdvanceError::Retire(e) => write!(f, "{e}"),
+            AdvanceError::Values(e) => write!(f, "{e}"),
+            AdvanceError::Host(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for AdvanceError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            AdvanceError::Restore(e) => Some(e),
+            AdvanceError::Build(e) => Some(e),
+            AdvanceError::Lesson(e) => Some(e),
+            AdvanceError::Reroute(e) => Some(e),
+            AdvanceError::Save(e) => Some(e),
+            AdvanceError::Fold(e) => Some(e),
+            AdvanceError::Retire(e) => Some(e),
+            AdvanceError::Values(e) => Some(e),
+            AdvanceError::Host(e) => Some(e),
         }
     }
 }
