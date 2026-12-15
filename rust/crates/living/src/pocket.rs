@@ -1484,6 +1484,12 @@ mod tests {
         }
 
         fn attach(&mut self) {}
+
+        fn sites_needs(&mut self) -> &mut [u32] {
+            &mut []
+        }
+
+        fn sites_close(&mut self) {}
 }
 
     impl crate::pocket_values::ValueTrainer for LessonFake {

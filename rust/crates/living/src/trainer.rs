@@ -111,4 +111,10 @@ pub trait Trainer: PackedTrainer {
 
     /// Writes the adapted weights into the model.
     fn attach(&mut self);
+
+    /// The site needs per block, to clear one.
+    fn sites_needs(&mut self) -> &mut [u32];
+
+    /// Closes the site's change.
+    fn sites_close(&mut self);
 }

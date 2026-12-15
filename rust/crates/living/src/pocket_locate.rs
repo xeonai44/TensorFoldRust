@@ -469,6 +469,12 @@ mod tests {
         }
 
         fn attach(&mut self) {}
+
+        fn sites_needs(&mut self) -> &mut [u32] {
+            &mut []
+        }
+
+        fn sites_close(&mut self) {}
 }
 
     /// Upstream: `pocket_locate_test.zig:20  test "causal placement: known

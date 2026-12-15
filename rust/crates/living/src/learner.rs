@@ -11,8 +11,22 @@ use crate::lesson_examples::{Owned, OwnedLesson};
 use crate::lesson_route::Acting;
 use crate::pocket::Buffers;
 use crate::pocket_fit::Kind;
+use crate::learn_shape::BLOCK;
+use crate::lesson_examples::own;
 use crate::trainer::Trainer;
 use crate::whole::Method;
+
+/// Of a lesson's answers, its first join the replay, so every fact keeps
+/// some.
+///
+/// Upstream: `learner.zig:36  const replay_each`.
+const REPLAY_EACH: usize = 8;
+
+/// Earlier lessons' answers a new lesson leaves as they are, the oldest
+/// giving way.
+///
+/// Upstream: `learner.zig:35  const replay_cap`.
+const REPLAY_CAP: usize = 256;
 
 /// One example of a step: the fact's answer or one the lesson must leave as
 /// it was, and whether Adam steps after it.
@@ -164,6 +178,41 @@ impl<T: Trainer> Learner<T> {
     /// Upstream: `learner.zig:101  pub fn init`.
     pub fn new() -> Learner<T> {
         Learner::default()
+    }
+
+    /// Rounds a lesson's end: its answers owned for the next replay, the
+    /// last lesson's questions rotated into the replay, the counters
+    /// advanced.
+    ///
+    /// Upstream: `learner.zig:524  fn settleLast`. The whole-mode settle
+    /// follows with `whole.zig`.
+    pub fn settle_last(&mut self, t: &mut T, answers: &[crate::lesson_examples::Example<'_>]) {
+        let now: Vec<Owned> = own(answers).iter().map(Owned::from).collect();
+        if self.opened && self.kept_rounds == 0 {
+            let first = t.sites_first();
+            t.sites_needs()[first / BLOCK] = 0;
+            t.sites_close();
+            t.attach();
+        }
+        self.opened = false;
+        if self.kept_rounds > 0 {
+            let each = self.last.len().min(REPLAY_EACH);
+            let rotated: Vec<Owned> = self.last.drain(..each).collect();
+            for ex in rotated {
+                if self.replay.len() == REPLAY_CAP {
+                    self.replay.remove(0);
+                    self.replay_of.remove(0);
+                }
+                self.replay.push(ex);
+                self.replay_of.push(self.last_lesson);
+            }
+        } else {
+            self.last.clear();
+        }
+        self.last = now;
+        self.last_lesson = self.lessons;
+        self.lessons += 1;
+        self.kept_rounds = 0;
     }
 
     /// Abandons the open lesson.
@@ -346,6 +395,12 @@ mod tests {
                 }
             }
             fn attach(&mut self) {}
+
+            fn sites_needs(&mut self) -> &mut [u32] {
+                &mut []
+            }
+
+            fn sites_close(&mut self) {}
             fn tap_rows(
                 &mut self,
                 _: &[u32],
@@ -368,5 +423,138 @@ mod tests {
         l.phase = Phase::Steps;
         l.abort();
         assert_eq!(l.phase, Phase::Idle);
+    }
+
+    /// The replay rotates a lesson's first answers in and drops the oldest.
+    #[test]
+    fn the_replay_rotates_and_caps() {
+        struct Quiet {
+            probe: crate::pocket_locate::Probe,
+        }
+        impl crate::pocket_pack::PackedTrainer for Quiet {
+            type Error = ();
+            fn packs(&self) -> bool {
+                false
+            }
+            fn span_count(&self) -> usize {
+                0
+            }
+            fn pack(&self) -> usize {
+                0
+            }
+            fn pass(
+                &mut self,
+                _: &[crate::train_mode::Seq<'_>],
+                _: crate::train_mode::Mode,
+                _: crate::lesson_route::Turn,
+                _: &mut [crate::train_mode::Result],
+            ) -> Result<(), ()> {
+                Ok(())
+            }
+        }
+        impl Trainer for Quiet {
+            fn normed(&self, _: usize, _: usize) -> &[u16] {
+                &[]
+            }
+            fn pass_spans(&self) -> &[crate::train_mode::Span] {
+                &[]
+            }
+            fn prefixes_most(&self) -> usize {
+                0
+            }
+            fn prefix_slots(&mut self, _: u32) -> Result<(), ()> {
+                Ok(())
+            }
+            fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
+                &mut self.probe
+            }
+            fn causal_logit(
+                &mut self,
+                _: &crate::lesson_examples::Example<'_>,
+                _: Option<usize>,
+                _: usize,
+            ) -> Result<f32, ()> {
+                Ok(0.0)
+            }
+            fn config(&self) -> crate::trainer::Config {
+                crate::trainer::Config::default()
+            }
+            fn set_nudge(&mut self, _: crate::train_mode::Nudge) {}
+            fn delta(&mut self) -> &mut [f32] {
+                &mut []
+            }
+            fn push(&self) -> &[f32] {
+                &[]
+            }
+            fn step(
+                &mut self,
+                _: &[u32],
+                _: u32,
+                _: crate::train_mode::Mode,
+                _: crate::lesson_route::Turn,
+            ) -> Result<crate::train_mode::Result, ()> {
+                Ok(crate::train_mode::Result::default())
+            }
+            fn residual(&self, _: usize, _: usize) -> &[u16] {
+                &[]
+            }
+            fn key(&self, _: usize, _: usize) -> &[u16] {
+                &[]
+            }
+            fn sites_first(&self) -> usize {
+                0
+            }
+            fn sites_cap(&self) -> usize {
+                0
+            }
+            fn site(&mut self, _: usize) -> crate::editor::Site<'_> {
+                crate::editor::Site {
+                    a: &mut [],
+                    b: &mut [],
+                    in_dim: 0,
+                    out_dim: 0,
+                }
+            }
+            fn attach(&mut self) {}
+            fn sites_needs(&mut self) -> &mut [u32] {
+                &mut []
+            }
+            fn sites_close(&mut self) {}
+            fn tap_rows(
+                &mut self,
+                _: &[u32],
+                _: usize,
+                _: &[u32],
+                _: &[usize],
+                _: &mut [u16],
+            ) -> Result<(), ()> {
+                Ok(())
+            }
+        }
+        let ids = [1u32, 2, 3];
+        let ex = crate::lesson_examples::Example {
+            ids: &ids,
+            ..Default::default()
+        };
+        let mut t = Quiet {
+            probe: crate::pocket_locate::Probe::default(),
+        };
+        let mut l: Learner<Quiet> = Learner::new();
+        l.last = (0..10)
+            .map(|_| crate::lesson_examples::Owned::from(&ex))
+            .collect();
+        l.last_lesson = 5;
+        l.lessons = 2;
+        l.kept_rounds = 1;
+        l.settle_last(&mut t, &[ex]);
+        assert_eq!(l.replay.len(), 8);
+        assert_eq!(l.replay_of, [5; 8]);
+        assert_eq!(l.last.len(), 1);
+        assert_eq!(l.last_lesson, 2);
+        assert_eq!(l.lessons, 3);
+        assert_eq!(l.kept_rounds, 0);
+        // the next settlement without kept rounds drops them instead
+        l.settle_last(&mut t, &[ex]);
+        assert_eq!(l.replay.len(), 8);
     }
 }

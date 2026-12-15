@@ -910,7 +910,13 @@ mod tests {
         }
 
 
-    }
+    
+        fn sites_needs(&mut self) -> &mut [u32] {
+            &mut []
+        }
+
+        fn sites_close(&mut self) {}
+}
 
     /// Upstream has no walk for the state machine; this one drives a whole
     /// lesson through its phases.
