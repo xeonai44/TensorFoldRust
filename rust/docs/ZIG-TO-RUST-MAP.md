@@ -7545,3 +7545,9 @@ Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check c
 `living/trainer.rs` gains the site methods and the shared residual/key/step/nudge surface, and its `Config` unifies the probe's and the editor's (`layers`, `hidden`, `shared_width`, `moe`). `probe` and `editor` migrate onto the one `Trainer` -- `ProbeTrainer` and `EditorTrainer` are gone, every test fake implements the single seam, and the duplicated value methods moved up.
 
 Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fiftieth tranche of the synced census -- the learner)
+
+`living/learner.zig`'s state → `crates/living/src/learner.rs`: `Learner<T: Trainer>` with its owned example lists (replay and their lessons, live, last, keeps, answers, extra, stay, plain), the plan and its `Turn`, `Asked`, the round bookkeeping, routing maps, method and whole flags, and its `Buffers` pocket owner; `Default` (whole unless `TF_SLIDE_ROUTED`), `new` and `abort`. The open lesson, its owned copy, the probe and the edit state follow with the host seams. The port adds a walk over the defaults and abort.
+
+Gate: living 70 / 0, workspace 2745 / 0, strict all-target clippy clean, check clean, doc clean.
