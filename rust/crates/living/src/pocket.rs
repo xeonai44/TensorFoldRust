@@ -68,7 +68,7 @@ pub struct FitInput<'a> {
 
 /// The trainer surface the lesson dispatcher drives.
 pub trait LessonTrainer:
-    crate::trainer::Trainer + crate::pocket_locate::LocateTrainer + crate::pocket_values::ValueTrainer
+    crate::trainer::Trainer + crate::pocket_values::ValueTrainer
 {
     /// The trainer's passes and rows so far.
     fn count(&self) -> crate::pocket_clock::Count;
@@ -1421,9 +1421,7 @@ mod tests {
         fn pass_spans(&self) -> &[crate::train_mode::Span] {
             &self.spans
         }
-    }
 
-    impl crate::pocket_locate::LocateTrainer for LessonFake {
         fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
             &mut self.probe
         }

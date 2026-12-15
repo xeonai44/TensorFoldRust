@@ -7533,3 +7533,9 @@ Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check c
 `living/trainer.rs` gains the prefix slots. `pocket_prefix` drops its own trait and takes the one `Trainer`; `pocket_values` becomes `ValueTrainer: Trainer` and its duplicated span accessor is removed, so no call is ambiguous. The test fakes merge onto the one trait.
 
 Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-forty-eighth tranche of the synced census -- the one trainer, third stage)
+
+`living/trainer.rs` gains the placement methods (`probe`, `causal_logit`). `pocket_locate` drops its own trait and takes the one `Trainer`; every test fake (read taps and read phase, prefix, values, lesson, locate) implements the placement methods on that single trait, and the lesson fake's separate placement impl is folded in.
+
+Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check clean, doc clean.

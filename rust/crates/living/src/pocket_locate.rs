@@ -10,8 +10,8 @@ use std::fmt;
 use crate::lesson_examples::Example;
 use crate::lesson_examples::Owned;
 use crate::pocket::Buffers;
-use crate::pocket_pack as pack;
 use crate::train_mode::{Mode, Result as StepResult, Seq};
+use crate::trainer::Trainer;
 
 /// At least this many layers are kept.
 ///
@@ -99,24 +99,6 @@ impl Default for State {
     }
 }
 
-/// The trainer surface the placement pass drives.
-pub trait LocateTrainer: pack::PackedTrainer {
-    /// The forward's probe state.
-    fn probe(&mut self) -> &mut Probe;
-
-    /// Raw correct-answer logits, averaged over its tokens; the trainer
-    /// returns their negative in its loss slot.
-    ///
-    /// # Errors
-    /// The trainer's refusal.
-    fn causal_logit(
-        &mut self,
-        ex: &Example<'_>,
-        layer: Option<usize>,
-        row: usize,
-    ) -> Result<f32, Self::Error>;
-}
-
 /// Why a placement pass failed.
 ///
 /// Upstream: `pocket_locate.zig`'s error set.
@@ -153,7 +135,7 @@ impl<E: std::error::Error + 'static> std::error::Error for LocatePassError<E> {
 ///
 /// # Errors
 /// A probe already active or on an answer row, or the trainer's refusal.
-pub fn logit<T: LocateTrainer>(
+pub fn logit<T: Trainer>(
     t: &mut T,
     ex: &Example<'_>,
     layer: Option<usize>,
@@ -248,7 +230,7 @@ pub fn select(scores: &[f32], free: &[bool], chosen: &mut [bool]) -> Result<usiz
 /// # Errors
 /// Too many layers, no questions, a non-finite logit, or the trainer's
 /// refusal.
-pub fn once<T: LocateTrainer>(
+pub fn once<T: Trainer>(
     p: &mut Buffers,
     t: &mut T,
 ) -> Result<bool, LocatePassError<T::Error>> {
@@ -333,6 +315,7 @@ pub fn once<T: LocateTrainer>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pocket_pack as pack;
 
     /// Upstream: `pocket_locate_test.zig:63  test "causal placement: floor,
     /// ceiling, full pockets, nonfinite reads and failure cleanup"` (the
@@ -394,7 +377,34 @@ mod tests {
         }
     }
 
-    impl LocateTrainer for Fake {
+    impl Trainer for Fake {
+        fn normed(&self, _layer: usize, _row: usize) -> &[u16] {
+            &[]
+        }
+
+        fn pass_spans(&self) -> &[crate::train_mode::Span] {
+            &[]
+        }
+
+        fn prefixes_most(&self) -> usize {
+            0
+        }
+
+        fn prefix_slots(&mut self, _n: u32) -> Result<(), ()> {
+            Ok(())
+        }
+
+        fn tap_rows(
+            &mut self,
+            _ids: &[u32],
+            _context: usize,
+            _want: &[u32],
+            _moe: &[usize],
+            _out: &mut [u16],
+        ) -> Result<(), ()> {
+            Ok(())
+        }
+
         fn probe(&mut self) -> &mut Probe {
             &mut self.probe
         }

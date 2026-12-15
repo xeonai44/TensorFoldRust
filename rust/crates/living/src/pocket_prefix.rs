@@ -207,6 +207,7 @@ mod tests {
         slots: Vec<u32>,
         passes: Vec<(usize, Mode)>,
         normed: Vec<u16>,
+        probe: crate::pocket_locate::Probe,
     }
 
     impl PackedTrainer for Fake {
@@ -267,6 +268,19 @@ mod tests {
         ) -> Result<(), ()> {
             Ok(())
         }
+        fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
+            &mut self.probe
+        }
+
+        fn causal_logit(
+            &mut self,
+            _ex: &crate::lesson_examples::Example<'_>,
+            _layer: Option<usize>,
+            _row: usize,
+        ) -> Result<f32, ()> {
+            Ok(0.0)
+        }
+
     }
 
     /// Upstream has no walk; this one pins the slot draw, the priming pass,
