@@ -683,6 +683,151 @@ where
     Ok(())
 }
 
+/// Why starting an edit failed.
+///
+/// Upstream: `whole.zig`'s `error.NoSubjectInQuestions`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditError {
+    NoSubjectInQuestions,
+}
+
+impl fmt::Display for EditError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("no subject in questions")
+    }
+}
+
+impl std::error::Error for EditError {}
+
+/// Why a reroute failed.
+///
+/// Upstream: `whole.zig:181  reroute`'s error set.
+#[derive(Debug)]
+pub enum RerouteError<E> {
+    /// The pocket's undo.
+    Restore(RestoreError<E>),
+    /// The pocket's load.
+    Load(LoadError<E>),
+    /// The edit's start.
+    Edit(EditError),
+    /// The trainer's refusal.
+    Trainer(E),
+}
+
+impl<E: fmt::Display> fmt::Display for RerouteError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RerouteError::Restore(e) => write!(f, "{e}"),
+            RerouteError::Load(e) => write!(f, "{e}"),
+            RerouteError::Edit(e) => write!(f, "{e}"),
+            RerouteError::Trainer(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for RerouteError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            RerouteError::Restore(e) => Some(e),
+            RerouteError::Load(e) => Some(e),
+            RerouteError::Edit(e) => Some(e),
+            RerouteError::Trainer(e) => Some(e),
+        }
+    }
+}
+
+/// A new block, zero everywhere, for an edit to be written into; its state as
+/// now is what an undo comes back to.
+///
+/// Upstream: `whole.zig:284  fn openEmpty`. Public until `begin` lands.
+pub fn open_empty<T: Trainer>(l: &mut Learner<T>) -> Result<(), T::Error> {
+    let t = l.trainer.as_mut().expect("the trainer is ready");
+    let c = l.choice.as_mut().expect("a choice");
+    c.coef.fill(0.0);
+    t.sites_open(&c.coef)?;
+    l.opened = true;
+    let first = t.sites_first();
+    t.set_site_need(first / crate::learn_shape::BLOCK, 0.0);
+    t.attach();
+    t.sites_keep();
+    l.can_undo = true;
+    Ok(())
+}
+
+/// The edit begun from the lesson's examples and what it keeps.
+fn start_edit<T: Trainer>(l: &mut Learner<T>) -> Result<(), EditError> {
+    let stay_src: [Vec<crate::lesson_examples::Owned>; 5] = [
+        l.lesson.keep.clone(),
+        l.lesson.near.clone(),
+        l.replay.clone(),
+        l.lesson.unasked.clone(),
+        l.extra.clone(),
+    ];
+    let stay_views: Vec<Vec<crate::lesson_examples::Example<'_>>> = stay_src
+        .iter()
+        .map(|xs| xs.iter().map(crate::lesson_examples::Owned::as_example).collect())
+        .collect();
+    let stay: Vec<&[crate::lesson_examples::Example<'_>]> =
+        stay_views.iter().map(|v| v.as_slice()).collect();
+    let train: Vec<crate::lesson_examples::Example<'_>> =
+        l.lesson.train.iter().map(crate::lesson_examples::Owned::as_example).collect();
+    let think: Vec<crate::lesson_examples::Example<'_>> =
+        l.lesson.think.iter().map(crate::lesson_examples::Owned::as_example).collect();
+    let held: Vec<crate::lesson_examples::Example<'_>> =
+        l.lesson.held.iter().map(crate::lesson_examples::Owned::as_example).collect();
+    let asked: Vec<crate::lesson_examples::Example<'_>> =
+        l.lesson.asked.iter().map(crate::lesson_examples::Owned::as_example).collect();
+    if !l.edits.begin(&[&train, &think], &[&held, &asked], &stay) {
+        return Err(EditError::NoSubjectInQuestions);
+    }
+    l.edited = false;
+    l.phase = crate::learner::Phase::Edit;
+    Ok(())
+}
+
+/// An answer the checks found moved: the lesson again from its own copy,
+/// that answer among what it keeps.
+///
+/// Upstream: `whole.zig:181  pub fn reroute`.
+///
+/// # Errors
+/// The pocket's undo or load, the edit's start, or the trainer's refusal.
+pub fn reroute<T, H>(
+    l: &mut Learner<T>,
+    host: &mut H,
+    family: &Family,
+) -> Result<crate::learner::Step, RerouteError<<H as PocketHost>::Error>>
+where
+    T: Trainer,
+    H: Host<Trainer = T> + PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+{
+    for ex in &l.lesson.kept {
+        l.extra.push(ex.clone());
+    }
+    // the reroute's request holds only the moved answer
+    l.lesson = l.owned.clone();
+    match l.method {
+        Method::Pocket => {
+            l.pockets
+                .undo(host, family)
+                .map_err(RerouteError::Restore)?;
+            start_pocket(l, host, family).map_err(RerouteError::Load)?;
+        }
+        _ => {
+            {
+                let t = l.trainer.as_mut().expect("the trainer is ready");
+                t.sites_restore();
+                t.attach();
+            }
+            start_edit(l).map_err(RerouteError::Edit)?;
+        }
+    }
+    Ok(crate::learner::Step {
+        done: false,
+        ..Default::default()
+    })
+}
+
 /// Whether the device lacks a put-back the pocket holds: replies are
 /// refused until [`heal`] lands it.
 ///
