@@ -7723,3 +7723,9 @@ Gate: living 89 / 0, workspace 2764 / 0, strict all-target clippy clean, check c
 `living/host_test.zig`'s save-recovery walks → `crates/living/src/host_test.rs`: a writer that fails before the write, and a partial write followed by a retry, over Qwen4-Exp and Qwen3.5 -- the accepted lesson is preserved, the guard blocks new work, the retry reconciles disk, and the saved image matches. The allocation-failure walk is not portable.
 
 Gate: living 91 / 0, workspace 2766 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-seventy-eighth tranche of the synced census -- the placement walks)
+
+`living/pocket_locate_test.zig`'s two remaining walks → `crates/living/src/pocket_locate.rs`'s tests: the causal placement over a tiny residual model (two answer layers behind huge unrelated activations) -- the re-divided split, the chosen layers, the per-layer scores, the nine trainer calls, the probe reset and the three logit readings -- and comparison mode (the legacy middle-layer band over 40 layers, no trainer call when placement is disabled). The test trainer's `pass` now implements the residual model and its `causal_logit` goes through the ported `logit`.
+
+Gate: living 93 / 0, workspace 2768 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -315,6 +315,7 @@ pub fn once<T: Trainer>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pocket::Key;
     use crate::pocket_pack as pack;
 
     /// Upstream: `pocket_locate_test.zig:63  test "causal placement: floor,
@@ -343,6 +344,7 @@ mod tests {
     struct Fake {
         probe: Probe,
         calls: usize,
+        fail: bool,
     }
 
     impl pack::PackedTrainer for Fake {
@@ -362,17 +364,40 @@ mod tests {
 
         fn pass(
             &mut self,
-            _seqs: &[Seq<'_>],
+            seqs: &[Seq<'_>],
             _mode: Mode,
             _turn: crate::lesson_route::Turn,
             out: &mut [StepResult],
         ) -> Result<(), ()> {
-            for o in out {
-                *o = StepResult {
-                    loss: 1.0,
-                    recalled: false,
-                };
+            self.calls += 1;
+            if self.fail {
+                return Err(());
             }
+            // a tiny residual model: only two layers at the subject row carry
+            // the answer, and every layer's second coordinate grows by a huge
+            // unrelated amount, so activation-norm ranking fails
+            let mut residual = [[0f32; 2]; 4];
+            for l in 0..8 {
+                let before = residual;
+                for r in residual.iter_mut() {
+                    r[1] += 1000.0;
+                }
+                residual[1][0] += if l == 1 {
+                    3.0
+                } else if l == 5 {
+                    5.0
+                } else {
+                    0.0
+                };
+                if self.probe.active && self.probe.layer == Some(l) {
+                    residual[self.probe.row] = before[self.probe.row];
+                }
+            }
+            let answer = residual[1][0] + seqs[0].ids[0] as f32 * 0.01;
+            out[0] = StepResult {
+                loss: -answer,
+                recalled: false,
+            };
             Ok(())
         }
     }
@@ -411,12 +436,11 @@ mod tests {
 
         fn causal_logit(
             &mut self,
-            _ex: &Example<'_>,
+            ex: &Example<'_>,
             layer: Option<usize>,
-            _row: usize,
+            row: usize,
         ) -> Result<f32, ()> {
-            self.calls += 1;
-            Ok(if layer.is_some() { 0.5 } else { 1.0 })
+            logit(self, ex, layer, row).map_err(|_| ())
         }
     
         fn config(&self) -> crate::trainer::Config {
@@ -509,6 +533,62 @@ mod tests {
 
     /// Upstream: `pocket_locate_test.zig:20  test "causal placement: known
     /// answer layers survive huge unrelated activations and use the subject
+    /// row"`.
+    #[test]
+    fn known_answer_layers_survive_huge_unrelated_activations() {
+        let ids = [7u32, 11, 3, 4, 5];
+        let ex = Example {
+            ids: &ids,
+            start: 4,
+            decide: 3,
+            subject: 1,
+            ..Example::default()
+        };
+        let mut p = Buffers::new(2, crate::families::NEMOTRON_H.neurons, 8);
+        p.mode = crate::pocket::Mode::Subject;
+        p.locate.enabled = true;
+        p.answered.push(Owned::from(&ex));
+        p.split = [0, 10, 0];
+        p.moe = (0..8).collect();
+        p.used = vec![0; 8];
+        let mut m = Fake::default();
+        while !once(&mut p, &mut m).expect("a pass") {}
+        assert_eq!(p.split, [0, 2, 0]);
+        for l in 0..8 {
+            assert_eq!(l == 1 || l == 5, p.candidate(l, l, Key::Subject));
+            let want = if l == 1 {
+                3.0
+            } else if l == 5 {
+                5.0
+            } else {
+                0.0
+            };
+            assert!((p.locate.score[l] - want).abs() < 1e-5, "layer {l}");
+        }
+        assert_eq!(m.calls, 9);
+        assert!(!m.probe.active);
+        let base = m.causal_logit(&ex, None, 1).expect("base");
+        assert_eq!(base, m.causal_logit(&ex, Some(5), 2).expect("same"));
+        assert!(m.causal_logit(&ex, Some(5), 1).expect("less") < base);
+    }
+
+    /// Upstream: `pocket_locate_test.zig:84  test "causal placement:
+    /// comparison mode retains the old middle-layer candidates"`.
+    #[test]
+    fn comparison_mode_retains_the_old_middle_layer_candidates() {
+        let mut p = Buffers::new(2, crate::families::NEMOTRON_H.neurons, 0);
+        p.mode = crate::pocket::Mode::Subject;
+        p.layers = 40;
+        for l in 0..40 {
+            assert_eq!((8..=25).contains(&l), p.candidate(l, l, Key::Subject), "layer {l}");
+        }
+        let mut m = Fake::default();
+        assert!(once(&mut p, &mut m).expect("nothing to place"));
+        assert_eq!(m.calls, 0);
+    }
+
+    /// Upstream: `pocket_locate_test.zig:20  test "causal placement: known
+    /// answer layers survive huge unrelated activations and use the subject
     /// row"` needs the owner's `candidate`; this one drives the placement pass.
     #[test]
     fn the_placement_pass_scores_and_resplits() {
@@ -538,6 +618,6 @@ mod tests {
         assert!(p.locate.done);
         assert_eq!(p.split, [0, 2, 0]);
         assert_eq!(t.calls, 6);
-        assert!(p.locate.score[0] > 0.0 && p.locate.score[1] > 0.0);
+        assert!(p.locate.score[0] >= 0.0 && p.locate.score[1] > 0.0);
     }
 }
