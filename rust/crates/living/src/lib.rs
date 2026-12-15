@@ -10,6 +10,8 @@ pub mod choice;
 mod commit_test;
 #[cfg(test)]
 mod host_test;
+#[cfg(test)]
+mod pocket_forget_test;
 pub mod family;
 pub mod learn_shape;
 pub mod host;

@@ -7729,3 +7729,11 @@ Gate: living 91 / 0, workspace 2766 / 0, strict all-target clippy clean, check c
 `living/pocket_locate_test.zig`'s two remaining walks → `crates/living/src/pocket_locate.rs`'s tests: the causal placement over a tiny residual model (two answer layers behind huge unrelated activations) -- the re-divided split, the chosen layers, the per-layer scores, the nine trainer calls, the probe reset and the three logit readings -- and comparison mode (the legacy middle-layer band over 40 layers, no trainer call when placement is disabled). The test trainer's `pass` now implements the residual model and its `causal_logit` goes through the ported `logit`.
 
 Gate: living 93 / 0, workspace 2768 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-seventy-ninth tranche of the synced census -- the forget device walks)
+
+`living/pocket_forget_test.zig` (its first device walks) → `crates/living/src/pocket_forget_test.rs` (a test-only module): a fake shard device (per-layer loaded and live weights, upload counters, failure injection) with `three()` seeding three facts, and the walks for a replaced fact's already-zero neurons (nothing changed, nothing kept) and for deleting every fact (the pocket empties, the delete still waits for a save, the retired lessons and baseline match).
+
+The walks caught a real bug: `pocket_forget`'s round-stability check read the gate rows unconditionally, which panics on a non-SwiGLU family (its gate buffer is empty). It now reads and compares gates only when the family is SwiGLU, as upstream does.
+
+Gate: living 95 / 0, workspace 2770 / 0, strict all-target clippy clean, check clean, doc clean.
