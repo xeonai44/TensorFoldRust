@@ -187,7 +187,10 @@ impl<T: Trainer> Learner<T> {
     ///
     /// # Errors
     /// The host's refusal.
-    pub fn ready<H: crate::host::Host<Trainer = T>>(&mut self, host: &mut H) -> Result<(), H::Error> {
+    pub fn ready<H: crate::host::Host<Trainer = T>>(
+        &mut self,
+        host: &mut H,
+    ) -> Result<(), <H as crate::pocket::PocketHost>::Error> {
         if self.trainer.is_some() {
             return Ok(());
         }
