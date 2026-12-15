@@ -402,5 +402,7 @@ mod tests {
         crate::whole::start_pocket(&mut l, &mut h, &crate::families::QWEN4_EXP).expect("started");
         assert!(l.pocketed);
         assert_eq!(l.phase, crate::learner::Phase::Pocket);
+        assert!(crate::whole::save(&mut l, &mut h, &crate::families::QWEN4_EXP).expect("saved"));
+        crate::whole::settle(&mut l, &mut h, &crate::families::QWEN4_EXP).expect("settled");
     }
 }
