@@ -7577,3 +7577,9 @@ Gate: living 72 / 0, workspace 2747 / 0, strict all-target clippy clean, check c
 `living/whole.zig`'s heal path → `crates/living/src/whole.rs`: `stale` (a pending or stale pocket refuses replies), `heal` (an uncertain save refuses reopening) and `heal_live` (an unretire, an undo and a put-back completed first), with a `HealError<E>` implementing `Error`. The port adds a walk over the flags and the refusals.
 
 Gate: living 73 / 0, workspace 2748 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fifty-fifth tranche of the synced census -- the whole pocket flow)
+
+`living/whole.zig`'s pocket path → `crates/living/src/whole.rs`: `live_replay` (replay minus replaced lessons, filling the live lists), `start_pocket` (the five stay lists, the pocket's lesson, against, reuse and lesson numbers, then its begin with borrowed views), `pocket_once` (the lesson step's end turned into the learner's report), `undo` (the open pocket taken back), `more` (continue an open pocket, or `MoreError::NothingToContinue`), and the owner's replay-lesson list. The whole walk covers `more` and `undo`, and the host walk starts a pocket lesson through the flow.
+
+Gate: living 73 / 0, workspace 2748 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -7,6 +7,7 @@
 use std::fmt;
 
 use crate::family::Family;
+use crate::host::Host;
 use crate::learner::Learner;
 use crate::pocket::PocketHost;
 use crate::pocket_forget as forgetting;
@@ -77,6 +78,188 @@ impl<E: std::error::Error + 'static> std::error::Error for HealError<E> {
             HealError::SavedDifferently | HealError::SaveUncertain => None,
         }
     }
+}
+
+/// The earlier lessons' questions a new lesson stays silent on, but those of
+/// facts a newer one replaced.
+///
+/// Upstream: `whole.zig:127  fn liveReplay`. The lists are filled in place.
+fn live_replay<T: Trainer>(l: &mut Learner<T>) {
+    l.live.clear();
+    l.live_of.clear();
+    let gone = l.pockets.retired_lessons.clone();
+    for (ex, of) in l.replay.iter().zip(&l.replay_of) {
+        if !gone.contains(of) {
+            l.live.push(ex.clone());
+            l.live_of.push(*of);
+        }
+    }
+}
+
+/// Why a lesson cannot continue.
+///
+/// Upstream: `whole.zig`'s `error.NothingToContinue`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoreError {
+    NothingToContinue,
+}
+
+impl fmt::Display for MoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("nothing to continue")
+    }
+}
+
+impl std::error::Error for MoreError {}
+
+/// A further round of the open lesson: more of its neurons' outputs (an edit
+/// is solved once, so it only reports).
+///
+/// Upstream: `whole.zig:145  pub fn more`.
+///
+/// # Errors
+/// Nothing is open.
+pub fn more<T: Trainer>(l: &mut Learner<T>) -> Result<(), MoreError> {
+    match l.method {
+        Method::Pocket => {
+            if !l.pocketed {
+                return Err(MoreError::NothingToContinue);
+            }
+            l.pockets.more();
+            l.phase = crate::learner::Phase::Pocket;
+        }
+        _ => {
+            if !l.opened {
+                return Err(MoreError::NothingToContinue);
+            }
+            l.phase = crate::learner::Phase::Again;
+        }
+    }
+    Ok(())
+}
+
+/// The open pocket lesson taken back: its neurons zero and free; false when
+/// the open lesson is not a pocket's.
+///
+/// Upstream: `whole.zig:190  pub fn undo`.
+///
+/// # Errors
+/// The host's refusal.
+pub fn undo<T, H>(
+    l: &mut Learner<T>,
+    host: &mut H,
+    family: &Family,
+) -> Result<bool, RestoreError<<H as PocketHost>::Error>>
+where
+    T: Trainer,
+    H: PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+{
+    if l.method != Method::Pocket {
+        return Ok(false);
+    }
+    if l.pocketed {
+        l.pockets.undo(host, family)?;
+    }
+    l.pocketed = false;
+    l.kept_rounds = 0;
+    Ok(true)
+}
+
+/// The open lesson's neurons started: the stay lists, the pocket's lesson
+/// fields, then its begin.
+///
+/// Upstream: `whole.zig:149  fn startPocket`.
+///
+/// # Errors
+/// The pocket load's refusal.
+pub fn start_pocket<T: Trainer, H: Host<Trainer = T>>(
+    l: &mut Learner<T>,
+    host: &mut H,
+    family: &Family,
+) -> Result<(), LoadError<<H as PocketHost>::Error>> {
+    live_replay(l);
+    l.stay[0] = l.owned.keep.clone();
+    l.stay[1] = l.owned.near.clone();
+    l.stay[2] = l.live.clone();
+    l.stay[3] = l.owned.unasked.clone();
+    l.stay[4] = l.extra.clone();
+    l.pockets.lesson = l.last_lesson;
+    l.pockets.against = l.owned.against.clone();
+    l.pockets.reuse_deleted = l.owned.reuse_deleted;
+    l.pockets.replay_lessons = l.live_of.clone();
+    let answers: Vec<crate::lesson_examples::Example<'_>> =
+        l.answers.iter().map(crate::lesson_examples::Owned::as_example).collect();
+    let prompts: Vec<crate::lesson_examples::Example<'_>> =
+        l.owned.asked.iter().map(crate::lesson_examples::Owned::as_example).collect();
+    let held: Vec<crate::lesson_examples::Example<'_>> =
+        l.owned.held.iter().map(crate::lesson_examples::Owned::as_example).collect();
+    let stays: Vec<Vec<crate::lesson_examples::Example<'_>>> = l
+        .stay
+        .iter()
+        .map(|xs| xs.iter().map(crate::lesson_examples::Owned::as_example).collect())
+        .collect();
+    let steady: Vec<&[crate::lesson_examples::Example<'_>]> =
+        stays.iter().map(|v| v.as_slice()).collect();
+    l.pockets.begin(
+        host,
+        family,
+        crate::pocket::Lesson {
+            answered: &answers,
+            prompts: &prompts,
+            held: &held,
+            steady: &steady,
+            causal: true,
+        },
+    )?;
+    l.pocketed = true;
+    l.edited = false;
+    l.phase = crate::learner::Phase::Pocket;
+    Ok(())
+}
+
+/// One unit of the pocket's lesson; at its end, whether its held-out answers
+/// come back with its neurons in the forward.
+///
+/// Upstream: `whole.zig:162  pub fn pocketOnce`.
+///
+/// # Errors
+/// The lesson step's refusal.
+pub fn pocket_once<T, H>(
+    l: &mut Learner<T>,
+    host: &mut H,
+    family: &Family,
+) -> Result<crate::learner::Step, crate::pocket::StepError<<T as crate::pocket_pack::PackedTrainer>::Error>>
+where
+    T: crate::pocket::LessonTrainer,
+    H: Host<Trainer = T>
+        + PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+{
+    let done = {
+        let t = l.trainer.as_mut().expect("the trainer is ready");
+        l.pockets.step(t, host, family)?
+    };
+    if !done {
+        return Ok(crate::learner::Step {
+            done: false,
+            changed: true,
+            ..Default::default()
+        });
+    }
+    l.phase = crate::learner::Phase::Idle;
+    l.edited = l.pockets.recalled();
+    // the server keeps it or takes it back by what the model says when asked
+    l.kept_rounds += 1;
+    Ok(crate::learner::Step {
+        done: true,
+        changed: true,
+        report: Some(crate::learner::Report::Learned {
+            recalled: l.edited,
+            steps: 1,
+            loss: 0.0,
+            candidate: false,
+        }),
+        stale: false,
+    })
 }
 
 /// Whether the device lacks a put-back the pocket holds: replies are
@@ -323,5 +506,12 @@ mod tests {
         ));
         l.pockets.saved_mismatch = false;
         heal_live(&mut l, &mut host, &crate::families::QWEN4_EXP).expect("nothing to heal");
+
+        assert_eq!(more(&mut l), Err(MoreError::NothingToContinue));
+        l.pocketed = true;
+        more(&mut l).expect("an open pocket");
+        assert_eq!(l.phase, crate::learner::Phase::Pocket);
+        assert!(undo(&mut l, &mut host, &crate::families::QWEN4_EXP).expect("undone"));
+        assert!(!l.pocketed);
     }
 }
