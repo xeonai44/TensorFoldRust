@@ -217,6 +217,47 @@ pub fn start_pocket<T: Trainer, H: Host<Trainer = T>>(
     Ok(())
 }
 
+/// One unit of the edit; at its end, whether the held questions come back
+/// (a lesson that does not is never kept).
+///
+/// Upstream: `whole.zig:285  pub fn editOnce`.
+///
+/// # Errors
+/// The trainer's refusal.
+pub fn edit_once<T: Trainer>(l: &mut Learner<T>) -> Result<crate::learner::Step, T::Error> {
+    let acting = {
+        let t = l.trainer.as_ref().expect("the trainer is ready");
+        let mut acting = l.kept_lessons(t);
+        acting.set(t.sites_first() / crate::learn_shape::BLOCK);
+        acting
+    };
+    let done = {
+        let t = l.trainer.as_mut().expect("the trainer is ready");
+        l.edits.step(t, acting)?
+    };
+    if !done {
+        return Ok(crate::learner::Step {
+            done: false,
+            changed: true,
+            ..Default::default()
+        });
+    }
+    l.phase = crate::learner::Phase::Idle;
+    l.edited = l.recalled(true)?;
+    l.kept_rounds = l.edited as u32;
+    Ok(crate::learner::Step {
+        done: true,
+        changed: true,
+        report: Some(crate::learner::Report::Learned {
+            recalled: l.edited,
+            steps: 1,
+            loss: l.edits.last_loss,
+            candidate: false,
+        }),
+        stale: false,
+    })
+}
+
 /// The probe's unit; at its end nothing was learned, only measured.
 ///
 /// Upstream: `whole.zig:172  pub fn probeOnce`.
@@ -724,5 +765,11 @@ mod tests {
         assert!(!l
             .recalls(&[crate::lesson_examples::Owned::from(&ex)], false)
             .expect("not recalled"));
+
+        // an edit with no held answers finishes unrecalled
+        let step = edit_once(&mut l).expect("edit");
+        assert!(step.done);
+        assert!(!l.edited);
+        assert_eq!(l.kept_rounds, 0);
     }
 }
