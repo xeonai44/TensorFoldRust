@@ -507,6 +507,202 @@ pub mod load_policy {
     }
 }
 
+pub mod process_resident {
+    //! Linux resident set readings from /proc/self/status; neither a
+    //! physical footprint nor device memory.
+    //!
+    //! Port of `zig/src/platform/process_resident.zig` (120 lines): the
+    //! parser is portable and the sample reads the kernel's file on Linux,
+    //! nothing elsewhere.
+
+    /// Bytes, each null when the file has no such line or its value does not
+    /// read as kB.
+    ///
+    /// Upstream: `process_resident.zig:6  pub const Snapshot`.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Snapshot {
+        /// VmRSS.
+        pub resident_bytes: Option<u64>,
+        /// RssAnon: heap, stacks and private maps.
+        pub anon_bytes: Option<u64>,
+        /// RssFile: the binary, libraries and mapped files.
+        pub file_bytes: Option<u64>,
+        /// RssShmem: System V shared memory, tmpfs maps and shared anonymous
+        /// maps.
+        pub shmem_bytes: Option<u64>,
+        /// VmHWM: the kernel's lifetime peak of VmRSS.
+        pub peak_bytes: Option<u64>,
+    }
+
+    /// The five counts in `text`; none when it has none of them. A repeated
+    /// line keeps its first value.
+    ///
+    /// Upstream: `process_resident.zig:24  pub fn parse`.
+    pub fn parse(text: &str) -> Option<Snapshot> {
+        let mut out = Snapshot::default();
+        let mut found = false;
+        for line in text.split('\n') {
+            let Some(colon) = line.find(':') else {
+                continue;
+            };
+            let (key, rest) = (&line[..colon], &line[colon + 1..]);
+            let field = match key {
+                "VmRSS" => &mut out.resident_bytes,
+                "RssAnon" => &mut out.anon_bytes,
+                "RssFile" => &mut out.file_bytes,
+                "RssShmem" => &mut out.shmem_bytes,
+                "VmHWM" => &mut out.peak_bytes,
+                _ => continue,
+            };
+            if field.is_none() {
+                *field = kib(rest);
+                if field.is_some() {
+                    found = true;
+                }
+            }
+        }
+        if found { Some(out) } else { None }
+    }
+
+    /// "   2032 kB" in bytes; any other unit, a missing number or an
+    /// overflow is none.
+    ///
+    /// Upstream: `process_resident.zig:42  fn kib`.
+    fn kib(value: &str) -> Option<u64> {
+        let mut words = value.split([' ', '\t']).filter(|word| !word.is_empty());
+        let number = words.next()?;
+        let unit = words.next()?;
+        if unit != "kB" || words.next().is_some() {
+            return None;
+        }
+        let n: u64 = number.parse().ok()?;
+        n.checked_mul(1024)
+    }
+
+    /// The longest /proc/self/status read; the five lines sit in its first
+    /// kilobyte.
+    ///
+    /// Upstream: `process_resident.zig:48  const max_bytes`.
+    #[cfg(target_os = "linux")]
+    const MAX_BYTES: usize = 4096;
+
+    /// One kernel sample; none off Linux or when the file does not read.
+    /// Procfs reports size 0.
+    ///
+    /// Upstream: `process_resident.zig:51  pub fn read`.
+    #[cfg(target_os = "linux")]
+    pub fn read() -> Option<Snapshot> {
+        use std::io::Read;
+
+        let mut file = std::fs::File::open("/proc/self/status").ok()?;
+        let mut text = [0u8; MAX_BYTES];
+        let mut n = 0usize;
+        while n < text.len() {
+            match file.read(&mut text[n..]) {
+                Ok(0) => break,
+                Ok(got) => n += got,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
+        }
+        // a read cut at MAX_BYTES ends inside a line: parse only whole lines
+        let whole = if n < text.len() {
+            n
+        } else {
+            text.iter().rposition(|b| *b == b'\n')? + 1
+        };
+        parse(std::str::from_utf8(&text[..whole]).ok()?)
+    }
+
+    /// One kernel sample; none off Linux or when the file does not read.
+    ///
+    /// Upstream: `process_resident.zig:51  pub fn read`.
+    #[cfg(not(target_os = "linux"))]
+    pub fn read() -> Option<Snapshot> {
+        None
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream: `process_resident.zig:70  test "status lines parse to
+        /// bytes"`.
+        #[test]
+        fn status_lines_parse_to_bytes() {
+            let text = "Name:\ttensorfold\nVmPeak:\t 9437184 kB\nVmHWM:\t 4508876 kB\nVmRSS:\t 4194304 kB\n\
+                        RssAnon:\t 3145728 kB\nRssFile:\t  786432 kB\nRssShmem:\t  262144 kB\nVmData:\t 3500000 kB\nThreads:\t42\n";
+            let s = parse(text).expect("parsed");
+            assert_eq!(s.resident_bytes, Some(4194304 * 1024));
+            assert_eq!(s.anon_bytes, Some(3145728 * 1024));
+            assert_eq!(s.file_bytes, Some(786432 * 1024));
+            assert_eq!(s.shmem_bytes, Some(262144 * 1024));
+            assert_eq!(s.peak_bytes, Some(4508876 * 1024));
+        }
+
+        /// Upstream: `process_resident.zig:81  test "a 64 KiB-page kernel
+        /// still counts in kB"`.
+        #[test]
+        fn a_64_kib_page_kernel_still_counts_in_kb() {
+            let s = parse("VmHWM:\t  131136 kB\nVmRSS:\t  131072 kB\nRssAnon:\t   65536 kB\nRssFile:\t   65472 kB\nRssShmem:\t      64 kB\n").expect("parsed");
+            assert_eq!(s.resident_bytes, Some(131072 << 10));
+            assert_eq!(s.shmem_bytes, Some(64 << 10));
+            assert_eq!(s.peak_bytes, Some(131136 << 10));
+        }
+
+        /// Upstream: `process_resident.zig:88  test "missing lines, other
+        /// units and bad numbers are unknown, not zero"`.
+        #[test]
+        fn missing_lines_other_units_and_bad_numbers_are_unknown() {
+            // kernels before 4.5 have no RssAnon, RssFile or RssShmem
+            let old =
+                parse("VmHWM:\t 2048 kB\nVmRSS:\t 1024 kB\nVmData:\t 9 kB\n").expect("parsed");
+            assert_eq!(old.resident_bytes, Some(1024 << 10));
+            assert_eq!(old.peak_bytes, Some(2048 << 10));
+            assert_eq!(old.anon_bytes, None);
+            assert_eq!(old.file_bytes, None);
+            assert_eq!(old.shmem_bytes, None);
+            let bad = parse(
+                "VmRSS:\t 1024 MB\nRssAnon:\t kB\nRssFile:\t 12x kB\nRssShmem:\t 99999999999999999999 kB\nVmHWM:\t 4 kB extra\n",
+            );
+            assert_eq!(bad, None);
+            // 2^54 kB is 2^64 bytes
+            let overflow =
+                parse("VmRSS:\t 18014398509481984 kB\nRssAnon:\t 1 kB\n").expect("parsed");
+            assert_eq!(overflow.resident_bytes, None);
+            assert_eq!(overflow.anon_bytes, Some(1024));
+            assert_eq!(parse(""), None);
+            assert_eq!(parse("MemTotal:\t 1 kB\nVmRSSX:\t 1 kB\n"), None);
+        }
+
+        /// Upstream: `process_resident.zig:105  test "a repeated line keeps
+        /// its first value"`.
+        #[test]
+        fn a_repeated_line_keeps_its_first_value() {
+            let s = parse("VmRSS:\t 1 kB\nVmRSS:\t 2 kB\n").expect("parsed");
+            assert_eq!(s.resident_bytes, Some(1024));
+        }
+
+        /// Upstream: `process_resident.zig:110  test "this process's status
+        /// reads whole and parses (Linux)"`.
+        #[test]
+        fn this_process_status_reads_whole_and_parses() {
+            if !cfg!(target_os = "linux") {
+                assert_eq!(read(), None);
+                return;
+            }
+            let s = read().expect("readable");
+            let resident = s.resident_bytes.expect("resident");
+            assert!(resident > 0);
+            assert!(s.peak_bytes.expect("peak") >= resident);
+            if let Some(anon) = s.anon_bytes {
+                // Linux 4.5 and later
+                assert!(anon > 0 && anon <= s.peak_bytes.expect("peak"));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::experimental;
