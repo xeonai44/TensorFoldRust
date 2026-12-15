@@ -7589,3 +7589,9 @@ Gate: living 73 / 0, workspace 2748 / 0, strict all-target clippy clean, check c
 `living/probe.zig`'s state → `crates/living/src/probe.rs`: the probe keeps its answered and held examples as owned copies, so it carries no lifetime; `begin` copies them in and the step and setup count take short borrowed views. That is what lets the learner hold the probe without a lifetime parameter.
 
 Gate: living 73 / 0, workspace 2748 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fifty-seventh tranche of the synced census -- the learner's owners)
+
+`living/learner.zig`'s state → `crates/living/src/learner.rs`: the learner holds the probe and the editor state, so the whole flow's probe and edit branches have their owners.
+
+Gate: living 73 / 0, workspace 2748 / 0, strict all-target clippy clean, check clean, doc clean.

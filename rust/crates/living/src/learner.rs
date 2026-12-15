@@ -127,6 +127,10 @@ pub struct Learner<T: Trainer> {
     pub pocketed: bool,
     /// A lesson's lists as this learner reads them.
     pub plain: [Vec<Owned>; 4],
+    /// The open edit's state.
+    pub edits: crate::editor::Editor,
+    /// The open probe's state.
+    pub probe: crate::probe::Probe,
 }
 
 impl<T: Trainer> Default for Learner<T> {
@@ -168,6 +172,8 @@ impl<T: Trainer> Default for Learner<T> {
             pockets: Buffers::default(),
             pocketed: false,
             plain: std::array::from_fn(|_| Vec::new()),
+            edits: crate::editor::Editor::default(),
+            probe: crate::probe::Probe::default(),
         }
     }
 }
