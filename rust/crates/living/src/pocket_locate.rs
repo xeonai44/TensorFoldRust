@@ -443,7 +443,7 @@ mod tests {
             Ok(crate::train_mode::Result::default())
         }
 
-        fn residual(&self, _layer: usize, _row: usize) -> &[u16] {
+        fn residual(&mut self, _layer: usize, _row: usize) -> &[u16] {
             &[]
         }
 

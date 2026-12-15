@@ -32,6 +32,10 @@ pub trait Trainer: PackedTrainer {
     /// Whether the trainer can tap rows (Zig's `@hasDecl(tapRows)`).
     const TAP_ROWS: bool = false;
 
+    /// Whether the trainer can read a causal logit (Zig's
+    /// `@hasDecl(causalLogit)`).
+    const CAUSAL_LOGIT: bool = false;
+
     /// The normalized rows a tap reads: `want`'s rows over `moe`'s layers.
     ///
     /// # Errors
@@ -93,7 +97,7 @@ pub trait Trainer: PackedTrainer {
     ) -> Result<StepResult, Self::Error>;
 
     /// The residual after a layer, bf16.
-    fn residual(&self, layer: usize, row: usize) -> &[u16];
+    fn residual(&mut self, layer: usize, row: usize) -> &[u16];
 
     /// A layer's key row, bf16.
     fn key(&self, layer: usize, row: usize) -> &[u16];

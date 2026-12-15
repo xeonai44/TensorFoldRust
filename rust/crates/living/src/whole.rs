@@ -208,7 +208,7 @@ pub fn start_pocket<T: Trainer, H: Host<Trainer = T>>(
             prompts: &prompts,
             held: &held,
             steady: &steady,
-            causal: true,
+            causal: <T as crate::trainer::Trainer>::CAUSAL_LOGIT,
         },
     )?;
     l.pocketed = true;
@@ -292,7 +292,7 @@ where
     <H as PocketHost>::Error: From<crate::pocket_shrink::Error>,
 {
     let mut staged = false;
-    if l.pocketed && l.trainer.is_some() {
+    if l.pocketed {
         let mut shrink = std::mem::take(&mut l.pockets.shrink);
         let mut learned = std::mem::take(&mut l.pockets.learned);
         let layers: Vec<u32> = l.pockets.moe.iter().map(|x| *x as u32).collect();
@@ -344,6 +344,7 @@ where
 /// The lesson step's refusal.
 pub fn pocket_once<T, H>(
     l: &mut Learner<T>,
+    t: &mut T,
     host: &mut H,
     family: &Family,
 ) -> Result<crate::learner::Step, crate::pocket::StepError<<T as crate::pocket_pack::PackedTrainer>::Error>>
@@ -352,10 +353,7 @@ where
     H: Host<Trainer = T>
         + PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
 {
-    let done = {
-        let t = l.trainer.as_mut().expect("the trainer is ready");
-        l.pockets.step(t, host, family)?
-    };
+    let done = l.pockets.step(t, host, family)?;
     if !done {
         return Ok(crate::learner::Step {
             done: false,
@@ -1037,7 +1035,7 @@ mod tests {
             ) -> Result<crate::train_mode::Result, ()> {
                 Ok(crate::train_mode::Result::default())
             }
-            fn residual(&self, _: usize, _: usize) -> &[u16] {
+            fn residual(&mut self, _: usize, _: usize) -> &[u16] {
                 &[]
             }
             fn key(&self, _: usize, _: usize) -> &[u16] {
@@ -1169,10 +1167,9 @@ mod tests {
         assert!(!l.pocketed);
 
         // the probe measures and reports nothing learned
-        l.trainer = Some(Never {
+        let mut t = Never {
             probe: crate::pocket_locate::Probe::default(),
-        });
-        let mut t = l.trainer.take().expect("the trainer is ready");
+        };
         let step = probe_once(&mut l, &mut t).expect("probed");
         assert!(step.done);
         assert!(matches!(step.report, Some(crate::learner::Report::Failed(_))));
@@ -1194,6 +1191,5 @@ mod tests {
         assert!(step.done);
         assert!(!l.edited);
         assert_eq!(l.kept_rounds, 0);
-        l.trainer = Some(t);
     }
 }

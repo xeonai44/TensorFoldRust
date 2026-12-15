@@ -82,11 +82,7 @@ impl<E: std::error::Error + 'static> std::error::Error for AuditError<E> {
 /// # Errors
 /// A busy or unsupported lesson, an unresolved put-back, or the host's
 /// refusal.
-pub fn ready<T, H>(l: &mut Learner<T>, host: &mut H) -> Result<(), AuditError<<H as crate::pocket::PocketHost>::Error>>
-where
-    T: crate::pocket::LessonTrainer,
-    H: Host<Trainer = T> + crate::pocket::PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
-{
+pub fn ready<T: crate::pocket::LessonTrainer, E>(l: &Learner<T>) -> Result<(), AuditError<E>> {
     if l.phase != crate::learner::Phase::Idle {
         return Err(AuditError::Busy);
     }
@@ -96,7 +92,6 @@ where
     if crate::whole::stale(l) {
         return Err(AuditError::Unresolved);
     }
-    l.ready(host).map_err(AuditError::Trainer)?;
     Ok(())
 }
 
@@ -125,7 +120,7 @@ impl Audit {
         H: Host<Trainer = T>
             + crate::pocket::PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
     {
-        ready(l, host)?;
+        ready(l)?;
         let mut pocket = Buffers::default();
         pocket_load::load(&mut pocket, host, family).map_err(|e| match e {
             LoadError::TooManyLayers => AuditError::Unresolved,

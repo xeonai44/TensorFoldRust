@@ -190,7 +190,7 @@ mod tests {
             Ok(crate::train_mode::Result::default())
         }
 
-        fn residual(&self, _layer: usize, _row: usize) -> &[u16] {
+        fn residual(&mut self, _layer: usize, _row: usize) -> &[u16] {
             &[]
         }
 
@@ -448,30 +448,18 @@ mod tests {
         assert_eq!(<Fake as Host>::codes(&mut h, 0).expect("codes").scales.len(), 2);
         assert_eq!(PocketLoadHost::layout(&h).layers, 3);
 
-        // a learner makes its trainer once
+        // the whole flow runs over one trainer made by the host
+        let mut t = h.trainer().expect("the trainer");
         let mut l: crate::learner::Learner<FakeTrainer> = crate::learner::Learner::new();
-        l.ready(&mut h).expect("ready");
-        assert!(l.trainer.is_some());
-        assert!(l.choice.is_some());
-        assert_eq!(l.asks.len(), 4);
-        assert_eq!(l.asks[0].len(), 3);
-        l.ready(&mut h).expect("already ready");
-
-        // the whole flow starts a pocket lesson on the ready trainer
         crate::whole::start_pocket(&mut l, &mut h, &crate::families::QWEN4_EXP).expect("started");
         assert!(l.pocketed);
         assert_eq!(l.phase, crate::learner::Phase::Pocket);
-        let mut t = l.trainer.take().expect("the trainer is ready");
         assert!(crate::whole::save(&mut l, &mut t, &mut h, &crate::families::QWEN4_EXP).expect("saved"));
         crate::whole::settle(&mut l, &mut t, &mut h, &crate::families::QWEN4_EXP).expect("settled");
-        l.trainer = Some(t);
-        let mut t = l.trainer.take().expect("the trainer is ready");
         crate::whole::reroute(&mut l, &mut t, &mut h, &crate::families::QWEN4_EXP).expect("rerouted");
-        l.trainer = Some(t);
 
         // and a whole lesson begins on the pocket method
         l.method = crate::whole::Method::Pocket;
-        let mut t = l.trainer.take().expect("the trainer is ready");
         crate::whole::begin(
             &mut l,
             &crate::lesson_examples::OwnedLesson::default(),
@@ -501,7 +489,6 @@ mod tests {
             .expect("began");
         assert_eq!(l.phase, crate::learner::Phase::Pocket);
         assert_eq!(l.answers.len(), 1);
-        l.trainer = Some(t);
 
         // an audit reads the live pocket without opening a lesson
         l.phase = crate::learner::Phase::Idle;
@@ -515,18 +502,14 @@ mod tests {
             neuron: 0,
         }];
         let mut out = [crate::pocket_audit::Fired::default(); 1];
-        let mut t = l.trainer.take().expect("the trainer is ready");
         audit
             .read(&mut t, &prompt, &neurons, &mut out, &crate::families::QWEN4_EXP, 4096)
             .expect("read");
-        l.trainer = Some(t);
         assert_eq!(out[0].activation, 0.0);
-        let mut t = l.trainer.take().expect("the trainer is ready");
         assert!(matches!(
             audit.read(&mut t, &[], &neurons, &mut out, &crate::families::QWEN4_EXP, 4096),
             Err(crate::pocket_audit::AuditError::PromptTooLong)
         ));
-        l.trainer = Some(t);
         assert_eq!(l.phase, crate::learner::Phase::Idle);
     }
 }
