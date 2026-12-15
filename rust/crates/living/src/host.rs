@@ -14,6 +14,18 @@ pub trait Host {
     /// The host's one refusal.
     type Error;
 
+    /// The backend trainer.
+    type Trainer: crate::trainer::Trainer<Error = Self::Error>;
+
+    /// The trainer, made once.
+    ///
+    /// # Errors
+    /// The host's refusal.
+    fn trainer(&mut self) -> Result<Self::Trainer, Self::Error>;
+
+    /// The served model's layer count.
+    fn layers(&self) -> usize;
+
     /// The served checkpoint's layout: where pockets sit and learn, its
     /// width.
     fn layout(&self) -> Layout;
@@ -255,6 +267,137 @@ impl<H: Host> EditorHost for EditView<'_, H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::Site;
+
+    #[derive(Default)]
+    struct FakeTrainer {
+        probe: crate::pocket_locate::Probe,
+    }
+
+    impl crate::pocket_pack::PackedTrainer for FakeTrainer {
+        type Error = ();
+
+        fn packs(&self) -> bool {
+            false
+        }
+
+        fn span_count(&self) -> usize {
+            0
+        }
+
+        fn pack(&self) -> usize {
+            0
+        }
+
+        fn pass(
+            &mut self,
+            _seqs: &[crate::train_mode::Seq<'_>],
+            _mode: crate::train_mode::Mode,
+            _turn: crate::lesson_route::Turn,
+            _out: &mut [crate::train_mode::Result],
+        ) -> Result<(), ()> {
+            Ok(())
+        }
+    }
+
+    impl crate::trainer::Trainer for FakeTrainer {
+        fn normed(&self, _layer: usize, _row: usize) -> &[u16] {
+            &[]
+        }
+
+        fn pass_spans(&self) -> &[crate::train_mode::Span] {
+            &[]
+        }
+
+        fn prefixes_most(&self) -> usize {
+            0
+        }
+
+        fn prefix_slots(&mut self, _n: u32) -> Result<(), ()> {
+            Ok(())
+        }
+
+        fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
+            &mut self.probe
+        }
+
+        fn causal_logit(
+            &mut self,
+            _ex: &crate::lesson_examples::Example<'_>,
+            _layer: Option<usize>,
+            _row: usize,
+        ) -> Result<f32, ()> {
+            Ok(0.0)
+        }
+
+        fn config(&self) -> crate::trainer::Config {
+            crate::trainer::Config::default()
+        }
+
+        fn set_nudge(&mut self, _nudge: crate::train_mode::Nudge) {}
+
+        fn delta(&mut self) -> &mut [f32] {
+            &mut []
+        }
+
+        fn push(&self) -> &[f32] {
+            &[]
+        }
+
+        fn step(
+            &mut self,
+            _ids: &[u32],
+            _start: u32,
+            _mode: crate::train_mode::Mode,
+            _turn: crate::lesson_route::Turn,
+        ) -> Result<crate::train_mode::Result, ()> {
+            Ok(crate::train_mode::Result::default())
+        }
+
+        fn residual(&self, _layer: usize, _row: usize) -> &[u16] {
+            &[]
+        }
+
+        fn key(&self, _layer: usize, _row: usize) -> &[u16] {
+            &[]
+        }
+
+        fn sites_first(&self) -> usize {
+            0
+        }
+
+        fn sites_cap(&self) -> usize {
+            1
+        }
+
+        fn site(&mut self, _layer: usize) -> Site<'_> {
+            Site {
+                a: &mut [],
+                b: &mut [],
+                in_dim: 0,
+                out_dim: 0,
+            }
+        }
+
+        fn attach(&mut self) {}
+
+        fn sites_needs(&mut self) -> &mut [u32] {
+            &mut []
+        }
+
+        fn sites_close(&mut self) {}
+
+        fn tap_rows(
+            &mut self,
+            _ids: &[u32],
+            _context: usize,
+            _want: &[u32],
+            _moe: &[usize],
+            _out: &mut [u16],
+        ) -> Result<(), ()> {
+            Ok(())
+        }
+    }
 
     #[derive(Default)]
     struct Fake {
@@ -266,6 +409,16 @@ mod tests {
 
     impl Host for Fake {
         type Error = ();
+
+        type Trainer = FakeTrainer;
+
+        fn trainer(&mut self) -> Result<FakeTrainer, ()> {
+            Ok(FakeTrainer::default())
+        }
+
+        fn layers(&self) -> usize {
+            3
+        }
 
         fn layout(&self) -> Layout {
             Layout {
@@ -400,5 +553,14 @@ mod tests {
             assert_eq!(codes.scales.len(), 2);
         }
         assert_eq!(PocketLoadHost::layout(&LoadView(&mut h)).layers, 3);
+
+        // a learner makes its trainer once
+        let mut l: crate::learner::Learner<FakeTrainer> = crate::learner::Learner::new();
+        l.ready(&mut h).expect("ready");
+        assert!(l.trainer.is_some());
+        assert!(l.choice.is_some());
+        assert_eq!(l.asks.len(), 5);
+        assert_eq!(l.asks[0].len(), 3);
+        l.ready(&mut h).expect("already ready");
     }
 }

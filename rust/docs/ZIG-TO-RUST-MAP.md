@@ -7563,3 +7563,9 @@ Gate: living 71 / 0, workspace 2746 / 0, strict all-target clippy clean, check c
 `living/learner.zig`'s `settleLast` → `crates/living/src/learner.rs`: a lesson's answers owned for the next replay; the opened site block closed when no rounds were kept; the last lesson's first eight questions rotated into the 256-capped replay with their lesson numbers (the oldest giving way); the counters advanced. The whole-mode settle follows with `whole.zig`. `Trainer` gains the site needs and close. The port adds a walk over the rotation and the cap.
 
 Gate: living 72 / 0, workspace 2747 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fifty-third tranche of the synced census -- the trainer is ready)
+
+`living/host.rs` → the `Host` trait gains its `Trainer` associated type, `trainer()` (made once) and `layers()`. `living/learner.zig`'s `ready` → `crates/living/src/learner.rs`: the trainer made the first time a lesson needs it, with the block choice and the per-kind, per-layer routing score lists sized. The trainer's whole-mode mark follows with the routed path. The host walk now also drives `ready` and its idempotence.
+
+Gate: living 72 / 0, workspace 2747 / 0, strict all-target clippy clean, check clean, doc clean.
