@@ -487,6 +487,12 @@ mod tests {
         }
 
         fn attach(&mut self) {}
+
+        fn sites_needs(&mut self) -> &mut [u32] {
+            &mut []
+        }
+
+        fn sites_close(&mut self) {}
 }
 
     /// Upstream's read walk needs the full owner; this one pins the planned
@@ -669,6 +675,12 @@ mod tests {
         }
 
         fn attach(&mut self) {}
+
+        fn sites_needs(&mut self) -> &mut [u32] {
+            &mut []
+        }
+
+        fn sites_close(&mut self) {}
 }
 
     /// Upstream's read walk needs the real trainer; this one pins the pass

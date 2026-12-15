@@ -451,6 +451,12 @@ mod tests {
         }
 
         fn attach(&mut self) {}
+
+        fn sites_needs(&mut self) -> &mut [u32] {
+            &mut []
+        }
+
+        fn sites_close(&mut self) {}
 }
 
     /// Upstream's probe walk needs the real trainer; this one pins the setup

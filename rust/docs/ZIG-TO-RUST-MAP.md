@@ -7557,3 +7557,9 @@ Gate: living 70 / 0, workspace 2745 / 0, strict all-target clippy clean, check c
 `living/lesson_examples.zig`'s lesson → `crates/living/src/lesson_examples.rs`: `OwnedLesson` mirroring every field, with `From<&Lesson>` owning each example and `borrow()` handing the same view back. `Learner` keeps the open lesson and its copied edit lesson as `OwnedLesson`, so the flow can outlive a request. The port adds a walk round-tripping a lesson with every example list, the retire/forget pairs and the shrink flag.
 
 Gate: living 71 / 0, workspace 2746 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fifty-second tranche of the synced census -- the lesson settlement)
+
+`living/learner.zig`'s `settleLast` → `crates/living/src/learner.rs`: a lesson's answers owned for the next replay; the opened site block closed when no rounds were kept; the last lesson's first eight questions rotated into the 256-capped replay with their lesson numbers (the oldest giving way); the counters advanced. The whole-mode settle follows with `whole.zig`. `Trainer` gains the site needs and close. The port adds a walk over the rotation and the cap.
+
+Gate: living 72 / 0, workspace 2747 / 0, strict all-target clippy clean, check clean, doc clean.
