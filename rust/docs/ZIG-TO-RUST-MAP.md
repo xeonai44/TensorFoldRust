@@ -7627,3 +7627,9 @@ Gate: living 74 / 0, workspace 2749 / 0, strict all-target clippy clean, check c
 `living/learner.zig`'s `schedule` and `start` → `crates/living/src/learner.rs`: the round's shuffled steps (a plain and a thinking answer, then kept ones -- four for an edit, one for a routed lesson -- from decks, with the deterministic PRNG stand-in) and the round begun (the step count clamped to the cap, the plan scheduled, the site block kept, the steps phase entered). The port adds a walk over the plan's shape, its kept-only entries and the started phase.
 
 Gate: living 75 / 0, workspace 2750 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-sixty-third tranche of the synced census -- the planned step)
+
+`living/learner.zig`'s `stepOnce` → `crates/living/src/learner.rs`: one planned turn run as a routed pass (gradient mode, or learn mode on the turn that ends a group), the fact loss accumulated, the done count advanced, an end-of-plan held-out check, and the settled learned report (steps, the mean loss over the fact answers, recalled) -- or a non-finite refusal through a `LessonError<E>` implementing `Error`. The plan walk runs two turns to the settled phase.
+
+Gate: workspace 2751 / 0, strict all-target clippy clean, check clean, doc clean.
