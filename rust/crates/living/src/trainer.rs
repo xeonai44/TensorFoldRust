@@ -112,9 +112,33 @@ pub trait Trainer: PackedTrainer {
     /// Writes the adapted weights into the model.
     fn attach(&mut self);
 
-    /// The site needs per block, to clear one.
-    fn sites_needs(&mut self) -> &mut [u32];
+    /// The site needs per block.
+    fn sites_needs(&self) -> &[f32];
+
+    /// Clears block `block`'s site need.
+    fn clear_site_need(&mut self, block: usize);
 
     /// Closes the site's change.
     fn sites_close(&mut self);
+
+    /// The site block's rank, in rows.
+    fn sites_rank(&self) -> usize;
+
+    /// Restores the site block to its kept state.
+    fn sites_restore(&mut self);
+
+    /// Keeps the site block as it is.
+    fn sites_keep(&mut self);
+
+    /// Opens a block with `coef`.
+    ///
+    /// # Errors
+    /// The trainer's refusal.
+    fn sites_open(&mut self, coef: &[f32]) -> Result<(), Self::Error>;
+
+    /// The router scores per block.
+    fn score(&self) -> &[f32];
+
+    /// A layer's projected row along the candidates.
+    fn projected(&self, layer: usize, row: usize) -> &[f32];
 }
