@@ -318,6 +318,93 @@ pub fn of_learner<T: Trainer>(has_pockets: bool, whole: bool, is_pocket: bool) -
     reads_conversations::<T>(has_pockets && whole && is_pocket)
 }
 
+/// A lesson whose examples it owns, for an owner that outlives the request.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OwnedLesson {
+    pub train: Vec<Owned>,
+    pub reuse_deleted: bool,
+    pub against: Vec<Owned>,
+    pub think: Vec<Owned>,
+    pub held: Vec<Owned>,
+    pub near: Vec<Owned>,
+    pub keep: Vec<Owned>,
+    pub asked: Vec<Owned>,
+    pub unasked: Vec<Owned>,
+    pub undo: bool,
+    pub steps: u32,
+    pub more: bool,
+    pub kept: Vec<Owned>,
+    pub reroute: bool,
+    pub drop: bool,
+    pub save: bool,
+    pub shrink: Shrink,
+    pub retire: Vec<[u16; 2]>,
+    pub unretire: bool,
+    pub forget: Vec<[u16; 2]>,
+    pub unforget: bool,
+}
+
+impl From<&Lesson<'_>> for OwnedLesson {
+    fn from(l: &Lesson<'_>) -> OwnedLesson {
+        let own = |xs: &[Example<'_>]| xs.iter().map(Owned::from).collect();
+        OwnedLesson {
+            train: own(&l.train),
+            reuse_deleted: l.reuse_deleted,
+            against: own(&l.against),
+            think: own(&l.think),
+            held: own(&l.held),
+            near: own(&l.near),
+            keep: own(&l.keep),
+            asked: own(&l.asked),
+            unasked: own(&l.unasked),
+            undo: l.undo,
+            steps: l.steps,
+            more: l.more,
+            kept: own(&l.kept),
+            reroute: l.reroute,
+            drop: l.drop,
+            save: l.save,
+            shrink: l.shrink,
+            retire: l.retire.clone(),
+            unretire: l.unretire,
+            forget: l.forget.clone(),
+            unforget: l.unforget,
+        }
+    }
+}
+
+impl OwnedLesson {
+    /// The borrowed view.
+    pub fn borrow(&self) -> Lesson<'_> {
+        fn view(xs: &[Owned]) -> Vec<Example<'_>> {
+            xs.iter().map(Owned::as_example).collect()
+        }
+        Lesson {
+            train: view(&self.train),
+            reuse_deleted: self.reuse_deleted,
+            against: view(&self.against),
+            think: view(&self.think),
+            held: view(&self.held),
+            near: view(&self.near),
+            keep: view(&self.keep),
+            asked: view(&self.asked),
+            unasked: view(&self.unasked),
+            undo: self.undo,
+            steps: self.steps,
+            more: self.more,
+            kept: view(&self.kept),
+            reroute: self.reroute,
+            drop: self.drop,
+            save: self.save,
+            shrink: self.shrink,
+            retire: self.retire.clone(),
+            unretire: self.unretire,
+            forget: self.forget.clone(),
+            unforget: self.unforget,
+        }
+    }
+}
+
 /// An example whose token ids it owns, for an owner that outlives the
 /// lesson it read them from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -515,5 +602,43 @@ mod tests {
         assert_eq!(seen, [1, 5]);
         let third = deck.draw(&mut below);
         assert!(third.ids[0] == 1 || third.ids[0] == 5);
+    }
+
+    /// The owned lesson keeps every field and gives the same view back.
+    #[test]
+    fn the_owned_lesson_round_trips() {
+        let ids = [1u32, 2, 3];
+        let ex = Example {
+            ids: &ids,
+            start: 2,
+            decide: 1,
+            ..Example::default()
+        };
+        let lesson = Lesson {
+            train: vec![ex],
+            against: vec![ex],
+            think: vec![ex],
+            held: vec![ex],
+            near: vec![ex],
+            keep: vec![ex],
+            asked: vec![ex],
+            unasked: vec![ex],
+            kept: vec![ex],
+            steps: 7,
+            retire: vec![[1, 2]],
+            forget: vec![[3, 4]],
+            shrink: Shrink::Next,
+            ..Lesson::default()
+        };
+        let owned = OwnedLesson::from(&lesson);
+        assert_eq!(owned.train.len(), 1);
+        assert_eq!(owned.steps, 7);
+        assert_eq!(owned.shrink, Shrink::Next);
+        let back = owned.borrow();
+        assert_eq!(back.train[0].ids, &ids);
+        assert_eq!(back.steps, lesson.steps);
+        assert_eq!(back.retire, lesson.retire);
+        assert_eq!(back.forget, lesson.forget);
+        assert_eq!(back.shrink, lesson.shrink);
     }
 }

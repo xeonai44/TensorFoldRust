@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::choice::Choice;
-use crate::lesson_examples::Owned;
+use crate::lesson_examples::{Owned, OwnedLesson};
 use crate::lesson_route::Acting;
 use crate::pocket::Buffers;
 use crate::pocket_fit::Kind;
@@ -45,6 +45,10 @@ pub struct Asked {
 #[derive(Debug)]
 pub struct Learner<T: Trainer> {
     pub trainer: Option<T>,
+    /// The open lesson, owned.
+    pub lesson: OwnedLesson,
+    /// The open edit's lesson, copied.
+    pub owned: OwnedLesson,
     pub phase: Phase,
     /// This round's examples in order, Adam after each.
     pub plan: Vec<Turn>,
@@ -115,6 +119,8 @@ impl<T: Trainer> Default for Learner<T> {
     fn default() -> Learner<T> {
         Learner {
             trainer: None,
+            lesson: OwnedLesson::default(),
+            owned: OwnedLesson::default(),
             phase: Phase::Idle,
             plan: Vec::new(),
             at: 0,
