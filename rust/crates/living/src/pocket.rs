@@ -1421,7 +1421,7 @@ mod tests {
     }
 
     impl crate::trainer::Trainer for LessonFake {
-        fn normed(&self, _layer: usize, row: usize) -> &[u16] {
+        fn normed(&mut self, _layer: usize, row: usize) -> &[u16] {
             &self.normed[row..row + 1]
         }
 

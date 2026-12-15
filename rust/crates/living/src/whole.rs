@@ -995,7 +995,7 @@ mod tests {
             }
         }
         impl Trainer for Never {
-            fn normed(&self, _: usize, _: usize) -> &[u16] {
+            fn normed(&mut self, _: usize, _: usize) -> &[u16] {
                 &[]
             }
             fn pass_spans(&self) -> &[crate::train_mode::Span] {

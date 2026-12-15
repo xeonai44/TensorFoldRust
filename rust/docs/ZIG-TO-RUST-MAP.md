@@ -7701,3 +7701,9 @@ Gate: living 85 / 0, workspace 2760 / 0, strict all-target clippy clean, check c
 `living/commit_test.zig` → `crates/living/src/commit_test.rs` (a test-only module), over Qwen4-Exp and Qwen3.5: a rejected repair restores gate, up, down, used, lesson, pos and retired lessons through `undo`; a failed initial read publishes no count, layers or records (and no checkpoint), and a retry rereads; a SwiGLU delete keeps gates and metadata until the stale put-back lands, the digest unchanged throughout; a writer that changes the judged form is caught (`PocketSavedDifferently`, `saved_mismatch`); and a failed replacement stays pending -- `mark` refusing -- until every earlier neuron is put back, the digest restored.
 
 Gate: living 86 / 0, workspace 2761 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-seventy-fifth tranche of the synced census -- the mutable scratch row)
+
+`living/trainer.rs`: `normed` takes the trainer mutably, as Zig's does -- the trainer writes its scratch row and hands back a slice of it, which a shared borrow cannot express in safe Rust. The `keep`, `learn` and `absorb` helpers take the trainer mutably, the six call sites sequence their reads, and every fake is updated. This is what lets a Rust test trainer keep a mutable scratch buffer like upstream's Toy.
+
+Gate: living 86 / 0, workspace 2761 / 0, strict all-target clippy clean, check clean, doc clean.

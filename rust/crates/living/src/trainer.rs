@@ -24,7 +24,7 @@ pub struct Config {
 /// The trainer a living lesson drives.
 pub trait Trainer: PackedTrainer {
     /// A layer's normalized row, bf16.
-    fn normed(&self, layer: usize, row: usize) -> &[u16];
+    fn normed(&mut self, layer: usize, row: usize) -> &[u16];
 
     /// The pass spans, one a sequence.
     fn pass_spans(&self) -> &[Span];

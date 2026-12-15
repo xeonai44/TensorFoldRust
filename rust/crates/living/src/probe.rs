@@ -369,7 +369,7 @@ mod tests {
             }
         }
 
-        fn normed(&self, _layer: usize, _row: usize) -> &[u16] {
+        fn normed(&mut self, _layer: usize, _row: usize) -> &[u16] {
             &[]
         }
 

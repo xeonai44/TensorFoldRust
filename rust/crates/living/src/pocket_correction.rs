@@ -78,7 +78,7 @@ pub trait CorrectionTrainer {
     fn push_at(&self, i: usize, key: usize, layer: usize) -> &[f32];
 
     /// Layer `layer`'s normalized row.
-    fn normed(&self, layer: usize, row: usize) -> &[u16];
+    fn normed(&mut self, layer: usize, row: usize) -> &[u16];
 }
 
 /// One old answer each step, rotating through the training questions; only
@@ -134,11 +134,12 @@ pub fn add<T: CorrectionTrainer>(
     let d = p.hidden;
     for (j, x) in p.taken.iter().enumerate() {
         let l = p.moe[x.slot];
+        let at = t.spans()[0].row(row);
+        let activation = p.act(x.slot, x.neuron, t.normed(l, at), family);
         let push = t.push_at(0, 1, l);
         if push.iter().any(|v| !v.is_finite()) {
             return Err(CorrectionError::Nonfinite);
         }
-        let activation = p.act(x.slot, x.neuron, t.normed(l, t.spans()[0].row(row)), family);
         subtract(&mut grad[j * d..][..d], positive as f32 * activation, push);
     }
     Ok(())
@@ -196,7 +197,7 @@ mod tests {
             &self.push
         }
 
-        fn normed(&self, _layer: usize, row: usize) -> &[u16] {
+        fn normed(&mut self, _layer: usize, row: usize) -> &[u16] {
             &self.normed[row * 2..][..2]
         }
     }
