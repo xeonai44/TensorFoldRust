@@ -89,6 +89,8 @@ pub fn load<H: PocketLoadHost>(
     host: &mut H,
     family: &Family,
 ) -> Result<(), LoadError<H::Error>> {
+    // the family fixes a pocket's width, as Zig's `Pocket(T, F)` type does
+    p.neurons = family.neurons;
     if !p.moe.is_empty() {
         return Ok(());
     }

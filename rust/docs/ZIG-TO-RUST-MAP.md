@@ -7663,3 +7663,9 @@ Gate: workspace 2752 / 0, strict all-target clippy clean, check clean, doc clean
 `living/trainer.rs` gains the tap capability as a const (Zig's `@hasDecl`) and the site clear and sketch count; `living/host.rs` gains the row cap. `living/whole.zig`'s `begin` → `crates/living/src/whole.rs` (own the lesson, the answers from train and think, then the probe, pocket or edit branch). `living/learner.zig`'s `begin` → `crates/living/src/learner.rs`: heal first, refuse a correction the driver cannot place, route the control flags into phases, read the lesson, ready the trainer, handle a continuation, settle the previous lesson, clear the routing state, then the whole-mode begin or the routed build phase with its `routes` wiring; a `BeginError<E>` joins the sub-errors and implements `Error`. The host walk begins a real lesson and reaches the pocket phase.
 
 Gate: living 77 / 0, workspace 2752 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-sixty-ninth tranche of the synced census -- the audit)
+
+`living/pocket_audit.zig` → `crates/living/src/pocket_audit.rs`: a private live-pocket snapshot read against forward-only rows without opening a lesson -- `ready` (idle, whole, pocket, no unresolved put-back), `Audit::init` (the snapshot loaded), `read` (the prompt checked against the row cap and pass width, neuron presence, the dummy target row, a keys-only pass, then each neuron's strongest finite activation and its row), with an `AuditError<E>` implementing `Error`. `pocket_load` now fixes the pocket's neuron width from the family, as Zig's `Pocket(T, F)` type does (the audit's fresh snapshot had been zero-width).
+
+Gate: workspace 2752 / 0, strict all-target clippy clean, check clean, doc clean.
