@@ -8,7 +8,8 @@
 use crate::lesson_examples::{pick, Example, Owned};
 use crate::lesson_route::{Acting, Turn};
 use crate::subspace;
-use crate::train_mode::{Mode, Nudge, Result as StepResult, Seq, Span};
+use crate::train_mode::{Mode, Nudge};
+use crate::trainer::Trainer;
 
 /// The kept keys' mean second moment against a fact's own key, when a change
 /// is solved.
@@ -55,14 +56,6 @@ pub enum Phase {
     Edits,
     #[default]
     Done,
-}
-
-/// The served model's shape as the editor reads it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct EditorConfig {
-    pub layers: usize,
-    pub hidden: usize,
-    pub shared_width: usize,
 }
 
 /// One layer's down-projection site: the two learned factors and their dims.
@@ -113,68 +106,6 @@ pub trait EditorHost {
     /// # Errors
     /// The host's refusal.
     fn commit(&mut self, layer: usize) -> Result<(), Self::Error>;
-}
-
-/// The trainer surface the editor drives.
-pub trait EditorTrainer {
-    /// The trainer's refusal.
-    type Error;
-
-    fn config(&self) -> EditorConfig;
-
-    /// The pass spans, one a sequence.
-    fn pass_spans(&self) -> &[Span];
-
-    /// One pass.
-    ///
-    /// # Errors
-    /// The trainer's refusal.
-    fn pass(
-        &mut self,
-        seqs: &[Seq<'_>],
-        mode: Mode,
-        turn: Turn,
-        out: &mut [StepResult],
-    ) -> Result<(), Self::Error>;
-
-    /// One pass with the current nudge.
-    ///
-    /// # Errors
-    /// The trainer's refusal.
-    fn step(
-        &mut self,
-        ids: &[u32],
-        start: u32,
-        mode: Mode,
-        turn: Turn,
-    ) -> Result<StepResult, Self::Error>;
-
-    /// A layer's key row, bf16.
-    fn key(&self, layer: usize, row: usize) -> &[u16];
-
-    /// The residual after a layer, bf16.
-    fn residual(&self, layer: usize, row: usize) -> &[u16];
-
-    /// The rows the next pass nudges.
-    fn set_nudge(&mut self, nudge: Nudge);
-
-    /// The delta buffer of every layer, [layers, D].
-    fn delta(&mut self) -> &mut [f32];
-
-    /// The gradient pushed at the nudged rows, [layers, D].
-    fn push(&self) -> &[f32];
-
-    /// The first site row a pass uses.
-    fn sites_first(&self) -> usize;
-
-    /// The site capacities, a block each.
-    fn sites_cap(&self) -> usize;
-
-    /// Layer `layer`'s site.
-    fn site(&mut self, layer: usize) -> Site<'_>;
-
-    /// Writes the adapted weights into the model.
-    fn attach(&mut self);
 }
 
 /// A lesson's acting lessons and flags for a step: every lesson kept so far
@@ -396,7 +327,7 @@ impl Editor {
     ///
     /// # Errors
     /// The trainer's refusal.
-    pub fn step<T: EditorTrainer>(
+    pub fn step<T: Trainer>(
         &mut self,
         t: &mut T,
         acting: Acting,
@@ -434,10 +365,10 @@ impl Editor {
     ///
     /// # Errors
     /// The trainer's or the host's refusal.
-    pub fn fold<T, H>(&mut self, t: &mut T, host: &mut H) -> Result<(), <T as EditorTrainer>::Error>
+    pub fn fold<T, H>(&mut self, t: &mut T, host: &mut H) -> Result<(), <T as crate::pocket_pack::PackedTrainer>::Error>
     where
-        T: EditorTrainer,
-        H: EditorHost<Error = <T as EditorTrainer>::Error>,
+        T: Trainer,
+        H: EditorHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
     {
         let c = t.config();
         let w = c.shared_width;
@@ -494,7 +425,7 @@ impl Editor {
         }
     }
 
-    fn kept_once<T: EditorTrainer>(
+    fn kept_once<T: Trainer>(
         &mut self,
         t: &mut T,
         acting: Acting,
@@ -521,7 +452,7 @@ impl Editor {
         Ok(false)
     }
 
-    fn facts_once<T: EditorTrainer>(
+    fn facts_once<T: Trainer>(
         &mut self,
         t: &mut T,
         acting: Acting,
@@ -556,7 +487,7 @@ impl Editor {
 
     /// Example i's key at every layer (or only layer `only`) and its
     /// residual after the target layer, as now.
-    fn read<T: EditorTrainer>(
+    fn read<T: Trainer>(
         &mut self,
         t: &mut T,
         i: usize,
@@ -596,7 +527,7 @@ impl Editor {
         Ok(())
     }
 
-    fn target_once<T: EditorTrainer>(
+    fn target_once<T: Trainer>(
         &mut self,
         t: &mut T,
         acting: Acting,
@@ -671,7 +602,7 @@ impl Editor {
         Ok(false)
     }
 
-    fn edits_once<T: EditorTrainer>(
+    fn edits_once<T: Trainer>(
         &mut self,
         t: &mut T,
         acting: Acting,
@@ -694,7 +625,7 @@ impl Editor {
 
     /// Layer j's rank-one change: the mean key sent to its share of the nudge
     /// left, kept and earlier keys held.
-    fn edit<T: EditorTrainer>(
+    fn edit<T: Trainer>(
         &mut self,
         t: &mut T,
         j: usize,
@@ -781,6 +712,8 @@ fn widen(rows: &mut Vec<f32>, from: &[u16]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::train_mode::{Result as StepResult, Seq, Span};
+    use crate::trainer::Config;
 
     /// A deterministic stand-in for Zig's seeded PRNG.
     struct Rng(u64);
@@ -838,7 +771,8 @@ mod tests {
         }
     }
     struct Fake {
-        cfg: EditorConfig,
+        cfg: Config,
+        probe: crate::pocket_locate::Probe,
         spans: Vec<Span>,
         key: Vec<u16>,
         residual: Vec<u16>,
@@ -849,15 +783,19 @@ mod tests {
         attached: usize,
     }
 
-    impl EditorTrainer for Fake {
+    impl crate::pocket_pack::PackedTrainer for Fake {
         type Error = ();
 
-        fn config(&self) -> EditorConfig {
-            self.cfg
+        fn packs(&self) -> bool {
+            true
         }
 
-        fn pass_spans(&self) -> &[Span] {
-            &self.spans
+        fn span_count(&self) -> usize {
+            self.spans.len()
+        }
+
+        fn pack(&self) -> usize {
+            64
         }
 
         fn pass(
@@ -872,6 +810,17 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    impl Trainer for Fake {
+        fn config(&self) -> Config {
+            self.cfg.clone()
+        }
+
+        fn pass_spans(&self) -> &[Span] {
+            &self.spans
+        }
+
 
         fn step(
             &mut self,
@@ -924,6 +873,43 @@ mod tests {
         fn attach(&mut self) {
             self.attached += 1;
         }
+        fn normed(&self, _layer: usize, _row: usize) -> &[u16] {
+            &[]
+        }
+
+        fn prefixes_most(&self) -> usize {
+            0
+        }
+
+        fn prefix_slots(&mut self, _n: u32) -> Result<(), ()> {
+            Ok(())
+        }
+
+        fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
+            &mut self.probe
+        }
+
+        fn causal_logit(
+            &mut self,
+            _ex: &Example<'_>,
+            _layer: Option<usize>,
+            _row: usize,
+        ) -> Result<f32, ()> {
+            Ok(0.0)
+        }
+
+        fn tap_rows(
+            &mut self,
+            _ids: &[u32],
+            _context: usize,
+            _want: &[u32],
+            _moe: &[usize],
+            _out: &mut [u16],
+        ) -> Result<(), ()> {
+            Ok(())
+        }
+
+
     }
 
     /// Upstream has no walk for the state machine; this one drives a whole
@@ -942,10 +928,12 @@ mod tests {
         assert!(e.begin(&[&[ex, ex]], &[], &[&[ex]]));
         assert_eq!(e.answered, 2);
         let mut t = Fake {
-            cfg: EditorConfig {
+            probe: crate::pocket_locate::Probe::default(),
+            cfg: Config {
                 layers: 20,
                 hidden: 4,
                 shared_width: 4,
+                ..Config::default()
             },
             spans: vec![Span::default()],
             key: vec![0x3f80; 4],

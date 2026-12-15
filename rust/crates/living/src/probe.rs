@@ -7,7 +7,8 @@
 use crate::lesson_examples::Example;
 use crate::lesson_route::{Acting, Turn};
 use crate::subspace;
-use crate::train_mode::{Mode, Nudge, Result as StepResult};
+use crate::train_mode::{Mode, Nudge};
+use crate::trainer::Trainer;
 
 /// The row a setup's vectors go on: the reply's first (the assistant
 /// header) or the question's subject.
@@ -23,48 +24,6 @@ const STEPS: usize = 30;
 const REACH: f32 = 0.05;
 const DECAY: f32 = 0.05;
 const FURTHEST: f32 = 3.0;
-
-/// The served model's shape as a probe reads it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Config {
-    pub layers: usize,
-    pub hidden: usize,
-    /// Whether each layer is a mixture-of-experts layer.
-    pub moe: Vec<bool>,
-}
-
-/// The trainer surface a probe drives.
-pub trait ProbeTrainer {
-    /// A step's failure.
-    type Error;
-
-    /// The served model's shape.
-    fn config(&self) -> Config;
-
-    /// The rows the next pass nudges.
-    fn set_nudge(&mut self, nudge: Nudge);
-
-    /// The gradient buffer the vectors are staged into.
-    fn delta(&mut self) -> &mut [f32];
-
-    /// One pass over the sequence.
-    ///
-    /// # Errors
-    /// The trainer's refusal.
-    fn step(
-        &mut self,
-        ids: &[u32],
-        start: usize,
-        mode: Mode,
-        turn: Turn,
-    ) -> Result<StepResult, Self::Error>;
-
-    /// The gradient at the nudged rows.
-    fn push(&self) -> &[f32];
-
-    /// Layer `layer`'s residual at `row`, bf16.
-    fn residual(&self, layer: usize, row: usize) -> &[u16];
-}
 
 /// One setup: which row the vectors go on, and the layers they are fitted at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,7 +68,7 @@ impl<'a> Probe<'a> {
     /// windows of three MoE layers, two apart.
     ///
     /// Upstream: `probe.zig:50  pub fn begin`.
-    pub fn begin<T: ProbeTrainer>(
+    pub fn begin<T: Trainer>(
         &mut self,
         t: &mut T,
         answered: &'a [Example<'a>],
@@ -151,7 +110,7 @@ impl<'a> Probe<'a> {
         self.start(t);
     }
 
-    fn start<T: ProbeTrainer>(&mut self, t: &T) {
+    fn start<T: Trainer>(&mut self, t: &T) {
         let c = t.config();
         self.round = 0;
         self.at = 0;
@@ -183,7 +142,7 @@ impl<'a> Probe<'a> {
     ///
     /// # Errors
     /// The trainer's refusal.
-    pub fn step<T: ProbeTrainer>(
+    pub fn step<T: Trainer>(
         &mut self,
         t: &mut T,
         acting: Acting,
@@ -215,7 +174,7 @@ impl<'a> Probe<'a> {
             }
             let got = t.step(
                 ex.ids,
-                ex.start as usize,
+                ex.start,
                 Mode::Target,
                 Turn {
                     decide: ex.decide,
@@ -350,27 +309,94 @@ fn norm(b: &[u16]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::train_mode::Result as StepResult;
 
     /// A tiny trainer: only two layers carry the answer, but every layer's
     /// residual grows by a large unrelated amount, so a naive ranking fails.
     #[derive(Default)]
     struct Toy {
         nudge: Nudge,
+        probe: crate::pocket_locate::Probe,
         calls: usize,
         residual: Vec<u16>,
         delta: Vec<f32>,
         push: Vec<f32>,
     }
 
-    impl ProbeTrainer for Toy {
+    impl crate::pocket_pack::PackedTrainer for Toy {
         type Error = ();
 
-        fn config(&self) -> Config {
-            Config {
+        fn packs(&self) -> bool {
+            true
+        }
+
+        fn span_count(&self) -> usize {
+            1
+        }
+
+        fn pack(&self) -> usize {
+            64
+        }
+
+        fn pass(
+            &mut self,
+            _seqs: &[crate::train_mode::Seq<'_>],
+            _mode: Mode,
+            _turn: crate::lesson_route::Turn,
+            _out: &mut [StepResult],
+        ) -> Result<(), ()> {
+            Ok(())
+        }
+    }
+
+    impl Trainer for Toy {
+        fn config(&self) -> crate::trainer::Config {
+            crate::trainer::Config {
                 layers: 26,
                 hidden: 4,
                 moe: (0..26).map(|l| l % 2 == 0).collect(),
+                ..crate::trainer::Config::default()
             }
+        }
+
+        fn normed(&self, _layer: usize, _row: usize) -> &[u16] {
+            &[]
+        }
+
+        fn pass_spans(&self) -> &[crate::train_mode::Span] {
+            &[]
+        }
+
+        fn prefixes_most(&self) -> usize {
+            0
+        }
+
+        fn prefix_slots(&mut self, _n: u32) -> Result<(), ()> {
+            Ok(())
+        }
+
+        fn tap_rows(
+            &mut self,
+            _ids: &[u32],
+            _context: usize,
+            _want: &[u32],
+            _moe: &[usize],
+            _out: &mut [u16],
+        ) -> Result<(), ()> {
+            Ok(())
+        }
+
+        fn probe(&mut self) -> &mut crate::pocket_locate::Probe {
+            &mut self.probe
+        }
+
+        fn causal_logit(
+            &mut self,
+            _ex: &crate::lesson_examples::Example<'_>,
+            _layer: Option<usize>,
+            _row: usize,
+        ) -> Result<f32, ()> {
+            Ok(0.0)
         }
 
         fn set_nudge(&mut self, nudge: Nudge) {
@@ -384,7 +410,7 @@ mod tests {
         fn step(
             &mut self,
             _ids: &[u32],
-            _start: usize,
+            _start: u32,
             _mode: Mode,
             _turn: Turn,
         ) -> Result<StepResult, ()> {
@@ -402,7 +428,30 @@ mod tests {
         fn residual(&self, _layer: usize, _row: usize) -> &[u16] {
             &self.residual
         }
-    }
+    
+        fn key(&self, _layer: usize, _row: usize) -> &[u16] {
+            &[]
+        }
+
+        fn sites_first(&self) -> usize {
+            0
+        }
+
+        fn sites_cap(&self) -> usize {
+            1
+        }
+
+        fn site(&mut self, _layer: usize) -> crate::editor::Site<'_> {
+            crate::editor::Site {
+                a: &mut [],
+                b: &mut [],
+                in_dim: 0,
+                out_dim: 0,
+            }
+        }
+
+        fn attach(&mut self) {}
+}
 
     /// Upstream's probe walk needs the real trainer; this one pins the setup
     /// windows and one pass over a toy.
