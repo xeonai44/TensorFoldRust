@@ -7801,3 +7801,9 @@ Gate: server 303 / 0, workspace 2814 / 0, strict all-target clippy clean, check 
 `families/h3/report.zig` → `crates/h3/src/report.rs`: the CUDA H3 library's stderr reports -- **`say`** (a test build keeps the latest line in a locked 256-byte buffer, any other build prints it to stderr), **`latest`** and **`clear`**, and **`expect`** (the `call: error` comparison, then clear). Zig's comptime format string becomes `fmt::Arguments`, and its fixed buffer a `Mutex<Vec<u8>>`. Tests mirror the file's one walk: a report line kept instead of printed, checked and cleared.
 
 Gate: h3 6 / 0, workspace 2815 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-ninetieth tranche of the synced census -- H3 replacement publication)
+
+`families/h3/schedule_replace.zig` → `crates/h3/src/schedule_replace.rs`: replacement projects into temporary owners and publishes only after the steps and the command completion succeed. Zig's `anytype` operation becomes the **`Replace`** trait (the steps to return, one table a block, the final table, `finish`, `release`, and the three side tables), with **`Block`** and **`Model`** naming the model shape and **`run`** doing the project-then-publish: every table made into temporaries, the old ones released and replaced only on success; on any failure every temporary is released and the steps freed (Zig's three `errdefer`s as one error arm). Upstream has no walk; the port adds one over all four failure points and the success publication.
+
+Gate: h3 7 / 0, workspace 2816 / 0, strict all-target clippy clean, check clean, doc clean.
