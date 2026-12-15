@@ -7539,3 +7539,9 @@ Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check c
 `living/trainer.rs` gains the placement methods (`probe`, `causal_logit`). `pocket_locate` drops its own trait and takes the one `Trainer`; every test fake (read taps and read phase, prefix, values, lesson, locate) implements the placement methods on that single trait, and the lesson fake's separate placement impl is folded in.
 
 Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-forty-ninth tranche of the synced census -- the one trainer, finished)
+
+`living/trainer.rs` gains the site methods and the shared residual/key/step/nudge surface, and its `Config` unifies the probe's and the editor's (`layers`, `hidden`, `shared_width`, `moe`). `probe` and `editor` migrate onto the one `Trainer` -- `ProbeTrainer` and `EditorTrainer` are gone, every test fake implements the single seam, and the duplicated value methods moved up.
+
+Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check clean, doc clean.

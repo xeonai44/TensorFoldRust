@@ -436,7 +436,58 @@ mod tests {
             Ok(0.0)
         }
 
-    }
+    
+        fn config(&self) -> crate::trainer::Config {
+            crate::trainer::Config::default()
+        }
+
+        fn set_nudge(&mut self, _nudge: crate::train_mode::Nudge) {}
+
+        fn delta(&mut self) -> &mut [f32] {
+            &mut []
+        }
+
+        fn push(&self) -> &[f32] {
+            &[]
+        }
+
+        fn step(
+            &mut self,
+            _ids: &[u32],
+            _start: u32,
+            _mode: crate::train_mode::Mode,
+            _turn: crate::lesson_route::Turn,
+        ) -> Result<crate::train_mode::Result, ()> {
+            Ok(crate::train_mode::Result::default())
+        }
+
+        fn residual(&self, _layer: usize, _row: usize) -> &[u16] {
+            &[]
+        }
+
+        fn key(&self, _layer: usize, _row: usize) -> &[u16] {
+            &[]
+        }
+
+        fn sites_first(&self) -> usize {
+            0
+        }
+
+        fn sites_cap(&self) -> usize {
+            1
+        }
+
+        fn site(&mut self, _layer: usize) -> crate::editor::Site<'_> {
+            crate::editor::Site {
+                a: &mut [],
+                b: &mut [],
+                in_dim: 0,
+                out_dim: 0,
+            }
+        }
+
+        fn attach(&mut self) {}
+}
 
     /// Upstream's read walk needs the full owner; this one pins the planned
     /// rows and the kept labels.
@@ -567,7 +618,58 @@ mod tests {
             Ok(0.0)
         }
 
-    }
+    
+        fn config(&self) -> crate::trainer::Config {
+            crate::trainer::Config::default()
+        }
+
+        fn set_nudge(&mut self, _nudge: crate::train_mode::Nudge) {}
+
+        fn delta(&mut self) -> &mut [f32] {
+            &mut []
+        }
+
+        fn push(&self) -> &[f32] {
+            &[]
+        }
+
+        fn step(
+            &mut self,
+            _ids: &[u32],
+            _start: u32,
+            _mode: crate::train_mode::Mode,
+            _turn: crate::lesson_route::Turn,
+        ) -> Result<crate::train_mode::Result, ()> {
+            Ok(crate::train_mode::Result::default())
+        }
+
+        fn residual(&self, _layer: usize, _row: usize) -> &[u16] {
+            &[]
+        }
+
+        fn key(&self, _layer: usize, _row: usize) -> &[u16] {
+            &[]
+        }
+
+        fn sites_first(&self) -> usize {
+            0
+        }
+
+        fn sites_cap(&self) -> usize {
+            1
+        }
+
+        fn site(&mut self, _layer: usize) -> crate::editor::Site<'_> {
+            crate::editor::Site {
+                a: &mut [],
+                b: &mut [],
+                in_dim: 0,
+                out_dim: 0,
+            }
+        }
+
+        fn attach(&mut self) {}
+}
 
     /// Upstream's read walk needs the real trainer; this one pins the pass
     /// batching, the tap path and the begin-again check.

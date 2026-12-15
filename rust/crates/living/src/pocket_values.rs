@@ -293,26 +293,8 @@ pub trait ValueTrainer: Trainer {
     /// The expert's gate at a row.
     fn gate_at(&self, layer: usize, row: usize) -> f32;
 
-    /// A layer's residual at a row, bf16.
-    fn residual(&self, layer: usize, row: usize) -> &[u16];
-
     /// The first neuron row of each layer that the forward starts from.
     fn set_from(&mut self, from: &[u32]);
-
-    /// The rows the next pass nudges.
-    fn set_nudge(&mut self, nudge: Nudge);
-
-    /// One target pass.
-    ///
-    /// # Errors
-    /// The trainer's refusal.
-    fn step(
-        &mut self,
-        ids: &[u32],
-        start: usize,
-        mode: Mode,
-        turn: Turn,
-    ) -> Result<StepResult, Self::Error>;
 }
 
 /// Why a values step failed.
@@ -885,7 +867,7 @@ where
     // target passes with nothing nudged: both backends keep every residual
     // for the host then
     t.set_nudge(Nudge::default());
-    t.step(ex.ids, ex.start as usize, Mode::Target, turn)
+    t.step(ex.ids, ex.start, Mode::Target, turn)
         .map_err(ValueError::Trainer)?;
     let with: Vec<f32> = t
         .residual(l + 1, row)
@@ -908,7 +890,7 @@ where
         family.neuron.sharp,
     )
     .map_err(ValueError::Host)?;
-    t.step(ex.ids, ex.start as usize, Mode::Target, turn)
+    t.step(ex.ids, ex.start, Mode::Target, turn)
         .map_err(ValueError::Trainer)?;
     let without: Vec<f32> = t
         .residual(l + 1, row)
@@ -1068,7 +1050,57 @@ mod tests {
             Ok(0.0)
         }
 
-    }
+        fn config(&self) -> crate::trainer::Config {
+            crate::trainer::Config::default()
+        }
+
+        fn set_nudge(&mut self, _nudge: Nudge) {}
+
+        fn delta(&mut self) -> &mut [f32] {
+            &mut self.delta
+        }
+
+        fn push(&self) -> &[f32] {
+            &self.push
+        }
+
+        fn step(
+            &mut self,
+            _ids: &[u32],
+            _start: u32,
+            _mode: Mode,
+            _turn: Turn,
+        ) -> Result<StepResult, ()> {
+            Ok(StepResult::default())
+        }
+
+        fn residual(&self, _layer: usize, _row: usize) -> &[u16] {
+            &self.residual
+        }
+    
+        fn key(&self, _layer: usize, _row: usize) -> &[u16] {
+            &[]
+        }
+
+        fn sites_first(&self) -> usize {
+            0
+        }
+
+        fn sites_cap(&self) -> usize {
+            1
+        }
+
+        fn site(&mut self, _layer: usize) -> crate::editor::Site<'_> {
+            crate::editor::Site {
+                a: &mut [],
+                b: &mut [],
+                in_dim: 0,
+                out_dim: 0,
+            }
+        }
+
+        fn attach(&mut self) {}
+}
 
     impl ValueTrainer for Fake {
         fn push_at(&self, _i: usize, _key: usize, _layer: usize) -> &[f32] {
@@ -1083,24 +1115,8 @@ mod tests {
             0.0
         }
 
-        fn residual(&self, _layer: usize, _row: usize) -> &[u16] {
-            &self.residual
-        }
-
         fn set_from(&mut self, from: &[u32]) {
             self.from = from.to_vec();
-        }
-
-        fn set_nudge(&mut self, _nudge: Nudge) {}
-
-        fn step(
-            &mut self,
-            _ids: &[u32],
-            _start: usize,
-            _mode: Mode,
-            _turn: Turn,
-        ) -> Result<StepResult, ()> {
-            Ok(StepResult::default())
         }
     }
 

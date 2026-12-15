@@ -5,10 +5,21 @@
 //! `pocket_correction`, `pocket_locate`, `probe` and `editor` declared
 //! separately, as `whole.zig`'s `Hooks` and `learner.zig` see one trainer.
 
+use crate::editor::Site;
 use crate::lesson_examples::Example;
 use crate::pocket_locate::Probe;
 use crate::pocket_pack::PackedTrainer;
-use crate::train_mode::Span;
+use crate::train_mode::{Mode, Nudge, Result as StepResult, Span};
+
+/// The served model's shape as the living modules read it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Config {
+    pub layers: usize,
+    pub hidden: usize,
+    pub shared_width: usize,
+    /// Whether each layer is a mixture-of-experts layer.
+    pub moe: Vec<bool>,
+}
 
 /// The trainer a living lesson drives.
 pub trait Trainer: PackedTrainer {
@@ -58,4 +69,46 @@ pub trait Trainer: PackedTrainer {
         layer: Option<usize>,
         row: usize,
     ) -> Result<f32, Self::Error>;
+
+    /// The served model's shape.
+    fn config(&self) -> Config;
+
+    /// The rows the next pass nudges.
+    fn set_nudge(&mut self, nudge: Nudge);
+
+    /// The delta buffer of every layer, [layers, D].
+    fn delta(&mut self) -> &mut [f32];
+
+    /// The gradient pushed at the nudged rows, [layers, D].
+    fn push(&self) -> &[f32];
+
+    /// One pass with the current nudge.
+    ///
+    /// # Errors
+    /// The trainer's refusal.
+    fn step(
+        &mut self,
+        ids: &[u32],
+        start: u32,
+        mode: Mode,
+        turn: crate::lesson_route::Turn,
+    ) -> Result<StepResult, Self::Error>;
+
+    /// The residual after a layer, bf16.
+    fn residual(&self, layer: usize, row: usize) -> &[u16];
+
+    /// A layer's key row, bf16.
+    fn key(&self, layer: usize, row: usize) -> &[u16];
+
+    /// The first site row a pass uses.
+    fn sites_first(&self) -> usize;
+
+    /// The site capacities, a block each.
+    fn sites_cap(&self) -> usize;
+
+    /// One layer's site.
+    fn site(&mut self, layer: usize) -> Site<'_>;
+
+    /// Writes the adapted weights into the model.
+    fn attach(&mut self);
 }
