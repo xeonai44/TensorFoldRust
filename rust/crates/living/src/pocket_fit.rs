@@ -509,4 +509,151 @@ mod tests {
             assert!((dot_bf16(&before, x) - dot_bf16(&u, x)).abs() < 1e-3);
         }
     }
+
+    fn swiglu_family() -> crate::family::Family {
+        crate::family::Family {
+            neuron: crate::family::Neuron {
+                act: crate::family::Activation::Swiglu,
+                gated: true,
+                margin: 0.5,
+                sharp: 16.0,
+            },
+            quant: crate::family::Quant { bits: 4, group: 32 },
+            names: crate::family::Names {
+                inputs: &["gate_proj", "up_proj"],
+                ..crate::family::Family::default().names
+            },
+            ..crate::family::Family::default()
+        }
+    }
+
+    fn geglu_family() -> crate::family::Family {
+        crate::family::Family {
+            neuron: crate::family::Neuron {
+                act: crate::family::Activation::Geglu,
+                margin: 0.5,
+                sharp: 16.0,
+                ..crate::family::Neuron::default()
+            },
+            quant: crate::family::Quant { bits: 4, group: 32 },
+            names: crate::family::Names {
+                inputs: &["gate_proj", "up_proj"],
+                ..crate::family::Family::default().names
+            },
+            ..crate::family::Family::default()
+        }
+    }
+
+    /// Approximate relative equality as Zig's `expectApproxEqRel`.
+    fn approx_rel(expected: f32, actual: f32, tol: f32) -> bool {
+        let diff = (expected - actual).abs();
+        diff <= tol * expected.abs().max(actual.abs()) || diff == 0.0
+    }
+
+    /// `x` written and read back as the family stores its experts.
+    fn stored(x: &mut [f32], q: crate::family::Quant) {
+        let mut w = vec![0u32; crate::affine::words_of(q, x.len())];
+        let mut s = vec![0u16; x.len() / q.group];
+        let mut b = vec![0u16; x.len() / q.group];
+        crate::affine::quantize(q, x, &mut w, &mut s, &mut b);
+        crate::affine::dequantize(q, &w, &s, &b, x);
+    }
+
+    /// Fit one neuron of family `fam` on 16 fact rows against 300 others,
+    /// store both rows, and read it through `gate`.
+    fn fits_and_stores(fam: crate::family::Family, gate: fn(f32) -> f32) {
+        const D: usize = 128;
+        let mut rng = Rng(21);
+        let mut common = vec![0f32; D];
+        let mut lean = vec![0f32; D];
+        for k in 0..D {
+            common[k] = 1.0 + rng.normal() * 0.1;
+            lean[k] = rng.normal();
+        }
+        let n_fact = 16;
+        let n_rest = 300;
+        let mut rows = vec![0u16; (n_fact + n_rest) * D];
+        for i in 0..n_fact + n_rest {
+            for k in 0..D {
+                let mut v = common[k] + rng.normal() * 0.5;
+                if i < n_fact {
+                    v += 1.5 * lean[k];
+                }
+                rows[i * D + k] = (v.to_bits() >> 16) as u16;
+            }
+        }
+        let xs: Vec<&[u16]> = (0..n_fact + n_rest).map(|i| &rows[i * D..][..D]).collect();
+        let kinds: Vec<Kind> = (0..n_fact + n_rest)
+            .map(|i| if i < n_fact { Kind::Fact } else { Kind::Other })
+            .collect();
+        let mut u = vec![0f32; D];
+        let got = fit(
+            &xs,
+            &kinds,
+            D,
+            &mut u,
+            FitSettings {
+                below: fam.neuron.margin,
+                ..FitSettings::default()
+            },
+        );
+        assert_eq!(got.fact_on, 1.0);
+        assert_eq!(got.fires, 0);
+        assert!(got.steady_most.max(got.other_most) <= -fam.neuron.margin + 0.05);
+        // as the forward and the shards hold it: gate row sharp u, up row
+        // u / sharp, each quantized
+        let mut g = vec![0f32; D];
+        let mut w = vec![0f32; D];
+        crate::neuron::gate_row(fam.neuron.sharp, &u, &mut g);
+        crate::neuron::up_row(fam.neuron.sharp, &u, &mut w);
+        stored(&mut g, fam.quant);
+        stored(&mut w, fam.quant);
+        let mut least = f32::INFINITY;
+        let mut most: f32 = 0.0;
+        for (x, k) in xs.iter().zip(&kinds) {
+            let a = gate(dot_bf16(&g, x)) * dot_bf16(&w, x);
+            if *k == Kind::Fact {
+                least = least.min(a);
+                // within a hair of relu(u x)^2 on its own rows, but for the
+                // rows' quantization
+                let want = crate::neuron::act(
+                    crate::neuron::Act::Relu2,
+                    fam.neuron.sharp,
+                    dot_bf16(&u, x),
+                    0.0,
+                );
+                assert!(approx_rel(want, a, 0.15), "{want} vs {a}");
+            } else {
+                most = most.max(a.abs());
+            }
+        }
+        assert!(least >= 0.7);
+        assert!(most <= 1e-3 * least);
+        // the same rows through act(): u x and g x as the pocket reads them
+        let x = xs[0];
+        let lhs = gate(dot_bf16(&g, x)) * dot_bf16(&w, x);
+        let rhs = crate::neuron::act(
+            fam.neuron.act.into(),
+            fam.neuron.sharp,
+            fam.neuron.sharp * dot_bf16(&w, x),
+            dot_bf16(&g, x),
+        );
+        assert!(approx_rel(lhs, rhs, 1e-5), "{lhs} vs {rhs}");
+    }
+
+    /// Upstream: `swiglu_test.zig:29  test "a SwiGLU neuron fitted at margin
+    /// 0.5 and stored at 4 bits in groups of 32 fires on its rows and stays
+    /// near zero elsewhere"`.
+    #[test]
+    fn a_swiglu_neuron_fitted_and_stored_fires_on_its_rows() {
+        fits_and_stores(swiglu_family(), crate::neuron::silu);
+    }
+
+    /// Upstream: `swiglu_test.zig:33  test "a GeGLU neuron fitted at margin 0.5
+    /// and stored at 4 bits in groups of 32 fires on its rows and stays near
+    /// zero elsewhere"`.
+    #[test]
+    fn a_geglu_neuron_fitted_and_stored_fires_on_its_rows() {
+        fits_and_stores(geglu_family(), crate::neuron::gelu);
+    }
 }

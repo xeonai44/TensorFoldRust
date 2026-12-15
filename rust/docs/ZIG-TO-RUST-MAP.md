@@ -7689,3 +7689,9 @@ Gate: living 80 / 0, workspace 2755 / 0, strict all-target clippy clean, check c
 Along the way the save host takes its buffers mutably, as upstream does, so `save` really detects a writer that changed the rows -- the upstream mismatch checks are restored in both the plain and SwiGLU paths.
 
 Gate: living 83 / 0, workspace 2758 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-seventy-third tranche of the synced census -- the SwiGLU walks)
+
+`living/swiglu_test.zig` → `crates/living/src/pocket_fit.rs`'s tests: for a SwiGLU family and a GeGLU one, 16 fact rows fitted against 300 others (firing on every fact row and none of the rest), then the gate/up rows written as the forward holds them (`sharp u`, `u / sharp`), quantized to 4-bit groups of 32 and read back -- the neuron still clears 0.7 on its own rows within 15% of `relu(u x)^2` and stays at 1e-3 of that elsewhere, and the same row read through `neuron::act` agrees. Both upstream walks are mirrored.
+
+Gate: living 85 / 0, workspace 2760 / 0, strict all-target clippy clean, check clean, doc clean.
