@@ -55,6 +55,9 @@ pub trait ForgetHost:
 {
 }
 
+/// Anything that can load and upload a pocket is a forget host.
+impl<H: PocketLoadHost<Error = <H as PocketHost>::Error> + PocketHost> ForgetHost for H {}
+
 fn load_error<E>(e: LoadError<E>) -> ForgetError<E> {
     match e {
         LoadError::TooManyLayers => ForgetError::TooManyLayers,
@@ -442,8 +445,6 @@ mod tests {
             Ok(0)
         }
     }
-
-    impl ForgetHost for Host {}
 
     impl crate::pocket_save::PocketSaveHost for Host {
         type Error = Nope;

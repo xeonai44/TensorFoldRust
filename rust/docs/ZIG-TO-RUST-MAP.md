@@ -7569,3 +7569,11 @@ Gate: living 72 / 0, workspace 2747 / 0, strict all-target clippy clean, check c
 `living/host.rs` → the `Host` trait gains its `Trainer` associated type, `trainer()` (made once) and `layers()`. `living/learner.zig`'s `ready` → `crates/living/src/learner.rs`: the trainer made the first time a lesson needs it, with the block choice and the per-kind, per-layer routing score lists sized. The trainer's whole-mode mark follows with the routed path. The host walk now also drives `ready` and its idempotence.
 
 Gate: living 72 / 0, workspace 2747 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fifty-fourth tranche of the synced census -- the host together and the heal)
+
+`living/host.rs` is consolidated: `Host` is the narrow seams together (`PocketLoadHost`, `PocketHost`, `PocketSaveHost` sharing one error) plus its trainer, layers, codes, rounded add and commit; the four view adapters are gone, and `ForgetHost`/`EditorHost` come from blanket impls (the forget one over any loader-and-uploader pair).
+
+`living/whole.zig`'s heal path → `crates/living/src/whole.rs`: `stale` (a pending or stale pocket refuses replies), `heal` (an uncertain save refuses reopening) and `heal_live` (an unretire, an undo and a put-back completed first), with a `HealError<E>` implementing `Error`. The port adds a walk over the flags and the refusals.
+
+Gate: living 73 / 0, workspace 2748 / 0, strict all-target clippy clean, check clean, doc clean.
