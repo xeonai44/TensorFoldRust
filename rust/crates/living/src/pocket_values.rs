@@ -358,7 +358,7 @@ impl<T: ValueTrainer> CorrectionTrainer for T {
         <T as ValueTrainer>::push_at(self, i, key, layer)
     }
 
-    fn normed(&self, layer: usize, row: usize) -> &[u16] {
+    fn normed(&mut self, layer: usize, row: usize) -> &[u16] {
         <T as Trainer>::normed(self, layer, row)
     }
 }
@@ -443,7 +443,7 @@ fn adam(s: &mut State, vals: &mut [f32], grad: &[f32], k: usize, d: usize, count
 /// push times its activation at its row.
 fn absorb<T: ValueTrainer>(
     p: &mut Buffers,
-    t: &T,
+    t: &mut T,
     family: &Family,
     dr: &Drawn,
     i: usize,
@@ -673,7 +673,8 @@ where
             let r = got[idx];
             absorb(p, t, family, &dr, idx, r, &mut grad);
             let mut prefixes = std::mem::take(&mut p.values.prefixes);
-            prefix::learn(p, t, &mut prefixes, &seqs[at + idx], &t.pass_spans()[idx], dr.which);
+            let sp = t.pass_spans()[idx];
+            prefix::learn(p, t, &mut prefixes, &seqs[at + idx], &sp, dr.which);
             p.values.prefixes = prefixes;
         }
         at += m;
@@ -1019,7 +1020,7 @@ mod tests {
             Ok(())
         }
 
-        fn normed(&self, _layer: usize, row: usize) -> &[u16] {
+        fn normed(&mut self, _layer: usize, row: usize) -> &[u16] {
             &self.normed[row..row + 1]
         }
 

@@ -160,7 +160,7 @@ pub fn use_<T: Trainer>(
 /// Upstream: `pocket_prefix.zig:87  pub fn learn`.
 pub fn learn<T: Trainer>(
     p: &mut Buffers,
-    t: &T,
+    t: &mut T,
     s: &mut Prefixes,
     sq: &Seq<'_>,
     sp: &Span,
@@ -250,7 +250,7 @@ mod tests {
             Ok(())
         }
 
-        fn normed(&self, _layer: usize, row: usize) -> &[u16] {
+        fn normed(&mut self, _layer: usize, row: usize) -> &[u16] {
             &self.normed[row..row + 1]
         }
 
@@ -423,7 +423,7 @@ mod tests {
         };
         let mut s2 = Prefixes::default();
         s2.begin(1);
-        learn(&mut p, &t, &mut s2, &sq, &sp, 0);
+        learn(&mut p, &mut t, &mut s2, &sq, &sp, 0);
         assert_eq!(s2.list[0].skip, 3);
 
         release(&mut t, &mut s).expect("released");

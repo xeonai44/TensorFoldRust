@@ -230,7 +230,7 @@ pub fn plan(
 /// the label.
 ///
 /// Upstream: `pocket_read.zig:200  fn keep`.
-pub fn keep<T: Trainer>(p: &mut Buffers, t: &T, r: usize, l: Label) {
+pub fn keep<T: Trainer>(p: &mut Buffers, t: &mut T, r: usize, l: Label) {
     for i in 0..p.moe.len() {
         let layer = p.moe[i];
         p.rows.extend_from_slice(t.normed(layer, r));
@@ -397,7 +397,7 @@ mod tests {
     }
 
     impl Trainer for Taps {
-        fn normed(&self, _layer: usize, row: usize) -> &[u16] {
+        fn normed(&mut self, _layer: usize, row: usize) -> &[u16] {
             &self.normed[row..row + 1]
         }
 
@@ -559,11 +559,11 @@ mod tests {
         );
         assert_eq!(p.subjects, [2]);
         assert_eq!(p.leads, [1]);
-        let t = Taps {
+        let mut t = Taps {
             normed: vec![7u16; 8],
             probe: crate::pocket_locate::Probe::default(),
         };
-        keep(&mut p, &t, 0, rows[0].l);
+        keep(&mut p, &mut t, 0, rows[0].l);
         assert_eq!(p.labels.len(), 1);
         assert_eq!(p.rows, [7u16]);
     }
@@ -608,7 +608,7 @@ mod tests {
     }
 
     impl Trainer for Fake {
-        fn normed(&self, _layer: usize, row: usize) -> &[u16] {
+        fn normed(&mut self, _layer: usize, row: usize) -> &[u16] {
             &self.normed[row..row + 1]
         }
 

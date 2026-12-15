@@ -1467,7 +1467,7 @@ mod tests {
             }
         }
         impl crate::trainer::Trainer for Never {
-            fn normed(&self, _: usize, _: usize) -> &[u16] {
+            fn normed(&mut self, _: usize, _: usize) -> &[u16] {
                 &[]
             }
             fn pass_spans(&self) -> &[crate::train_mode::Span] {
@@ -1616,7 +1616,7 @@ mod tests {
         }
     }
     impl Trainer for Quiet {
-        fn normed(&self, _: usize, _: usize) -> &[u16] {
+        fn normed(&mut self, _: usize, _: usize) -> &[u16] {
             &[]
         }
         fn pass_spans(&self) -> &[crate::train_mode::Span] {
