@@ -7669,3 +7669,9 @@ Gate: living 77 / 0, workspace 2752 / 0, strict all-target clippy clean, check c
 `living/pocket_audit.zig` → `crates/living/src/pocket_audit.rs`: a private live-pocket snapshot read against forward-only rows without opening a lesson -- `ready` (idle, whole, pocket, no unresolved put-back), `Audit::init` (the snapshot loaded), `read` (the prompt checked against the row cap and pass width, neuron presence, the dummy target row, a keys-only pass, then each neuron's strongest finite activation and its row), with an `AuditError<E>` implementing `Error`. `pocket_load` now fixes the pocket's neuron width from the family, as Zig's `Pocket(T, F)` type does (the audit's fresh snapshot had been zero-width).
 
 Gate: workspace 2752 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-seventieth tranche of the synced census -- the key selection walks)
+
+`living/pocket_key_test.zig` → `crates/living/src/pocket.rs`'s tests: the key split across modes and value neurons (including the shared remainder) and the read-row kind mapping (`fact`, `held`, `steady`, `none`, `other`) for each key. Both upstream walks are mirrored.
+
+Gate: living 78 / 0, workspace 2753 / 0, strict all-target clippy clean, check clean, doc clean.
