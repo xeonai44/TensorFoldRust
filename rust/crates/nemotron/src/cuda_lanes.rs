@@ -8,16 +8,16 @@ use std::collections::HashMap;
 
 use tensorfold_cuda::HostBuffer;
 use tensorfold_lanes::backend::{Backend, DraftRequest, Feed, Verified, Window};
+use tensorfold_lanes::row_words;
 use tensorfold_lanes::stream::Stream;
 use tensorfold_lanes::{Cost, LogprobRow, Model};
-use tensorfold_lanes::row_words;
 
 use crate::cuda_engine as engine;
 use crate::cuda_engine::{Engine, Keep, MAX_STREAMS, Shared};
 use crate::cuda_kernels::Ops;
 use crate::cuda_mtp::MAX_CHAIN;
 use crate::cuda_reuse;
-use crate::cuda_state::{Seq, MAX_ROWS, PREFILL_ROWS};
+use crate::cuda_state::{MAX_ROWS, PREFILL_ROWS, Seq};
 use crate::error::Error as Family;
 
 /// The vtable's errors: the family's refusals carried as upstream's
@@ -143,10 +143,7 @@ impl<'a, 'd> Cuda<'a, 'd> {
             pinned,
             rows_out,
             rows_dev,
-            costs: [Cost {
-                width: 0,
-                ms: 0.0,
-            }; MAX_ROWS],
+            costs: [Cost { width: 0, ms: 0.0 }; MAX_ROWS],
             cost_count: 0,
             mtp_ms: 0.0,
             measured: None,
@@ -284,9 +281,7 @@ impl<'a, 'd> Cuda<'a, 'd> {
             s.reuse_failed = true;
             return 0;
         }
-        let mut target = cuda_reuse::Target {
-            e: self.e,
-        };
+        let mut target = cuda_reuse::Target { e: self.e };
         let at = s.reuse.at as usize;
         // SAFETY: the saved copy the host made (its own boxed copy),
         // restored here as upstream's anyopaque pair does.
@@ -319,7 +314,11 @@ impl<'a, 'd> Cuda<'a, 'd> {
     /// Several windows in one forward (Engine.verifyShared), each
     /// stream's rows on its own sequence. Upstream: `verifyShared`
     /// (cuda_lanes.zig:264).
-    fn verify_shared(&mut self, windows: &[Window<'_>], out: &mut [Verified<'_>]) -> Result<(), Family> {
+    fn verify_shared(
+        &mut self,
+        windows: &[Window<'_>],
+        out: &mut [Verified<'_>],
+    ) -> Result<(), Family> {
         let e: *mut Engine<'a, 'd> = self.e;
         if windows.len() > MAX_STREAMS {
             return Err(Family::WindowTooWide);
@@ -371,11 +370,15 @@ impl<'a, 'd> Cuda<'a, 'd> {
                 // SAFETY: the pinned words' bytes, held for the copy.
                 let bytes: &mut [u8] = unsafe {
                     std::slice::from_raw_parts_mut(
-                        (self.pinned.slice().as_ptr() as *mut u32).add(k * MAX_ROWS).cast(),
+                        (self.pinned.slice().as_ptr() as *mut u32)
+                            .add(k * MAX_ROWS)
+                            .cast(),
                         (rows_of(w) - 1) * 4,
                     )
                 };
-                unsafe { &mut *e }.ops().download(bytes, unsafe { &*e }.b.ids + 4)?;
+                unsafe { &mut *e }
+                    .ops()
+                    .download(bytes, unsafe { &*e }.b.ids + 4)?;
             }
             // the shared scratch holds every part's logits, part k's
             // from its first row; its picks are its own
@@ -406,7 +409,10 @@ impl<'a, 'd> Cuda<'a, 'd> {
                 self.read_rows(o, row0, k as u8);
             }
             row0 += rows_of(w);
-            self.lanes.get_mut(&(w.stream as usize)).unwrap().pending_rows = Some(rows_of(w));
+            self.lanes
+                .get_mut(&(w.stream as usize))
+                .unwrap()
+                .pending_rows = Some(rows_of(w));
         }
         Ok(())
     }
@@ -444,9 +450,7 @@ fn pinned_words_mut<'p>(pinned: &'p mut HostBuffer<'_>, at: usize, n: usize) -> 
 /// The pinned words, read-only.
 fn pinned_words<'p>(pinned: &'p HostBuffer<'_>) -> &'p [u32] {
     // SAFETY: the aligned pinned words; the view is brief.
-    unsafe {
-        std::slice::from_raw_parts(pinned.slice().as_ptr().cast(), pinned.slice().len() / 4)
-    }
+    unsafe { std::slice::from_raw_parts(pinned.slice().as_ptr().cast(), pinned.slice().len() / 4) }
 }
 
 /// The Backend vtable (upstream: the fns behind `backend()`).
@@ -462,7 +466,9 @@ impl<'a, 'd> Backend for Cuda<'a, 'd> {
         let stream: &mut Stream<'_> = unsafe { &mut *s };
         let ids: Vec<u32> = stream.prompt().to_vec();
         if ids.is_empty() || ids.len() + stream.max_new as usize + MAX_ROWS > self.e().max_len {
-            return Err(Error::Backend("the prompt does not leave room for the reply".into()));
+            return Err(Error::Backend(
+                "the prompt does not leave room for the reply".into(),
+            ));
         }
         if let Some(l) = self.lanes.get(&(s as usize)) {
             // the existing lane's sequence drops before its new one
@@ -517,6 +523,7 @@ impl<'a, 'd> Backend for Cuda<'a, 'd> {
             Some(Keep {
                 at: marks,
                 call: &mut keep_call,
+                cut: false,
             })
         };
         // the cancel adapter: the lanes' CancelCheck as the engine's
@@ -528,16 +535,13 @@ impl<'a, 'd> Backend for Cuda<'a, 'd> {
         let mut cancel_boxed: Option<Box<dyn FnMut() -> bool + '_>> = cancel_taken
             .as_mut()
             .map(|c| Box::new(move || c.is_cancelled()) as Box<dyn FnMut() -> bool + '_>);
-        let mut cancel = cancel_boxed
-            .as_mut()
-            .map(|c| engine::Cancel { check: c.as_mut() });
-        let first = self.e_mut().prefill_from(
-            &ids,
-            from,
-            has_head,
-            cancel.as_mut(),
-            keep.as_mut(),
-        );
+        let mut cancel = cancel_boxed.as_mut().map(|c| engine::Cancel {
+            check: c.as_mut(),
+            yields: false,
+        });
+        let first = self
+            .e_mut()
+            .prefill_from(&ids, from, has_head, cancel.as_mut(), keep.as_mut());
         // end the adapter's borrows before the check moves back
         #[allow(unused_assignments)] // the None-assigns end the borrows
         {
@@ -567,7 +571,10 @@ impl<'a, 'd> Backend for Cuda<'a, 'd> {
             self.e().stream.synchronize().map_err(carried_cuda)?;
             // SAFETY: the mapped rows, aligned; the view is brief.
             let words: &[u32] = unsafe {
-                std::slice::from_raw_parts(self.rows_out.slice().as_ptr().cast(), ROW_SLOTS * row_words)
+                std::slice::from_raw_parts(
+                    self.rows_out.slice().as_ptr().cast(),
+                    ROW_SLOTS * row_words,
+                )
             };
             let row = LogprobRow::from_words(&words[at..at + row_words], first, k);
             self.lanes.get_mut(&(s as usize)).unwrap().first = Some(row);
@@ -656,7 +663,10 @@ impl<'a, 'd> Backend for Cuda<'a, 'd> {
             let k = stream.logprobs.unwrap();
             self.read_rows(&mut out[0], 0, k);
         }
-        self.lanes.get_mut(&(w.stream as usize)).unwrap().pending_rows = Some(rows);
+        self.lanes
+            .get_mut(&(w.stream as usize))
+            .unwrap()
+            .pending_rows = Some(rows);
         Ok(())
     }
 
@@ -700,7 +710,11 @@ impl<'a, 'd> Backend for Cuda<'a, 'd> {
             } else {
                 let first = match r.first {
                     Some(f) => self.value(f),
-                    None => return Err(Error::Backend("the draft request has no first token".into())),
+                    None => {
+                        return Err(Error::Backend(
+                            "the draft request has no first token".into(),
+                        ));
+                    }
                 };
                 self.e_mut()
                     .with_head(|h, e| h.chain(e, &[first], r.depth as usize))
@@ -712,8 +726,12 @@ impl<'a, 'd> Backend for Cuda<'a, 'd> {
 
     fn first_row(&mut self, s: *mut Stream<'_>) -> Result<LogprobRow, Error> {
         match self.lanes.get(&(s as usize)) {
-            Some(l) => l.first.ok_or_else(|| Error::Backend("the stream has no first logprob row".into())),
-            None => Err(Error::Backend("the backend does not hold this stream".into())),
+            Some(l) => l
+                .first
+                .ok_or_else(|| Error::Backend("the stream has no first logprob row".into())),
+            None => Err(Error::Backend(
+                "the backend does not hold this stream".into(),
+            )),
         }
     }
 

@@ -12,8 +12,7 @@
 //! address the caller keeps until `free_seq`).
 
 use tensorfold_cuda::{
-    abi, Carveout, Context, Event, Exec, HostBuffer, Stream,
-    graph, segments::Runner,
+    Carveout, Context, Event, Exec, HostBuffer, Stream, abi, graph, segments::Runner,
 };
 use tensorfold_lanes::Sampling;
 
@@ -22,7 +21,7 @@ use crate::cuda_forward::{Forward, Seg, Side};
 use crate::cuda_kernels::{Kernels, Ops};
 use crate::cuda_mtp::Head;
 use crate::cuda_sampler as sampler;
-use crate::cuda_state::{Buffers, Seq, MAX_ROWS, PREFILL_ROWS, CHUNK_KEYS};
+use crate::cuda_state::{Buffers, CHUNK_KEYS, MAX_ROWS, PREFILL_ROWS, Seq};
 use crate::cuda_weights as weights;
 use crate::error::Error;
 use tensorfold_core::heat;
@@ -62,15 +61,31 @@ impl<'a, 'd> Options<'a, 'd> {
 }
 
 /// Asked before each prompt chunk (or segmented call): true stops the
-/// prompt with Cancelled. Upstream: `Cancel` (cuda_engine.zig:32).
+/// prompt with Cancelled. Upstream: `Cancel` (cuda_engine.zig:32, and
+/// `cuda_prompt_hooks.zig:4`).
 pub struct Cancel<'c> {
     pub check: &'c mut dyn FnMut() -> bool,
+    /// A background pass's hook: it steps aside for real work, so its
+    /// chunks stay short (cuda_prompt_hooks.zig:7).
+    pub yields: bool,
 }
 
 impl Cancel<'_> {
+    /// Upstream: `cuda_prompt_hooks.zig:9  pub fn now`.
     pub fn now(c: Option<&mut Cancel<'_>>) -> bool {
         match c {
             Some(x) => (x.check)(),
+            None => false,
+        }
+    }
+
+    /// A background pass: chunks of state.yield_rows, one in flight, and
+    /// what it prefilled kept when it stops.
+    ///
+    /// Upstream: `cuda_prompt_hooks.zig:14  pub fn background`.
+    pub fn background(c: Option<&mut Cancel<'_>>) -> bool {
+        match c {
+            Some(x) => x.yields,
             None => false,
         }
     }
@@ -78,10 +93,21 @@ impl Cancel<'_> {
 
 /// Grid points where a prompt pass copies its state (ascending),
 /// called once each chunk ending there is queued. Upstream: `Keep`
-/// (cuda_engine.zig:43).
+/// (cuda_engine.zig:43, and `cuda_prompt_hooks.zig:20`).
 pub struct Keep<'k> {
     pub at: &'k [u32],
     pub call: &'k mut dyn FnMut(u32),
+    /// Every row ends a chunk instead: the reference the marks test
+    /// compares the armed states to (cuda_prompt_hooks.zig:24).
+    pub cut: bool,
+}
+
+/// Each prompt chunk's rows as it ends: `rows` normed final hidden states
+/// at `hidden`, from prompt row `row`.
+///
+/// Upstream: `cuda_prompt_hooks.zig:27  pub const Taps`.
+pub struct Taps<'t> {
+    pub call: &'t mut dyn FnMut(u64, usize, usize) -> Result<(), crate::error::Error>,
 }
 
 /// Serial rounds a host keeps queued ahead of the one it reads.
@@ -172,8 +198,7 @@ impl<'a, 'd> Engine<'a, 'd> {
         opts: &Options<'a, 'd>,
     ) -> Result<Box<Engine<'a, 'd>>, Error> {
         let t0 = std::time::Instant::now();
-        let c = Config::read(model_dir)
-            .map_err(|_| Error::BadConfig)?;
+        let c = Config::read(model_dir).map_err(|_| Error::BadConfig)?;
         if opts.segments < 1 || opts.segments > crate::cuda_segments::MAX {
             return Err(Error::BadSegments);
         }
@@ -234,10 +259,7 @@ impl<'a, 'd> Engine<'a, 'd> {
             c: c.clone(),
             max_len,
             nch,
-            pinned: HostBuffer::alloc(
-                ctx.d,
-                (PIN_SHARED + MAX_STREAMS * 64) * 4,
-            )?,
+            pinned: HostBuffer::alloc(ctx.d, (PIN_SHARED + MAX_STREAMS * 64) * 4)?,
             history: HostBuffer::alloc_mapped(ctx.d, (max_len + MAX_ROWS) * 4)?,
             history_dev: 0,
             serial: None,
@@ -247,7 +269,9 @@ impl<'a, 'd> Engine<'a, 'd> {
                 for _ in 0..LOOKAHEAD {
                     v.push(Event::init(ctx.d, false)?);
                 }
-                v.try_into().map_err(|_| Error::Cuda(tensorfold_cuda::Error::Invalid)).unwrap()
+                v.try_into()
+                    .map_err(|_| Error::Cuda(tensorfold_cuda::Error::Invalid))
+                    .unwrap()
             },
             copied: Event::init(ctx.d, false)?,
             sampled_ready: Event::init(ctx.d, false)?,
@@ -343,12 +367,16 @@ impl<'a, 'd> Engine<'a, 'd> {
     fn record_body(&self, rows: usize, feed: bool) -> Result<(), Error> {
         self.forward().window(rows)?;
         if feed {
-            return self
-                .ops()
-                .serial_feed(self.b.sampled, self.b.ids, self.b.meta, self.history_dev);
+            return self.ops().serial_feed(
+                self.b.sampled,
+                self.b.ids,
+                self.b.meta,
+                self.history_dev,
+            );
         }
         let mut sampled = [0u8; MAX_ROWS * 4];
-        self.ops().download(&mut sampled[..rows * 4], self.b.sampled)?;
+        self.ops()
+            .download(&mut sampled[..rows * 4], self.b.sampled)?;
         // SAFETY: the pinned words' span, written as the engine's own
         // mut helpers write it (the pinned buffer is the engine's for
         // its whole life; the write here is the capture's own download
@@ -359,8 +387,7 @@ impl<'a, 'd> Engine<'a, 'd> {
                 self.pinned.slice().len() / 4,
             )
         };
-        words[PIN_SAMPLED..PIN_SAMPLED + rows]
-            .copy_from_slice(bytemuck_pod(&sampled[..rows * 4]));
+        words[PIN_SAMPLED..PIN_SAMPLED + rows].copy_from_slice(bytemuck_pod(&sampled[..rows * 4]));
         Ok(())
     }
 
@@ -391,8 +418,7 @@ impl<'a, 'd> Engine<'a, 'd> {
             None => return Ok(()),
         };
         let r = sampler::rule(x);
-        self.ops()
-            .upload(self.b.rule, rule_bytes(&r))
+        self.ops().upload(self.b.rule, rule_bytes(&r))
     }
 
     /// A zeroed sequence for another stream (its own caches, state, head
@@ -404,7 +430,14 @@ impl<'a, 'd> Engine<'a, 'd> {
             Some(s) => s,
             None => &[],
         };
-        let s = Seq::init(self.ctx.d, &self.c, self.max_len, head, &self.stream, self.carve)?;
+        let s = Seq::init(
+            self.ctx.d,
+            &self.c,
+            self.max_len,
+            head,
+            &self.stream,
+            self.carve,
+        )?;
         Ok(Box::into_raw(Box::new(s)))
     }
 
@@ -553,7 +586,8 @@ impl<'a, 'd> Engine<'a, 'd> {
         if from == 0 {
             self.reset()?;
             if head {
-                self.with_head(|h, e| h.reset(e)).ok_or(Error::NoMtpHead)??;
+                self.with_head(|h, e| h.reset(e))
+                    .ok_or(Error::NoMtpHead)??;
             }
         } else if self.pos != from {
             return Err(Error::BadReuse);
@@ -576,13 +610,17 @@ impl<'a, 'd> Engine<'a, 'd> {
 
     /// The segments' scratch and the engine's buffers, split into two
     /// disjoint borrows for the follow pass.
-    pub(crate) fn split_seg_buffers(&mut self) -> (&mut crate::cuda_segments::Segments<'a, 'd>, &Buffers<'a, 'd>) {
+    pub(crate) fn split_seg_buffers(
+        &mut self,
+    ) -> (
+        &mut crate::cuda_segments::Segments<'a, 'd>,
+        &Buffers<'a, 'd>,
+    ) {
         // SAFETY in the caller: both borrows live in one statement of
         // follow(); the fields they touch are disjoint (the segments'
         // scratch and the engine's buffers). The raw escape is that
         // split, made plain.
-        let seg: *mut crate::cuda_segments::Segments<'a, 'd> =
-            self.seg.as_mut().unwrap();
+        let seg: *mut crate::cuda_segments::Segments<'a, 'd> = self.seg.as_mut().unwrap();
         let b: *const Buffers<'a, 'd> = &self.b;
         // SAFETY: the two borrows are disjoint by field.
         unsafe { (&mut *seg, &*b) }
@@ -595,21 +633,22 @@ impl<'a, 'd> Engine<'a, 'd> {
     }
 
     /// The per-segment streams, as raw pointers (their borrows split).
-    pub(crate) fn segment_streams(&mut self, parts: usize) -> [*const Stream<'d>; crate::cuda_segments::MAX] {
+    pub(crate) fn segment_streams(
+        &mut self,
+        parts: usize,
+    ) -> [*const Stream<'d>; crate::cuda_segments::MAX] {
         let mut out = [std::ptr::null(); crate::cuda_segments::MAX];
         // SAFETY: the streams are alive in the runner through the
         // drive; the caller's parts stay within the runner's n.
         // SAFETY: the segments are alive in self.seg through the
         // drive; the streams come out of its runner.
-        let runner: *const Runner<'d> =
-            self.seg.as_ref().unwrap().runner_ptr();
+        let runner: *const Runner<'d> = self.seg.as_ref().unwrap().runner_ptr();
         #[allow(clippy::needless_range_loop)] // upstream's own range loop
         for k in 0..parts {
             // SAFETY: the runner's side stream, alive through the
             // drive; the raw pointer erases the runner's borrow, the
             // stream lives as long as the runner does.
-            let s: *const Stream<'_> =
-                unsafe { (*runner).stream(&self.stream, k) };
+            let s: *const Stream<'_> = unsafe { (*runner).stream(&self.stream, k) };
             out[k] = s.cast::<Stream<'d>>();
         }
         out
@@ -622,14 +661,11 @@ impl<'a, 'd> Engine<'a, 'd> {
         prompt_host(&mut self.pinned, n)
     }
 
-
     /// Heat bands, if set, before the chunk; a cancel ends the wait.
     /// Unset bands return without reading a zone. Upstream:
     /// `beforeChunk` (cuda_engine.zig:311).
     pub fn before_chunk(&mut self, cancel: Option<&mut Cancel<'_>>) -> Result<(), Error> {
-        let mut stop = cancel.map(|c| heat::Stop {
-            ptr: &mut c.check,
-        });
+        let mut stop = cancel.map(|c| heat::Stop { ptr: &mut c.check });
         self.heat_gate
             .before_prompt_chunk(stop.as_mut().map(|s| s as &mut _))
             .map_err(Error::from)
@@ -695,8 +731,6 @@ impl<'a, 'd> Engine<'a, 'd> {
         Ok(())
     }
 
-
-
     /// The segments' streams and scratch for calls of e.segments,
     /// remade when a call needs more of them. Upstream: `segmentSet`
     /// (cuda_engine.zig:351).
@@ -716,11 +750,7 @@ impl<'a, 'd> Engine<'a, 'd> {
     /// Engine.forward: a window of `rows` rows at pos whose first
     /// `ids.len` inputs come from the host (drafts are on the device).
     /// Upstream: `verify` (cuda_engine.zig:363).
-    pub fn verify(
-        &mut self,
-        ids: &[u32],
-        rows: usize,
-    ) -> Result<(), Error> {
+    pub fn verify(&mut self, ids: &[u32], rows: usize) -> Result<(), Error> {
         if !(1..=MAX_ROWS).contains(&rows) || ids.len() > rows {
             return Err(Error::BadWindow);
         }
@@ -876,7 +906,12 @@ impl<'a, 'd> Engine<'a, 'd> {
     /// parity, previous keep, a spare word. Upstream: `metaRow`
     /// (cuda_engine.zig:429).
     fn meta_row(&self) -> [u32; 4] {
-        [self.pos as u32, self.parity as u32, self.prev_keep as u32, 0]
+        [
+            self.pos as u32,
+            self.parity as u32,
+            self.prev_keep as u32,
+            0,
+        ]
     }
 
     /// Engine.tokens: the last window's sampled ids (row r: the token at
@@ -923,7 +958,10 @@ impl<'a, 'd> Engine<'a, 'd> {
     pub fn written(&self, position: usize) -> u32 {
         // SAFETY: the mapped history read once, as upstream's volatile.
         let words: &[u32] = unsafe {
-            std::slice::from_raw_parts(self.history.slice().as_ptr().cast(), self.history.slice().len() / 4)
+            std::slice::from_raw_parts(
+                self.history.slice().as_ptr().cast(),
+                self.history.slice().len() / 4,
+            )
         };
         words[position]
     }
@@ -959,8 +997,6 @@ impl<'a, 'd> Engine<'a, 'd> {
     fn pinned_u32(&self) -> &[u32] {
         pinned_u32_of(&self.pinned)
     }
-
-
 }
 
 impl Drop for Engine<'_, '_> {
@@ -990,7 +1026,12 @@ fn set_seq_field(b: &mut Buffers<'_, '_>, i: usize, p: u64) {
 /// The rule's own bytes, as the kernels read them.
 fn rule_bytes(r: &sampler::Rule) -> &[u8] {
     // SAFETY: the extern-C rule's own bytes, read-only.
-    unsafe { std::slice::from_raw_parts((r as *const sampler::Rule).cast(), std::mem::size_of::<sampler::Rule>()) }
+    unsafe {
+        std::slice::from_raw_parts(
+            (r as *const sampler::Rule).cast(),
+            std::mem::size_of::<sampler::Rule>(),
+        )
+    }
 }
 
 /// Upstream: `seconds` (cuda_engine.zig:472) — the port's Instant.
@@ -1021,7 +1062,10 @@ fn pinned_u32_of<'p>(pinned: &'p HostBuffer<'_>) -> &'p [u32] {
 fn pinned_u32_mut<'p>(pinned: &'p mut HostBuffer<'_>) -> &'p mut [u32] {
     // SAFETY: the aligned buffer's own words.
     unsafe {
-        std::slice::from_raw_parts_mut(pinned.slice_mut().as_mut_ptr().cast(), pinned.slice().len() / 4)
+        std::slice::from_raw_parts_mut(
+            pinned.slice_mut().as_mut_ptr().cast(),
+            pinned.slice().len() / 4,
+        )
     }
 }
 
@@ -1046,4 +1090,51 @@ fn pinned_bytes_mut<'p>(pinned: &'p mut HostBuffer<'_>, at: usize, n: usize) -> 
 fn bytemuck_pod(bytes: &[u8]) -> &[u32] {
     // SAFETY: the local's own bytes, at the u32 alignment by construction.
     unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast(), bytes.len() / 4) }
+}
+
+#[cfg(test)]
+mod prompt_hook_tests {
+    use super::*;
+
+    /// Upstream has no walk; this one pins the hooks' defaults and calls.
+    #[test]
+    fn the_prompt_hooks_default_to_foreground_and_no_cut() {
+        let calls = std::cell::Cell::new(0);
+        let mut check = || {
+            calls.set(calls.get() + 1);
+            true
+        };
+        let mut c = Cancel {
+            check: &mut check,
+            yields: false,
+        };
+        assert!(!Cancel::background(Some(&mut c)));
+        assert!(Cancel::now(Some(&mut c)));
+        assert_eq!(calls.get(), 1);
+        assert!(!Cancel::now(None));
+        assert!(!Cancel::background(None));
+        c.yields = true;
+        assert!(Cancel::background(Some(&mut c)));
+
+        let at = [1u32, 2];
+        let mut seen = Vec::new();
+        let mut call = |x: u32| seen.push(x);
+        let k = Keep {
+            at: &at,
+            call: &mut call,
+            cut: false,
+        };
+        assert!(!k.cut);
+        (k.call)(2);
+        assert_eq!(seen, [2]);
+
+        let mut tapped = Vec::new();
+        let mut tap = |hidden: u64, row: usize, rows: usize| {
+            tapped.push((hidden, row, rows));
+            Ok(())
+        };
+        let t = Taps { call: &mut tap };
+        (t.call)(7, 3, 2).expect("tapped");
+        assert_eq!(tapped, [(7, 3, 2)]);
+    }
 }

@@ -7807,3 +7807,9 @@ Gate: h3 6 / 0, workspace 2815 / 0, strict all-target clippy clean, check clean,
 `families/h3/schedule_replace.zig` → `crates/h3/src/schedule_replace.rs`: replacement projects into temporary owners and publishes only after the steps and the command completion succeed. Zig's `anytype` operation becomes the **`Replace`** trait (the steps to return, one table a block, the final table, `finish`, `release`, and the three side tables), with **`Block`** and **`Model`** naming the model shape and **`run`** doing the project-then-publish: every table made into temporaries, the old ones released and replaced only on success; on any failure every temporary is released and the steps freed (Zig's three `errdefer`s as one error arm). Upstream has no walk; the port adds one over all four failure points and the success publication.
 
 Gate: h3 7 / 0, workspace 2816 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-ninety-second tranche of the synced census -- the Nemotron prompt hooks)
+
+`families/nemotron/cuda_prompt_hooks.zig` → `crates/nemotron/src/cuda_engine.rs` (extended): the hooks a prompt pass takes -- **`Cancel`** gains `yields` (a background pass's hook) and **`background`**, **`Keep`** gains `cut` (every row ends a chunk, the marks test's reference), and **`Taps`** is the per-chunk callback (`rows` normed final hidden states at `hidden`, from prompt row `row`) typed against the crate's own `Error`. The `*anyopaque` context pointers of the Zig records are the closures the port's `Cancel`/`Keep` already used. A walk pins the defaults, `now`/`background` and the callbacks. Upstream has no walk in the file.
+
+Gate: nemotron 81 / 0, workspace 2818 / 0, strict all-target clippy clean, check clean, doc clean.
