@@ -22,6 +22,30 @@ use crate::trainer::{Config, Trainer};
 const D: usize = 64;
 const LAYERS: usize = 8;
 
+/// The toy's one error type: the shrink's, or an injected save failure.
+#[derive(Debug)]
+enum ToyError {
+    Shrink(crate::pocket_shrink::Error),
+    InjectedSave,
+}
+
+impl std::fmt::Display for ToyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ToyError::Shrink(e) => write!(f, "{e}"),
+            ToyError::InjectedSave => f.write_str("injected save failure"),
+        }
+    }
+}
+
+impl std::error::Error for ToyError {}
+
+impl From<crate::pocket_shrink::Error> for ToyError {
+    fn from(e: crate::pocket_shrink::Error) -> ToyError {
+        ToyError::Shrink(e)
+    }
+}
+
 /// A deterministic stand-in for Zig's seeded PRNG.
 struct Rng(u64);
 
@@ -71,7 +95,7 @@ impl Toy {
         }
     }
 
-    fn lay(&mut self, seqs: &[Seq<'_>]) -> Result<(), crate::pocket_shrink::Error> {
+    fn lay(&mut self, seqs: &[Seq<'_>]) -> Result<(), ToyError> {
         self.rows.clear();
         self.spans.clear();
         for q in seqs {
@@ -96,7 +120,7 @@ impl Toy {
 }
 
 impl crate::pocket_pack::PackedTrainer for Toy {
-    type Error = crate::pocket_shrink::Error;
+    type Error = ToyError;
 
     fn packs(&self) -> bool {
         false
@@ -117,7 +141,7 @@ impl crate::pocket_pack::PackedTrainer for Toy {
         mode: Mode,
         _turn: Turn,
         out: &mut [StepResult],
-    ) -> Result<(), crate::pocket_shrink::Error> {
+    ) -> Result<(), ToyError> {
         self.lay(seqs)?;
         for o in out[..seqs.len()].iter_mut() {
             *o = StepResult {
@@ -173,7 +197,7 @@ impl Trainer for Toy {
         4
     }
 
-    fn prefix_slots(&mut self, _n: u32) -> Result<(), crate::pocket_shrink::Error> {
+    fn prefix_slots(&mut self, _n: u32) -> Result<(), ToyError> {
         Ok(())
     }
 
@@ -186,7 +210,7 @@ impl Trainer for Toy {
         _ex: &Example<'_>,
         _layer: Option<usize>,
         _row: usize,
-    ) -> Result<f32, crate::pocket_shrink::Error> {
+    ) -> Result<f32, ToyError> {
         Ok(0.0)
     }
 
@@ -217,7 +241,7 @@ impl Trainer for Toy {
         start: u32,
         mode: Mode,
         turn: Turn,
-    ) -> Result<StepResult, crate::pocket_shrink::Error> {
+    ) -> Result<StepResult, ToyError> {
         let seq = Seq {
             ids,
             start: start as usize,
@@ -272,7 +296,7 @@ impl Trainer for Toy {
 
     fn sites_keep(&mut self) {}
 
-    fn sites_open(&mut self, _coef: &[f32]) -> Result<(), crate::pocket_shrink::Error> {
+    fn sites_open(&mut self, _coef: &[f32]) -> Result<(), ToyError> {
         Ok(())
     }
 
@@ -299,14 +323,25 @@ impl Trainer for Toy {
         _want: &[u32],
         _moe: &[usize],
         _out: &mut [u16],
-    ) -> Result<(), crate::pocket_shrink::Error> {
+    ) -> Result<(), ToyError> {
         Ok(())
     }
+}
+
+/// How the next save is made to fail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FailSave {
+    #[default]
+    None,
+    Before,
+    Partial,
 }
 
 /// What the learner handed the host.
 #[derive(Default)]
 struct Seen {
+    fail_save: FailSave,
+    partial: bool,
     dir: Option<String>,
     disk: u64,
     uploads: usize,
@@ -334,7 +369,7 @@ struct TestHost {
 }
 
 impl TestHost {
-    fn write_image(&mut self, gate: &[f32], up: &[f32]) -> Result<(), crate::pocket_shrink::Error> {
+    fn write_image(&mut self, gate: &[f32], up: &[f32]) -> Result<(), ToyError> {
         let mut h = Wyhash::init(0);
         for v in gate {
             h.update(&v.to_ne_bytes());
@@ -342,8 +377,15 @@ impl TestHost {
         for v in up {
             h.update(&v.to_ne_bytes());
         }
+        if self.seen.fail_save == FailSave::Before {
+            return Err(ToyError::InjectedSave);
+        }
         let image = h.final_();
-        self.seen.disk = image;
+        self.seen.disk = if self.seen.fail_save == FailSave::Partial {
+            image ^ 1
+        } else {
+            image
+        };
         if let Some(dir) = &self.seen.dir {
             std::fs::write(
                 std::path::Path::new(dir).join("saved.bin"),
@@ -351,14 +393,18 @@ impl TestHost {
             )
             .expect("the image writes");
         }
+        if self.seen.fail_save == FailSave::Partial {
+            self.seen.partial = true;
+            return Err(ToyError::InjectedSave);
+        }
         Ok(())
     }
 }
 
 impl crate::pocket::PocketHost for TestHost {
-    type Error = crate::pocket_shrink::Error;
+    type Error = ToyError;
 
-    fn pocket(&mut self, _: u32, _: &[f32], _: &[f32], _: usize) -> Result<(), crate::pocket_shrink::Error> {
+    fn pocket(&mut self, _: u32, _: &[f32], _: &[f32], _: usize) -> Result<(), ToyError> {
         self.seen.uploads += 1;
         Ok(())
     }
@@ -370,7 +416,7 @@ impl crate::pocket::PocketHost for TestHost {
         up: &[f32],
         _: &[f32],
         _: usize,
-    ) -> Result<(), crate::pocket_shrink::Error> {
+    ) -> Result<(), ToyError> {
         self.seen.uploads += 1;
         if self.seen.saved > 0 {
             // after a save the rows are as written, each rounded its own way
@@ -387,7 +433,7 @@ impl crate::pocket::PocketHost for TestHost {
 }
 
 impl crate::pocket_load::PocketLoadHost for TestHost {
-    type Error = crate::pocket_shrink::Error;
+    type Error = ToyError;
 
     fn layout(&self) -> Layout {
         let mut every = Layers::empty();
@@ -397,7 +443,7 @@ impl crate::pocket_load::PocketLoadHost for TestHost {
         Layout::from_experts(D, 128, LAYERS, every)
     }
 
-    fn pocket_read(&mut self, _: usize, _: &mut [f32], _: &mut [f32]) -> Result<usize, crate::pocket_shrink::Error> {
+    fn pocket_read(&mut self, _: usize, _: &mut [f32], _: &mut [f32]) -> Result<usize, ToyError> {
         Ok(0)
     }
 
@@ -407,13 +453,13 @@ impl crate::pocket_load::PocketLoadHost for TestHost {
         _: &mut [f32],
         _: &mut [f32],
         _: &mut [f32],
-    ) -> Result<usize, crate::pocket_shrink::Error> {
+    ) -> Result<usize, ToyError> {
         Ok(0)
     }
 }
 
 impl crate::pocket_save::PocketSaveHost for TestHost {
-    type Error = crate::pocket_shrink::Error;
+    type Error = ToyError;
 
     fn save_begin(&mut self) {
         if let Some(dir) = &self.seen.dir {
@@ -433,7 +479,7 @@ impl crate::pocket_save::PocketSaveHost for TestHost {
         _: usize,
         up: &mut [f32],
         _: &mut [f32],
-    ) -> Result<usize, crate::pocket_shrink::Error> {
+    ) -> Result<usize, ToyError> {
         self.seen.saved += 1;
         self.seen.written = written.to_vec();
         self.write_image(&[], up)?;
@@ -447,7 +493,7 @@ impl crate::pocket_save::PocketSaveHost for TestHost {
         gate: &mut [f32],
         up: &mut [f32],
         _: &mut [f32],
-    ) -> Result<usize, crate::pocket_shrink::Error> {
+    ) -> Result<usize, ToyError> {
         self.seen.saved += 1;
         self.seen.written = written.to_vec();
         self.write_image(gate, up)?;
@@ -466,7 +512,7 @@ impl crate::pocket_save::PocketSaveHost for TestHost {
 impl Host for TestHost {
     type Trainer = Toy;
 
-    fn trainer(&mut self) -> Result<Toy, crate::pocket_shrink::Error> {
+    fn trainer(&mut self) -> Result<Toy, ToyError> {
         Ok(Toy::new())
     }
 
@@ -478,7 +524,7 @@ impl Host for TestHost {
         64
     }
 
-    fn codes(&mut self, _layer: usize) -> Result<crate::editor::Codes<'_>, crate::pocket_shrink::Error> {
+    fn codes(&mut self, _layer: usize) -> Result<crate::editor::Codes<'_>, ToyError> {
         Ok(crate::editor::Codes {
             words: &mut [],
             scales: &[],
@@ -496,15 +542,15 @@ impl Host for TestHost {
         _: &[f32],
         _: &[f32],
         _: f32,
-    ) -> Result<usize, crate::pocket_shrink::Error> {
+    ) -> Result<usize, ToyError> {
         Ok(0)
     }
 
-    fn commit(&mut self, _layer: usize) -> Result<(), crate::pocket_shrink::Error> {
+    fn commit(&mut self, _layer: usize) -> Result<(), ToyError> {
         Ok(())
     }
 
-    fn write(&mut self, _t: &mut Toy, _ranks: usize) -> Result<usize, crate::pocket_shrink::Error> {
+    fn write(&mut self, _t: &mut Toy, _ranks: usize) -> Result<usize, ToyError> {
         Ok(0)
     }
 }
@@ -634,4 +680,123 @@ fn a_pocket_lesson_over_a_stand_in_gated_swiglu_host() {
 #[test]
 fn a_swiglu_lesson_uses_the_identical_judged_save_gate() {
     run(families::QWEN3_5);
+}
+
+fn save_failure(family: Family, partial: bool) {
+    let dir = std::env::temp_dir().join(format!(
+        "tf-host-save-{}-{partial}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a temp folder");
+    let mut host = TestHost {
+        seen: Seen::new(Some(dir.to_str().expect("a path").to_string())),
+        family,
+    };
+    let mut t = Toy::new();
+    let mut l: Learner<Toy> = Learner::new();
+    let train_ids: Vec<Vec<u32>> = (0..6).map(|k| qa(7, k)).collect();
+    let held_ids: Vec<Vec<u32>> = (0..2).map(|k| qa(7, 10 + k)).collect();
+    fn ex(ids: &[u32]) -> Example<'_> {
+        Example {
+            ids,
+            start: 5,
+            decide: 4,
+            ..Example::default()
+        }
+    }
+    let train: Vec<Example<'_>> = train_ids.iter().map(|v| ex(v)).collect();
+    let held: Vec<Example<'_>> = held_ids.iter().map(|v| ex(v)).collect();
+    l.begin(
+        &mut t,
+        &mut host,
+        &family,
+        Lesson {
+            train: train.clone(),
+            held: held.clone(),
+            ..Lesson::default()
+        },
+    )
+    .expect("began");
+    let mut graph_learned = false;
+    let mut steps = 0;
+    loop {
+        let s = l.step(&mut t, &mut host, &family);
+        if let Some(crate::learner::Report::Learned { recalled, .. }) = s.report {
+            graph_learned = recalled;
+        }
+        if s.done {
+            break;
+        }
+        steps += 1;
+        assert!(steps < 10_000);
+    }
+    assert!(graph_learned && l.kept_rounds > 0 && l.pocketed);
+    let accepted = state(&l.pockets);
+    host.seen.fail_save = if partial {
+        FailSave::Partial
+    } else {
+        FailSave::Before
+    };
+    l.begin(
+        &mut t,
+        &mut host,
+        &family,
+        Lesson {
+            save: true,
+            ..Lesson::default()
+        },
+    )
+    .expect("save began");
+    let failed = l.step(&mut t, &mut host, &family);
+    assert!(failed.done);
+    assert!(matches!(failed.report, Some(crate::learner::Report::Failed(_))));
+    assert_eq!(accepted, state(&l.pockets));
+    assert!(graph_learned && failed.stale);
+    assert_eq!(partial, host.seen.partial);
+    assert!(tensorfold_core::save_guard::check(&dir).is_err());
+    assert!(l
+        .begin(
+            &mut t,
+            &mut host,
+            &family,
+            Lesson {
+                train: train.clone(),
+                held: held.clone(),
+                ..Lesson::default()
+            }
+        )
+        .is_err());
+    host.seen.fail_save = FailSave::None;
+    l.begin(
+        &mut t,
+        &mut host,
+        &family,
+        Lesson {
+            save: true,
+            ..Lesson::default()
+        },
+    )
+    .expect("save began");
+    let repaired = l.step(&mut t, &mut host, &family);
+    assert!(repaired.done && repaired.report.is_none() && !repaired.stale);
+    assert_eq!(accepted, state(&l.pockets));
+    tensorfold_core::save_guard::check(&dir).expect("the guard is clear");
+    let disk = std::fs::read(dir.join("saved.bin")).expect("the saved image");
+    assert_eq!(host.seen.disk.to_ne_bytes().as_slice(), disk.as_slice());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_writer_error_before_the_write_preserves_the_accepted_lesson() {
+    for family in [families::QWEN4_EXP, families::QWEN3_5] {
+        save_failure(family, false);
+    }
+}
+
+#[test]
+fn a_partial_save_preserves_the_accepted_lesson_and_retry_reconciles_disk() {
+    for family in [families::QWEN4_EXP, families::QWEN3_5] {
+        save_failure(family, true);
+    }
 }

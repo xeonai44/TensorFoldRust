@@ -7715,3 +7715,11 @@ Gate: living 86 / 0, workspace 2761 / 0, strict all-target clippy clean, check c
 `living/host_test.zig` → `crates/living/src/host_test.rs` (a test-only module): a stand-in `Toy` trainer (a fixed four-span pass array, row-hash normalized inputs, mutable scratch), a `TestHost` over one family with its save/pocket/load hooks, and three mirrored lessons (relu2, gated SwiGLU, dense SwiGLU) that run begin → advance to a verdict → placed neurons → `asWritten` idempotence → a real save with every learning layer handed over and the gate rows checked. The allocation-failure walk is not portable (Rust has no failing allocator).
 
 Gate: living 89 / 0, workspace 2764 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-seventy-seventh tranche of the synced census -- the failure path and the save recovery)
+
+`living/learner.zig`'s failure handling → `crates/living/src/learner.rs`: `failed` (the site block restored after a step failure, an unkept pocket taken out, a save marked uncertain, the failure reported) and the outer `step` that turns an `advance` error into a reported step and ORs in the whole-mode stale flag.
+
+`living/host_test.zig`'s save-recovery walks → `crates/living/src/host_test.rs`: a writer that fails before the write, and a partial write followed by a retry, over Qwen4-Exp and Qwen3.5 -- the accepted lesson is preserved, the guard blocks new work, the retry reconciles disk, and the saved image matches. The allocation-failure walk is not portable.
+
+Gate: living 91 / 0, workspace 2766 / 0, strict all-target clippy clean, check clean, doc clean.
