@@ -311,7 +311,7 @@ pub fn tap_one<T: Trainer>(
 /// The trainer's refusal.
 pub fn once<T: Trainer>(p: &mut Buffers, t: &mut T) -> Result<bool, T::Error> {
     let per_pass = t.pass_spans().len();
-    let tapping = t.tapping();
+    let tapping = T::TAP_ROWS;
     let Some(first) = p.pick_read(p.at) else {
         p.read.whole = true;
         p.next(Phase::Fit);
@@ -519,6 +519,10 @@ mod tests {
         fn sites_frame(&mut self) {}
 
         fn sites_aim(&mut self, _layer: usize, _dir: &[f32], _weight: f32, _mean: f32) {}
+
+        fn sites_clear(&mut self) {}
+
+        fn set_sketched(&mut self, _rows: usize) {}
 }
 
     /// Upstream's read walk needs the full owner; this one pins the planned
@@ -612,9 +616,7 @@ mod tests {
             &self.spans
         }
 
-        fn tapping(&self) -> bool {
-            true
-        }
+        const TAP_ROWS: bool = true;
 
         fn tap_rows(
             &mut self,
@@ -733,6 +735,10 @@ mod tests {
         fn sites_frame(&mut self) {}
 
         fn sites_aim(&mut self, _layer: usize, _dir: &[f32], _weight: f32, _mean: f32) {}
+
+        fn sites_clear(&mut self) {}
+
+        fn set_sketched(&mut self, _rows: usize) {}
 }
 
     /// Upstream's read walk needs the real trainer; this one pins the pass

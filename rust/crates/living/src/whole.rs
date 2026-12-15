@@ -723,9 +723,8 @@ impl<E: std::error::Error + 'static> std::error::Error for RerouteError<E> {
 /// A new block, zero everywhere, for an edit to be written into; its state as
 /// now is what an undo comes back to.
 ///
-/// Upstream: `whole.zig:284  fn openEmpty`. Public until `begin` lands.
-pub fn open_empty<T: Trainer>(l: &mut Learner<T>) -> Result<(), T::Error> {
-    let t = l.trainer.as_mut().expect("the trainer is ready");
+/// Upstream: `whole.zig:284  fn openEmpty`.
+pub fn open_empty<T: Trainer>(l: &mut Learner<T>, t: &mut T) -> Result<(), T::Error> {
     let c = l.choice.as_mut().expect("a choice");
     c.coef.fill(0.0);
     t.sites_open(&c.coef)?;
@@ -808,6 +807,83 @@ where
         done: false,
         ..Default::default()
     })
+}
+
+/// Why beginning a whole lesson failed.
+///
+/// Upstream: `whole.zig:101  begin`'s error set.
+#[derive(Debug)]
+pub enum WholeBeginError<E> {
+    /// The pocket load's refusal.
+    Load(LoadError<E>),
+    /// The trainer's refusal.
+    Trainer(E),
+    /// The edit's start.
+    Edit(EditError),
+}
+
+impl<E: fmt::Display> fmt::Display for WholeBeginError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WholeBeginError::Load(e) => write!(f, "{e}"),
+            WholeBeginError::Trainer(e) => write!(f, "{e}"),
+            WholeBeginError::Edit(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for WholeBeginError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            WholeBeginError::Load(e) => Some(e),
+            WholeBeginError::Trainer(e) => Some(e),
+            WholeBeginError::Edit(e) => Some(e),
+        }
+    }
+}
+
+/// A new whole lesson begun, from a copy of its own.
+///
+/// Upstream: `whole.zig:101  pub fn begin`.
+///
+/// # Errors
+/// The pocket's load, the trainer's refusal, or the edit's start.
+pub fn begin<T, H>(
+    l: &mut Learner<T>,
+    lesson: &crate::lesson_examples::OwnedLesson,
+    t: &mut T,
+    host: &mut H,
+    family: &Family,
+) -> Result<(), WholeBeginError<<H as PocketHost>::Error>>
+where
+    T: crate::pocket::LessonTrainer,
+    H: Host<Trainer = T> + PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+{
+    l.extra.clear();
+    l.owned = lesson.clone();
+    l.answers.clear();
+    l.answers.extend_from_slice(&l.owned.train);
+    l.answers.extend_from_slice(&l.owned.think);
+    match l.method {
+        Method::Probe => {
+            let answers: Vec<crate::lesson_examples::Example<'_>> =
+                l.answers.iter().map(crate::lesson_examples::Owned::as_example).collect();
+            let held: Vec<crate::lesson_examples::Example<'_>> = l
+                .owned
+                .held
+                .iter()
+                .map(crate::lesson_examples::Owned::as_example)
+                .collect();
+            l.probe.begin(t, &answers, &held);
+            l.phase = crate::learner::Phase::Probe;
+        }
+        Method::Pocket => start_pocket(l, host, family).map_err(WholeBeginError::Load)?,
+        Method::Edit => {
+            open_empty(l, t).map_err(WholeBeginError::Trainer)?;
+            start_edit(l).map_err(WholeBeginError::Edit)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether the device lacks a put-back the pocket holds: replies are
@@ -1022,6 +1098,10 @@ mod tests {
         fn sites_frame(&mut self) {}
 
         fn sites_aim(&mut self, _layer: usize, _dir: &[f32], _weight: f32, _mean: f32) {}
+
+        fn sites_clear(&mut self) {}
+
+        fn set_sketched(&mut self, _rows: usize) {}
 }
         let mut l: Learner<Never> = Learner::new();
         assert!(!stale(&l));

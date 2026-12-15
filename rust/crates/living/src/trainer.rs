@@ -29,10 +29,8 @@ pub trait Trainer: PackedTrainer {
     /// The pass spans, one a sequence.
     fn pass_spans(&self) -> &[Span];
 
-    /// Whether the trainer can tap rows.
-    fn tapping(&self) -> bool {
-        false
-    }
+    /// Whether the trainer can tap rows (Zig's `@hasDecl(tapRows)`).
+    const TAP_ROWS: bool = false;
 
     /// The normalized rows a tap reads: `want`'s rows over `moe`'s layers.
     ///
@@ -147,4 +145,10 @@ pub trait Trainer: PackedTrainer {
 
     /// Aims layer `layer`'s router at `dir`, with `weight` and `mean`.
     fn sites_aim(&mut self, layer: usize, dir: &[f32], weight: f32, mean: f32);
+
+    /// Clears the site block.
+    fn sites_clear(&mut self);
+
+    /// Sets the rows sketched so far.
+    fn set_sketched(&mut self, rows: usize);
 }

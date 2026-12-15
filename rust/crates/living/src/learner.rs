@@ -731,6 +731,140 @@ impl<T: Trainer> Learner<T> {
         Ok(())
     }
 
+    /// Starts a lesson's round.
+    ///
+    /// Upstream: `learner.zig:154  pub fn begin`.
+    ///
+    /// # Errors
+    /// A correction on a host that cannot place, a reroute or continuation with nothing open, a
+    /// full learned change, an unreadable example, or the trainer's refusal.
+    pub fn begin<H>(
+        &mut self,
+        t: &mut T,
+        host: &mut H,
+        family: &crate::family::Family,
+        lesson: crate::lesson_examples::Lesson<'_>,
+    ) -> Result<(), BeginError<<H as crate::pocket::PocketHost>::Error>>
+    where
+        T: crate::pocket::LessonTrainer,
+        H: crate::host::Host<Trainer = T>
+            + crate::pocket::PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+    {
+        debug_assert_eq!(self.phase, Phase::Idle);
+        if self.trainer.is_some() {
+            if lesson.save {
+                crate::whole::heal_live(self, host, family).map_err(BeginError::Heal)?;
+            } else {
+                crate::whole::heal(self, host, family).map_err(BeginError::Heal)?;
+            }
+        }
+        if !lesson.against.is_empty() && !(self.whole && self.method == Method::Pocket) {
+            return Err(BeginError::CorrectionsUnsupported);
+        }
+        self.lesson = OwnedLesson::from(&lesson);
+        if lesson.shrink != crate::lesson_examples::Shrink::None {
+            self.phase = Phase::Shrink;
+            return Ok(());
+        }
+        if lesson.undo {
+            self.phase = Phase::Undo;
+            return Ok(());
+        }
+        if lesson.save {
+            self.phase = Phase::Save;
+            return Ok(());
+        }
+        if lesson.drop {
+            self.phase = Phase::Drop;
+            return Ok(());
+        }
+        if lesson.reroute {
+            if !self.opened && !self.pocketed {
+                return Err(BeginError::NothingToRoute);
+            }
+            self.built = 0;
+            self.phase = Phase::Reroute;
+            return Ok(());
+        }
+        if !lesson.retire.is_empty() || lesson.unretire || !lesson.forget.is_empty() || lesson.unforget
+        {
+            self.ready(host).map_err(BeginError::Host)?;
+            self.phase = Phase::Retire;
+            return Ok(());
+        }
+        if lesson.train.is_empty() {
+            return Ok(());
+        }
+        let taps = <T as crate::trainer::Trainer>::TAP_ROWS;
+        let conversations = taps && self.whole && self.method == Method::Pocket;
+        let kept = crate::lesson_examples::readable(self.lesson.borrow(), conversations, host.max_rows())
+            .map_err(BeginError::Readable)?;
+        self.lesson = OwnedLesson::from(&kept);
+        self.ready(host).map_err(BeginError::Host)?;
+        if self.lesson.more {
+            if self.whole {
+                crate::whole::more(self).map_err(|_| BeginError::NothingToContinue)?;
+                return Ok(());
+            }
+            if !self.opened {
+                return Err(BeginError::NothingToContinue);
+            }
+            self.start(t).map_err(BeginError::Host)?;
+            return Ok(());
+        }
+        let train = self.lesson.train.clone();
+        self.settle_last(t, &train.iter().map(Owned::as_example).collect::<Vec<_>>());
+        {
+            let rank = t.sites_rank();
+            if rank + crate::learn_shape::BLOCK > crate::learn_shape::MAX_RANK {
+                return Err(BeginError::LearnedChangeFull);
+            }
+            t.sites_clear();
+            t.set_sketched(0);
+        }
+        self.built = 0;
+        self.bits.clear();
+        self.seen.clear();
+        self.routing.clear();
+        for side in &mut self.asks {
+            for rows in side {
+                rows.clear();
+            }
+        }
+        self.keeps.clear();
+        self.topic = false;
+        if self.whole {
+            let lesson = self.lesson.clone();
+            return crate::whole::begin(self, &lesson, t, host, family).map_err(BeginError::Whole);
+        }
+        self.answers.clear();
+        self.answers.extend_from_slice(&self.lesson.train);
+        self.answers.extend_from_slice(&self.lesson.think);
+        self.phase = Phase::Build;
+        let mut routed: Vec<(Owned, Kind)> = Vec::new();
+        for xs in [&self.lesson.train, &self.lesson.think, &self.lesson.held, &self.lesson.asked] {
+            for ex in xs {
+                routed.push((ex.clone(), Kind::Fact));
+            }
+        }
+        for ex in &self.lesson.near {
+            routed.push((ex.clone(), Kind::Near));
+        }
+        for ex in &self.lesson.unasked {
+            routed.push((ex.clone(), Kind::Swap));
+        }
+        for xs in [&self.lesson.keep, &self.replay] {
+            for ex in xs {
+                routed.push((ex.clone(), Kind::Other));
+            }
+        }
+        for (ex, kind) in routed {
+            let ex = ex.as_example();
+            self.routes(&ex, kind);
+        }
+        Ok(())
+    }
+
     /// A taken question: a topic lesson keeps its answer for the next round;
     /// a strict one refits its router without it.
     ///
@@ -1109,6 +1243,56 @@ impl<E: std::error::Error + 'static> std::error::Error for BuildError<E> {
     }
 }
 
+/// Why a lesson could not begin.
+///
+/// Upstream: `learner.zig:154  begin`'s error set.
+#[derive(Debug)]
+pub enum BeginError<E> {
+    /// The pocket's heal.
+    Heal(crate::whole::HealError<E>),
+    /// A correction the host cannot place.
+    CorrectionsUnsupported,
+    /// A reroute with nothing open.
+    NothingToRoute,
+    /// More of a lesson with nothing open.
+    NothingToContinue,
+    /// The learned change is full.
+    LearnedChangeFull,
+    /// The lesson could not be read.
+    Readable(crate::lesson_examples::Error),
+    /// The whole lesson's start.
+    Whole(crate::whole::WholeBeginError<E>),
+    /// The trainer's refusal.
+    Host(E),
+}
+
+impl<E: fmt::Display> fmt::Display for BeginError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BeginError::Heal(e) => write!(f, "{e}"),
+            BeginError::CorrectionsUnsupported => f.write_str("corrections unsupported"),
+            BeginError::NothingToRoute => f.write_str("nothing to route"),
+            BeginError::NothingToContinue => f.write_str("nothing to continue"),
+            BeginError::LearnedChangeFull => f.write_str("learned change full"),
+            BeginError::Readable(e) => write!(f, "{e}"),
+            BeginError::Whole(e) => write!(f, "{e}"),
+            BeginError::Host(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for BeginError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            BeginError::Heal(e) => Some(e),
+            BeginError::Readable(e) => Some(e),
+            BeginError::Whole(e) => Some(e),
+            BeginError::Host(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
 /// Why a phase step failed.
 ///
 /// Upstream: `learner.zig`'s error set over every phase.
@@ -1388,6 +1572,10 @@ mod tests {
         fn sites_frame(&mut self) {}
 
         fn sites_aim(&mut self, _layer: usize, _dir: &[f32], _weight: f32, _mean: f32) {}
+
+        fn sites_clear(&mut self) {}
+
+        fn set_sketched(&mut self, _rows: usize) {}
 }
         let mut l: Learner<Never> = Learner::new();
         // the Never trainer is only a type witness
@@ -1531,6 +1719,10 @@ mod tests {
         fn sites_frame(&mut self) {}
 
         fn sites_aim(&mut self, _layer: usize, _dir: &[f32], _weight: f32, _mean: f32) {}
+
+        fn sites_clear(&mut self) {}
+
+        fn set_sketched(&mut self, _rows: usize) {}
 }
 
     /// The build script runs its phases and opens the block.

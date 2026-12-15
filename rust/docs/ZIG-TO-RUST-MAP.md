@@ -7657,3 +7657,9 @@ Gate: living 77 / 0, workspace 2752 / 0, strict all-target clippy clean, check c
 The trainer is threaded explicitly through the learner and whole helpers (`recalled`/`recalls`, `probe_once`, `edit_once`, `fold_open`, `save`, `settle`, `reroute`), `Host` gains `write` (the routed block into the model's shards), and `living/learner.zig`'s `rerouteOnce`, `learner_save.once` and `advance` land: every phase dispatches to its unit (the undo and drop branches trying the whole undo first), with an `AdvanceError<E>` joining the sub-errors and implementing `Error`.
 
 Gate: workspace 2752 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-sixty-eighth tranche of the synced census -- the lesson begins)
+
+`living/trainer.rs` gains the tap capability as a const (Zig's `@hasDecl`) and the site clear and sketch count; `living/host.rs` gains the row cap. `living/whole.zig`'s `begin` → `crates/living/src/whole.rs` (own the lesson, the answers from train and think, then the probe, pocket or edit branch). `living/learner.zig`'s `begin` → `crates/living/src/learner.rs`: heal first, refuse a correction the driver cannot place, route the control flags into phases, read the lesson, ready the trainer, handle a continuation, settle the previous lesson, clear the routing state, then the whole-mode begin or the routed build phase with its `routes` wiring; a `BeginError<E>` joins the sub-errors and implements `Error`. The host walk begins a real lesson and reaches the pocket phase.
+
+Gate: living 77 / 0, workspace 2752 / 0, strict all-target clippy clean, check clean, doc clean.

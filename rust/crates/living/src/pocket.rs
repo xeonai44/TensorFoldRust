@@ -1519,6 +1519,10 @@ mod tests {
         fn sites_frame(&mut self) {}
 
         fn sites_aim(&mut self, _layer: usize, _dir: &[f32], _weight: f32, _mean: f32) {}
+
+        fn sites_clear(&mut self) {}
+
+        fn set_sketched(&mut self, _rows: usize) {}
 }
 
     impl crate::pocket_values::ValueTrainer for LessonFake {
