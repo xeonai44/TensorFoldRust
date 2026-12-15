@@ -28,6 +28,9 @@ pub trait Host:
     /// The served model's layer count.
     fn layers(&self) -> usize;
 
+    /// The rows one pass reads at most.
+    fn max_rows(&self) -> usize;
+
     /// Layer `layer`'s codes.
     ///
     /// # Errors
@@ -256,7 +259,33 @@ mod tests {
         fn sites_frame(&mut self) {}
 
         fn sites_aim(&mut self, _layer: usize, _dir: &[f32], _weight: f32, _mean: f32) {}
+
+        fn sites_clear(&mut self) {}
+
+        fn set_sketched(&mut self, _rows: usize) {}
 }
+
+    impl crate::pocket::LessonTrainer for FakeTrainer {
+        fn count(&self) -> crate::pocket_clock::Count {
+            crate::pocket_clock::Count { passes: 0, rows: 0 }
+        }
+    }
+
+    impl crate::pocket_values::ValueTrainer for FakeTrainer {
+        fn push_at(&self, _i: usize, _key: usize, _layer: usize) -> &[f32] {
+            &[]
+        }
+
+        fn delta_at(&mut self, _i: usize, _key: usize, _layer: usize) -> &mut [f32] {
+            &mut []
+        }
+
+        fn gate_at(&self, _layer: usize, _row: usize) -> f32 {
+            0.0
+        }
+
+        fn set_from(&mut self, _from: &[u32]) {}
+    }
 
     #[derive(Default)]
     struct Fake {
@@ -354,6 +383,10 @@ mod tests {
             3
         }
 
+        fn max_rows(&self) -> usize {
+            4096
+        }
+
         fn codes(&mut self, _layer: usize) -> Result<Codes<'_>, ()> {
             Ok(Codes {
                 words: &mut self.words,
@@ -427,6 +460,40 @@ mod tests {
         l.trainer = Some(t);
         let mut t = l.trainer.take().expect("the trainer is ready");
         crate::whole::reroute(&mut l, &mut t, &mut h, &crate::families::QWEN4_EXP).expect("rerouted");
+        l.trainer = Some(t);
+
+        // and a whole lesson begins on the pocket method
+        l.method = crate::whole::Method::Pocket;
+        let mut t = l.trainer.take().expect("the trainer is ready");
+        crate::whole::begin(
+            &mut l,
+            &crate::lesson_examples::OwnedLesson::default(),
+            &mut t,
+            &mut h,
+            &crate::families::QWEN4_EXP,
+        )
+        .expect("began");
+        assert_eq!(l.phase, crate::learner::Phase::Pocket);
+
+        // the learner's own begin over a lesson
+        l.phase = crate::learner::Phase::Idle;
+        let ids = [1u32, 2, 3];
+        let ex = crate::lesson_examples::Example {
+            ids: &ids,
+            start: 2,
+            decide: 1,
+            subject: 1,
+            ..Default::default()
+        };
+        let lesson = crate::lesson_examples::Lesson {
+            train: vec![ex],
+            steps: 1,
+            ..Default::default()
+        };
+        l.begin(&mut t, &mut h, &crate::families::QWEN4_EXP, lesson)
+            .expect("began");
+        assert_eq!(l.phase, crate::learner::Phase::Pocket);
+        assert_eq!(l.answers.len(), 1);
         l.trainer = Some(t);
         assert_eq!(l.phase, crate::learner::Phase::Pocket);
         assert!(l.pocketed);
