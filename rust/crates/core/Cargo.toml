@@ -17,6 +17,11 @@ tokenizers.workspace = true
 minijinja.workspace = true
 indexmap = "2"
 ruzstd = "0.9"
+flate2.workspace = true
+crc32fast = "=1.5.2"
+
+[dev-dependencies]
+base64 = "0.22"
 
 # The core Metal kernel modules (frags, moe_route, affine_mm) bind the Metal
 # host layer, which exists on macOS alone — the same target gate upstream's
