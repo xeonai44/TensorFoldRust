@@ -1488,11 +1488,33 @@ mod tests {
 
         fn attach(&mut self) {}
 
-        fn sites_needs(&mut self) -> &mut [u32] {
-            &mut []
+        fn sites_needs(&self) -> &[f32] {
+            &[]
         }
 
+        fn clear_site_need(&mut self, _block: usize) {}
+
         fn sites_close(&mut self) {}
+
+        fn sites_rank(&self) -> usize {
+            0
+        }
+
+        fn sites_restore(&mut self) {}
+
+        fn sites_keep(&mut self) {}
+
+        fn sites_open(&mut self, _coef: &[f32]) -> Result<(), ()> {
+            Ok(())
+        }
+
+        fn score(&self) -> &[f32] {
+            &[]
+        }
+
+        fn projected(&self, _layer: usize, _row: usize) -> &[f32] {
+            &[]
+        }
 }
 
     impl crate::pocket_values::ValueTrainer for LessonFake {

@@ -7595,3 +7595,11 @@ Gate: living 73 / 0, workspace 2748 / 0, strict all-target clippy clean, check c
 `living/learner.zig`'s state → `crates/living/src/learner.rs`: the learner holds the probe and the editor state, so the whole flow's probe and edit branches have their owners.
 
 Gate: living 73 / 0, workspace 2748 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fifty-eighth tranche of the synced census -- the learner's routing)
+
+`living/trainer.rs` gains the site surface the routing reads (`sites_rank`, `sites_restore`, `sites_keep`, `sites_open`, `score`, `projected`) and splits the site needs into a shared read and a `clear_site_need`, so a latch can read scores and needs at once.
+
+`living/learner.zig`'s routing → `crates/living/src/learner.rs`: `kept_lessons` (every block before the open one acting), `earlier` (a reply's latched lessons), `pass` (the routed pass that latches a prompt's acting lessons on its first read), `routes` (each prompt cut after its decision row, once) and `ask` (a prompt's decision row projected along the candidates), with the learner's own four kinds (fact, near, swap, other) distinct from the fit's read-row kinds. The port adds a walk over the pass and the routed rows.
+
+Gate: living 74 / 0, workspace 2749 / 0, strict all-target clippy clean, check clean, doc clean.
