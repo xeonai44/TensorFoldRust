@@ -7551,3 +7551,9 @@ Gate: living 69 / 0, workspace 2744 / 0, strict all-target clippy clean, check c
 `living/learner.zig`'s state → `crates/living/src/learner.rs`: `Learner<T: Trainer>` with its owned example lists (replay and their lessons, live, last, keeps, answers, extra, stay, plain), the plan and its `Turn`, `Asked`, the round bookkeeping, routing maps, method and whole flags, and its `Buffers` pocket owner; `Default` (whole unless `TF_SLIDE_ROUTED`), `new` and `abort`. The open lesson, its owned copy, the probe and the edit state follow with the host seams. The port adds a walk over the defaults and abort.
 
 Gate: living 70 / 0, workspace 2745 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fifty-first tranche of the synced census -- the owned lesson)
+
+`living/lesson_examples.zig`'s lesson → `crates/living/src/lesson_examples.rs`: `OwnedLesson` mirroring every field, with `From<&Lesson>` owning each example and `borrow()` handing the same view back. `Learner` keeps the open lesson and its copied edit lesson as `OwnedLesson`, so the flow can outlive a request. The port adds a walk round-tripping a lesson with every example list, the retire/forget pairs and the shrink flag.
+
+Gate: living 71 / 0, workspace 2746 / 0, strict all-target clippy clean, check clean, doc clean.
