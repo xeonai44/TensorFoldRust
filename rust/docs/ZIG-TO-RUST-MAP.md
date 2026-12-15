@@ -7681,3 +7681,11 @@ Gate: living 78 / 0, workspace 2753 / 0, strict all-target clippy clean, check c
 `living/pocket_shrink_test.zig` → `crates/living/src/pocket_shrink.rs`'s tests: a staged removal restored bit for bit (checked by the pocket digest), then kept -- the taken list, per-slot counts, the older learned record, the zeroed up and kept down rows -- and an undo restoring counts and metadata exactly; and an upload failure leaving the removal pending and recoverable, the undo failing with it and healing once the host recovers. The owner gained its `mark` wrapper (refusing a pending shrink or unresolved put-back) with `MarkError`, as upstream's `Pocket.mark` does. Both upstream walks pass first try.
 
 Gate: living 80 / 0, workspace 2755 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-seventy-second tranche of the synced census -- the round walks)
+
+`living/pocket_round_test.zig` → `crates/living/src/{affine,pocket_round}.rs`'s tests: the learned fixed point at checkpoint widths (offset rows, the double rounding moving, then eight more rounds bit-identical, and a real save through a rounding host), 20,000 random affine groups per family proving the ordinary encoder is a bit-stable fixed point within the half-step plus endpoint error, and exponent seams, subnormals and finite overflow (stable round-trips; `layer` and `slot` refusing an `f32::MAX` pocket with `NonFinitePocket`).
+
+Along the way the save host takes its buffers mutably, as upstream does, so `save` really detects a writer that changed the rows -- the upstream mismatch checks are restored in both the plain and SwiGLU paths.
+
+Gate: living 83 / 0, workspace 2758 / 0, strict all-target clippy clean, check clean, doc clean.

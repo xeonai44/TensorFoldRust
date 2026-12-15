@@ -452,11 +452,11 @@ mod tests {
 
     impl Trainer for Plain {
         const TAP_ROWS: bool = false;
-    }
+}
 
     impl Trainer for Tapping {
         const TAP_ROWS: bool = true;
-    }
+}
 
     /// Upstream: `lesson_examples.zig:149  test "a learner reads prompts in a
     /// conversation only through its trainer's taps, and only in a pocket

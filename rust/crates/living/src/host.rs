@@ -357,8 +357,8 @@ mod tests {
             &mut self,
             _layers: &[usize],
             _neurons: usize,
-            _up: &[f32],
-            _down: &[f32],
+            _up: &mut [f32],
+            _down: &mut [f32],
         ) -> Result<usize, ()> {
             Ok(7)
         }
@@ -367,9 +367,9 @@ mod tests {
             &mut self,
             _layers: &[usize],
             _neurons: usize,
-            _gate: &[f32],
-            _up: &[f32],
-            _down: &[f32],
+            _gate: &mut [f32],
+            _up: &mut [f32],
+            _down: &mut [f32],
         ) -> Result<usize, ()> {
             Ok(9)
         }
@@ -438,7 +438,11 @@ mod tests {
         assert_eq!(used, 2);
         assert_eq!(up, [1.0; 8]);
         h.pocket(0, &up, &down, 2).expect("uploaded");
-        assert_eq!(h.pocket_save(&[0], 2, &up, &down).expect("saved"), 7);
+        assert_eq!(
+            h.pocket_save(&[0], 2, &mut up.clone(), &mut down.clone())
+                .expect("saved"),
+            7
+        );
         h.commit(0).expect("committed");
         assert_eq!(h.committed, 1);
         assert_eq!(<Fake as Host>::codes(&mut h, 0).expect("codes").scales.len(), 2);

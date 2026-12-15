@@ -247,4 +247,157 @@ mod tests {
         as_written(&mut p, &mut Host, &family).expect("written");
         assert_ne!(p.up, before);
     }
+
+    struct RoundHost {
+        family: crate::family::Family,
+    }
+
+    impl crate::pocket_save::PocketSaveHost for RoundHost {
+        type Error = ();
+
+        fn pocket_save(
+            &mut self,
+            layers: &[usize],
+            neurons: usize,
+            up: &mut [f32],
+            down: &mut [f32],
+        ) -> Result<usize, ()> {
+            let n = up.len() / layers.len();
+            for j in 0..layers.len() {
+                crate::shards::round(
+                    &self.family,
+                    n / neurons,
+                    &mut [&mut up[j * n..][..n]],
+                    &mut down[j * n..][..n],
+                )
+                .expect("rounded");
+            }
+            Ok(1)
+        }
+
+        fn pocket_save_swiglu(
+            &mut self,
+            layers: &[usize],
+            neurons: usize,
+            gate: &mut [f32],
+            up: &mut [f32],
+            down: &mut [f32],
+        ) -> Result<usize, ()> {
+            let n = up.len() / layers.len();
+            for j in 0..layers.len() {
+                crate::shards::round(
+                    &self.family,
+                    n / neurons,
+                    &mut [&mut gate[j * n..][..n], &mut up[j * n..][..n]],
+                    &mut down[j * n..][..n],
+                )
+                .expect("rounded");
+            }
+            Ok(1)
+        }
+    }
+
+    /// Upstream: `pocket_round_test.zig:31  test "learned fixed point: offset
+    /// rows and output columns survive ordinary saves at checkpoint widths"`.
+    #[test]
+    fn a_learned_layer_is_a_fixed_point_at_checkpoint_widths() {
+        for f in crate::families::ALL {
+            let q = f.quant;
+            let g = q.group;
+            for d in [g, 2688, 4096, 5120] {
+                let swiglu = f.neuron.inputs() == 2;
+                let sharp = f.neuron.sharp;
+                let mut p = Buffers::new(d, f.neurons, 1);
+                p.mode = crate::pocket::Mode::Reply;
+                p.moe.push(0);
+                p.used[0] = f.neurons;
+                let n = f.neurons * d;
+                for i in 0..n {
+                    let x = -1499.9329 + 47.0843 * (i % g) as f32 / (g - 1) as f32;
+                    p.up[i] = if swiglu { x * sharp } else { x };
+                    p.down[i] = 1499.9329 - 47.0843 * ((i / d) % g) as f32 / (g - 1) as f32;
+                    if swiglu {
+                        p.gate[i] = x * sharp;
+                    }
+                }
+                let original = p.up.clone();
+                let down0 = p.down.clone();
+                let gate0 = p.gate.clone();
+                crate::shards::round_slot(&mut p, 0, &f).expect("rounded");
+                let old = p.up.clone();
+                crate::shards::round_slot(&mut p, 0, &f).expect("rounded");
+                assert_ne!(old, p.up, "width {d}");
+                p.up = original;
+                p.down = down0;
+                p.gate = gate0;
+                slot(&mut p, &f, 0).expect("the slot");
+                let up = p.up.clone();
+                let down = p.down.clone();
+                let gate = p.gate.clone();
+                // Ordinary shard rounding includes both power-of-two
+                // conversions, with no tolerance or retry.
+                for _ in 0..8 {
+                    crate::shards::round_slot(&mut p, 0, &f).expect("rounded");
+                    assert_eq!(up, p.up);
+                    assert_eq!(down, p.down);
+                    assert_eq!(gate, p.gate);
+                }
+                let mut host = RoundHost { family: f };
+                assert_eq!(crate::pocket_save::save(&mut p, &mut host, &f).expect("saved"), 1);
+                assert!(!p.saved_mismatch && !p.save_pending);
+                // Rounding may move the fit, but cannot erase the group to
+                // obtain a fixed point.
+                let lo = up.iter().fold(f32::INFINITY, |a, x| a.min(*x));
+                let hi = up.iter().fold(f32::NEG_INFINITY, |a, x| a.max(*x));
+                assert_ne!(lo, hi, "width {d}");
+            }
+        }
+    }
+
+    /// Upstream: `pocket_round_test.zig:139  test "learned fixed point:
+    /// exponent seams subnormals and finite overflow stay safe"`.
+    #[test]
+    fn exponent_seams_subnormals_and_finite_overflow_stay_safe() {
+        use crate::affine;
+        for f in crate::families::ALL {
+            let q = f.quant;
+            let g = q.group;
+            for edges in [
+                [f32::from_bits(0x3f7f_ffff), 1.0],
+                [-1.0, f32::from_bits(0xbf7f_ffff)],
+                [-2.0, f32::from_bits(0xbfff_ffff)],
+                [f32::from_bits(1), f32::from_bits(2)],
+            ] {
+                let values: Vec<f32> = (0..g).map(|i| edges[i % 2]).collect();
+                let mut words = vec![0u32; affine::words_of(q, g)];
+                let mut scales = [0u16; 1];
+                let mut biases = [0u16; 1];
+                affine::quantize_fixed(q, &values, &mut words, &mut scales, &mut biases);
+                let mut once = vec![0f32; g];
+                affine::dequantize(q, &words, &scales, &biases, &mut once);
+                affine::quantize(q, &once, &mut words, &mut scales, &mut biases);
+                let mut again = vec![0f32; g];
+                affine::dequantize(q, &words, &scales, &biases, &mut again);
+                let one: Vec<u32> = once.iter().map(|x| x.to_bits()).collect();
+                let two: Vec<u32> = again.iter().map(|x| x.to_bits()).collect();
+                assert_eq!(one, two);
+            }
+            let mut up = vec![0f32; f.neurons * g];
+            let mut down = vec![0f32; f.neurons * g];
+            let mut gate = vec![0f32; f.neurons * g];
+            up[0] = -f32::MAX;
+            up[1] = f32::MAX;
+            assert!(matches!(
+                layer(&f, g, f.neurons, &mut gate, &mut up, &mut down),
+                Err(RoundError::NonFinitePocket)
+            ));
+            if f.neuron.inputs() == 2 {
+                let mut p = Buffers::new(g, f.neurons, 1);
+                p.up.fill(f32::MAX);
+                p.gate.fill(0.0);
+                p.down.fill(0.0);
+                assert!(matches!(slot(&mut p, &f, 0), Err(RoundError::NonFinitePocket)));
+            }
+        }
+    }
 }

@@ -170,6 +170,90 @@ mod tests {
         }
     }
 
+
+    /// A deterministic stand-in for Zig's seeded PRNG.
+    struct Rng(u64);
+
+    impl Rng {
+        fn float(&mut self) -> f32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 40) as f32) / (1u64 << 24) as f32
+        }
+
+        fn boolean(&mut self) -> bool {
+            self.float() < 0.5
+        }
+
+        fn normal(&mut self) -> f32 {
+            let u1 = self.float().max(f32::MIN_POSITIVE);
+            let u2 = self.float();
+            (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
+        }
+    }
+
+    fn bits(xs: &[f32]) -> Vec<u32> {
+        xs.iter().map(|x| x.to_bits()).collect()
+    }
+
+    /// Upstream: `pocket_round_test.zig:85  test "learned fixed point:
+    /// generated affine groups retain values and packing in the ordinary
+    /// encoder"`.
+    #[test]
+    fn the_affine_groups_are_a_fixed_point() {
+        let mut rng = Rng(1807);
+        for f in crate::families::ALL {
+            let q = f.quant;
+            let g = q.group;
+            for trial in 0..20000 {
+                let spread = 10f32.powf(-38.0 + 70.0 * rng.float());
+                let offset = spread * 256.0 * rng.float() * if rng.boolean() { 1.0 } else { -1.0 };
+                let values: Vec<f32> = (0..g)
+                    .map(|_| match trial % 6 {
+                        0 => spread * rng.normal(),
+                        1 | 2 => offset + spread * rng.normal(),
+                        3 => offset,
+                        4 => {
+                            if rng.boolean() {
+                                -0.0
+                            } else {
+                                0.0
+                            }
+                        }
+                        _ => offset + offset * 2f32.powi(-22) * rng.normal(),
+                    })
+                    .collect();
+                let mut w = vec![0u32; words_of(q, g)];
+                let mut s = [0u16; 1];
+                let mut b = [0u16; 1];
+                quantize_fixed(q, &values, &mut w, &mut s, &mut b);
+                let mut once = vec![0f32; g];
+                dequantize(q, &w, &s, &b, &mut once);
+                let mut w2 = vec![0u32; words_of(q, g)];
+                let mut s2 = [0u16; 1];
+                let mut b2 = [0u16; 1];
+                quantize(q, &once, &mut w2, &mut s2, &mut b2);
+                let mut twice = vec![0f32; g];
+                dequantize(q, &w2, &s2, &b2, &mut twice);
+                assert_eq!(bits(&once), bits(&twice), "trial {trial}");
+                assert_eq!(w, w2);
+                assert_eq!(s, s2);
+                assert_eq!(b, b2);
+                // Endpoint pinning adds at most the grid's bf16 endpoint
+                // error to nearest-code rounding error.
+                let lo = values.iter().fold(f32::INFINITY, |a, x| a.min(*x));
+                let hi = values.iter().fold(f32::NEG_INFINITY, |a, x| a.max(*x));
+                let step = f32of(s[0]);
+                let endpoint = (f32of(b[0]) - lo).abs() + (15.0 * step - (hi - lo)).abs();
+                for (v, x) in values.iter().zip(&once) {
+                    assert!((v - x).abs() <= 0.51 * step + endpoint, "{v} vs {x}");
+                }
+            }
+        }
+    }
+
     /// Upstream: `affine.zig:104  test "living bf16of: the old spelling's bits
     /// on every zero, subnormal, infinity, NaN and tie"`. The random tail uses
     /// a deterministic stand-in for Zig's PRNG.
