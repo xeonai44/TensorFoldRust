@@ -7583,3 +7583,9 @@ Gate: living 73 / 0, workspace 2748 / 0, strict all-target clippy clean, check c
 `living/whole.zig`'s pocket path → `crates/living/src/whole.rs`: `live_replay` (replay minus replaced lessons, filling the live lists), `start_pocket` (the five stay lists, the pocket's lesson, against, reuse and lesson numbers, then its begin with borrowed views), `pocket_once` (the lesson step's end turned into the learner's report), `undo` (the open pocket taken back), `more` (continue an open pocket, or `MoreError::NothingToContinue`), and the owner's replay-lesson list. The whole walk covers `more` and `undo`, and the host walk starts a pocket lesson through the flow.
 
 Gate: living 73 / 0, workspace 2748 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-fifty-sixth tranche of the synced census -- the probe owns its examples)
+
+`living/probe.zig`'s state → `crates/living/src/probe.rs`: the probe keeps its answered and held examples as owned copies, so it carries no lifetime; `begin` copies them in and the step and setup count take short borrowed views. That is what lets the learner hold the probe without a lifetime parameter.
+
+Gate: living 73 / 0, workspace 2748 / 0, strict all-target clippy clean, check clean, doc clean.
