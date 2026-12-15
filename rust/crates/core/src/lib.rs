@@ -147,6 +147,7 @@ pub mod picture;
 pub mod picture_codec;
 pub mod picture_identity;
 pub mod picture_normalize;
+pub mod picture_patches;
 pub mod picture_png;
 pub mod picture_resample;
 pub mod picture_tags;
