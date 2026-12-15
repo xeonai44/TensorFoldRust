@@ -352,6 +352,85 @@ where
     })
 }
 
+/// Why a retire failed.
+///
+/// Upstream: `whole.zig:197  retire`'s error set.
+#[derive(Debug)]
+pub enum RetireError<E> {
+    /// The pocket load's refusal.
+    Load(LoadError<E>),
+    /// The delete's refusal.
+    Forget(forgetting::ForgetError<E>),
+}
+
+impl<E: fmt::Display> fmt::Display for RetireError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RetireError::Load(e) => write!(f, "{e}"),
+            RetireError::Forget(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for RetireError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            RetireError::Load(e) => Some(e),
+            RetireError::Forget(e) => Some(e),
+        }
+    }
+}
+
+/// A replaced fact's neurons zeroed or put back, or a deleted one's; the
+/// next save writes them. None when the lesson is not a pocket's.
+///
+/// Upstream: `whole.zig:197  pub fn retire`.
+///
+/// # Errors
+/// The pocket load's or the delete's refusal.
+pub fn retire<T: Trainer, H: Host<Trainer = T>>(
+    l: &mut Learner<T>,
+    host: &mut H,
+    family: &Family,
+    lesson: &crate::lesson_examples::OwnedLesson,
+) -> Result<Option<crate::learner::Step>, RetireError<<H as PocketHost>::Error>>
+where
+    <H as PocketHost>::Error: fmt::Display,
+{
+    if l.method != Method::Pocket {
+        return Ok(None);
+    }
+    if !lesson.forget.is_empty() || lesson.unforget {
+        let n = if lesson.unforget {
+            forgetting::unforget(&mut l.pockets, host, family).map_err(RetireError::Forget)?
+        } else {
+            forgetting::forget(&mut l.pockets, host, family, &lesson.forget)
+                .map_err(RetireError::Forget)?
+        };
+        return Ok(Some(crate::learner::Step {
+            done: true,
+            changed: n > 0,
+            report: Some(crate::learner::Report::Learned {
+                recalled: n > 0,
+                steps: n as u32,
+                loss: 0.0,
+                candidate: false,
+            }),
+            stale: false,
+        }));
+    }
+    if lesson.unretire {
+        l.pockets.unretire(host, family).map_err(RetireError::Load)?;
+    } else {
+        l.pockets.retire(host, family, &lesson.retire).map_err(RetireError::Load)?;
+    }
+    Ok(Some(crate::learner::Step {
+        done: true,
+        changed: true,
+        ..Default::default()
+    }))
+}
+
 /// Whether the device lacks a put-back the pocket holds: replies are
 /// refused until [`heal`] lands it.
 ///
@@ -634,5 +713,16 @@ mod tests {
         assert!(step.done);
         assert!(matches!(step.report, Some(crate::learner::Report::Failed(_))));
         assert_eq!(l.phase, crate::learner::Phase::Idle);
+
+        // no held answer comes back through a trainer that never recalls
+        assert!(!l.recalls(&[], false).expect("nothing held"));
+        let ids = [1u32, 2, 3];
+        let ex = crate::lesson_examples::Example {
+            ids: &ids,
+            ..Default::default()
+        };
+        assert!(!l
+            .recalls(&[crate::lesson_examples::Owned::from(&ex)], false)
+            .expect("not recalled"));
     }
 }
