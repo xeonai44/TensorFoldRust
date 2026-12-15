@@ -5,6 +5,7 @@
 //! follows with the host seams.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 
 use crate::choice::Choice;
 use crate::lesson_examples::{Owned, OwnedLesson};
@@ -14,6 +15,17 @@ use crate::learn_shape::BLOCK;
 use crate::lesson_examples::own;
 use crate::trainer::Trainer;
 use crate::whole::Method;
+
+/// Steps between held-out checks.
+///
+/// Upstream: `learner.zig:40  const check_every`.
+const CHECK_EVERY: usize = 20;
+
+/// Fact answers whose gradients one Adam step takes together (a plain one
+/// and a thinking one).
+///
+/// Upstream: `learner.zig:41  const per_step`.
+const PER_STEP: u32 = 2;
 
 /// Of a lesson's answers, its first join the replay, so every fact keeps
 /// some.
@@ -482,6 +494,66 @@ impl<T: Trainer> Learner<T> {
         }
     }
 
+    /// One planned step: a pass in gradient mode, or the last one in learn
+    /// mode followed by Adam and a held-out check.
+    ///
+    /// Upstream: `learner.zig:476  fn stepOnce`.
+    ///
+    /// # Errors
+    /// A non-finite loss, or the trainer's refusal.
+    pub fn step_once(&mut self, t: &mut T) -> Result<Step, LessonError<T::Error>> {
+        let turn = self.plan[self.at].clone();
+        let mode = if turn.last {
+            crate::train_mode::Mode::Learn
+        } else {
+            crate::train_mode::Mode::Grad
+        };
+        let loss = {
+            let ex = turn.ex.as_example();
+            self.pass(t, &ex, mode, true).map_err(LessonError::Trainer)?
+        };
+        if !loss.is_finite() {
+            return Err(LessonError::NonfiniteStep);
+        }
+        self.at += 1;
+        if turn.fact {
+            self.loss += loss;
+        }
+        if turn.last {
+            self.done += 1;
+        }
+        if !turn.last {
+            return Ok(Step {
+                done: false,
+                changed: true,
+                ..Default::default()
+            });
+        }
+        let end = self.at == self.plan.len();
+        let back = (self.done as usize % CHECK_EVERY == 0 || end)
+            && self.recalled(true).map_err(LessonError::Trainer)?;
+        if !back && !end {
+            return Ok(Step {
+                done: false,
+                changed: true,
+                ..Default::default()
+            });
+        }
+        self.phase = Phase::Idle;
+        self.kept_rounds += 1;
+        Ok(Step {
+            done: true,
+            changed: true,
+            report: Some(Report::Learned {
+                recalled: back,
+                steps: self.done,
+                loss: self.loss / (self.done * PER_STEP).max(1) as f32,
+                candidate: false,
+            }),
+            stale: false,
+        })
+    }
+
     /// A round's steps from the open block as it is now, which an undo comes
     /// back to.
     ///
@@ -531,6 +603,35 @@ pub enum Phase {
     Pocket,
     Retire,
     Shrink,
+}
+
+/// Why a lesson step failed.
+///
+/// Upstream: `learner.zig`'s error set.
+#[derive(Debug)]
+pub enum LessonError<E> {
+    /// A step's loss was not finite.
+    NonfiniteStep,
+    /// The trainer's refusal.
+    Trainer(E),
+}
+
+impl<E: fmt::Display> fmt::Display for LessonError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LessonError::NonfiniteStep => f.write_str("nonfinite step"),
+            LessonError::Trainer(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for LessonError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            LessonError::Trainer(e) => Some(e),
+            LessonError::NonfiniteStep => None,
+        }
+    }
 }
 
 /// What a finished lesson reports.
@@ -860,6 +961,51 @@ mod tests {
 
         fn projected(&self, _layer: usize, _row: usize) -> &[f32] {
             &self.projected
+        }
+    }
+
+    /// A planned round steps through its turns and settles at the end.
+    #[test]
+    fn the_planned_steps_run() {
+        let ids = [1u32, 2];
+        let ex = crate::lesson_examples::Example {
+            ids: &ids,
+            ..Default::default()
+        };
+        let mut l: Learner<Quiet> = Learner::new();
+        l.trainer = Some(Quiet {
+            probe: crate::pocket_locate::Probe::default(),
+            projected: Vec::new(),
+        });
+        l.plan = vec![
+            Turn {
+                ex: Owned::from(&ex),
+                fact: true,
+                last: false,
+            },
+            Turn {
+                ex: Owned::from(&ex),
+                fact: true,
+                last: true,
+            },
+        ];
+        let mut t = Quiet {
+            probe: crate::pocket_locate::Probe::default(),
+            projected: Vec::new(),
+        };
+        let step = l.step_once(&mut t).expect("a step");
+        assert!(!step.done);
+        let step = l.step_once(&mut t).expect("a step");
+        assert!(step.done);
+        assert_eq!(l.phase, Phase::Idle);
+        assert_eq!(l.kept_rounds, 1);
+        assert_eq!(l.done, 1);
+        match step.report {
+            Some(Report::Learned { steps, recalled, .. }) => {
+                assert_eq!(steps, 1);
+                assert!(!recalled);
+            }
+            other => panic!("unexpected report {other:?}"),
         }
     }
 
