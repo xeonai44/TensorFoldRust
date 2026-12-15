@@ -24,6 +24,7 @@ pub mod checkpoint_names;
 pub mod chunked_write;
 pub mod cuda_pool_sizing;
 #[cfg(target_os = "macos")]
+pub mod dfloat11_config;
 pub mod dfloat11_fixtures;
 pub mod day0_admit;
 pub mod day0_loader;
