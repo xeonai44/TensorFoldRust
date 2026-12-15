@@ -7737,3 +7737,9 @@ Gate: living 93 / 0, workspace 2768 / 0, strict all-target clippy clean, check c
 The walks caught a real bug: `pocket_forget`'s round-stability check read the gate rows unconditionally, which panics on a non-SwiGLU family (its gate buffer is empty). It now reads and compares gates only when the family is SwiGLU, as upstream does.
 
 Gate: living 95 / 0, workspace 2770 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-eightieth tranche of the synced census -- more forget walks)
+
+`living/pocket_forget_test.zig`'s next walks → `crates/living/src/pocket_forget_test.rs`: a lesson begun before a delete, then undone, never brings back what the delete cut (the invalidated checkpoint keeps the cut); a delete put back restores every bit (weights, counts, records, baseline, retired lessons) in the pocket and the forward device, a second put-back changing nothing; and a save after the last fact is deleted writes the emptied pocket while an untaught model stays unwritten (driving `whole::save`).
+
+Gate: living 98 / 0, workspace 2773 / 0, strict all-target clippy clean, check clean, doc clean.

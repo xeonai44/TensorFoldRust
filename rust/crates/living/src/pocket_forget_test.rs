@@ -306,3 +306,91 @@ fn deleting_every_fact_empties_the_pocket() {
     assert_eq!(p.retired_lessons, [0, 1, 2]);
     assert_eq!(p.learned_before, 0);
 }
+
+/// The neurons the walks delete: { (0, 1), (2, 0) }.
+const B_NEURONS: [[u16; 2]; 2] = [[0, 1], [2, 0]];
+
+/// Upstream: `pocket_forget_test.zig:176  test "a lesson begun before a
+/// delete, then taken out, never brings back what the delete cut"`.
+#[test]
+fn a_lesson_begun_before_a_delete_never_brings_back_what_it_cut() {
+    let mut h = Device::default();
+    let mut p = Buffers::default();
+    three(&mut h, &mut p);
+    // a lesson began; a refused save left its mark in place
+    p.mark().expect("marked");
+    assert_eq!(crate::pocket_forget::forget(&mut p, &mut h, &F, &B_NEURONS).expect("forgotten"), 2);
+    p.undo(&mut h, &F).expect("undone");
+    for g in B_NEURONS {
+        let at = (g[0] as usize * p.neurons + g[1] as usize) * p.hidden;
+        assert!(p.up[at..][..p.hidden].iter().all(|v| *v == 0.0));
+    }
+}
+
+/// Upstream: `pocket_forget_test.zig:188  test "a delete put back restores
+/// every bit it changed, in the pocket and in the forward"`.
+#[test]
+fn a_delete_put_back_restores_every_bit() {
+    let mut h = Device::default();
+    let mut p = Buffers::default();
+    three(&mut h, &mut p);
+    // C's outputs off the grid, as a lesson not yet saved leaves them: the
+    // delete's rounding moves them
+    let at = 2 * p.hidden;
+    for v in p.down[at..][..p.hidden].iter_mut() {
+        *v *= 1.001;
+    }
+    p.upload(&mut h, 0, 0, false, F.neuron.sharp).expect("uploaded");
+    let up = p.up.clone();
+    let down = p.down.clone();
+    let used = p.used.clone();
+    let learned = p.learned.clone();
+    let live_up = h.up.clone();
+    let live_down = h.down.clone();
+    let live_used = h.used;
+    assert_eq!(crate::pocket_forget::forget(&mut p, &mut h, &F, &B_NEURONS).expect("forgotten"), 2);
+    assert_eq!(crate::pocket_forget::unforget(&mut p, &mut h, &F).expect("put back"), 2);
+    assert_eq!(up, p.up);
+    assert_eq!(down, p.down);
+    assert_eq!(used, p.used);
+    assert_eq!(learned, p.learned);
+    assert_eq!(p.learned_before, 4);
+    assert!(p.retired_lessons.is_empty());
+    for l in 0..LAYERS - 1 {
+        assert_eq!(live_up[l], h.up[l]);
+        assert_eq!(live_down[l], h.down[l]);
+        assert_eq!(live_used[l], h.used[l]);
+    }
+    assert!(!crate::pocket_forget::pending(&p));
+    // with nothing to put back, a second put-back changes nothing
+    let sent = h.uploads;
+    assert_eq!(crate::pocket_forget::unforget(&mut p, &mut h, &F).expect("nothing"), 0);
+    assert_eq!(sent, h.uploads);
+    assert_eq!(p.learned.len(), 6);
+}
+
+/// Upstream: `pocket_forget_test.zig:264  test "a save after the last fact is
+/// deleted writes the emptied pocket; an untaught one stays unwritten"`.
+#[test]
+fn a_save_after_the_last_delete_writes_the_emptied_pocket() {
+    use crate::learner::Learner;
+    let mut t = Toy::new();
+    let mut h = Device::default();
+    // a model never taught: nothing in the pocket, nothing written
+    let mut untaught: Learner<Toy> = Learner::new();
+    crate::pocket_load::load(&mut untaught.pockets, &mut h, &F).expect("loaded");
+    assert!(crate::whole::save(&mut untaught, &mut t, &mut h, &F).expect("saved"));
+    assert_eq!(h.saves, 0);
+    let mut l: Learner<Toy> = Learner::new();
+    three(&mut h, &mut l.pockets);
+    crate::pocket_forget::forget(
+        &mut l.pockets,
+        &mut h,
+        &F,
+        &[[0, 0], [1, 0], [0, 1], [2, 0], [0, 2], [1, 1]],
+    )
+    .expect("forgotten");
+    assert!(crate::whole::save(&mut l, &mut t, &mut h, &F).expect("saved"));
+    assert_eq!(h.saves, 1);
+    assert!(!crate::pocket_forget::pending(&l.pockets));
+}
