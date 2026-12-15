@@ -217,6 +217,96 @@ pub fn start_pocket<T: Trainer, H: Host<Trainer = T>>(
     Ok(())
 }
 
+/// The probe's unit; at its end nothing was learned, only measured.
+///
+/// Upstream: `whole.zig:172  pub fn probeOnce`.
+///
+/// # Errors
+/// The trainer's refusal.
+pub fn probe_once<T: Trainer>(l: &mut Learner<T>) -> Result<crate::learner::Step, T::Error> {
+    let acting = {
+        let t = l.trainer.as_ref().expect("the trainer is ready");
+        l.kept_lessons(t)
+    };
+    let done = {
+        let t = l.trainer.as_mut().expect("the trainer is ready");
+        l.probe.step(t, acting)?
+    };
+    if !done {
+        return Ok(crate::learner::Step {
+            done: false,
+            ..Default::default()
+        });
+    }
+    l.phase = crate::learner::Phase::Idle;
+    Ok(crate::learner::Step {
+        done: true,
+        report: Some(crate::learner::Report::Failed(
+            "a probe: nothing was learned".to_string(),
+        )),
+        ..Default::default()
+    })
+}
+
+/// The server owns the verdict; unsupported hosts and comparison placement
+/// never stage a removal.
+///
+/// Upstream: `whole.zig:315  pub fn shrink`.
+///
+/// # Errors
+/// A shrink step out of order, or the host's refusal.
+pub fn shrink<T: Trainer, H: Host<Trainer = T>>(
+    l: &mut Learner<T>,
+    host: &mut H,
+    family: &Family,
+) -> Result<crate::learner::Step, <H as PocketHost>::Error>
+where
+    <H as PocketHost>::Error: From<crate::pocket_shrink::Error>,
+{
+    let mut staged = false;
+    if l.pocketed && l.trainer.is_some() {
+        let mut shrink = std::mem::take(&mut l.pockets.shrink);
+        let mut learned = std::mem::take(&mut l.pockets.learned);
+        let layers: Vec<u32> = l.pockets.moe.iter().map(|x| *x as u32).collect();
+        let before = l.pockets.learned_before;
+        let enabled = l.pockets.locate.enabled;
+        let action = match l.lesson.shrink {
+            crate::lesson_examples::Shrink::None => crate::pocket_shrink::Action::None,
+            crate::lesson_examples::Shrink::Next => crate::pocket_shrink::Action::Next,
+            crate::lesson_examples::Shrink::Keep => crate::pocket_shrink::Action::Keep,
+            crate::lesson_examples::Shrink::Restore => crate::pocket_shrink::Action::Restore,
+        };
+        let result = shrink.act(
+            &mut l.pockets,
+            &mut learned,
+            before,
+            &layers,
+            enabled,
+            action,
+            host,
+            family.neuron.inputs() == 2,
+            family.neuron.sharp,
+        );
+        l.pockets.shrink = shrink;
+        l.pockets.learned = learned;
+        staged = result?;
+    }
+    let changed = l.pocketed
+        && l.pockets.locate.enabled
+        && (staged || l.lesson.shrink == crate::lesson_examples::Shrink::Restore);
+    Ok(crate::learner::Step {
+        done: true,
+        changed,
+        report: Some(crate::learner::Report::Learned {
+            recalled: l.edited,
+            steps: 0,
+            loss: 0.0,
+            candidate: staged,
+        }),
+        stale: false,
+    })
+}
+
 /// One unit of the pocket's lesson; at its end, whether its held-out answers
 /// come back with its neurons in the forward.
 ///
@@ -535,5 +625,14 @@ mod tests {
         assert_eq!(l.phase, crate::learner::Phase::Pocket);
         assert!(undo(&mut l, &mut host, &crate::families::QWEN4_EXP).expect("undone"));
         assert!(!l.pocketed);
+
+        // the probe measures and reports nothing learned
+        l.trainer = Some(Never {
+            probe: crate::pocket_locate::Probe::default(),
+        });
+        let step = probe_once(&mut l).expect("probed");
+        assert!(step.done);
+        assert!(matches!(step.report, Some(crate::learner::Report::Failed(_))));
+        assert_eq!(l.phase, crate::learner::Phase::Idle);
     }
 }
