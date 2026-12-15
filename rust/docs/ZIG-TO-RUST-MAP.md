@@ -7639,3 +7639,9 @@ Gate: workspace 2751 / 0, strict all-target clippy clean, check clean, doc clean
 `living/whole.zig`'s persistence → `crates/living/src/whole.rs`: `save` (an unkept pocket round undone first, an empty-but-not-pending pocket skipped, the pocket saved and the delete settled, the last fact's held answers re-asked), `settle` (the next lesson's entry: undo an unkept pocket round or fold a kept edit open) and `fold_open` (the edit's settle, the codes folded through the host, the site block closed and attached, the held answers recalled). `WholeSaveError`, `SettleError` and `FoldError` implement `Error`. The host walk saves and settles a started pocket.
 
 Gate: workspace 2751 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-sixty-fifth tranche of the synced census -- the routed build)
+
+`living/trainer.rs` gains the site frame, aim and need write. `living/learner.zig`'s build → `crates/living/src/learner.rs`: `sketch`, `join`, `fit_with`, `order`, `build_once` (the sketch/project/ask script ending in the choice, the opened site block, the optional router fit, attach and start) and `route` (fit fact against near/swap/other, aim each layer, set the block's need, keep the overlapping prompts it can act on), with a `BuildError<E>` carrying the router's, the choice's or the trainer's error. A walk drives a routed lesson through the script to its steps phase.
+
+Gate: living 77 / 0, workspace 2752 / 0, strict all-target clippy clean, check clean, doc clean.

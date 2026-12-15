@@ -115,8 +115,8 @@ pub trait Trainer: PackedTrainer {
     /// The site needs per block.
     fn sites_needs(&self) -> &[f32];
 
-    /// Clears block `block`'s site need.
-    fn clear_site_need(&mut self, block: usize);
+    /// Sets block `block`'s site need.
+    fn set_site_need(&mut self, block: usize, value: f32);
 
     /// Closes the site's change.
     fn sites_close(&mut self);
@@ -141,4 +141,10 @@ pub trait Trainer: PackedTrainer {
 
     /// A layer's projected row along the candidates.
     fn projected(&self, layer: usize, row: usize) -> &[f32];
+
+    /// Frames a new site block.
+    fn sites_frame(&mut self);
+
+    /// Aims layer `layer`'s router at `dir`, with `weight` and `mean`.
+    fn sites_aim(&mut self, layer: usize, dir: &[f32], weight: f32, mean: f32);
 }
