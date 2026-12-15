@@ -9,6 +9,8 @@ pub mod choice;
 #[cfg(test)]
 mod commit_test;
 #[cfg(test)]
+mod correction_test;
+#[cfg(test)]
 mod host_test;
 #[cfg(test)]
 mod pocket_forget_test;
