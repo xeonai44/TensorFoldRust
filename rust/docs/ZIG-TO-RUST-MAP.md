@@ -7633,3 +7633,9 @@ Gate: living 75 / 0, workspace 2750 / 0, strict all-target clippy clean, check c
 `living/learner.zig`'s `stepOnce` → `crates/living/src/learner.rs`: one planned turn run as a routed pass (gradient mode, or learn mode on the turn that ends a group), the fact loss accumulated, the done count advanced, an end-of-plan held-out check, and the settled learned report (steps, the mean loss over the fact answers, recalled) -- or a non-finite refusal through a `LessonError<E>` implementing `Error`. The plan walk runs two turns to the settled phase.
 
 Gate: workspace 2751 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-sixty-fourth tranche of the synced census -- the whole save and settle)
+
+`living/whole.zig`'s persistence → `crates/living/src/whole.rs`: `save` (an unkept pocket round undone first, an empty-but-not-pending pocket skipped, the pocket saved and the delete settled, the last fact's held answers re-asked), `settle` (the next lesson's entry: undo an unkept pocket round or fold a kept edit open) and `fold_open` (the edit's settle, the codes folded through the host, the site block closed and attached, the held answers recalled). `WholeSaveError`, `SettleError` and `FoldError` implement `Error`. The host walk saves and settles a started pocket.
+
+Gate: workspace 2751 / 0, strict all-target clippy clean, check clean, doc clean.

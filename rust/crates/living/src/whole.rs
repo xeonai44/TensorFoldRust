@@ -472,6 +472,217 @@ where
     }))
 }
 
+/// Why a whole save failed.
+///
+/// Upstream: `whole.zig:231  save`'s error set.
+#[derive(Debug)]
+pub enum WholeSaveError<E> {
+    /// The pocket's restore first.
+    Restore(RestoreError<E>),
+    /// The pocket save.
+    Save(crate::pocket_save::SaveError<E>),
+    /// The trainer's refusal.
+    Trainer(E),
+}
+
+impl<E: fmt::Display> fmt::Display for WholeSaveError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WholeSaveError::Restore(e) => write!(f, "{e}"),
+            WholeSaveError::Save(e) => write!(f, "{e}"),
+            WholeSaveError::Trainer(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for WholeSaveError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            WholeSaveError::Restore(e) => Some(e),
+            WholeSaveError::Save(e) => Some(e),
+            WholeSaveError::Trainer(e) => Some(e),
+        }
+    }
+}
+
+/// The pocket into the shards (an unrecalled lesson out first), held-out
+/// answers asked again; false if not a pocket.
+///
+/// Upstream: `whole.zig:231  pub fn save`.
+///
+/// # Errors
+/// The pocket's restore or save, or the trainer's refusal.
+pub fn save<T, H>(
+    l: &mut Learner<T>,
+    host: &mut H,
+    family: &Family,
+) -> Result<bool, WholeSaveError<<H as PocketHost>::Error>>
+where
+    T: Trainer,
+    H: Host<Trainer = T> + PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+{
+    if l.method != Method::Pocket {
+        return Ok(false);
+    }
+    if l.pocketed && l.kept_rounds == 0 {
+        l.pockets
+            .undo(host, family)
+            .map_err(WholeSaveError::Restore)?;
+        l.pocketed = false;
+    }
+    // a pocket a delete emptied still writes: the shards hold the deleted
+    // fact until it does
+    let forgot = forgetting::pending(&l.pockets);
+    if l.pockets.empty() && !forgot && !l.pockets.save_pending {
+        return Ok(true);
+    }
+    let bytes = l
+        .pockets
+        .save(host, family)
+        .map_err(WholeSaveError::Save)?;
+    forgetting::settle(&mut l.pockets);
+    if forgot {
+        eprintln!("slide pocket: the learned neurons are in the model's shards ({bytes} bytes), a deleted fact's at zero");
+        return Ok(true);
+    }
+    let held = l.owned.held.clone();
+    let back = l.recalls(&held, false).map_err(WholeSaveError::Trainer)?;
+    eprintln!(
+        "slide pocket: the learned neurons are in the model's shards ({bytes} bytes); the last fact's held-out answers {} with them as written",
+        if back {
+            "come back"
+        } else {
+            "do not all come back"
+        }
+    );
+    Ok(true)
+}
+
+/// Why settling failed.
+///
+/// Upstream: `whole.zig:261  settle`'s error set.
+#[derive(Debug)]
+pub enum SettleError<E> {
+    /// The pocket's restore.
+    Restore(RestoreError<E>),
+    /// The edit's fold.
+    Fold(FoldError<E>),
+}
+
+impl<E: fmt::Display> fmt::Display for SettleError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SettleError::Restore(e) => write!(f, "{e}"),
+            SettleError::Fold(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for SettleError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            SettleError::Restore(e) => Some(e),
+            SettleError::Fold(e) => Some(e),
+        }
+    }
+}
+
+/// When the next lesson begins: a kept edit folded into the codes, a pocket
+/// lesson that never came back taken out.
+///
+/// Upstream: `whole.zig:261  pub fn settle`.
+///
+/// # Errors
+/// The pocket's restore, the edit's fold, or the trainer's refusal.
+pub fn settle<T, H>(
+    l: &mut Learner<T>,
+    host: &mut H,
+    family: &Family,
+) -> Result<(), SettleError<<H as PocketHost>::Error>>
+where
+    T: Trainer,
+    H: Host<Trainer = T> + PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+{
+    if l.method == Method::Pocket {
+        if l.pocketed && l.kept_rounds == 0 {
+            l.pockets
+                .undo(host, family)
+                .map_err(SettleError::Restore)?;
+        }
+        l.pocketed = false;
+        return Ok(());
+    }
+    fold_open(l, host).map_err(SettleError::Fold)
+}
+
+/// Why folding an edit open failed.
+///
+/// Upstream: `whole.zig:297  foldOpen`'s error set.
+#[derive(Debug)]
+pub enum FoldError<E> {
+    /// The round's refusal.
+    Round(crate::pocket_round::RoundError<E>),
+    /// The trainer's refusal.
+    Trainer(E),
+}
+
+impl<E: fmt::Display> fmt::Display for FoldError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FoldError::Round(e) => write!(f, "{e}"),
+            FoldError::Trainer(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for FoldError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            FoldError::Round(e) => Some(e),
+            FoldError::Trainer(e) => Some(e),
+        }
+    }
+}
+
+/// A kept edit into the model's 4-bit codes, live and in its shards, keys
+/// kept for later edits; then its block closes.
+///
+/// Upstream: `whole.zig:297  pub fn foldOpen`.
+///
+/// # Errors
+/// The fold's round, or the trainer's refusal.
+pub fn fold_open<T, H>(
+    l: &mut Learner<T>,
+    host: &mut H,
+) -> Result<(), FoldError<<H as PocketHost>::Error>>
+where
+    T: Trainer,
+    H: Host<Trainer = T> + PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
+{
+    if !(l.opened && l.kept_rounds > 0) || l.method != Method::Edit {
+        return Ok(());
+    }
+    l.edits.settle();
+    {
+        let t = l.trainer.as_mut().expect("the trainer is ready");
+        l.edits.fold(t, host).map_err(FoldError::Trainer)?;
+    }
+    {
+        let t = l.trainer.as_mut().expect("the trainer is ready");
+        t.sites_close();
+        t.attach();
+    }
+    l.opened = false;
+    l.can_undo = false;
+    let held = l.owned.held.clone();
+    let back = l.recalls(&held, false).map_err(FoldError::Trainer)?;
+    eprintln!(
+        "slide: the edit is in the model's own codes, live and in its shards; its held questions {} with no block",
+        if back { "come back" } else { "do not come back" }
+    );
+    Ok(())
+}
+
 /// Whether the device lacks a put-back the pocket holds: replies are
 /// refused until [`heal`] lands it.
 ///
