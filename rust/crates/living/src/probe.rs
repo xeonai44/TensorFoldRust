@@ -36,9 +36,9 @@ struct Setup {
 ///
 /// Upstream: `probe.zig:19  pub fn Probe(comptime T: type)`.
 #[derive(Debug, Default)]
-pub struct Probe<'a> {
-    answered: &'a [Example<'a>],
-    held: &'a [Example<'a>],
+pub struct Probe {
+    answered: Vec<crate::lesson_examples::Owned>,
+    held: Vec<crate::lesson_examples::Owned>,
     setups: Vec<Setup>,
     setup: usize,
     round: usize,
@@ -56,11 +56,11 @@ pub struct Probe<'a> {
     state: Vec<f32>,
 }
 
-impl<'a> Probe<'a> {
+impl Probe {
     /// An empty probe.
     ///
     /// Upstream: `probe.zig:39  pub fn init`.
-    pub fn new() -> Probe<'a> {
+    pub fn new() -> Probe {
         Probe::default()
     }
 
@@ -71,12 +71,12 @@ impl<'a> Probe<'a> {
     pub fn begin<T: Trainer>(
         &mut self,
         t: &mut T,
-        answered: &'a [Example<'a>],
-        held: &'a [Example<'a>],
+        answered: &[Example<'_>],
+        held: &[Example<'_>],
     ) {
         let c = t.config();
-        self.answered = answered;
-        self.held = held;
+        self.answered = answered.iter().map(crate::lesson_examples::Owned::from).collect();
+        self.held = held.iter().map(crate::lesson_examples::Owned::from).collect();
         self.setups.clear();
         let mut moe = [0usize; 64];
         let mut count_moe = 0;
@@ -155,11 +155,12 @@ impl<'a> Probe<'a> {
         let n = c.layers * d;
         let s = self.setups[self.setup];
         while self.at < if self.judging { self.held.len() } else { self.answered.len() } {
-            let ex = if self.judging {
-                self.held[self.at]
+            let ex_owned = if self.judging {
+                self.held[self.at].clone()
             } else {
-                self.answered[self.at]
+                self.answered[self.at].clone()
             };
+            let ex = ex_owned.as_example();
             self.at += 1;
             let Some(r) = Self::row(s, &ex) else {
                 continue;
@@ -201,7 +202,14 @@ impl<'a> Probe<'a> {
             }
             return Ok(false);
         }
-        let used = Self::count(s, if self.judging { self.held } else { self.answered });
+        let used = Self::count(
+            s,
+            if self.judging {
+                &self.held
+            } else {
+                &self.answered
+            },
+        );
         let mean = self.loss / used.max(1) as f32;
         self.loss = 0.0;
         self.at = 0;
@@ -279,8 +287,10 @@ impl<'a> Probe<'a> {
         Ok(false)
     }
 
-    fn count(s: Setup, list: &[Example<'_>]) -> usize {
-        list.iter().filter(|ex| Self::row(s, ex).is_some()).count()
+    fn count(s: Setup, list: &[crate::lesson_examples::Owned]) -> usize {
+        list.iter()
+            .filter(|ex| Self::row(s, &ex.as_example()).is_some())
+            .count()
     }
 }
 
@@ -480,7 +490,7 @@ mod tests {
             push: vec![0f32; 26 * 4],
             ..Toy::default()
         };
-        let mut p: Probe<'_> = Probe::new();
+        let mut p: Probe = Probe::new();
         p.begin(&mut t, &answered, &held);
         // MoE layers are the even ones 0..25. Mid takes 13..25: 6 layers.
         // Windows of three two apart over 13 MoE layers: 6 of them.
