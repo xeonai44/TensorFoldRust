@@ -435,7 +435,7 @@ mod tests {
             &self.push
         }
 
-        fn residual(&self, _layer: usize, _row: usize) -> &[u16] {
+        fn residual(&mut self, _layer: usize, _row: usize) -> &[u16] {
             &self.residual
         }
     

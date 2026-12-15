@@ -7707,3 +7707,11 @@ Gate: living 86 / 0, workspace 2761 / 0, strict all-target clippy clean, check c
 `living/trainer.rs`: `normed` takes the trainer mutably, as Zig's does -- the trainer writes its scratch row and hands back a slice of it, which a shared borrow cannot express in safe Rust. The `keep`, `learn` and `absorb` helpers take the trainer mutably, the six call sites sequence their reads, and every fake is updated. This is what lets a Rust test trainer keep a mutable scratch buffer like upstream's Toy.
 
 Gate: living 86 / 0, workspace 2761 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-seventy-sixth tranche of the synced census -- the learner without its trainer field, and the host walks)
+
+`living/learner.zig`: the learner no longer stores its trainer -- every lesson method already takes it explicitly, so the field and `ready` are gone, `begin`, `save_once`, `pocket_once` and `shrink` use the passed trainer, and `Learner<T>` keeps a `PhantomData<T>`. This removes the double-trainer flaw the walks exposed.
+
+`living/host_test.zig` → `crates/living/src/host_test.rs` (a test-only module): a stand-in `Toy` trainer (a fixed four-span pass array, row-hash normalized inputs, mutable scratch), a `TestHost` over one family with its save/pocket/load hooks, and three mirrored lessons (relu2, gated SwiGLU, dense SwiGLU) that run begin → advance to a verdict → placed neurons → `asWritten` idempotence → a real save with every learning layer handed over and the gate rows checked. The allocation-failure walk is not portable (Rust has no failing allocator).
+
+Gate: living 89 / 0, workspace 2764 / 0, strict all-target clippy clean, check clean, doc clean.

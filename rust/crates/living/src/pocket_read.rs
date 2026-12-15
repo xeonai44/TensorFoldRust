@@ -310,7 +310,7 @@ pub fn tap_one<T: Trainer>(
 /// # Errors
 /// The trainer's refusal.
 pub fn once<T: Trainer>(p: &mut Buffers, t: &mut T) -> Result<bool, T::Error> {
-    let per_pass = t.pass_spans().len();
+    let per_pass = t.span_count();
     let tapping = T::TAP_ROWS;
     let Some(first) = p.pick_read(p.at) else {
         p.read.whole = true;
@@ -461,7 +461,7 @@ mod tests {
             Ok(crate::train_mode::Result::default())
         }
 
-        fn residual(&self, _layer: usize, _row: usize) -> &[u16] {
+        fn residual(&mut self, _layer: usize, _row: usize) -> &[u16] {
             &[]
         }
 
@@ -677,7 +677,7 @@ mod tests {
             Ok(crate::train_mode::Result::default())
         }
 
-        fn residual(&self, _layer: usize, _row: usize) -> &[u16] {
+        fn residual(&mut self, _layer: usize, _row: usize) -> &[u16] {
             &[]
         }
 

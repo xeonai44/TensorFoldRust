@@ -8,6 +8,8 @@ pub mod affine;
 pub mod choice;
 #[cfg(test)]
 mod commit_test;
+#[cfg(test)]
+mod host_test;
 pub mod family;
 pub mod learn_shape;
 pub mod host;

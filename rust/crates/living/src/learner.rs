@@ -81,7 +81,6 @@ pub struct Asked {
 /// lifetime runs through it.
 #[derive(Debug)]
 pub struct Learner<T: Trainer> {
-    pub trainer: Option<T>,
     /// The open lesson, owned.
     pub lesson: OwnedLesson,
     /// The open edit's lesson, copied.
@@ -150,6 +149,8 @@ pub struct Learner<T: Trainer> {
     pub pocketed: bool,
     /// A lesson's lists as this learner reads them.
     pub plain: [Vec<Owned>; 4],
+    /// The trainer type the flow drives.
+    _trainer: std::marker::PhantomData<T>,
     /// The open edit's state.
     pub edits: crate::editor::Editor,
     /// The open probe's state.
@@ -159,7 +160,6 @@ pub struct Learner<T: Trainer> {
 impl<T: Trainer> Default for Learner<T> {
     fn default() -> Learner<T> {
         Learner {
-            trainer: None,
             lesson: OwnedLesson::default(),
             owned: OwnedLesson::default(),
             phase: Phase::Idle,
@@ -195,6 +195,7 @@ impl<T: Trainer> Default for Learner<T> {
             pockets: Buffers::default(),
             pocketed: false,
             plain: std::array::from_fn(|_| Vec::new()),
+            _trainer: std::marker::PhantomData,
             edits: crate::editor::Editor::default(),
             probe: crate::probe::Probe::default(),
         }
@@ -207,28 +208,6 @@ impl<T: Trainer> Learner<T> {
     /// Upstream: `learner.zig:101  pub fn init`.
     pub fn new() -> Learner<T> {
         Learner::default()
-    }
-
-    /// The trainer, made the first time a lesson or audit needs it.
-    ///
-    /// Upstream: `learner.zig:191  pub fn ready`. The trainer's whole-mode
-    /// mark follows with the routed path.
-    ///
-    /// # Errors
-    /// The host's refusal.
-    pub fn ready<H: crate::host::Host<Trainer = T>>(
-        &mut self,
-        host: &mut H,
-    ) -> Result<(), <H as crate::pocket::PocketHost>::Error> {
-        if self.trainer.is_some() {
-            return Ok(());
-        }
-        let layers = host.layers();
-        self.choice = Some(Choice::new(layers));
-        self.trainer = Some(host.trainer()?);
-        eprintln!("slide: the trainer is ready");
-        self.asks = vec![vec![Vec::new(); layers]; 4];
-        Ok(())
     }
 
     /// Rounds a lesson's end: its answers owned for the next replay, the
@@ -751,12 +730,10 @@ impl<T: Trainer> Learner<T> {
             + crate::pocket::PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
     {
         debug_assert_eq!(self.phase, Phase::Idle);
-        if self.trainer.is_some() {
-            if lesson.save {
-                crate::whole::heal_live(self, host, family).map_err(BeginError::Heal)?;
-            } else {
-                crate::whole::heal(self, host, family).map_err(BeginError::Heal)?;
-            }
+        if lesson.save {
+            crate::whole::heal_live(self, host, family).map_err(BeginError::Heal)?;
+        } else {
+            crate::whole::heal(self, host, family).map_err(BeginError::Heal)?;
         }
         if !lesson.against.is_empty() && !(self.whole && self.method == Method::Pocket) {
             return Err(BeginError::CorrectionsUnsupported);
@@ -788,7 +765,6 @@ impl<T: Trainer> Learner<T> {
         }
         if !lesson.retire.is_empty() || lesson.unretire || !lesson.forget.is_empty() || lesson.unforget
         {
-            self.ready(host).map_err(BeginError::Host)?;
             self.phase = Phase::Retire;
             return Ok(());
         }
@@ -800,7 +776,6 @@ impl<T: Trainer> Learner<T> {
         let kept = crate::lesson_examples::readable(self.lesson.borrow(), conversations, host.max_rows())
             .map_err(BeginError::Readable)?;
         self.lesson = OwnedLesson::from(&kept);
-        self.ready(host).map_err(BeginError::Host)?;
         if self.lesson.more {
             if self.whole {
                 crate::whole::more(self).map_err(|_| BeginError::NothingToContinue)?;
@@ -945,12 +920,6 @@ impl<T: Trainer> Learner<T> {
             + crate::pocket::PocketHost<Error = <T as crate::pocket_pack::PackedTrainer>::Error>,
     {
         self.phase = Phase::Idle;
-        if self.trainer.is_none() {
-            return Ok(Step {
-                done: true,
-                ..Default::default()
-            });
-        }
         if self.whole {
             if !crate::whole::save(self, t, host, family).map_err(AdvanceError::Save)? {
                 crate::whole::fold_open(self, t, host).map_err(AdvanceError::Fold)?;
@@ -1082,7 +1051,7 @@ impl<T: Trainer> Learner<T> {
             }
             Phase::Edit => crate::whole::edit_once(self, t).map_err(AdvanceError::Host),
             Phase::Probe => crate::whole::probe_once(self, t).map_err(AdvanceError::Host),
-            Phase::Pocket => crate::whole::pocket_once(self, host, family).map_err(AdvanceError::Values),
+            Phase::Pocket => crate::whole::pocket_once(self, t, host, family).map_err(AdvanceError::Values),
             Phase::Again => {
                 self.phase = Phase::Idle;
                 Ok(Step {
@@ -1509,7 +1478,7 @@ mod tests {
             ) -> Result<crate::train_mode::Result, ()> {
                 Ok(crate::train_mode::Result::default())
             }
-            fn residual(&self, _: usize, _: usize) -> &[u16] {
+            fn residual(&mut self, _: usize, _: usize) -> &[u16] {
                 &[]
             }
             fn key(&self, _: usize, _: usize) -> &[u16] {
@@ -1583,7 +1552,6 @@ mod tests {
             probe: crate::pocket_locate::Probe::default(),
         };
         assert_eq!(l.phase, Phase::Idle);
-        assert!(l.trainer.is_none());
         assert!(l.pockets.hidden == 0);
         l.phase = Phase::Steps;
         l.abort();
@@ -1658,7 +1626,7 @@ mod tests {
         ) -> Result<crate::train_mode::Result, ()> {
             Ok(crate::train_mode::Result::default())
         }
-        fn residual(&self, _: usize, _: usize) -> &[u16] {
+        fn residual(&mut self, _: usize, _: usize) -> &[u16] {
             &[]
         }
         fn key(&self, _: usize, _: usize) -> &[u16] {
@@ -1737,10 +1705,6 @@ mod tests {
             ..Default::default()
         };
         let mut l: Learner<Quiet> = Learner::new();
-        l.trainer = Some(Quiet {
-            probe: crate::pocket_locate::Probe::default(),
-            projected: vec![0.0; crate::learn_shape::CANDIDATES * 8],
-        });
         l.choice = Some(crate::choice::Choice::new(1));
         l.asks = vec![vec![Vec::new(); 1]; 4];
         l.answers = vec![Owned::from(&ex)];
@@ -1777,10 +1741,6 @@ mod tests {
             ..Default::default()
         };
         let mut l: Learner<Quiet> = Learner::new();
-        l.trainer = Some(Quiet {
-            probe: crate::pocket_locate::Probe::default(),
-            projected: Vec::new(),
-        });
         l.plan = vec![
             Turn {
                 ex: Owned::from(&ex),
