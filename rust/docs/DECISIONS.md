@@ -953,3 +953,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** port the picture façade and the PNG decoder now, with zlib through `flate2` (already a workspace dependency of `moss_image`) and the chunk CRC through `crc32fast` (already in the workspace through `fabric`). Model JPEG and WebP as one `Codec` trait in `picture_codec.rs`; the default `Refuse` returns upstream's named refusals (`NoJpegLibrary`, `NoWebpLibrary`) and keeps the pinned versions, environment names and platform-specific diagnostic strings. The fixture JSONs the upstream walks read are copied into `crates/core/fixtures/picture/`. No `dlopen` is written.
 
 **Consequences:** the default build decodes exactly what upstream decodes with no codec libraries present (PNG only), and refuses JPEG/WebP by name instead of failing. The fixture walks skip the JPEG/WebP cases exactly as upstream skips them without a library, and the WebP walk waits for a loader. When a loader is wanted, it plugs into the same seam and needs its own ADR confining its `unsafe`.
+
+## ADR-061: The loader policy uses std instead of libc
+
+**Context:** `platform/load_policy.zig` decides whether a confined (`--confidential`) process may load a library. It calls libc's `realpath` through an `extern "c"` declaration, reads the executable path through `_NSGetExecutablePath` (macOS) or `/proc/self/exe` (Linux), and keeps its folders in plain global buffers published by an atomic store. AGENTS.md allows `unsafe` only in the mmap'd shard borrows and the Metal buffer contents.
+
+**Decision:** the port replaces those calls with their safe std equivalents: `std::fs::canonicalize` for `realpath` (both need the file to exist and resolve symlinks), `std::env::current_exe`/`std::fs::read_link` for the executable, and `AtomicBool`/`AtomicU32`/`OnceLock` for the published state. The textual `..` resolution keeps `resolvePosix`'s absolute-path semantics, applied before canonicalization exactly as upstream applies it before `realpath`.
+
+**Consequences:** no `unsafe` and no libc dependency for this policy. On Windows `canonicalize` would return a verbatim path, but upstream's `target` returns null there anyway, so the port keeps `target` null on Windows. The policy's observable decisions (engine folders, system folders, listed runtime names, refusal counting) are the same.
