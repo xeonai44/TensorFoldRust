@@ -318,4 +318,185 @@ mod tests {
         assert!(buffers.taken.is_empty());
         assert!(learned.is_empty());
     }
+
+    #[derive(Debug)]
+    struct UploadFailed;
+
+    impl std::fmt::Display for UploadFailed {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("upload failed")
+        }
+    }
+
+    impl std::error::Error for UploadFailed {}
+
+    impl From<Error> for UploadFailed {
+        fn from(_: Error) -> UploadFailed {
+            UploadFailed
+        }
+    }
+
+    struct ShrinkHost {
+        fail: std::rc::Rc<std::cell::Cell<bool>>,
+    }
+
+    impl PocketHost for ShrinkHost {
+        type Error = UploadFailed;
+
+        fn pocket(
+            &mut self,
+            _: u32,
+            _: &[f32],
+            _: &[f32],
+            _: usize,
+        ) -> Result<(), UploadFailed> {
+            if self.fail.get() {
+                Err(UploadFailed)
+            } else {
+                Ok(())
+            }
+        }
+
+        fn pocket_swiglu(
+            &mut self,
+            _: u32,
+            _: &[f32],
+            _: &[f32],
+            _: &[f32],
+            _: usize,
+        ) -> Result<(), UploadFailed> {
+            if self.fail.get() {
+                Err(UploadFailed)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn run_act(
+        p: &mut Buffers,
+        host: &mut ShrinkHost,
+        family: &crate::family::Family,
+        action: Action,
+    ) -> Result<bool, UploadFailed> {
+        let mut shrink = std::mem::take(&mut p.shrink);
+        let mut learned = std::mem::take(&mut p.learned);
+        let layers: Vec<u32> = p.moe.iter().map(|x| *x as u32).collect();
+        let before = p.learned_before;
+        let enabled = p.locate.enabled;
+        let r = shrink.act(
+            p,
+            &mut learned,
+            before,
+            &layers,
+            enabled,
+            action,
+            host,
+            family.neuron.inputs() == 2,
+            family.neuron.sharp,
+        );
+        p.shrink = shrink;
+        p.learned = learned;
+        r
+    }
+
+    fn lesson() -> Buffers {
+        use crate::pocket::{Key, Learned, Taken};
+        let family = crate::families::NEMOTRON_H;
+        let mut p = Buffers::new(64, family.neurons, 3);
+        p.mode = crate::pocket::Mode::Subject;
+        p.layers = 8;
+        p.locate.enabled = true;
+        p.moe = vec![1, 3, 5];
+        p.used = vec![1; 3];
+        for j in 0..3 {
+            for n in 0..2 {
+                p.up_at_mut(j, n).fill(1.0);
+                p.down_at_mut(j, n).fill(0.25);
+            }
+        }
+        // One earlier neuron's record; an undo must preserve it and its
+        // entire layer exactly.
+        p.learned.push(Learned {
+            slot: 0,
+            neuron: 0,
+            key: Key::Subject,
+            start: 0,
+            count: 0,
+            subject: 11,
+            lesson: 1,
+        });
+        p.mark().expect("marked");
+        p.learned_before = 1;
+        for j in 0..3 {
+            p.taken.push(Taken {
+                slot: j,
+                neuron: 1,
+                key: Key::Subject,
+            });
+            p.used[j] = 2;
+            p.learned.push(Learned {
+                slot: j,
+                neuron: 1,
+                key: Key::Subject,
+                start: 0,
+                count: 0,
+                subject: 22,
+                lesson: 2,
+            });
+        }
+        p
+    }
+
+    /// Upstream: `pocket_shrink_test.zig:38  test "shrink: a failed removal
+    /// restores bits, kept removals retain prior metadata and undo remains
+    /// exact"`.
+    #[test]
+    fn a_failed_removal_restores_bits_and_undo_remains_exact() {
+        let family = crate::families::NEMOTRON_H;
+        let mut p = lesson();
+        let fail = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mut host = ShrinkHost { fail: fail.clone() };
+        let before = crate::pocket_mark::hash(&p);
+        let older = p.learned[0];
+        assert!(run_act(&mut p, &mut host, &family, Action::Next).expect("staged"));
+        assert_eq!(
+            p.mark(),
+            Err(crate::pocket_mark::MarkError::ShrinkPending)
+        );
+        assert!(run_act(&mut p, &mut host, &family, Action::Next).is_err());
+        let _ = run_act(&mut p, &mut host, &family, Action::Restore).expect("restored");
+        assert_eq!(crate::pocket_mark::hash(&p), before);
+        assert!(run_act(&mut p, &mut host, &family, Action::Next).expect("staged"));
+        let _ = run_act(&mut p, &mut host, &family, Action::Keep).expect("kept");
+        assert_eq!(p.taken.len(), 2);
+        assert_eq!(p.used, [2, 1, 2]);
+        assert_eq!(p.learned[0], older);
+        assert_eq!(p.learned.len(), 3);
+        assert!(p.up_at(1, 1).iter().all(|v| *v == 0.0));
+        assert!(p.down_at(1, 1).iter().all(|v| *v == 0.25));
+        p.undo(&mut host, &family).expect("undone");
+        assert_eq!(p.used, [1, 1, 1]);
+        assert_eq!(p.learned.len(), 1);
+        assert_eq!(p.learned[0], older);
+        assert!(!p.shrink.pending);
+    }
+
+    /// Upstream: `pocket_shrink_test.zig:59  test "shrink: upload failure
+    /// leaves a recoverable pending removal; a full rollback heals it"`.
+    #[test]
+    fn an_upload_failure_leaves_a_recoverable_removal() {
+        let family = crate::families::NEMOTRON_H;
+        let mut p = lesson();
+        let fail = std::rc::Rc::new(std::cell::Cell::new(true));
+        let mut host = ShrinkHost { fail: fail.clone() };
+        assert!(run_act(&mut p, &mut host, &family, Action::Next).is_err());
+        assert!(p.shrink.pending);
+        assert_eq!(p.used[0], 1);
+        assert!(p.undo(&mut host, &family).is_err());
+        assert!(p.restore_pending);
+        fail.set(false);
+        p.undo(&mut host, &family).expect("undone");
+        assert!(!p.restore_pending && !p.shrink.pending);
+    }
 }
