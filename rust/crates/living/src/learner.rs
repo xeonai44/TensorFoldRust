@@ -254,6 +254,66 @@ impl<T: Trainer> Learner<T> {
         self.kept_rounds = 0;
     }
 
+    /// Whether the held answers come back, the open lesson acting.
+    ///
+    /// Upstream: `learner.zig:508  pub fn recalled`.
+    ///
+    /// # Errors
+    /// The trainer's refusal.
+    pub fn recalled(&mut self, open: bool) -> Result<bool, T::Error> {
+        let held = self.lesson.held.clone();
+        self.recalls(&held, open)
+    }
+
+    /// Whether every one of `held` comes back, the open lesson acting when
+    /// `open`.
+    ///
+    /// Upstream: `learner.zig:512  pub fn recalls`.
+    ///
+    /// # Errors
+    /// The trainer's refusal.
+    pub fn recalls(
+        &mut self,
+        held: &[Owned],
+        open: bool,
+    ) -> Result<bool, T::Error> {
+        if held.is_empty() {
+            return Ok(false);
+        }
+        for owned in held {
+            let ex = owned.as_example();
+            let bits = {
+                let t = self.trainer.as_ref().expect("the trainer is ready");
+                let mut bits = if self.whole {
+                    self.kept_lessons(t)
+                } else {
+                    self.earlier(&ex)
+                };
+                if open {
+                    bits.set(t.sites_first() / BLOCK);
+                }
+                bits
+            };
+            let got = {
+                let t = self.trainer.as_mut().expect("the trainer is ready");
+                t.step(
+                    ex.ids,
+                    ex.start,
+                    crate::train_mode::Mode::Loss,
+                    crate::lesson_route::Turn {
+                        decide: ex.decide,
+                        bits,
+                        whole: self.whole,
+                    },
+                )?
+            };
+            if !got.recalled {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Every lesson kept before the open one, all acting (an in-place
     /// learner's lessons are part of the model).
     ///
@@ -329,13 +389,12 @@ impl<T: Trainer> Learner<T> {
             return;
         }
         let cut = ex.decide as usize + 2;
-        let mut routed = crate::lesson_examples::Example {
+        let routed = crate::lesson_examples::Example {
             ids: &ex.ids[..cut],
             start: ex.decide + 1,
             decide: ex.decide,
             ..crate::lesson_examples::Example::default()
         };
-        routed.context = ex.context;
         self.routing.push(Asked {
             ex: Owned::from(&routed),
             kind,

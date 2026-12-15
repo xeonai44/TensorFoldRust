@@ -7609,3 +7609,9 @@ Gate: living 74 / 0, workspace 2749 / 0, strict all-target clippy clean, check c
 `living/whole.zig`'s probe and shrink → `crates/living/src/whole.rs`: `probe_once` (one probe unit with the kept lessons acting, reporting that nothing was learned when it ends) and `shrink` (the server-owned verdict around the staged removal: the lesson's shrink flag mapped to the action, the owner's shrink and learned buffers temporarily taken so they can be split, then the changed flag and candidate report). The whole walk now probes to idle.
 
 Gate: living 74 / 0, workspace 2749 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-sixtieth tranche of the synced census -- the retire and recall)
+
+`living/whole.zig`'s retire → `crates/living/src/whole.rs`: a pocket lesson's forget or unforget first, else its retired neurons put back or retired, returning the learner's step (none for another method); a `RetireError<E>` implements `Error`. `living/learner.zig`'s recall → `crates/living/src/learner.rs`: `recalled` and `recalls`, every held answer run in loss mode with the acting lessons, the first that does not come back answering false. The routed prompt now mirrors upstream exactly (no context carried into the cut copy). The walk covers the empty and non-recalling cases.
+
+Gate: living 74 / 0, workspace 2749 / 0, strict all-target clippy clean, check clean, doc clean.
