@@ -453,8 +453,8 @@ mod tests {
             &mut self,
             _layers: &[usize],
             _neurons: usize,
-            _up: &[f32],
-            _down: &[f32],
+            _up: &mut [f32],
+            _down: &mut [f32],
         ) -> Result<usize, Nope> {
             Ok(4096)
         }
@@ -463,9 +463,9 @@ mod tests {
             &mut self,
             _layers: &[usize],
             _neurons: usize,
-            _gate: &[f32],
-            _up: &[f32],
-            _down: &[f32],
+            _gate: &mut [f32],
+            _up: &mut [f32],
+            _down: &mut [f32],
         ) -> Result<usize, Nope> {
             Ok(8192)
         }

@@ -60,8 +60,8 @@ pub trait PocketSaveHost {
         &mut self,
         layers: &[usize],
         neurons: usize,
-        up: &[f32],
-        down: &[f32],
+        up: &mut [f32],
+        down: &mut [f32],
     ) -> Result<usize, Self::Error>;
 
     /// Writes the slots' gate and up rows; returns the bytes written.
@@ -72,9 +72,9 @@ pub trait PocketSaveHost {
         &mut self,
         layers: &[usize],
         neurons: usize,
-        gate: &[f32],
-        up: &[f32],
-        down: &[f32],
+        gate: &mut [f32],
+        up: &mut [f32],
+        down: &mut [f32],
     ) -> Result<usize, Self::Error>;
 }
 
@@ -106,23 +106,31 @@ pub fn save<H: PocketSaveHost>(
     host.save_begin();
     let swiglu = family.neuron.inputs() == 2;
     let bytes = if swiglu {
-        let gate = p.gate.clone();
+        let mut gate = p.gate.clone();
         let mut up = vec![0.0; n];
         neuron::up_row(family.neuron.sharp, &p.up, &mut up);
+        let mut down = p.down.clone();
         let written = host
-            .pocket_save_swiglu(&p.moe, p.neurons, &gate, &up, &p.down)
+            .pocket_save_swiglu(&p.moe, p.neurons, &mut gate, &mut up, &mut down)
             .map_err(SaveError::Host)?;
         let mut back = vec![0.0; n];
         neuron::from_up(family.neuron.sharp, &up, &mut back);
-        if !same(&back, &p.up) {
+        if !same(&gate, &p.gate) || !same(&back, &p.up) || !same(&down, &p.down) {
             p.saved_mismatch = true;
             return Err(SaveError::PocketSavedDifferently);
         }
         written
     } else {
-        let up = p.up.clone();
-        host.pocket_save(&p.moe, p.neurons, &up, &p.down)
-            .map_err(SaveError::Host)?
+        let mut up = p.up.clone();
+        let mut down = p.down.clone();
+        let written = host
+            .pocket_save(&p.moe, p.neurons, &mut up, &mut down)
+            .map_err(SaveError::Host)?;
+        if !same(&up, &p.up) || !same(&down, &p.down) {
+            p.saved_mismatch = true;
+            return Err(SaveError::PocketSavedDifferently);
+        }
+        written
     };
     host.save_finish();
     p.saved_mismatch = false;
@@ -157,8 +165,8 @@ mod tests {
             &mut self,
             layers: &[usize],
             neurons: usize,
-            _up: &[f32],
-            _down: &[f32],
+            _up: &mut [f32],
+            _down: &mut [f32],
         ) -> Result<usize, ()> {
             self.saves.push((layers.len(), neurons));
             Ok(4096)
@@ -168,9 +176,9 @@ mod tests {
             &mut self,
             layers: &[usize],
             neurons: usize,
-            _gate: &[f32],
-            _up: &[f32],
-            _down: &[f32],
+            _gate: &mut [f32],
+            _up: &mut [f32],
+            _down: &mut [f32],
         ) -> Result<usize, ()> {
             self.saves.push((layers.len(), neurons));
             Ok(8192)
