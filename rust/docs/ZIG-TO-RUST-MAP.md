@@ -7695,3 +7695,9 @@ Gate: living 83 / 0, workspace 2758 / 0, strict all-target clippy clean, check c
 `living/swiglu_test.zig` → `crates/living/src/pocket_fit.rs`'s tests: for a SwiGLU family and a GeGLU one, 16 fact rows fitted against 300 others (firing on every fact row and none of the rest), then the gate/up rows written as the forward holds them (`sharp u`, `u / sharp`), quantized to 4-bit groups of 32 and read back -- the neuron still clears 0.7 on its own rows within 15% of `relu(u x)^2` and stays at 1e-3 of that elsewhere, and the same row read through `neuron::act` agrees. Both upstream walks are mirrored.
 
 Gate: living 85 / 0, workspace 2760 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-seventy-fourth tranche of the synced census -- the commit walks)
+
+`living/commit_test.zig` → `crates/living/src/commit_test.rs` (a test-only module), over Qwen4-Exp and Qwen3.5: a rejected repair restores gate, up, down, used, lesson, pos and retired lessons through `undo`; a failed initial read publishes no count, layers or records (and no checkpoint), and a retry rereads; a SwiGLU delete keeps gates and metadata until the stale put-back lands, the digest unchanged throughout; a writer that changes the judged form is caught (`PocketSavedDifferently`, `saved_mismatch`); and a failed replacement stays pending -- `mark` refusing -- until every earlier neuron is put back, the digest restored.
+
+Gate: living 86 / 0, workspace 2761 / 0, strict all-target clippy clean, check clean, doc clean.
