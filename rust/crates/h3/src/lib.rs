@@ -5,3 +5,4 @@ pub mod edit_options;
 pub mod euler;
 pub mod load_barrier;
 pub mod report;
+pub mod schedule_replace;
