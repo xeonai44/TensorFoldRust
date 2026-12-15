@@ -7615,3 +7615,9 @@ Gate: living 74 / 0, workspace 2749 / 0, strict all-target clippy clean, check c
 `living/whole.zig`'s retire → `crates/living/src/whole.rs`: a pocket lesson's forget or unforget first, else its retired neurons put back or retired, returning the learner's step (none for another method); a `RetireError<E>` implements `Error`. `living/learner.zig`'s recall → `crates/living/src/learner.rs`: `recalled` and `recalls`, every held answer run in loss mode with the acting lessons, the first that does not come back answering false. The routed prompt now mirrors upstream exactly (no context carried into the cut copy). The walk covers the empty and non-recalling cases.
 
 Gate: living 74 / 0, workspace 2749 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-sixty-first tranche of the synced census -- the edit unit)
+
+`living/whole.zig`'s edit → `crates/living/src/whole.rs`: `edit_once` -- the acting set for the open edit, one editor step, and at its end the held answers recalled with the block in the forward, the kept-round count and the learned report. The whole walk runs an edit with no held answers to its unrecalled end.
+
+Gate: living 74 / 0, workspace 2749 / 0, strict all-target clippy clean, check clean, doc clean.
