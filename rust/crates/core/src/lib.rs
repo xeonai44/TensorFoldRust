@@ -143,8 +143,11 @@ pub mod owned;
 #[cfg(target_os = "macos")]
 pub mod paced_read;
 pub mod page_disk_manifest;
+pub mod picture;
+pub mod picture_codec;
 pub mod picture_identity;
 pub mod picture_normalize;
+pub mod picture_png;
 pub mod picture_resample;
 pub mod picture_tags;
 pub mod platform;

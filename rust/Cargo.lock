@@ -1867,7 +1867,10 @@ dependencies = [
 name = "tensorfold-core"
 version = "0.1.0-phase0"
 dependencies = [
+ "base64 0.22.1",
  "blake2",
+ "crc32fast",
+ "flate2",
  "indexmap",
  "libc",
  "memmap2",
