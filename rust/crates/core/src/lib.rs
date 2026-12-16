@@ -90,6 +90,7 @@ pub mod glp_container;
 pub mod freeset;
 pub mod gpu_memory;
 pub mod hybrid_offload;
+pub mod index_rows;
 pub mod memory_api;
 pub mod myelin;
 pub mod myelin_api;
