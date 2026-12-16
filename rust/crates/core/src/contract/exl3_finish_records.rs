@@ -1,6 +1,7 @@
-//! tf_exl3_plan_finish_after: nvcc 13.0's usage; 13.2 pending, 13.3 in measurements/pending_133.zig.
+//! tf_exl3_plan_finish_after: nvcc 13.0's usage; 13.2 pending, 13.3 in
+//! measurements/pending_133.zig.
 //!
-//! Port of `zig/src/core/contract/exl3_finish_records.zig` (5 lines).
+//! Port of `zig/src/core/contract/exl3_finish_records.zig` (9 lines).
 
 use crate::contract::limits::{CudaLaunch, Usage};
 use crate::contract::registry_shared_attention::CudaRecord;
