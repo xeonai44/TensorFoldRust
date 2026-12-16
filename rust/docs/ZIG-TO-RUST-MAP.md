@@ -7981,3 +7981,9 @@ Gate: core 885 / 0, workspace 2978 / 0, strict all-target clippy clean, check cl
 `core/contract/qmmf_many_records.zig` → `crates/core/src/contract/qmmf_many_records.rs`: the grouped NVFP4 launches at 16/32/64 rows, plain and cluster-of-8 -- six records with their dynamic shared bytes, cluster size and minimum SM, and the per-SM registers `regsFor` records (a cluster needs sm_90, so only sm_120/sm_121 keep records; the plain tiles keep all five). Upstream's comptime loop over rows and the cluster flag is expanded by hand; the walk pins each record's dynamic bytes, sm_121 registers, kept-record count and zero static memory.
 
 Gate: core 886 / 0, workspace 2979 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-twenty-first tranche of the synced census -- the MOSS decoder and four more tables)
+
+Five more `core/contract` files → `crates/core/src/contract`: **`moss_image_decoder_records`** (MOSS-Image's thirteen decoder launches: the whole-tensor trio, both channel-swept kernels at 32/96/192/384 channels with their shared usage, the group finish and the attention softmax), **`row_wide_records`** (the thirty-six wide-row launches expanded from the comptime triple loop over bit widths, sum types and styles, with the length-and-fit walk), **`qwen_prompt_stages2_records`** (the opt-in two-stage prompt launch with its sm_121-only measured receipt), **`qmmf_prompt_records`** (the six BF16 K64/K32 prompt receipts through a const-fn usage helper, with upstream's two walks pinning nvcc 13.0 usage and the later releases pending) and **`hy4_mla_paged_records`** (nineteen paged MLA launches with `sameS`'s per-SM tuples expanded in place; upstream's union-presence check waits on the unported `registry.all_cuda`, so the fit half is pinned). Loops are expanded by hand; the tables stay const.
+
+Gate: core 890 / 0, workspace 2983 / 0, strict all-target clippy clean, check clean, doc clean.
