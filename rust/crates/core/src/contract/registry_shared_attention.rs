@@ -28,15 +28,21 @@ pub struct CudaRecord {
     pub later_pending: bool,
 }
 
+impl CudaRecord {
+    /// The all-unset record, usable in constants (upstream's struct-literal
+    /// defaults are comptime values).
+    pub const DEFAULT: CudaRecord = CudaRecord {
+        launch: CudaLaunch::DEFAULT,
+        usage: [Usage::DEFAULT; SMS.len()],
+        geometry_pending: false,
+        optional_shared: false,
+        later_pending: false,
+    };
+}
+
 impl Default for CudaRecord {
     fn default() -> CudaRecord {
-        CudaRecord {
-            launch: CudaLaunch::default(),
-            usage: [Usage::default(); SMS.len()],
-            geometry_pending: false,
-            optional_shared: false,
-            later_pending: false,
-        }
+        CudaRecord::DEFAULT
     }
 }
 

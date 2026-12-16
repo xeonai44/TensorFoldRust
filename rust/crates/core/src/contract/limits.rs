@@ -84,20 +84,26 @@ pub struct MetalLaunch {
     pub unbuildable: bool,
 }
 
+impl MetalLaunch {
+    /// The all-unset launch, usable in constants (upstream's struct-literal
+    /// defaults are comptime values).
+    pub const DEFAULT: MetalLaunch = MetalLaunch {
+        name: "",
+        threads: 0,
+        tg_memory: 0,
+        dynamic: 0,
+        reserved: 0,
+        m1: 0,
+        m2: 0,
+        adapts: false,
+        offline: true,
+        unbuildable: false,
+    };
+}
+
 impl Default for MetalLaunch {
     fn default() -> MetalLaunch {
-        MetalLaunch {
-            name: "",
-            threads: 0,
-            tg_memory: 0,
-            dynamic: 0,
-            reserved: 0,
-            m1: 0,
-            m2: 0,
-            adapts: false,
-            offline: true,
-            unbuildable: false,
-        }
+        MetalLaunch::DEFAULT
     }
 }
 
@@ -211,18 +217,24 @@ pub struct CudaLaunch {
     pub min_sm: u32,
 }
 
+impl CudaLaunch {
+    /// The all-unset launch, usable in constants (upstream's struct-literal
+    /// defaults are comptime values).
+    pub const DEFAULT: CudaLaunch = CudaLaunch {
+        name: "",
+        symbol: "",
+        image: "",
+        threads: 0,
+        dynamic: 0,
+        cluster: 1,
+        opt_in: false,
+        min_sm: 0,
+    };
+}
+
 impl Default for CudaLaunch {
     fn default() -> CudaLaunch {
-        CudaLaunch {
-            name: "",
-            symbol: "",
-            image: "",
-            threads: 0,
-            dynamic: 0,
-            cluster: 1,
-            opt_in: false,
-            min_sm: 0,
-        }
+        CudaLaunch::DEFAULT
     }
 }
 
@@ -236,6 +248,16 @@ pub struct Usage {
     pub static_: u32,
     pub bound: u32,
     pub local: u32,
+}
+
+impl Usage {
+    /// The all-zero usage, usable in constants.
+    pub const DEFAULT: Usage = Usage {
+        regs: 0,
+        static_: 0,
+        bound: 0,
+        local: 0,
+    };
 }
 
 /// An nvcc release, as a cubin's `.note.nv.tkinfo` names it ("release 13.2").
