@@ -170,7 +170,7 @@ fn span<T>(s: &[T]) -> (usize, usize) {
 /// Whether two byte ranges overlap, by address and length.
 ///
 /// Upstream: `gguf_repack.zig:60  fn overlap`.
-fn overlap(a: (usize, usize), b: (usize, usize)) -> bool {
+pub(crate) fn overlap(a: (usize, usize), b: (usize, usize)) -> bool {
     if a.1 == 0 || b.1 == 0 {
         return false;
     }

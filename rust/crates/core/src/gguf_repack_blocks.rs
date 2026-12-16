@@ -14,7 +14,7 @@ use crate::gguf_tensor::Kind;
 /// An IEEE half widened to f32, infinities and NaNs included as they are.
 ///
 /// Upstream: `gguf_repack_blocks.zig:4  fn half`.
-fn half(b: &[u8], at: usize) -> f32 {
+pub(crate) fn half(b: &[u8], at: usize) -> f32 {
     let u = u16::from(b[at]) | (u16::from(b[at + 1]) << 8);
     let sign = u32::from(u & 0x8000) << 16;
     let exp = (u >> 10) & 0x1f;

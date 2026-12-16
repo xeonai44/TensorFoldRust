@@ -87,6 +87,8 @@ pub mod engine_status;
 pub mod gguf_repack;
 pub mod gguf_repack_blocks;
 pub mod gguf_repack_ref;
+#[cfg(test)]
+pub mod gguf_repack_test;
 pub mod gguf_tensor;
 pub mod gguf_value;
 pub mod gguf_views;
