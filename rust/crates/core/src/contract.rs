@@ -55,6 +55,7 @@ pub mod gemma_cuda_records;
 pub mod glm_cuda_records;
 pub mod glm_decode_records;
 pub mod glm_dflash_records;
+pub mod glm_kv_pending;
 pub mod glm_launch_records;
 pub mod glm_mtp_records;
 pub mod glm_rows_records;
