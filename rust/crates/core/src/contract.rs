@@ -6,17 +6,22 @@
 //! Partial port of `zig/src/core/contract/contract.zig` (its `Accum`), as
 //! the modules that reference it land.
 
+pub mod act_situ_records;
 pub mod affine_gather_records;
 pub mod affine_verify_records;
+pub mod attention_pv_records;
 pub mod bolt_records;
 pub mod bytehinge_cuda_records;
 pub mod core_blocks_records;
+pub mod dense_attention_records;
 pub mod dory_cuda_records;
+pub mod dots_mocr_cuda_records;
 pub mod dsv41_attn_records;
 pub mod dsv41_cand_records;
 pub mod dsv41_compress_records;
 pub mod dsv41_dspark_records;
 pub mod dsv41_engram_records;
+pub mod dsv41_exl3_records;
 pub mod dsv41_experts_records;
 pub mod dsv41_fold_records;
 pub mod dsv41_fp8_mma_records;
@@ -41,6 +46,7 @@ pub mod flashnext_heads_records;
 pub mod flashnext_tile_records;
 pub mod flint_records;
 pub mod gates;
+pub mod gb10_many_records;
 pub mod gemma_attention_records;
 pub mod gemma_cuda_records;
 pub mod glm_cuda_records;
@@ -81,11 +87,14 @@ pub mod inkling2_small_metal_records;
 pub mod inkling2_tree_metal_records;
 pub mod lane_fused_records;
 pub mod lane_half_records;
+pub mod lfm2_moe_cuda_records;
 pub mod lfm2_records;
+pub mod lfm3_cuda_records;
 pub mod lfm3_records;
 pub mod limits;
 pub mod ling_mla_records;
 pub mod ling_route_records;
+pub mod loop_cuda_records;
 pub mod measurements;
 pub mod metal_pair_records;
 pub mod minimax_cuda_records;
