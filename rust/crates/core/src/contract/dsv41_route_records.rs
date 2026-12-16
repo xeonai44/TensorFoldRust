@@ -1,0 +1,38 @@
+//! DeepSeek V4.1's MoE route select launches (`tf_dsv41_route_select`), the backbone's and the drafter's.
+//!
+//! Port of `zig/src/core/contract/dsv41_route_records.zig` (9 lines).
+
+use crate::contract::limits::MetalLaunch;
+
+pub const RECORDS: &[MetalLaunch] = &[
+    MetalLaunch {
+        name: "dsv41 route backbone tf_dsv41_route_select",
+        threads: 32,
+        tg_memory: 0,
+        m1: 832,
+        m2: 832,
+        ..MetalLaunch::DEFAULT
+    },
+    MetalLaunch {
+        name: "dsv41 route drafter tf_dsv41_route_select",
+        threads: 32,
+        tg_memory: 0,
+        m1: 1024,
+        m2: 1024,
+        ..MetalLaunch::DEFAULT
+    },
+    MetalLaunch {
+        name: "dsv41 route backbone gate plan tf_dsv41_route_gate_plan",
+        threads: 1024,
+        tg_memory: 15456,
+        reserved: 1024,
+        ..MetalLaunch::DEFAULT
+    },
+    MetalLaunch {
+        name: "dsv41 route drafter gate plan tf_dsv41_route_gate_plan",
+        threads: 1024,
+        tg_memory: 15456,
+        reserved: 1024,
+        ..MetalLaunch::DEFAULT
+    },
+];
