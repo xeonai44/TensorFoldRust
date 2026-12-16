@@ -45,5 +45,7 @@ pub const RECORDS: &[MetalLaunch] = &[
 #[test]
 fn the_chunk_pair_tiles_are_in_the_live_and_offline_collector_and_fit_m1_and_m2() {
     use crate::contract::registry;
-    assert_eq!(registry::check_metal(RECORDS, true), 0);
+    for r in RECORDS {
+        assert_eq!(registry::check_metal(std::slice::from_ref(r), true), 0);
+    }
 }
