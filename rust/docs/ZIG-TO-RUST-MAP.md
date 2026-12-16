@@ -7945,3 +7945,9 @@ Gate: core 873 / 0, workspace 2966 / 0, strict all-target clippy clean, check cl
 `core/contract/glm_kv_pending.zig` → `crates/core/src/contract/glm_kv_pending.rs`: GLM's E4M3 latent-cache launches with nvcc 13.0 measurements -- the latent write at 512 threads with 64 static bytes, and the 16- and 32-chunk FP8 kernels at 256 threads with 83,328 and 101,120 dynamic bytes and opt-in shared memory -- each carrying its five-SM usage, plus upstream's walk that every measured register count is positive and each launch fits every target. The same tranche tracked the nine record modules t1112's registration named but its commit missed (a `git add -u` stages tracked files only): they are on `main` now and the tree builds from a fresh checkout.
 
 Gate: core 874 / 0, workspace 2967 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-fifteenth tranche of the synced census -- the paged Nemotron and L2-prefetch launches)
+
+Two more `core/contract` files → `crates/core/src/contract`: **`nemotron_pages_records`** (the paged K/V twins: three base launches, the sixteen decode partials expanded from upstream's comptime loop -- 32 threads and 2 KiB of scores a tile, `unbuildable` past eight tiles on M1/M2 -- and the tail plus four prompt alignments, with the fit walk) and **`glm_l2pf_pending`** (GLM's L2-prefetch launches, `l2pf` at 128 threads and `l2pace` at 32, each with its five-SM measured usage and upstream's positive-registers/fit walk). The comptime name formatting is expanded by hand, as Rust has no const string concatenation.
+
+Gate: core 876 / 0, workspace 2969 / 0, strict all-target clippy clean, check clean, doc clean.
