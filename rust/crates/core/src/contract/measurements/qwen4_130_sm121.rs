@@ -18,7 +18,7 @@ pub struct Row {
 /// The sm_121 receipts, one a launch.
 ///
 /// Upstream: `qwen4_130_sm121.zig:8  pub const records`.
-pub fn records() -> [Row; 32] {
+pub const fn records() -> [Row; 32] {
     [
         Row {
             name: "qwen4_projection tf_qwen4_projection",
@@ -26,7 +26,7 @@ pub fn records() -> [Row; 32] {
                 regs: 40,
                 static_: 0,
                 bound: 128,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -35,7 +35,7 @@ pub fn records() -> [Row; 32] {
                 regs: 40,
                 static_: 0,
                 bound: 128,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -44,7 +44,7 @@ pub fn records() -> [Row; 32] {
                 regs: 40,
                 static_: 0,
                 bound: 128,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -53,7 +53,7 @@ pub fn records() -> [Row; 32] {
                 regs: 38,
                 static_: 0,
                 bound: 128,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -62,7 +62,7 @@ pub fn records() -> [Row; 32] {
                 regs: 40,
                 static_: 0,
                 bound: 128,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -71,7 +71,7 @@ pub fn records() -> [Row; 32] {
                 regs: 61,
                 static_: 2060,
                 bound: 1024,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -80,7 +80,7 @@ pub fn records() -> [Row; 32] {
                 regs: 17,
                 static_: 0,
                 bound: 256,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -89,7 +89,7 @@ pub fn records() -> [Row; 32] {
                 regs: 17,
                 static_: 0,
                 bound: 256,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -98,7 +98,7 @@ pub fn records() -> [Row; 32] {
                 regs: 17,
                 static_: 0,
                 bound: 256,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -107,7 +107,7 @@ pub fn records() -> [Row; 32] {
                 regs: 17,
                 static_: 0,
                 bound: 256,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -116,7 +116,7 @@ pub fn records() -> [Row; 32] {
                 regs: 26,
                 static_: 0,
                 bound: 256,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -125,7 +125,7 @@ pub fn records() -> [Row; 32] {
                 regs: 26,
                 static_: 0,
                 bound: 256,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -134,7 +134,7 @@ pub fn records() -> [Row; 32] {
                 regs: 26,
                 static_: 0,
                 bound: 256,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -143,7 +143,7 @@ pub fn records() -> [Row; 32] {
                 regs: 26,
                 static_: 0,
                 bound: 256,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -152,7 +152,7 @@ pub fn records() -> [Row; 32] {
                 regs: 18,
                 static_: 0,
                 bound: 256,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -161,7 +161,7 @@ pub fn records() -> [Row; 32] {
                 regs: 18,
                 static_: 0,
                 bound: 256,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -170,7 +170,7 @@ pub fn records() -> [Row; 32] {
                 regs: 18,
                 static_: 0,
                 bound: 256,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -179,7 +179,7 @@ pub fn records() -> [Row; 32] {
                 regs: 18,
                 static_: 0,
                 bound: 256,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -188,7 +188,7 @@ pub fn records() -> [Row; 32] {
                 regs: 37,
                 static_: 128,
                 bound: 512,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -197,7 +197,7 @@ pub fn records() -> [Row; 32] {
                 regs: 37,
                 static_: 128,
                 bound: 512,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -206,7 +206,7 @@ pub fn records() -> [Row; 32] {
                 regs: 38,
                 static_: 128,
                 bound: 512,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -215,7 +215,7 @@ pub fn records() -> [Row; 32] {
                 regs: 38,
                 static_: 128,
                 bound: 512,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -224,7 +224,7 @@ pub fn records() -> [Row; 32] {
                 regs: 37,
                 static_: 128,
                 bound: 512,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -233,7 +233,7 @@ pub fn records() -> [Row; 32] {
                 regs: 35,
                 static_: 0,
                 bound: 512,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -242,7 +242,7 @@ pub fn records() -> [Row; 32] {
                 regs: 35,
                 static_: 0,
                 bound: 512,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -251,7 +251,7 @@ pub fn records() -> [Row; 32] {
                 regs: 35,
                 static_: 0,
                 bound: 512,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -260,7 +260,7 @@ pub fn records() -> [Row; 32] {
                 regs: 8,
                 static_: 0,
                 bound: 512,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -269,7 +269,7 @@ pub fn records() -> [Row; 32] {
                 regs: 35,
                 static_: 0,
                 bound: 512,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -278,7 +278,7 @@ pub fn records() -> [Row; 32] {
                 regs: 61,
                 static_: 2060,
                 bound: 1024,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -287,7 +287,7 @@ pub fn records() -> [Row; 32] {
                 regs: 61,
                 static_: 2060,
                 bound: 1024,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -296,7 +296,7 @@ pub fn records() -> [Row; 32] {
                 regs: 62,
                 static_: 2060,
                 bound: 1024,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
         Row {
@@ -305,7 +305,7 @@ pub fn records() -> [Row; 32] {
                 regs: 61,
                 static_: 2060,
                 bound: 1024,
-                ..Usage::default()
+                ..Usage::DEFAULT
             },
         },
     ]
@@ -315,19 +315,37 @@ pub fn records() -> [Row; 32] {
 ///
 /// Upstream: `qwen4_130_sm121.zig:42  pub fn usage`. Upstream's missing-name
 /// case is a comptime error; the port panics, since the name is not a type.
-pub fn usage(name: &str) -> [Usage; SMS.len()] {
-    let measured = records()
-        .iter()
-        .find(|r| r.name == name)
-        .unwrap_or_else(|| panic!("no sm_121 nvcc 13.0 Qwen4 receipt for {name}"))
-        .usage;
-    let mut out = [Usage::default(); SMS.len()];
-    for (sm, slot) in SMS.iter().zip(out.iter_mut()) {
-        if sm.sm == 121 {
-            *slot = measured;
+pub const fn usage(name: &str) -> [Usage; SMS.len()] {
+    let measured = records();
+    let want = name.as_bytes();
+    let mut i = 0;
+    while i < measured.len() {
+        let have = measured[i].name.as_bytes();
+        if have.len() == want.len() {
+            let mut j = 0;
+            let mut same = true;
+            while j < want.len() {
+                if have[j] != want[j] {
+                    same = false;
+                    break;
+                }
+                j += 1;
+            }
+            if same {
+                let mut out = [Usage::DEFAULT; SMS.len()];
+                let mut sm = 0;
+                while sm < SMS.len() {
+                    if SMS[sm].sm == 121 {
+                        out[sm] = measured[i].usage;
+                    }
+                    sm += 1;
+                }
+                return out;
+            }
         }
+        i += 1;
     }
-    out
+    panic!("no sm_121 nvcc 13.0 Qwen4 receipt")
 }
 
 #[cfg(test)]
