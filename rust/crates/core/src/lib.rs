@@ -84,6 +84,7 @@ pub mod fsr_cache;
 pub mod fsr_catalog;
 pub mod fsr_commands;
 pub mod engine_status;
+pub mod gguf;
 pub mod gguf_repack;
 pub mod gguf_repack_blocks;
 pub mod gguf_repack_ref;
