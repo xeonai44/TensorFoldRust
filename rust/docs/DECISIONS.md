@@ -969,3 +969,11 @@ no absolute meaning for callers; only its differences do.
 **Decision:** port the generic queue as `Queue<O: Ops>` and `after<L: Finish>` over traits -- the port's spelling of upstream's comptime duck typing -- with `Files` as the real op and the two fake ranks in the tests as `Ops` impls over atomics. Identity uses `std::fs::Metadata` (`dev`/`ino`, packed as statx's major/minor/inode), duplication uses `File::try_clone` (which is `F_DUPFD_CLOEXEC` on Linux), and the one remaining call std lacks, `posix_fadvise`, is a single commented `unsafe` block in the Linux `advise_range` only; non-Linux `Files` is a no-op.
 
 **Consequences:** the module is exercised on every host through the fake `Ops`, and non-Linux builds never name a Linux call. The Linux fadvise is not compiled on macOS and so is untested here, as upstream's `enabled` arm is compiled only on Linux. The `hold` append's failure path (upstream closes the copy when the list append fails) has no Rust equivalent because `Vec::push` aborts rather than returning.
+
+## ADR-063: The digest lock uses std mutexes and one `flock`
+
+**Context:** `core/digest_lock.zig` guards 64 work stripes and the index metadata transaction with `std.c.pthread_mutex_t`, and locks its lock files with `file.lock(.exclusive)`. Rust's `std::fs::File::lock` is the exact equivalent but stabilized in 1.89, and the workspace's MSRV is 1.85, so clippy's `incompatible-msrv` refuses it.
+
+**Decision:** the process locks are `std::sync::Mutex` statics (the guard holds the `MutexGuard`), which is portable and needs no `unsafe`. The file lock is `libc::flock(fd, LOCK_EX)` -- blocking and exclusive, as upstream's is -- in one commented `unsafe` block, the same call `disk_namespace.rs` already makes. On non-Unix hosts `lock_exclusive` refuses, which is where upstream's guard is not built at all (`digest_key::PERSISTENT` is Linux/macOS).
+
+**Consequences:** the module compiles and is tested on every host that has `flock`; the one `unsafe` is the fd read the safety comment covers. When the MSRV reaches 1.89, `File::lock`/`File::unlock` replace the libc call and the `unsafe` goes away.
