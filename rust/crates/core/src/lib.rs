@@ -194,6 +194,7 @@ pub mod tfq_tp;
 
 pub mod affine4;
 pub mod affine4_host;
+pub mod affine4_fold;
 #[cfg(target_os = "macos")]
 pub mod affine4_lane;
 pub mod bf16_round;
