@@ -202,6 +202,7 @@ pub mod bf16_topk;
 #[cfg(target_os = "macos")]
 pub mod bf16_topk_gpu;
 pub mod checkpoint;
+pub mod checkpoint_drop;
 pub mod config;
 pub mod contract;
 pub mod copy_index;
