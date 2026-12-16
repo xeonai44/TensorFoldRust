@@ -7969,3 +7969,9 @@ Gate: core 880 / 0, workspace 2973 / 0, strict all-target clippy clean, check cl
 Four more `core/contract/*_records.zig` files → `crates/core/src/contract/*_records.rs`: the Inkling 2 Mini Metal launch tables -- **`inkling2_mma_metal_records`** (the simdgroup-matrix launches: 8 records, every thread count source-reserved), **`inkling2_dspark_units_metal_records`** (the tensor-unit attention pair, 2 records), **`inkling2_experts_metal_records`** (the routed-expert and grouped launches, 12 records) and **`inkling2_dense_metal_records`** (the register-tiled and fused-visit projections, 7 records). Each keeps upstream's walk that the launch reserves exactly its threads, carries no M1/M2 compile receipt and keeps its name prefix (and the tensor-unit attention is additionally not offline).
 
 Gate: core 884 / 0, workspace 2977 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-nineteenth tranche of the synced census -- the measurement receipts and two more tables)
+
+Eleven files → `crates/core/src/contract`: the nine remaining `core/contract/measurements/*.zig` → `measurements/*.rs` -- **`deepseek_a_132`** (344 Override records), **`deepseek_b_132`** (257), **`pending_133`** (127), **`qwen_lanes_132`** (28), **`qwen_decode_132`** (6), **`qwen_lanes_133`** (6), **`glm_sampling_132`** (4), **`exl3_grouped_132`** (3) and **`qmm_prefill_132`** (2) -- every later-nvcc usage override measured on the candidate, registered in `measurements.rs`; plus **`flashnext_35b_records`** (FlashNext 35B's 43 Metal launches with its fit walk) and **`ricursive_tp2_records`** (Ripple's two-rank glue: 8 served sm_121 launches with upstream's symbol/image/uniqueness walk). The Override tables are plain data (777 records in all); the record tables are const and use the `DEFAULT` associated constants.
+
+Gate: core 885 / 0, workspace 2978 / 0, strict all-target clippy clean, check clean, doc clean.
