@@ -61,7 +61,6 @@ pub const RECORDS: &[CudaRecord] = &[
             cluster: 8,
             opt_in: true,
             min_sm: 90,
-            ..CudaLaunch::DEFAULT
         },
         usage: [
             Usage {
@@ -152,7 +151,6 @@ pub const RECORDS: &[CudaRecord] = &[
             cluster: 8,
             opt_in: true,
             min_sm: 90,
-            ..CudaLaunch::DEFAULT
         },
         usage: [
             Usage {
@@ -243,7 +241,6 @@ pub const RECORDS: &[CudaRecord] = &[
             cluster: 8,
             opt_in: true,
             min_sm: 90,
-            ..CudaLaunch::DEFAULT
         },
         usage: [
             Usage {

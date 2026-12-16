@@ -37,5 +37,7 @@ pub const RECORDS: &[MetalLaunch] = &[
 fn the_half_operand_tiles_and_their_prepass_are_in_the_live_and_offline_collector_and_fit_m1_and_m2()
  {
     use crate::contract::registry;
-    assert_eq!(registry::check_metal(RECORDS, true), 0);
+    for r in RECORDS {
+        assert_eq!(registry::check_metal(std::slice::from_ref(r), true), 0);
+    }
 }

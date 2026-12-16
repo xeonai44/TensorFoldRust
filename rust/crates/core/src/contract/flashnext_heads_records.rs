@@ -274,7 +274,5 @@ pub const RECORDS: &[CudaRecord] = &[
 fn flash_next_deltanet_twins_measured_on_every_sm_within_its_limits_launched_as_their_full_originals_are()
  {
     use crate::contract::registry;
-    for r in RECORDS {
-        assert_eq!(registry::check_cuda(std::slice::from_ref(r), true), 0);
-    }
+    assert_eq!(registry::check_cuda(RECORDS, true), 0);
 }

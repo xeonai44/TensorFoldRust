@@ -100,6 +100,9 @@ pub const CUDA: &[CudaRecord] = &[
 fn ripple_s_prompt_attention_unmeasured_records_cannot_pass_a_compiled_resource_check() {
     use crate::contract::registry;
     for r in CUDA {
-        assert_eq!(registry::check_cuda(std::slice::from_ref(r), true), 0);
+        assert_eq!(
+            registry::check_cuda(std::slice::from_ref(r), true),
+            crate::contract::limits::SMS.len()
+        );
     }
 }

@@ -764,7 +764,6 @@ pub const CUDA: &[CudaRecord] = &[
             opt_in: true,
             cluster: 8,
             min_sm: 90,
-            ..CudaLaunch::DEFAULT
         },
         usage: [
             Usage {
