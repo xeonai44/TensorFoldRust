@@ -91,6 +91,10 @@ pub mod gguf_repack_ref;
 #[cfg(test)]
 pub mod gguf_repack_test;
 pub mod gguf_tensor;
+#[cfg(test)]
+pub mod gguf_test;
+#[cfg(test)]
+pub mod gguf_test_fixture;
 pub mod gguf_value;
 pub mod gguf_views;
 pub mod glp_container;
