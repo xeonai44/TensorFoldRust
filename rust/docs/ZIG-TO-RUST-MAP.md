@@ -7975,3 +7975,9 @@ Gate: core 884 / 0, workspace 2977 / 0, strict all-target clippy clean, check cl
 Eleven files → `crates/core/src/contract`: the nine remaining `core/contract/measurements/*.zig` → `measurements/*.rs` -- **`deepseek_a_132`** (344 Override records), **`deepseek_b_132`** (257), **`pending_133`** (127), **`qwen_lanes_132`** (28), **`qwen_decode_132`** (6), **`qwen_lanes_133`** (6), **`glm_sampling_132`** (4), **`exl3_grouped_132`** (3) and **`qmm_prefill_132`** (2) -- every later-nvcc usage override measured on the candidate, registered in `measurements.rs`; plus **`flashnext_35b_records`** (FlashNext 35B's 43 Metal launches with its fit walk) and **`ricursive_tp2_records`** (Ripple's two-rank glue: 8 served sm_121 launches with upstream's symbol/image/uniqueness walk). The Override tables are plain data (777 records in all); the record tables are const and use the `DEFAULT` associated constants.
 
 Gate: core 885 / 0, workspace 2978 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-twentieth tranche of the synced census -- the grouped NVFP4 records)
+
+`core/contract/qmmf_many_records.zig` → `crates/core/src/contract/qmmf_many_records.rs`: the grouped NVFP4 launches at 16/32/64 rows, plain and cluster-of-8 -- six records with their dynamic shared bytes, cluster size and minimum SM, and the per-SM registers `regsFor` records (a cluster needs sm_90, so only sm_120/sm_121 keep records; the plain tiles keep all five). Upstream's comptime loop over rows and the cluster flag is expanded by hand; the walk pins each record's dynamic bytes, sm_121 registers, kept-record count and zero static memory.
+
+Gate: core 886 / 0, workspace 2979 / 0, strict all-target clippy clean, check clean, doc clean.

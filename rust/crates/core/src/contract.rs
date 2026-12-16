@@ -135,6 +135,7 @@ pub mod proposal_sampling_pending;
 pub mod q27_mixed_records;
 pub mod q27_out_sums_records;
 pub mod q27_qk_records;
+pub mod qmmf_many_records;
 pub mod qwen27_moe_records;
 pub mod qwen27_prompt_records;
 pub mod qwen3_asr_cuda_records;
