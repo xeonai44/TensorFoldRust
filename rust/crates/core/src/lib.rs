@@ -12,6 +12,7 @@ pub mod act_ref;
 #[cfg(target_os = "macos")]
 pub mod affine_mm;
 pub mod attention_precision;
+pub mod attention_range;
 pub mod attention_ref;
 #[cfg(target_os = "macos")]
 pub mod audio;
