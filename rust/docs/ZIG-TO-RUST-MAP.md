@@ -7963,3 +7963,9 @@ Gate: core 880 / 0, workspace 2973 / 0, strict all-target clippy clean, check cl
 Two more `core/contract` files → `crates/core/src/contract`: **`tfq3_records`** (TFQ3's launch geometry and nvcc 13.0 usage on sm_80/86/89/120/121, measured on a GB10: upstream's `measured` symbol/usage list, its `fixed` image/threads table and its 3×3 WMMA loop expanded into 28 records, each `later_pending`) and **`uocr_records`** (Unlimited-OCR-2's four kernel groups chained in order; upstream's comptime concatenation becomes a function returning the joined vector, following the `registry_zonos3::cuda_132` precedent, because Rust cannot concatenate const slices).
 
 Gate: core 880 / 0, workspace 2973 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-eighteenth tranche of the synced census -- the Inkling 2 Metal launches)
+
+Four more `core/contract/*_records.zig` files → `crates/core/src/contract/*_records.rs`: the Inkling 2 Mini Metal launch tables -- **`inkling2_mma_metal_records`** (the simdgroup-matrix launches: 8 records, every thread count source-reserved), **`inkling2_dspark_units_metal_records`** (the tensor-unit attention pair, 2 records), **`inkling2_experts_metal_records`** (the routed-expert and grouped launches, 12 records) and **`inkling2_dense_metal_records`** (the register-tiled and fused-visit projections, 7 records). Each keeps upstream's walk that the launch reserves exactly its threads, carries no M1/M2 compile receipt and keeps its name prefix (and the tensor-unit attention is additionally not offline).
+
+Gate: core 884 / 0, workspace 2977 / 0, strict all-target clippy clean, check clean, doc clean.
