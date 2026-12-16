@@ -37,6 +37,7 @@ pub mod digest_key;
 pub mod digest_lock;
 pub mod embed_ref;
 pub mod embedding_vector;
+pub mod engine_admission;
 pub mod engine_cache_plan;
 pub mod engine_decision;
 pub mod engine_slide;
