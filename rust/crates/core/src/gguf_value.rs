@@ -160,6 +160,7 @@ impl<'a> Array<'a> {
                 pos: 0,
                 ceiling: self.bytes.len(),
                 limits: self.limits,
+                unsupported: None,
             },
             kind: self.kind,
             left: self.len,
@@ -268,6 +269,9 @@ pub struct Cursor<'a> {
     pub pos: usize,
     pub ceiling: usize,
     pub limits: Limits,
+    /// Where a tensor of an unassigned kind is described for the caller, if
+    /// it wants the name and id (upstream's `c.unsupported` slot).
+    pub unsupported: Option<UnsupportedTensor<'a>>,
 }
 
 impl<'a> Cursor<'a> {
@@ -419,6 +423,7 @@ mod tests {
             pos: 0,
             ceiling: bytes.len(),
             limits: Limits::default(),
+            unsupported: None,
         }
     }
 
@@ -486,6 +491,7 @@ mod tests {
             pos: 0,
             ceiling: 2,
             limits: Limits::default(),
+            unsupported: None,
         };
         assert_eq!(c.int::<u32>(), Err(Error::MetadataTooLarge));
         let mut c = cursor(&[2]);
@@ -512,6 +518,7 @@ mod tests {
                 array_elements: 1,
                 ..Limits::default()
             },
+            unsupported: None,
         };
         assert_eq!(c.value(Kind::Array, 0), Err(Error::TooManyArrayElements));
         // nesting depth: an array of arrays at depth 0 with a depth-1 limit
@@ -528,6 +535,7 @@ mod tests {
                 depth: 1,
                 ..Limits::default()
             },
+            unsupported: None,
         };
         assert_eq!(c.value(Kind::Array, 0), Err(Error::ArrayNestingTooDeep));
     }
