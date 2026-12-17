@@ -231,11 +231,13 @@ pub mod vulkan_records;
 pub mod weight_only_records;
 pub mod window_rows_records;
 pub mod xe2_dpas;
+pub mod xe2_dpas_cases;
 pub mod xpu_attn_ref;
 pub mod xpu_limits;
 pub mod xpu_merge_ref;
 pub mod zebin;
 pub mod zeinfo;
+pub mod zig_random;
 pub mod zonos3_cuda_records;
 
 /// Where an accumulation rounds.
