@@ -151,6 +151,7 @@ pub mod nvfp4_experts32_records;
 pub mod nvfp4_fact_records;
 pub mod nvfp4_tile_pending;
 pub mod penalties_records;
+pub mod penalty_sampling_records;
 pub mod pocket_records;
 pub mod prompt_index_records;
 pub mod proposal_sampling_pending;

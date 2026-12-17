@@ -8052,3 +8052,9 @@ Gate: core 938 / 0, workspace 3031 / 0, strict all-target clippy clean, check cl
 Two more `core/contract` files → `crates/core/src/contract`: **`hy4_route_rows_records`** (26 CUDA launches for Hy4's router, row helpers and DFly2 glue, with `sameS`'s per-SM tuples expanded in place; the fit walk is pinned, the `all_cuda` presence check waits on the partial union) and **`q27_stack_records`** (48 Metal launches: the 45 qk tiles from the nested sk × row-block loop, dropping tiles over 32 KiB of scores exactly as upstream's `at == 45` assertion demands, plus the three flat glue/MLP launches; the walk pins the length and fit, with `all_metal`'s presence check pending on the partial union).
 
 Gate: core 940 / 0, workspace 3033 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-thirty-third tranche of the synced census -- the penalty sampling receipt)
+
+`core/contract/penalty_sampling_records.zig` → `crates/core/src/contract/penalty_sampling_records.rs`: tf_penalize_rows' resources -- the one measured 256-thread launch with its five-SM usage, upstream's receipt walk (it fits every target, the per-SM register counts are exactly 14/14/14/16/16, and `usage_for` agrees for 13.0, 13.2 and 13.3 as it does with no release), and the landed-union presence check (the `all_cuda` half waits on the partial base table).
+
+Gate: core 942 / 0, workspace 3035 / 0, strict all-target clippy clean, check clean, doc clean.
