@@ -74,6 +74,7 @@ pub mod glm_tap_records;
 pub mod grouped_records;
 pub mod h3_image_records;
 pub mod hc_activation_records;
+pub mod hsaco;
 pub mod hy4_attend_records;
 pub mod hy4_engram_fp8_records;
 pub mod hy4_experts_records;
