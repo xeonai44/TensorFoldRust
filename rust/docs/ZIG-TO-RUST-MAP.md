@@ -8040,3 +8040,9 @@ Gate: core 933 / 0, workspace 3026 / 0, strict all-target clippy clean, check cl
 `core/chunked_write_test_file.zig` → `crates/core/src/chunked_write_test_file.rs`: the regression walks for bounded output writes -- a zero cap refusing a nonempty buffer without progress while an empty one passes, chunked writes respecting the cap and preserving order, a sink-refused request failing through the writer, empty and exact-cap buffers passing through, and the real file path round-tripping (`write_file_chunked`, then reading it back). The allocator-backed sink is a `Vec` behind the [`WriteAll`](crate::chunked_write::WriteAll) trait, and the threaded io and `tmpDir` are `std::fs` and the system temporary directory.
 
 Gate: core 938 / 0, workspace 3031 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-thirty-first tranche of the synced census -- the paged Flash Next symbol check)
+
+`core/contract/flashnext_pages_pending.zig` → `crates/core/src/contract/flashnext_pages_pending.rs`: upstream's last walk is now ported too -- each paged launch's symbol must not appear in the base `registry.cuda` table, so the new kernels stay distinct from every measured one. (The positive once-in-`all_cuda` checks of other tables stay pinned to their fit half for now: the port's `all_cuda()` is structurally faithful but its base table is still partial, so a record upstream reaches through an unported component is absent here -- verified by trying the full walk on `vit_records`, `hy4_mla_paged_records` and `hy4_ihc_hc_records`, which do not hold.)
+
+Gate: core 938 / 0, workspace 3031 / 0, strict all-target clippy clean, check clean, doc clean.
