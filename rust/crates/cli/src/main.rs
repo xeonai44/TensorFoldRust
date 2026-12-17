@@ -13,6 +13,8 @@ mod info;
 mod models;
 mod pull;
 mod pull_parts;
+#[allow(dead_code)] // the `rm` command is its caller
+mod rm_plan;
 mod serve;
 #[cfg(target_os = "macos")]
 mod serve_flashnext;

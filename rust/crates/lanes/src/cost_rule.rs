@@ -108,6 +108,47 @@ pub fn measure_widths(
     Ok(())
 }
 
+/// Sample the widths in alternating passes, keeping each entry's fastest
+/// finite positive time; the observer hears each width once (upstream
+/// cost_rule.zig:31 interleaveWidths).
+///
+/// # Errors
+/// The timer's own error, and [`Error::InvalidWindowCost`] when a width ends
+/// with no positive finite time.
+pub fn interleave_widths(
+    windows: &mut impl Timer,
+    observer: &mut impl AfterWidth,
+    ms: &mut [f64],
+    keep: bool,
+) -> Result<(), Error> {
+    for i in 0..ms.len() {
+        windows.time(i)?;
+    }
+    if !keep {
+        ms.fill(f64::INFINITY);
+    }
+    for pass in 0..REPS {
+        for slot in 0..ms.len() {
+            let i = if pass % 2 == 0 {
+                ms.len() - 1 - slot
+            } else {
+                slot
+            };
+            let measured = windows.time(i)?;
+            if measured > 0.0 && measured.is_finite() {
+                ms[i] = ms[i].min(measured);
+            }
+            if i % REPS == pass {
+                observer.after_width(i)?;
+            }
+        }
+    }
+    if ms.iter().any(|m| !(m.is_finite() && *m > 0.0)) {
+        return Err(Error::InvalidWindowCost);
+    }
+    Ok(())
+}
+
 /// Sample the head between widths, keeping its whole-pass minimum;
 /// retries retain each entry's faster value (upstream cost_rule.zig:60
 /// measure).
@@ -136,7 +177,7 @@ pub fn measure(
         enabled: head_ms.is_some(),
         best: f64::INFINITY,
     };
-    measure_widths(windows, &mut observer, ms, keep)?;
+    interleave_widths(windows, &mut observer, ms, keep)?;
     if let Some(h) = head_ms {
         *h = if keep {
             h.min(observer.best)
