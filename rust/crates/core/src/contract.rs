@@ -47,6 +47,7 @@ pub mod exl3_dense_records;
 pub mod exl3_finish_records;
 pub mod experts_bf16_records;
 pub mod experts_mxfp4_records;
+pub mod fakes;
 pub mod fatbin_zstd;
 pub mod flashnext_35b_records;
 pub mod flashnext_ane_records;
