@@ -96,6 +96,7 @@ mod tests {
     fn who(state: &mut Option<State>) -> Who {
         Who {
             state,
+            sampled: false,
             draft_room: 0,
             finished: false,
             forced: false,
