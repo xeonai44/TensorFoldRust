@@ -4,6 +4,7 @@ pub mod cuda_startup;
 pub mod drama_budget;
 pub mod no_backend;
 pub mod tfq3_cli_output;
+pub mod tfq3_encode_output;
 pub mod pull_progress;
 pub mod qwen35_slope;
 pub mod tfq3_encode_safetensors;

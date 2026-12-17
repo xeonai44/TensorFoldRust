@@ -8088,3 +8088,9 @@ Gate: lanes 156 / 0, workspace 3041 / 0, strict all-target clippy clean, check c
 `core/exlr8_node.zig` → `crates/core/src/exlr8_node.rs`: a node's share of an EXLR8 release and the record a pull leaves -- **`Node`** (rank and rank count, `parse` of "R/N", `init` accepting only splits of 16, and the half range with `owns`), **`Record`** (repo, revision, set id, profile, node, expert bytes and whole-file count) with **`write`** (exlr8-node.json in upstream's field order), **`read`** (an absent or oversized file is not-a-node) and **`parse`** (the format tag and every field checked), and **`set_id`** (sha256 over the newline-ended weight-file lines, in order). The arena and allocator are gone: the record owns its strings, the directory is a `Path`, and the 1 MiB read cap is kept. All three upstream walks are mirrored.
 
 Gate: core 949 / 0, workspace 3044 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-thirty-ninth tranche of the synced census -- the TFPN extent arithmetic and staged publication)
+
+`cli/tfq3_encode_output.zig` → `crates/cli/src/tfq3_encode_output.rs`: exact TFPN extents and transactional output-directory publication -- **`MatrixCounts`**/**`matrix_counts`** (halves and 32-bit words for rows, columns and bits), **`ShardLayout`**/**`shard_layout`** (the 16 KiB-aligned metadata, scales and weights offsets and the total size), every sum and product checked against overflow, and **`Stage`** (the output must be absent or an empty directory and may not overlap the source; a clock-nonce temp directory is created beside it; **`cleanup`** and **`publish`** rename atomically, with the fallback for a directory that filled meanwhile). The io argument is `std::fs`, the allocator is each container's own, and upstream has no test in the file.
+
+Gate: core 949 / 0, workspace 3044 / 0, strict all-target clippy clean, check clean, doc clean.
