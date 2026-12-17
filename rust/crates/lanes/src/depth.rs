@@ -42,6 +42,10 @@ pub struct State {
     pub wait: Option<u64>,
     /// plain_guard: the stream's own round times.
     pub ms: Option<Table>,
+    /// opt-in copy prices, independent of the head depth rule.
+    pub copy_ms: Option<Table>,
+    /// Rounds the copy price has taken.
+    pub copy_rounds: u64,
 }
 
 impl State {
@@ -52,6 +56,8 @@ impl State {
             plain: None,
             wait: None,
             ms: None,
+            copy_ms: None,
+            copy_rounds: 0,
         }
     }
 }

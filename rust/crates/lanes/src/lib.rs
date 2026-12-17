@@ -33,6 +33,7 @@
 pub mod accept;
 pub mod allocate;
 pub mod backend;
+pub mod copy_price;
 pub mod cost_context;
 pub mod depth_constants;
 pub mod drafter_attention;
