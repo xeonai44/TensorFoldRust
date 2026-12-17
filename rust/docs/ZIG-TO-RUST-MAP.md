@@ -8064,3 +8064,9 @@ Gate: core 942 / 0, workspace 3035 / 0, strict all-target clippy clean, check cl
 `core/contract/ricursive_prep_records.zig` → `crates/core/src/contract/ricursive_prep_records.rs`: Ripple's CUDA attention prep launches -- the single-stream and per-row variants at 256 threads with an sm_80 floor and no nvcc 13.0 receipt yet (13.3's receipts live in `measurements/pending_133`), with a walk pinning the thread count and the unmeasured usage; the `all_cuda` presence check waits on the partial base table.
 
 Gate: core 943 / 0, workspace 3036 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-thirty-fifth tranche of the synced census -- the AMDGPU code object reader)
+
+`core/contract/hsaco.zig` -> `crates/core/src/contract/hsaco.rs`: what hipcc made of each kernel in an AMDGPU code object -- **`elf`** (the device ELF inside a clang offload bundle's amdgcn entry, or the ELF itself, with checked offsets), **`metadata`** (the AMDGPU metadata note found through the section headers and handed on as msgpack), the msgpack **`Reader`** (upstream's value subset: containers by length, strings, integers; everything else skipped, with `pass` skipping whole containers), **`kernels`**/**`kernel`** (each kernel's symbol name and its VGPR/SGPR/LDS/scratch/bound/wave usage; unknown keys' containers are skipped) and **`find`**. The allocator and its `OutOfMemory` are gone (the list owns its storage), the generic integer reads are two small endian traits, and `skip` is free rather than a method so the reader is not borrowed twice. Upstream's walk builds a msgpack metadata blob, wraps it in a minimal ELF, reads the kernels back, and repeats through a clang offload bundle; it is mirrored in full.
+
+Gate: core 944 / 0, workspace 3037 / 0, strict all-target clippy clean, check clean, doc clean.
