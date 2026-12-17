@@ -6,32 +6,9 @@
 use crate::allocate;
 use crate::stream::Stream;
 
+pub use crate::depth_constants::Constants;
 use crate::table::Table;
 use crate::Error;
-
-/// Upstream: `depth.zig:7  pub const Constants`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Constants {
-    pub depth_rate: f64, // weight of the newest round in a depth's acceptance
-    pub depth_probe_every: u64, // rounds between probes one depth deeper
-    pub cost_rate: f64, // weight of the newest round in a depth's measured time
-    pub plain_margin: f64, // a drafted depth must beat plain rounds' tokens a ms by this much
-    pub plain_wait_most: u64, // plain rounds between probes at most
-    pub draft_slack: i64, // drafts a stream offers past what its last shared round granted it
-}
-
-impl Default for Constants {
-    fn default() -> Self {
-        Constants {
-            depth_rate: 0.15,
-            depth_probe_every: 8,
-            cost_rate: 0.2,
-            plain_margin: 1.05,
-            plain_wait_most: 128,
-            draft_slack: 2,
-        }
-    }
-}
 
 /// A stream's acceptance by depth and probe counters (Python
 /// `_depth_state[stream]`). Upstream: `depth.zig:17  pub const State`.
@@ -78,6 +55,8 @@ impl State {
 #[derive(Clone, Copy)]
 pub struct Who {
     pub state: *mut Option<State>,
+    /// Keyed draws: host work a row that a greedy round does not have.
+    pub sampled: bool,
     pub draft_room: i64,
     pub finished: bool,
     pub forced: bool,
@@ -103,7 +82,7 @@ pub struct Overhead {
 
 /// Upstream: `depth.zig:48  pub const Rule`.
 pub struct Rule {
-    pub k: Constants,
+    pub k: Constants<'static>,
     pub prior: Vec<f64>,
     pub most_drafts: u32,
     pub family_costs: *const Table,
@@ -112,6 +91,8 @@ pub struct Rule {
     pub plain_guard: bool,
     /// Enables the copy rule; existing head pricing never reads it.
     pub copy_guard: bool,
+    /// A greedy stream keeps its rates' depth under this confidence floor.
+    pub confidence_floor: Option<f64>,
     pub node_probabilities: bool,
     pub batch_rows: u32,
     /// A round's wall time by drafts, shared by every stream.
@@ -125,7 +106,7 @@ impl Rule {
     /// (engine.zig:50-61).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        k: Constants,
+        k: Constants<'static>,
         prior: &[f64],
         most_drafts: u32,
         family_costs: *const Table,
@@ -144,6 +125,7 @@ impl Rule {
             mtp_step_ms,
             plain_guard,
             copy_guard: false,
+            confidence_floor: None,
             node_probabilities,
             batch_rows,
             round_ms: Table::new(),
@@ -280,6 +262,9 @@ impl Rule {
         if most <= 0 {
             return Ok(0);
         }
+        if self.confidence_floor.is_some() && !who.sampled && !self.k.floor_rates {
+            return Ok(most);
+        }
         let p_len;
         let p0;
         {
@@ -355,11 +340,13 @@ impl Rule {
     /// Python `_head_depth`: the next round's head drafts for a stream (0 when
     /// forced, 1 with a copy ahead). Upstream: `headDepth`.
     pub fn head_depth(&mut self, who: &Who, budget: Option<i64>, probe: Probe) -> Result<i64, Error> {
-        let d: i64 = if who.finished {
+        let d: i64 = if who.finished || who.draft_room <= 1 {
             0
         } else if let Some(b) = budget {
             b
-        } else if self.node_probabilities {
+        } else if self.node_probabilities
+            && !((who.sampled || self.k.floor_rates) && self.confidence_floor.is_some())
+        {
             (self.most_drafts as i64).min((who.draft_room - 1).max(1))
         } else {
             self.depth(*who)?
@@ -372,7 +359,7 @@ impl Rule {
             // under the crate's single-thread invariants.
             unsafe {
                 if (probe.copy)(probe.ptr, who as *const Who as *mut Who) {
-                    return Ok(1);
+                    return Ok(i64::from(!self.k.copy_first));
                 }
             }
         }
@@ -508,6 +495,7 @@ mod tests {
         let mut st: Option<State> = None;
         let who = Who {
             state: &mut st,
+            sampled: false,
             draft_room: 100,
             finished: false,
             forced: false,

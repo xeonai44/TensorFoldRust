@@ -8124,3 +8124,9 @@ Gate: core 968 / 0, workspace 3067 / 0, strict all-target clippy clean, check cl
 `core/lanes/copy_rule.zig` → `crates/lanes/src/copy_rule.rs`: a copy prefix's expected tokens per millisecond -- the family-costs guard, the plain round's price as the baseline, the expected-tokens-per-ms maximisation over drafted depths (with the plain margin), and the probe bookkeeping that caps the next probe wait at `plain_wait_most`. `State` gains upstream's `copy_plain`/`copy_wait` and `Rule` its `copy_guard` (default false), and the lanes error set its `EmptyCopyChances`. The walk here pins the guard switch and the empty-chances refusal (upstream has no test in the file).
 
 Gate: lanes 157 / 0, workspace 3068 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-forty-fifth tranche of the synced census -- the depth rule's floor and the shared constants)
+
+The lanes depth rule moved toward upstream: `depth.rs` now uses the full `depth_constants::Constants` (its local six-field copy is gone, re-exported so `config`'s path stays), `Rule` gained `confidence_floor` and `Who` gained `sampled` (set from the stream's sampling in `windows::who`), `depth` returns the most drafts early for an unsampled greedy stream under a floor unless `floor_rates` is set, and `head_depth` now takes the floor condition into account in its `node_probabilities` branch, refuses a one-token draft room, and returns `copy_first`'s answer when the probe finds a copy. `core/lanes/depth_floor_test.zig` → `crates/lanes/tests/depth_floor.rs`: the greedy-floor walk (the most by default, the rates' depth with `floor_rates`, one for a sampled stream) -- upstream's second walk drives `Config.init` fields the ported `Model` does not carry yet, so it is not mirrored.
+
+Gate: lanes 157 / 0 (plus depth_floor 1 / 0), workspace 3069 / 0, strict all-target clippy clean, check clean, doc clean.
