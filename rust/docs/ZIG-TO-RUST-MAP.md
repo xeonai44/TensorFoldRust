@@ -8058,3 +8058,9 @@ Gate: core 940 / 0, workspace 3033 / 0, strict all-target clippy clean, check cl
 `core/contract/penalty_sampling_records.zig` → `crates/core/src/contract/penalty_sampling_records.rs`: tf_penalize_rows' resources -- the one measured 256-thread launch with its five-SM usage, upstream's receipt walk (it fits every target, the per-SM register counts are exactly 14/14/14/16/16, and `usage_for` agrees for 13.0, 13.2 and 13.3 as it does with no release), and the landed-union presence check (the `all_cuda` half waits on the partial base table).
 
 Gate: core 942 / 0, workspace 3035 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-thirty-fourth tranche of the synced census -- the Ripple prep launches)
+
+`core/contract/ricursive_prep_records.zig` → `crates/core/src/contract/ricursive_prep_records.rs`: Ripple's CUDA attention prep launches -- the single-stream and per-row variants at 256 threads with an sm_80 floor and no nvcc 13.0 receipt yet (13.3's receipts live in `measurements/pending_133`), with a walk pinning the thread count and the unmeasured usage; the `all_cuda` presence check waits on the partial base table.
+
+Gate: core 943 / 0, workspace 3036 / 0, strict all-target clippy clean, check clean, doc clean.
