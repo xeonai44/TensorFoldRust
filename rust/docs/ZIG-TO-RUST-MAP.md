@@ -8046,3 +8046,9 @@ Gate: core 938 / 0, workspace 3031 / 0, strict all-target clippy clean, check cl
 `core/contract/flashnext_pages_pending.zig` → `crates/core/src/contract/flashnext_pages_pending.rs`: upstream's last walk is now ported too -- each paged launch's symbol must not appear in the base `registry.cuda` table, so the new kernels stay distinct from every measured one. (The positive once-in-`all_cuda` checks of other tables stay pinned to their fit half for now: the port's `all_cuda()` is structurally faithful but its base table is still partial, so a record upstream reaches through an unported component is absent here -- verified by trying the full walk on `vit_records`, `hy4_mla_paged_records` and `hy4_ihc_hc_records`, which do not hold.)
 
 Gate: core 938 / 0, workspace 3031 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-thirty-second tranche of the synced census -- two more launch tables)
+
+Two more `core/contract` files → `crates/core/src/contract`: **`hy4_route_rows_records`** (26 CUDA launches for Hy4's router, row helpers and DFly2 glue, with `sameS`'s per-SM tuples expanded in place; the fit walk is pinned, the `all_cuda` presence check waits on the partial union) and **`q27_stack_records`** (48 Metal launches: the 45 qk tiles from the nested sk × row-block loop, dropping tiles over 32 KiB of scores exactly as upstream's `at == 45` assertion demands, plus the three flat glue/MLP launches; the walk pins the length and fit, with `all_metal`'s presence check pending on the partial union).
+
+Gate: core 940 / 0, workspace 3033 / 0, strict all-target clippy clean, check clean, doc clean.
