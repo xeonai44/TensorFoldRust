@@ -140,7 +140,7 @@ pub struct Config {
     pub enter_match: i64,
     /// A copied token's chance of landing in allocation.
     pub copy_rate: f64,
-    pub k: Constants,
+    pub k: Constants<'static>,
 }
 
 impl Config {

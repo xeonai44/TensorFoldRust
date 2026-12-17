@@ -371,6 +371,7 @@ pub unsafe fn who(s: *mut Stream<'_>) -> Who {
         let s: *mut Stream<'static> = std::mem::transmute(s);
         Who {
             state: &mut stream.depth,
+            sampled: stream.sampling.is_some(),
             draft_room: stream.draft_room(),
             finished: stream.finished,
             forced: !stream.force.is_empty(),
