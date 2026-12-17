@@ -156,6 +156,7 @@ pub mod penalty_sampling_records;
 pub mod pocket_records;
 pub mod prompt_index_records;
 pub mod proposal_sampling_pending;
+pub mod proposal_sampling_records;
 pub mod q27_mixed_records;
 pub mod q27_out_sums_records;
 pub mod q27_qk_records;
