@@ -197,6 +197,7 @@ pub mod registry_union;
 pub mod registry_zonos3;
 pub mod ricursive_attn_records;
 pub mod ricursive_cuda_records;
+pub mod ricursive_prep_records;
 pub mod ricursive_records;
 pub mod ricursive_tp2_draft_records;
 pub mod ricursive_tp2_records;
