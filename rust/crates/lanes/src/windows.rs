@@ -45,6 +45,8 @@ pub struct Plan<'s> {
     pub kind: Kind,
     /// Head drafts the backend holds.
     pub held: u32,
+    /// A depth probe's rows this round: a lone window keeps them.
+    pub probe_rows: Option<u32>,
     /// Drafts known on the host (forced, copied, tree).
     pub tokens: &'static [u32],
     pub forced: &'static [u32],
@@ -86,6 +88,7 @@ where
         position: stream.cache_len,
         kind: Kind::None,
         held: 0,
+        probe_rows: None,
         tokens: &[],
         forced: &[],
         parents: None,
@@ -526,4 +529,15 @@ pub fn tokens(e: &mut Engine<'_>, w: &Window<'_>, o: &Verified<'_>) -> &'static 
     out[1..1 + w.held as usize].copy_from_slice(&o.drafts[..w.held as usize]);
     out[1 + w.held as usize..].copy_from_slice(w.tokens);
     out
+}
+
+/// Raise the allocated count to a probe the depth rule asked for.
+///
+/// Upstream: `windows.zig:376  pub fn keepProbe`.
+pub fn keep_probe(p: &Plan<'_>, counts: &mut [u32]) {
+    if let Some(rows) = p.probe_rows {
+        if rows > counts[0] {
+            counts[0] = rows;
+        }
+    }
 }

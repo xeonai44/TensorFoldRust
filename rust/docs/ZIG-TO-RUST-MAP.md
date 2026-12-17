@@ -8130,3 +8130,9 @@ Gate: lanes 157 / 0, workspace 3068 / 0, strict all-target clippy clean, check c
 The lanes depth rule moved toward upstream: `depth.rs` now uses the full `depth_constants::Constants` (its local six-field copy is gone, re-exported so `config`'s path stays), `Rule` gained `confidence_floor` and `Who` gained `sampled` (set from the stream's sampling in `windows::who`), `depth` returns the most drafts early for an unsampled greedy stream under a floor unless `floor_rates` is set, and `head_depth` now takes the floor condition into account in its `node_probabilities` branch, refuses a one-token draft room, and returns `copy_first`'s answer when the probe finds a copy. `core/lanes/depth_floor_test.zig` → `crates/lanes/tests/depth_floor.rs`: the greedy-floor walk (the most by default, the rates' depth with `floor_rates`, one for a sampled stream) -- upstream's second walk drives `Config.init` fields the ported `Model` does not carry yet, so it is not mirrored.
 
 Gate: lanes 157 / 0 (plus depth_floor 1 / 0), workspace 3069 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-forty-sixth tranche of the synced census -- the kept probe and the rectangular trellis)
+
+`core/lanes/windows.zig`'s **`keepProbe`** → `windows::keep_probe` with `Plan.probe_rows` (a depth probe's rows, kept by a lone window when the allocator chose fewer), and `core/lanes/depth_noise_test.zig`'s third walk → `crates/lanes/tests/depth_noise.rs` (the first two walks need `State.probe`/`last` and the round-cost observer, deferred). `core/exl3_rect_test.zig` → `crates/core/tests/exl3_rect.rs`: a rectangular trellis at three tile shapes, every tile's 256 states checked against the codebook at the placement's row/column stride (halves as `u16` bits; upstream's `f16` is unstable).
+
+Gate: lanes 157 / 0, core 968 / 0, workspace 3071 / 0, strict all-target clippy clean, check clean, doc clean.
