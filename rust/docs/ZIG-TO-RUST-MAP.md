@@ -8076,3 +8076,9 @@ Gate: core 944 / 0, workspace 3037 / 0, strict all-target clippy clean, check cl
 `core/contract/proposal_sampling_records.zig` → `crates/core/src/contract/proposal_sampling_records.rs`: the pitched draw's resources measured at stack 181 (1024 threads; registers 57/64/64/64/64 across the five SMs, 9752 static bytes, bound 1024) -- upstream's per-target walk ported in full, including that `usage_for` keeps the base receipt with no release and with 13.0, and the landed-union half of the union walk (the 13.3 receipt selection waits on the partial `all_cuda`).
 
 Gate: core 946 / 0, workspace 3039 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-thirty-seventh tranche of the synced census -- the copy price and the GLM canon split)
+
+`core/lanes/copy_price.zig` → `crates/lanes/src/copy_price.rs`: a lone copy window's price parts on its stream's own timed rounds -- the cost as timed, else interpolated from plain to the nearest timed copy, else the plain model with no head step; the plain round it must beat (the guarded `round_cost`, else the own-table floor model); and the copy and own-round observers blending at the rule's cost rate. `State` gains upstream's `copy_ms` and `copy_rounds`, the fields this module reads that the earlier port had not reached. The state is reached through `Who`'s raw pointer exactly as upstream reaches it through `*?State`, under the crate's single-thread invariant. Also `crates/cluster/tests/canon_glm.rs` (from `cluster/canon_glm_test.zig`): the GLM split axes over equal ranks -- KDA heads, routed-expert width, dense MLP width and vocabulary at TP=2/TP=3 against `canon::partition`, plus the empty-rank case.
+
+Gate: lanes 156 / 0, workspace 3041 / 0, strict all-target clippy clean, check clean, doc clean.
