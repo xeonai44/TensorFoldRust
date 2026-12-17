@@ -248,6 +248,8 @@ pub mod tfq6_format;
 pub mod torch_zip;
 pub mod tfq5_format;
 #[cfg(test)]
+pub mod chunked_write_test_file;
+#[cfg(test)]
 pub mod tfq5_fixtures;
 pub mod tfq5_mixed;
 #[cfg(target_os = "macos")]
