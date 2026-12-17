@@ -8070,3 +8070,9 @@ Gate: core 943 / 0, workspace 3036 / 0, strict all-target clippy clean, check cl
 `core/contract/hsaco.zig` -> `crates/core/src/contract/hsaco.rs`: what hipcc made of each kernel in an AMDGPU code object -- **`elf`** (the device ELF inside a clang offload bundle's amdgcn entry, or the ELF itself, with checked offsets), **`metadata`** (the AMDGPU metadata note found through the section headers and handed on as msgpack), the msgpack **`Reader`** (upstream's value subset: containers by length, strings, integers; everything else skipped, with `pass` skipping whole containers), **`kernels`**/**`kernel`** (each kernel's symbol name and its VGPR/SGPR/LDS/scratch/bound/wave usage; unknown keys' containers are skipped) and **`find`**. The allocator and its `OutOfMemory` are gone (the list owns its storage), the generic integer reads are two small endian traits, and `skip` is free rather than a method so the reader is not borrowed twice. Upstream's walk builds a msgpack metadata blob, wraps it in a minimal ELF, reads the kernels back, and repeats through a clang offload bundle; it is mirrored in full.
 
 Gate: core 944 / 0, workspace 3037 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-thirty-sixth tranche of the synced census -- the pitched-draw receipt)
+
+`core/contract/proposal_sampling_records.zig` → `crates/core/src/contract/proposal_sampling_records.rs`: the pitched draw's resources measured at stack 181 (1024 threads; registers 57/64/64/64/64 across the five SMs, 9752 static bytes, bound 1024) -- upstream's per-target walk ported in full, including that `usage_for` keeps the base receipt with no release and with 13.0, and the landed-union half of the union walk (the 13.3 receipt selection waits on the partial `all_cuda`).
+
+Gate: core 946 / 0, workspace 3039 / 0, strict all-target clippy clean, check clean, doc clean.
