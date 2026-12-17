@@ -117,6 +117,10 @@ pub enum Error {
     MinMatchBelowNgram,
     /// The backend serves no feature taps.
     NoFeatures,
+    /// The head timer refused a sample.
+    UnexpectedHead,
+    /// A width ended with no positive finite time.
+    InvalidWindowCost,
     /// The backend gives no first-row logprob.
     LogprobsUnsupported,
     /// A backend refused a position it does not hold.
@@ -139,6 +143,8 @@ impl std::fmt::Display for Error {
             Error::BadNgram => f.write_str("the n-gram size is out of range"),
             Error::MinMatchBelowNgram => f.write_str("the minimum match is below the n-gram"),
             Error::NoFeatures => f.write_str("the backend serves no feature taps"),
+            Error::UnexpectedHead => f.write_str("UnexpectedHead"),
+            Error::InvalidWindowCost => f.write_str("InvalidWindowCost"),
             Error::LogprobsUnsupported => f.write_str("the backend gives no first-row logprob"),
             Error::PositionMismatch => f.write_str("a backend refused a position it does not hold"),
             Error::RowsNotHeld => f.write_str("the backend holds fewer rows than asked"),
