@@ -230,6 +230,7 @@ pub mod vit_records;
 pub mod vulkan_records;
 pub mod weight_only_records;
 pub mod window_rows_records;
+pub mod xe2_dpas;
 pub mod xpu_attn_ref;
 pub mod xpu_limits;
 pub mod xpu_merge_ref;
