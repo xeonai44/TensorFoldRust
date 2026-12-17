@@ -728,7 +728,7 @@ fn summed(f: Fmt, p: &[Product], acc_m: i64, acc_lo: i32, model: &Model) -> f32 
 }
 
 /// A binary16 bit pattern as f32: Rust's `f16` is unstable.
-fn half_to_f32(w: u16) -> f32 {
+pub(crate) fn half_to_f32(w: u16) -> f32 {
     let sign = u32::from(w & 0x8000) << 16;
     let mant = u32::from(w & 0x3ff);
     let exp = (w >> 10) & 0x1f;
