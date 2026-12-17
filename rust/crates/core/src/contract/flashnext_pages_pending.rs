@@ -2,8 +2,6 @@
 //! five SM targets.
 //!
 //! Port of `zig/src/core/contract/flashnext_pages_pending.zig` (23 lines).
-//! Upstream's walk also checks each symbol against `registry.cuda`, whose
-//! union is unported, so the port pins the fit and usage checks.
 
 use crate::contract::limits::{CudaLaunch, Usage};
 use crate::contract::registry_shared_attention::CudaRecord;
@@ -360,6 +358,9 @@ fn flash_next_paged_launches_measured_resources_satisfy_every_sm_launch_limit() 
         for u in r.usage {
             assert!(u.regs > 0);
             assert_eq!(r.launch.threads, u.bound);
+        }
+        for measured in crate::contract::registry::cuda() {
+            assert_ne!(r.launch.symbol, measured.launch.symbol);
         }
     }
 }
