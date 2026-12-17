@@ -8118,3 +8118,9 @@ Gate: core 964 / 0, workspace 3063 / 0, strict all-target clippy clean, check cl
 `xe2_dpas_test.zig`'s corpus-independent walks → the walks of `crates/core/src/contract/xe2_dpas.rs`: two products of 2^-24 adding in one group where a serial chain rounds each away, the NaN vectors (NaN, inf × 0, inf − inf, an infinity beating every finite term), a K-blocked dot equal to the chain of its calls (with an overflowing block carrying its infinity on), and wrong lengths refused. The corpus walks (the 592-line recorded vector file and the `xe2_dpas_cases` generator) are deferred: reproducing them needs Zig's exact `DefaultPrng` stream, which the port's splitmix64 stand-in does not have.
 
 Gate: core 968 / 0, workspace 3067 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-forty-fourth tranche of the synced census -- the copy-prefix depth rule)
+
+`core/lanes/copy_rule.zig` → `crates/lanes/src/copy_rule.rs`: a copy prefix's expected tokens per millisecond -- the family-costs guard, the plain round's price as the baseline, the expected-tokens-per-ms maximisation over drafted depths (with the plain margin), and the probe bookkeeping that caps the next probe wait at `plain_wait_most`. `State` gains upstream's `copy_plain`/`copy_wait` and `Rule` its `copy_guard` (default false), and the lanes error set its `EmptyCopyChances`. The walk here pins the guard switch and the empty-chances refusal (upstream has no test in the file).
+
+Gate: lanes 157 / 0, workspace 3068 / 0, strict all-target clippy clean, check clean, doc clean.
