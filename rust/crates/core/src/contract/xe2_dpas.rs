@@ -1097,6 +1097,133 @@ mod tests {
         assert_eq!(measured, summed_value);
     }
 
+    /// The bf16 word for `v` when the format holds it exactly.
+    fn operand_bf16(v: f32) -> u32 {
+        let w = v.to_bits() >> 16;
+        assert_eq!(f32::from_bits(w << 16), v, "not a bf16 value");
+        w
+    }
+
+    /// Two products of 2^-24 on 1.0 add up in one group, where a serial chain
+    /// rounds each away.
+    ///
+    /// Upstream: `xe2_dpas_test.zig:109  test "xe2 dpas: two products of 2^-24
+    /// on 1.0 add up in one group, where a serial chain rounds each away"`.
+    #[test]
+    fn two_products_of_2_pow_minus_24_add_in_one_group() {
+        let q = operand_bf16(2f32.powi(-12));
+        let mut x = [0u32; 16];
+        x[0] = q;
+        x[1] = q;
+        assert_eq!(mad(Kind::Bf16, &x, &x, 1.0).unwrap().to_bits(), 0x3f80_0001);
+        assert_eq!(
+            mad_model(
+                Kind::Bf16,
+                &faulty(Kind::Bf16, Fault::Chain).unwrap(),
+                &x,
+                &x,
+                1.0
+            )
+            .unwrap()
+            .to_bits(),
+            0x3f80_0000
+        );
+    }
+
+    /// NaN, inf x 0 and inf - inf give the one NaN; an infinity beats every
+    /// finite term.
+    ///
+    /// Upstream: `xe2_dpas_test.zig:118  test "xe2 dpas: NaN, inf x 0 and inf
+    /// - inf give the one NaN; an infinity beats every finite term"`.
+    #[test]
+    fn nan_inf_times_zero_and_inf_minus_inf_give_the_one_nan() {
+        let mut one = [0u32; 16];
+        one[0] = 0x3f80;
+        let mut inf = one;
+        inf[0] = 0x7f80;
+        let mut zero = [0u32; 16];
+        assert_eq!(mad(Kind::Bf16, &inf, &zero, 1.0).unwrap().to_bits(), NAN);
+        assert_eq!(
+            mad(Kind::Bf16, &inf, &one, f32::NEG_INFINITY)
+                .unwrap()
+                .to_bits(),
+            NAN
+        );
+        assert_eq!(
+            mad(Kind::Bf16, &one, &one, f32::NAN).unwrap().to_bits(),
+            NAN
+        );
+        assert_eq!(
+            mad(Kind::Bf16, &inf, &one, -3.4028235e38)
+                .unwrap()
+                .to_bits(),
+            f32::INFINITY.to_bits()
+        );
+        zero[0] = 0x7f7f;
+        let mut big = zero;
+        big[0] = 0xff7f;
+        assert_eq!(
+            mad(Kind::Bf16, &big, &zero, f32::INFINITY)
+                .unwrap()
+                .to_bits(),
+            f32::INFINITY.to_bits()
+        );
+    }
+
+    /// A K-blocked dot is the chain of its calls, and a block that overflows
+    /// carries its infinity on.
+    ///
+    /// Upstream: `xe2_dpas_test.zig:133  test "xe2 dpas: a K-blocked dot is
+    /// the chain of its calls, and a block that overflows carries its
+    /// infinity on"`.
+    #[test]
+    fn a_k_blocked_dot_is_the_chain_of_its_calls() {
+        let mut a = [0u32; 32];
+        let mut b = [0u32; 32];
+        for i in 0..32 {
+            a[i] = operand_bf16((i + 1) as f32);
+            b[i] = operand_bf16(0.5);
+        }
+        let first = mad(Kind::Bf16, &a[0..16], &b[0..16], 0.25).unwrap();
+        assert_eq!(
+            mad(Kind::Bf16, &a[16..], &b[16..], first)
+                .unwrap()
+                .to_bits(),
+            dot(Kind::Bf16, &a, &b, 0.25).unwrap().to_bits()
+        );
+        a = [0; 32];
+        b = [0; 32];
+        a[0] = 0x7f7f;
+        b[0] = 0x7f7f;
+        assert_eq!(
+            dot(Kind::Bf16, &a, &b, 0.0).unwrap().to_bits(),
+            f32::INFINITY.to_bits()
+        );
+        a[16] = 0xff7f;
+        b[16] = 0x7f7f;
+        assert_eq!(
+            dot(Kind::Bf16, &a, &b, 0.0).unwrap().to_bits(),
+            f32::INFINITY.to_bits()
+        );
+    }
+
+    /// Wrong lengths are refused.
+    ///
+    /// Upstream: `xe2_dpas_test.zig:152  test "xe2 dpas: wrong lengths are
+    /// refused"`.
+    #[test]
+    fn wrong_lengths_are_refused() {
+        let z = [0u32; 16];
+        assert_eq!(
+            mad(Kind::Bf16, &z[0..8], &z[0..8], 0.0),
+            Err(Error::BadLength)
+        );
+        assert_eq!(
+            dot(Kind::Tf32, &z[0..12], &z[0..12], 0.0),
+            Err(Error::BadLength)
+        );
+    }
+
     /// The chained fault adds each product with one fused multiply-add.
     #[test]
     fn the_chained_fault_adds_products_fused() {
