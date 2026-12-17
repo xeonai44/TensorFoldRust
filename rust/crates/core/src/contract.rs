@@ -14,6 +14,7 @@ pub mod attention_pv_records;
 pub mod bolt_records;
 pub mod bytehinge_cuda_records;
 pub mod core_blocks_records;
+pub mod cubin;
 pub mod dense_attention_records;
 pub mod dory_cuda_records;
 pub mod dots_mocr_cuda_records;
