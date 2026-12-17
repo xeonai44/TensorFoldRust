@@ -46,6 +46,10 @@ pub struct State {
     pub copy_ms: Option<Table>,
     /// Rounds the copy price has taken.
     pub copy_rounds: u64,
+    /// Plain rounds since the copy rule last probed.
+    pub copy_plain: Option<u64>,
+    /// Plain rounds between probes at most.
+    pub copy_wait: Option<u64>,
 }
 
 impl State {
@@ -58,6 +62,8 @@ impl State {
             ms: None,
             copy_ms: None,
             copy_rounds: 0,
+            copy_plain: None,
+            copy_wait: None,
         }
     }
 }
@@ -104,6 +110,8 @@ pub struct Rule {
     pub shared_costs: *const Table,
     pub mtp_step_ms: f64,
     pub plain_guard: bool,
+    /// Enables the copy rule; existing head pricing never reads it.
+    pub copy_guard: bool,
     pub node_probabilities: bool,
     pub batch_rows: u32,
     /// A round's wall time by drafts, shared by every stream.
@@ -135,6 +143,7 @@ impl Rule {
             shared_costs,
             mtp_step_ms,
             plain_guard,
+            copy_guard: false,
             node_probabilities,
             batch_rows,
             round_ms: Table::new(),

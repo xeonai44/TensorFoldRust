@@ -34,6 +34,7 @@ pub mod accept;
 pub mod allocate;
 pub mod backend;
 pub mod copy_price;
+pub mod copy_rule;
 pub mod cost_context;
 pub mod depth_constants;
 pub mod drafter_attention;
@@ -121,6 +122,8 @@ pub enum Error {
     UnexpectedHead,
     /// A width ended with no positive finite time.
     InvalidWindowCost,
+    /// A copy prefix was priced with no acceptance chances.
+    EmptyCopyChances,
     /// The backend gives no first-row logprob.
     LogprobsUnsupported,
     /// A backend refused a position it does not hold.
@@ -145,6 +148,7 @@ impl std::fmt::Display for Error {
             Error::NoFeatures => f.write_str("the backend serves no feature taps"),
             Error::UnexpectedHead => f.write_str("UnexpectedHead"),
             Error::InvalidWindowCost => f.write_str("InvalidWindowCost"),
+            Error::EmptyCopyChances => f.write_str("EmptyCopyChances"),
             Error::LogprobsUnsupported => f.write_str("the backend gives no first-row logprob"),
             Error::PositionMismatch => f.write_str("a backend refused a position it does not hold"),
             Error::RowsNotHeld => f.write_str("the backend holds fewer rows than asked"),
