@@ -3,7 +3,7 @@
 //!
 //! Port of `zig/src/core/lanes/depth.zig`.
 
-use crate::allocate;
+use crate::allocate::{self, HeadCost};
 use crate::stream::Stream;
 
 pub use crate::depth_constants::Constants;
@@ -116,6 +116,12 @@ pub struct Rule {
     pub granted_depth: bool,
     /// Heads are priced as one batched step.
     pub batched_heads: bool,
+    /// This many streams make drafts lose: none asked, no head pass.
+    pub plain_streams: u32,
+    /// A head step's extra ms past the shared one.
+    pub draft_step_ms: f64,
+    /// Shared rounds seen, for the probe's rotation.
+    pub shared_rounds: u64,
     pub node_probabilities: bool,
     pub batch_rows: u32,
     /// A round's wall time by drafts, shared by every stream.
@@ -160,6 +166,9 @@ impl Rule {
             shared_cap: 0,
             granted_depth: false,
             batched_heads: false,
+            plain_streams: 0,
+            draft_step_ms: 0.0,
+            shared_rounds: 0,
             node_probabilities,
             batch_rows,
             round_ms: Table::new(),
@@ -505,34 +514,164 @@ impl Rule {
 
     /// Head drafts for the streams of a shared round, sized by allocation over
     /// their chain chances. Upstream: `budgets`.
-    pub fn budgets(&mut self, whos: &[Who], probe: Probe, out: &mut [i64]) -> Result<(), Error> {
-        if self.node_probabilities {
+    pub fn budgets(
+        &mut self,
+        whos: &[Who],
+        probe: Probe,
+        sampled: bool,
+        out: &mut [i64],
+    ) -> Result<(), Error> {
+        self.budgets_for(whos, probe, sampled, out, whos.len())
+    }
+
+    /// [`Rule::budgets`] over `total_streams` (the batch's whole width).
+    ///
+    /// Upstream: `depth.zig:425  pub fn budgetsFor`.
+    ///
+    /// # Errors
+    /// The depth rule's own refusals.
+    pub fn budgets_for(
+        &mut self,
+        whos: &[Who],
+        probe: Probe,
+        sampled: bool,
+        out: &mut [i64],
+        total_streams: usize,
+    ) -> Result<(), Error> {
+        let paired = self.shared_price(total_streams, sampled);
+        let streams = if paired.is_some() {
+            total_streams
+        } else {
+            whos.len()
+        };
+        // drafts lose here: none asked, no head pass
+        if self.plain_streams > 0 && whos.len() >= self.plain_streams as usize {
+            out.fill(0);
+            return Ok(());
+        }
+        let top: i64 = if self.shared_cap != 0 {
+            (self.most_drafts as i64).min(i64::from(self.shared_cap))
+        } else {
+            self.most_drafts as i64
+        };
+        if self.confidence_floor.is_some() {
             for (w, o) in whos.iter().zip(out.iter_mut()) {
-                let inner = self.head_depth(w, None, probe)?;
-                let granted = w.granted.map(|g| g as i64).unwrap_or(self.most_drafts as i64);
-                *o = self.head_depth(w, Some(inner.min(granted + self.k.draft_slack)), probe)?;
+                *o = self.head_depth(w, None, probe)?.min(top);
             }
             return Ok(());
         }
-        let mut most = vec![0i64; whos.len()];
-        let mut probs: Vec<Vec<f64>> = Vec::with_capacity(whos.len());
-        for (i, w) in whos.iter().enumerate() {
-            most[i] = (self.most_drafts as i64).min((w.draft_room - 1).max(1));
-            let rates = self.rates(*w)?.to_vec();
-            probs.push(allocate::chain_probabilities(&rates, most[i] as usize));
+        if self.node_probabilities {
+            for (w, o) in whos.iter().zip(out.iter_mut()) {
+                let inner = self.head_depth(w, None, probe)?.min(top);
+                *o = if self.granted_depth {
+                    inner
+                } else {
+                    let granted = w.granted.map(i64::from).unwrap_or(self.most_drafts as i64);
+                    self.head_depth(
+                        w,
+                        Some(inner.min(granted + self.k.draft_slack)),
+                        probe,
+                    )?
+                };
+            }
+            if self.granted_depth {
+                Rule::cap_pass(out, self.batch_rows);
+            }
+            if self.granted_depth && !self.k.hold_costs.is_empty() {
+                self.pay_holds_for(whos, sampled, out, total_streams)?;
+            }
+            return Ok(());
         }
-        let ones = vec![1u32; whos.len()];
-        let slices: Vec<&[f64]> = probs.iter().map(|p| p.as_slice()).collect();
-        // Safety: shared_costs is the config's table, alive as long as the engine.
-        let mut counts = unsafe {
-            allocate::allocate(
-                &ones,
-                &slices,
-                &*self.shared_costs,
-                self.overhead_ms(whos.len(), whos.iter().any(|w| w.sampled)),
-                whos.len().max(self.batch_rows as usize) as u64,
-            )
+        let mut most: Vec<i64> = vec![0; whos.len()];
+        let mut probs: Vec<&[f64]> = vec![&[]; streams];
+        let mut made: Vec<Vec<f64>> = Vec::with_capacity(whos.len());
+        for (w, m) in whos.iter().zip(most.iter_mut()) {
+            *m = top.min((w.draft_room - 1).max(1));
+            let rates = self.rates(*w)?.to_vec();
+            made.push(allocate::chain_probabilities(&rates, *m as usize));
+        }
+        for (i, p) in made.iter().enumerate() {
+            probs[i] = p;
+        }
+        let ones = vec![1u32; streams];
+        let head = HeadCost {
+            step_ms: self.shared_step_ms(),
+            batched: self.batched_heads,
+            row_ms: self.row_cost.extra_ms(whos.len(), sampled),
+            least_rows: self.row_cost.least_rows(whos.len(), sampled),
+            ..HeadCost::default()
         };
+        // Safety: shared_costs is the config's table, alive as long as the engine.
+        let mut all_counts = match paired {
+            Some(p) => allocate::allocate_drafts(
+                &ones,
+                &probs,
+                unsafe { &*self.shared_costs },
+                if self.k.fixed_draft_block { p.plain } else { p.fixed },
+                self.row_cost.cap_rows(
+                    streams,
+                    sampled,
+                    streams.max(self.batch_rows as usize) as u64,
+                ),
+                HeadCost {
+                    plain_ms: Some(p.plain),
+                    block_ms: if self.k.fixed_draft_block {
+                        p.fixed + p.head - p.plain
+                    } else {
+                        0.0
+                    },
+                    step_ms: if self.k.fixed_draft_block {
+                        0.0
+                    } else {
+                        self.shared_step_ms()
+                    },
+                    extra_step_ms: if self.k.fixed_draft_block {
+                        0.0
+                    } else {
+                        self.draft_step_ms
+                    },
+                    batched: self.batched_heads && allocate::priced_batched(),
+                    row_ms: p.row,
+                    least_rows: self.row_cost.least_rows(streams, sampled),
+                    ..HeadCost::default()
+                },
+            ),
+            None if self.draft_step_ms != 0.0 => allocate::allocate_drafts(
+                &ones,
+                &probs,
+                unsafe { &*self.shared_costs },
+                self.overhead_ms(whos.len(), sampled),
+                self.row_cost.cap_rows(
+                    whos.len(),
+                    sampled,
+                    whos.len().max(self.batch_rows as usize) as u64,
+                ),
+                HeadCost {
+                    step_ms: self.draft_step_ms,
+                    batched: self.batched_heads && allocate::priced_batched(),
+                    free_first: true,
+                    row_ms: self.row_cost.extra_ms(whos.len(), sampled),
+                    least_rows: head.least_rows,
+                    ..HeadCost::default()
+                },
+            ),
+            None => allocate::allocate_drafts(
+                &ones,
+                &probs,
+                unsafe { &*self.shared_costs },
+                self.fixed_ms(whos.len(), sampled),
+                self.row_cost.cap_rows(
+                    whos.len(),
+                    sampled,
+                    whos.len().max(self.batch_rows as usize) as u64,
+                ),
+                head,
+            ),
+        };
+        let counts = &mut all_counts[..whos.len()];
+        if streams == whos.len() {
+            self.probe_shared(whos, &most, counts);
+        }
         if self.plain_guard {
             // No draft where none pays; a probe after a growing run of plain rounds
             // (upstream rewrites each zero count with the probe's answer).
@@ -568,6 +707,39 @@ impl Rule {
             *o = self.head_depth(w, Some((*m).min(1.max(*c as i64))), probe)?;
         }
         Ok(())
+    }
+
+    /// One extra offered row, rotating streams; the normal window allocator
+    /// still prices and trims it.
+    ///
+    /// Upstream: `depth.zig:402  fn probeShared`.
+    fn probe_shared(&mut self, whos: &[Who], most: &[i64], counts: &mut [u32]) {
+        self.shared_rounds = self.shared_rounds.wrapping_add(1);
+        let every = self.k.depth_probe_every;
+        if whos.is_empty() || every == 0 || self.shared_rounds % every != 0 {
+            return;
+        }
+        let mut rows: u64 = whos.len() as u64;
+        for c in counts.iter() {
+            rows += u64::from(*c);
+        }
+        if rows >= whos.len().max(self.batch_rows as usize) as u64 {
+            return;
+        }
+        let first: usize =
+            ((self.shared_rounds / every).wrapping_sub(1) % whos.len() as u64) as usize;
+        for offset in 0..whos.len() {
+            let i = (first + offset) % whos.len();
+            if whos[i].finished
+                || whos[i].forced
+                || counts[i] == 0
+                || i64::from(counts[i]) >= most[i]
+            {
+                continue;
+            }
+            counts[i] += 1;
+            return;
+        }
     }
 
     /// `sampled`: the round drew keyed samples, so it counts for sampled

@@ -8214,3 +8214,9 @@ Gate: lanes 177 / 0, workspace 3122 / 0, strict all-target clippy clean, check c
 More of the lanes depth rule: **`Rule.shared_price`** and **`hold_order`** (the exact-count prices and the hold pass's reused stream order), **`Who.gain`** and **`Stream.grant_gain`** (what a grant measured it can gain), **`gain_of`** and **`rows_of`**, **`cap_pass`** (depths cut so the drafting streams' blocks fit one pass), **`shared_price`**/**`verify_price`** (the plain/drafted price with the head steps added for a verify), and the full **`pay_holds`**/**`pay_holds_for`**: granted holds kept, ordered by gain a row, priced against the forward table, the paired shared price or the measured head, the probe cost of a grant of none, and every stream past the last kept hold zeroed. The sort's gain reads are gathered first (the comparator can't borrow the rule), with upstream's ties to the lower stream.
 
 Gate: lanes 177 / 0, workspace 3122 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-sixtieth tranche of the synced census -- the shared budgets)
+
+`Rule::budgets` is now upstream's thin wrapper over the full **`budgets_for`** (`sampled` and `total_streams` included): the paired shared price choosing the stream count, the plain-streams early-out, the shared cap, the confidence-floor and node-probabilities branches (with `cap_pass` and `pay_holds_for` on a granted depth), the three allocate variants (paired price, extra draft step, measured head) with their head-cost options, the rotating **`probe_shared`**, and the plain-guard probe rewrite. `Rule` gains `plain_streams`, `draft_step_ms` and `shared_rounds`. The engine's round passes whether any stream is sampled.
+
+Gate: lanes 177 / 0, workspace 3122 / 0, strict all-target clippy clean, check clean, doc clean.
