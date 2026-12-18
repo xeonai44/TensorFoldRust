@@ -7,7 +7,9 @@ use crate::allocate;
 use crate::stream::Stream;
 
 pub use crate::depth_constants::Constants;
+use crate::hold_price;
 use crate::row_cost::RowCost;
+use crate::shared_price::Prices;
 use crate::table::Table;
 use crate::Error;
 
@@ -68,6 +70,8 @@ pub struct Who {
     pub finished: bool,
     pub forced: bool,
     pub granted: Option<u32>,
+    /// What the last grant measured it can gain.
+    pub gain: Option<f64>,
     /// The grant stopped short of the held drafts: the width did not bind.
     pub grant_short: bool,
     pub stream: Option<*mut Stream<'static>>,
@@ -122,6 +126,10 @@ pub struct Rule {
     pub greedy_overhead: Vec<Overhead>,
     /// What rows cost past the table on this machine, learned from rounds.
     pub row_cost: RowCost,
+    /// The exact-count shared prices.
+    pub shared_price: Prices,
+    /// The hold pass's stream order, reused a round.
+    pub hold_order: Vec<usize>,
 }
 
 impl Rule {
@@ -158,6 +166,8 @@ impl Rule {
             overhead: Vec::new(),
             greedy_overhead: Vec::new(),
             row_cost: RowCost::default(),
+            shared_price: Prices::new(),
+            hold_order: Vec::new(),
         }
     }
 
@@ -654,6 +664,207 @@ impl Rule {
         }
     }
 
+    /// A shared hold pads every block to its deepest: depths cut so the
+    /// drafting streams' blocks fit `rows` (one pass).
+    ///
+    /// Upstream: `depth.zig:287  pub fn capPass`.
+    pub fn cap_pass(out: &mut [i64], rows: u32) {
+        let mut n: i64 = 0;
+        for d in out.iter() {
+            n += i64::from(*d > 0);
+        }
+        if n == 0 {
+            return;
+        }
+        let most = (i64::from(rows) / n).max(1);
+        for d in out.iter_mut() {
+            *d = (*d).min(most);
+        }
+    }
+
+    /// A plain measurement changes only the zero-draft option, never the
+    /// existing drafted curve.
+    ///
+    /// Upstream: `depth.zig:448  pub fn sharedPrice`.
+    pub fn shared_price(&self, streams: usize, sampled: bool) -> Option<crate::shared_price::Price> {
+        if streams < 2 || !self.plain_guard || self.confidence_floor.is_some() {
+            return None;
+        }
+        let head = match self.nearest(streams, sampled) {
+            Some(o) => o.head,
+            None => 0.0,
+        };
+        let row = self.row_cost.extra_ms(streams, sampled);
+        let mut price = if self.k.fixed_draft_block {
+            self.shared_price.block_price(
+                streams,
+                sampled,
+                self.fixed_ms(streams, sampled),
+                head,
+                row,
+            )
+        } else {
+            self.shared_price.price(streams, sampled, row)
+        }?;
+        if self.k.learn_rows {
+            price.fixed = price.plain;
+            price.row = row;
+        }
+        if !self.k.fixed_draft_block {
+            price.head = head;
+        }
+        Some(price)
+    }
+
+    /// Held drafts have already run; every verify option retains the round's
+    /// same head fixed cost.
+    ///
+    /// Upstream: `depth.zig:466  pub fn verifyPrice`.
+    pub fn verify_price(&self, streams: usize, sampled: bool) -> Option<crate::shared_price::Price> {
+        let mut price = self.shared_price(streams, sampled)?;
+        let head = price.head;
+        price.plain += head;
+        price.fixed += head;
+        Some(price)
+    }
+
+    /// Granted holds kept, most expected drafts a row first, while they raise
+    /// the next round's expected tokens a ms.
+    ///
+    /// Upstream: `depth.zig:321  pub fn payHolds`.
+    ///
+    /// # Errors
+    /// [`Error::BadHoldStreamCount`] when more streams than a batch are priced.
+    pub fn pay_holds(&mut self, whos: &[Who], sampled: bool, out: &mut [i64]) -> Result<(), Error> {
+        self.pay_holds_for(whos, sampled, out, whos.len())
+    }
+
+    /// [`Rule::pay_holds`] over `total_streams` (the batch's whole width).
+    ///
+    /// Upstream: `depth.zig:326  pub fn payHoldsFor`.
+    ///
+    /// # Errors
+    /// [`Error::BadHoldStreamCount`] when more streams than a batch are priced.
+    pub fn pay_holds_for(
+        &mut self,
+        whos: &[Who],
+        sampled: bool,
+        out: &mut [i64],
+        total_streams: usize,
+    ) -> Result<(), Error> {
+        if whos.len() > self.batch_rows as usize {
+            return Err(Error::BadHoldStreamCount);
+        }
+        if self.hold_order.is_empty() {
+            self.hold_order = vec![0; self.batch_rows as usize];
+        }
+        let mut m: usize = 0;
+        // a probe after a grant of none keeps its hold: it measures the stream again
+        let mut probes: usize = 0;
+        let mut deepest: i64 = 0;
+        for (i, (w, d)) in whos.iter().zip(out.iter()).enumerate() {
+            if *d <= 0 {
+                continue;
+            }
+            if w.granted == Some(0) {
+                probes += 1;
+                deepest = deepest.max(*d);
+            } else {
+                self.hold_order[m] = i;
+                m += 1;
+            }
+        }
+        if m == 0 {
+            return Ok(());
+        }
+        // most expected drafts a row first, ties to the lower stream
+        let mut keyed: Vec<(f64, f64, usize)> = Vec::with_capacity(m);
+        let indices: Vec<usize> = self.hold_order[..m].to_vec();
+        for &i in &indices {
+            keyed.push((self.gain_of(whos[i])?, Rule::rows_of(whos[i]), i));
+        }
+        keyed.sort_by(|a, b| {
+            let x = a.0 * b.1; // a gain times b rows
+            let y = b.0 * a.1;
+            y.partial_cmp(&x)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.2.cmp(&b.2))
+        });
+        let order: Vec<usize> = keyed.iter().map(|x| x.2).collect();
+        let paired = self.shared_price(total_streams, sampled);
+        let streams = if paired.is_some() {
+            total_streams
+        } else {
+            whos.len()
+        };
+        let fixed = match paired {
+            Some(p) => p.fixed,
+            None => self.fixed_ms(streams, sampled),
+        };
+        let mut rows: f64 = streams as f64;
+        let mut tokens = rows;
+        // Safety: shared_costs is the config's table.
+        let Some(plain) = (unsafe { (*self.shared_costs).get(streams as i64) }) else {
+            return Ok(());
+        };
+        let probe_ms = if probes > 0 {
+            hold_price::hold_ms(self.k.hold_costs, probes, deepest) + self.k.absorb_ms
+        } else {
+            0.0
+        };
+        let mut best = tokens / (plain + paired.map_or(fixed, |p| p.plain) + probe_ms);
+        let mut keep: usize = 0;
+        for (k, &i) in order.iter().enumerate() {
+            rows += Rule::rows_of(whos[i]);
+            tokens += self.gain_of(whos[i])?;
+            deepest = deepest.max(out[i]);
+            // Safety: shared_costs is the config's table.
+            let Some(verify) = (unsafe { (*self.shared_costs).get(rows.ceil() as i64) }) else {
+                break;
+            };
+            let extra = paired.map_or(self.row_cost.extra_ms(streams, sampled), |p| p.row)
+                * (rows - streams as f64);
+            let now = tokens
+                / (verify
+                    + (if extra < 0.0 {
+                        extra.max(plain - verify)
+                    } else {
+                        extra
+                    })
+                    + fixed
+                    + hold_price::hold_ms(self.k.hold_costs, k + 1 + probes, deepest)
+                    + self.k.absorb_ms);
+            if now > best {
+                best = now;
+                keep = k + 1;
+            }
+        }
+        for &i in &order[keep..] {
+            out[i] = 0;
+        }
+        Ok(())
+    }
+
+    /// The drafts a granted stream's next round is expected to keep: its last
+    /// grant's, or its first draft's rate.
+    ///
+    /// Upstream: `depth.zig:355  fn gainOf`.
+    fn gain_of(&mut self, w: Who) -> Result<f64, Error> {
+        if let Some(g) = w.gain {
+            if w.granted.is_some() {
+                return Ok(g);
+            }
+        }
+        Ok(self.rates(w)?[0])
+    }
+
+    /// The rows a stream's hold covers.
+    ///
+    /// Upstream: `depth.zig:360  fn rowsOf`.
+    fn rows_of(w: Who) -> f64 {
+        w.granted.unwrap_or(1).max(1) as f64
+    }
+
     /// The head step's ms: the shared step when set, else the MTP step.
     ///
     /// Upstream: `depth.zig:511  pub fn sharedStepMs`.
@@ -743,6 +954,7 @@ mod tests {
             finished: false,
             forced: false,
             granted: None,
+            gain: None,
             grant_short: false,
             stream: None,
         };

@@ -101,6 +101,7 @@ mod tests {
             finished: false,
             forced: false,
             granted: None,
+            gain: None,
             grant_short: false,
             stream: None,
         }

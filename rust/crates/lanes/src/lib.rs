@@ -126,6 +126,8 @@ pub enum Error {
     InvalidWindowCost,
     /// A copy prefix was priced with no acceptance chances.
     EmptyCopyChances,
+    /// The hold pass was given more streams than a batch holds.
+    BadHoldStreamCount,
     /// The backend gives no first-row logprob.
     LogprobsUnsupported,
     /// A backend refused a position it does not hold.
@@ -151,6 +153,7 @@ impl std::fmt::Display for Error {
             Error::UnexpectedHead => f.write_str("UnexpectedHead"),
             Error::InvalidWindowCost => f.write_str("InvalidWindowCost"),
             Error::EmptyCopyChances => f.write_str("EmptyCopyChances"),
+            Error::BadHoldStreamCount => f.write_str("BadHoldStreamCount"),
             Error::LogprobsUnsupported => f.write_str("the backend gives no first-row logprob"),
             Error::PositionMismatch => f.write_str("a backend refused a position it does not hold"),
             Error::RowsNotHeld => f.write_str("the backend holds fewer rows than asked"),
