@@ -169,6 +169,7 @@ pub mod qmmf_prompt_records;
 pub mod qwen27_moe_records;
 pub mod qwen27_prompt_records;
 pub mod qwen3_asr_cuda_records;
+pub mod qwen3_asr_xpu_records;
 pub mod qwen4_moe_records;
 pub mod qwen4_records;
 pub mod qwen_bf16_norm_records;

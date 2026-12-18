@@ -101,6 +101,7 @@ pub mod gguf_views;
 pub mod glp_container;
 pub mod freeset;
 pub mod gpu_memory;
+pub mod handover_copy;
 pub mod hybrid_offload;
 pub mod index_rows;
 pub mod memory_api;

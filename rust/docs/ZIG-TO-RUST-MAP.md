@@ -8166,3 +8166,9 @@ Gate: core 979 / 0, workspace 3084 / 0, strict all-target clippy clean, check cl
 `core/contract/seed_test.zig` → `crates/core/src/contract/seed_test.rs` (test-only, as upstream's file is): the probe that records the seed `prepare` is given while refusing the shape, and the walk that a kernel inserted into the enumeration cannot change another named fixture's seed. The probe shares its seed through a `Cell` instead of upstream's vtable context, and the second upstream walk (the `release` callback freeing prior buffers) has no Rust analogue since `Hooks` has no release hook.
 
 Gate: core 980 / 0, workspace 3085 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-fifty-second tranche of the synced census -- the ASR XPU records and the handover copy)
+
+`core/contract/qwen3_asr_xpu_records.zig` → `crates/core/src/contract/qwen3_asr_xpu_records.rs`: Qwen3-ASR's twelve Gen12LP launches (qwen3_asr, its _mv and lfm3 at GQ 2) with their driver-built sub-groups and spills, the planted 1024-work-item control, and `check` over the Gen12LP row -- both upstream walks ported (the records fit while the control does not, and the control is legal at the norm's own 256 threads; no 256-GRF mode, 512 threads fitting only at sub-group 16). `core/handover_copy.zig` → `crates/core/src/handover_copy.rs`: the private handover tree -- `root_owned`/`owned` descriptor checks (this uid, no group/world bits), `make`'s random 0700 `.i-` directory, `leftovers`, `drop`, and `file`'s no-follow owner-only source copied exclusively to a 0600 destination while hashing, capped. `std::fs` paths and `MetadataExt` replace the Io handles, `O_NOFOLLOW` the no-follow open, and `/dev/urandom` the random source (ADR-064). The walk copies, hashes, checks the modes, refuses an existing name and the size cap, and drops the tree.
+
+Gate: core 983 / 0, workspace 3088 / 0, strict all-target clippy clean, check clean, doc clean.
