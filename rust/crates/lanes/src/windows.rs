@@ -412,7 +412,11 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
         }
     }
     let probs: Vec<&[f64]> = owned.iter().map(|v| v.as_slice()).collect();
-    let overhead = e.rule.overhead_ms(plans.len());
+    // Safety: the plans' streams are the engine's own.
+    let sampled = plans
+        .iter()
+        .any(|p| unsafe { (*p.stream).sampling.is_some() });
+    let overhead = e.rule.overhead_ms(plans.len(), sampled);
     let counts = allocate::allocate(
         &fixed,
         &probs,
