@@ -379,6 +379,7 @@ pub unsafe fn who(s: *mut Stream<'_>) -> Who {
             finished: stream.finished,
             forced: !stream.force.is_empty(),
             granted: stream.granted,
+            grant_short: stream.grant_short,
             stream: Some(s),
         }
     }

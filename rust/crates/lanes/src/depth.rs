@@ -23,6 +23,10 @@ pub struct State {
     pub copy_ms: Option<Table>,
     /// Rounds the copy price has taken.
     pub copy_rounds: u64,
+    /// The depth this rule last chose: another must beat it by `depth_margin`.
+    pub last: Option<i64>,
+    /// A probe's depth for the next round (a lone window keeps it).
+    pub probe: Option<i64>,
     /// Plain rounds since the copy rule last probed.
     pub copy_plain: Option<u64>,
     /// Plain rounds between probes at most.
@@ -39,6 +43,8 @@ impl State {
             ms: None,
             copy_ms: None,
             copy_rounds: 0,
+            last: None,
+            probe: None,
             copy_plain: None,
             copy_wait: None,
         }
@@ -61,6 +67,8 @@ pub struct Who {
     pub finished: bool,
     pub forced: bool,
     pub granted: Option<u32>,
+    /// The grant stopped short of the held drafts: the width did not bind.
+    pub grant_short: bool,
     pub stream: Option<*mut Stream<'static>>,
 }
 
@@ -93,6 +101,11 @@ pub struct Rule {
     pub copy_guard: bool,
     /// A greedy stream keeps its rates' depth under this confidence floor.
     pub confidence_floor: Option<f64>,
+    /// The model's shared chain cap: most a shared round chains a stream; a
+    /// lone one chains `most_drafts` (0: off).
+    pub shared_cap: u32,
+    /// Granted depths: the last grant plus its slack, not the priced depth.
+    pub granted_depth: bool,
     pub node_probabilities: bool,
     pub batch_rows: u32,
     /// A round's wall time by drafts, shared by every stream.
@@ -126,6 +139,8 @@ impl Rule {
             plain_guard,
             copy_guard: false,
             confidence_floor: None,
+            shared_cap: 0,
+            granted_depth: false,
             node_probabilities,
             batch_rows,
             round_ms: Table::new(),
@@ -220,6 +235,18 @@ impl Rule {
         Ok(())
     }
 
+    /// The head's time for `drafts` steps: a fixed block counts the most drafts.
+    ///
+    /// Upstream: `depth.zig:145  fn draftHeadMs`.
+    fn draft_head_ms(&self, drafts: i64) -> f64 {
+        let steps: f64 = if self.k.fixed_draft_block {
+            if drafts > 0 { self.most_drafts as f64 } else { 0.0 }
+        } else {
+            drafts as f64
+        };
+        self.mtp_step_ms * steps
+    }
+
     /// Measured round time when there is one, else the load-time forward cost plus
     /// head steps. Upstream: `roundCost`.
     pub fn round_cost(&mut self, drafts: i64, who: Option<Who>) -> Result<Option<f64>, Error> {
@@ -232,7 +259,7 @@ impl Rule {
             let Some(forward) = (*self.family_costs).get(drafts + 1) else {
                 return Ok(None);
             };
-            let mut modeled = forward + self.mtp_step_ms * drafts as f64;
+            let mut modeled = forward + self.draft_head_ms(drafts);
             if self.plain_guard {
                 // Untimed: its model plus the least time a row of a timed round
                 // took beyond its model.
@@ -242,7 +269,7 @@ impl Rule {
                     let Some(fc) = (*self.family_costs).get(d as i64 + 1) else {
                         continue;
                     };
-                    let beyond = (ms - fc - self.mtp_step_ms * d as f64) / (d as f64 + 1.0);
+                    let beyond = (ms - fc - self.draft_head_ms(d as i64)) / (d as f64 + 1.0);
                     least = Some(match least {
                         Some(l) => beyond.min(l),
                         None => beyond,
@@ -258,70 +285,119 @@ impl Rule {
     /// The most expected tokens a ms, probing one depth farther every
     /// `depth_probe_every` rounds. Upstream: `depth`.
     pub fn depth(&mut self, who: Who) -> Result<i64, Error> {
-        let most = (self.most_drafts as i64).min((who.draft_room - 1).max(1));
+        let most = (self.most_drafts as i64).min(who.draft_room - 1);
         if most <= 0 {
             return Ok(0);
         }
         if self.confidence_floor.is_some() && !who.sampled && !self.k.floor_rates {
             return Ok(most);
         }
-        let p_len;
-        let p0;
-        {
-            let p = self.rates(who)?;
-            p_len = p.len();
-            p0 = p[0];
-        }
+        let chances = self.rates(who)?.to_vec();
         // Safety: family_costs is the config's table, alive as long as the engine.
-        let family_empty = unsafe { (*self.family_costs).is_empty() };
-        if family_empty {
-            let want: i64 = if p0 < 0.8 { 1 } else if p0 < 0.9 { 2 } else { 3 };
+        if unsafe { (*self.family_costs).is_empty() } {
+            let want: i64 = if chances[0] < 0.8 {
+                1
+            } else if chances[0] < 0.9 {
+                2
+            } else if self.shared_cap != 0 {
+                self.most_drafts as i64
+            } else {
+                3
+            };
             return Ok(1.max(most.min(want)));
         }
+        // Safety: the stream's depth state, under the crate invariants.
+        let held = unsafe { (*who.state).as_ref().unwrap().last };
+        let (mut best, _) = self.best_rows(who, &chances, most, held)?;
+        // Safety: as above.
+        unsafe {
+            let st = (*who.state).as_mut().unwrap();
+            st.rounds += 1;
+            if best == 0 {
+                st.last = None; // plain holds no depth: the next drafted depth is chosen fresh
+                st.probe = None;
+                return Ok(i64::from(self.probe_plain(st)));
+            }
+            st.plain = Some(0);
+            st.wait = Some(self.k.depth_probe_every);
+            st.last = Some(best);
+            st.probe = None;
+            if best < most && st.rounds % self.k.depth_probe_every == 0 {
+                best += 1;
+                st.probe = Some(best);
+            }
+        }
+        Ok(best)
+    }
+
+    /// The rows with the most expected tokens a ms (0: plain); `hold` stays
+    /// unless another beats it by `depth_margin`.
+    ///
+    /// Upstream: `depth.zig:207  fn bestRows`.
+    fn best_rows(
+        &mut self,
+        who: Who,
+        chances: &[f64],
+        most: i64,
+        hold: Option<i64>,
+    ) -> Result<(i64, i64), Error> {
         let mut best: i64 = 1;
         let mut best_rate: f64 = -1.0;
         if self.plain_guard {
             if let Some(plain) = self.round_cost(0, Some(who))? {
                 if plain != 0.0 {
-                    // A draft must beat plain by plain_margin: estimates near the
-                    // line are noise.
+                    // a draft must beat plain by plain_margin: estimates near
+                    // the line are noise
                     best = 0;
                     best_rate = self.k.plain_margin / plain;
                 }
             }
         }
+        let mut drafted: i64 = 1;
+        let mut drafted_rate: f64 = -1.0;
+        let mut held_rate: f64 = -1.0;
         let mut expected: f64 = 1.0;
         let mut run: f64 = 1.0;
         let mut d: i64 = 1;
         while d <= most {
-            let Some(cost) = self.round_cost(d, Some(who))? else { break };
+            let Some(cost) = self.round_cost(d, Some(who))? else {
+                break;
+            };
             let at = (d - 1) as usize;
-            // Safety: the stream's own acceptance, under the crate invariants.
-            unsafe {
-                let p = (*who.state).as_ref().unwrap().p.as_slice();
-                run *= if at < p_len { p[at] } else { p[p_len - 1] };
-            }
+            run *= if at < chances.len() {
+                chances[at]
+            } else {
+                chances[chances.len() - 1]
+            };
             expected += run;
-            if expected / cost > best_rate {
+            let rate = expected / cost;
+            if hold == Some(d) {
+                held_rate = rate;
+            }
+            if rate > best_rate {
                 best = d;
-                best_rate = expected / cost;
+                best_rate = rate;
+            }
+            if rate > drafted_rate {
+                drafted = d;
+                drafted_rate = rate;
             }
             d += 1;
         }
-        // Safety: the probe counters live in the stream's depth state.
-        unsafe {
-            let st = (*who.state).as_mut().unwrap();
-            st.rounds += 1;
-            if best == 0 {
-                return Ok(i64::from(self.probe_plain(st)));
-            }
-            st.plain = Some(0);
-            st.wait = Some(self.k.depth_probe_every);
-            if best < most && st.rounds % self.k.depth_probe_every == 0 {
-                best += 1;
+        // a noisy round must not flip a held depth: another wins it only by
+        // depth_margin
+        if let Some(h) = hold {
+            if best != 0
+                && h >= 1
+                && h <= most
+                && h != best
+                && held_rate >= 0.0
+                && best_rate < held_rate * self.k.depth_margin
+            {
+                best = h;
             }
         }
-        Ok(best)
+        Ok((best, drafted))
     }
 
     /// One draft after `wait` plain rounds in a row; each probe doubles the wait
@@ -337,6 +413,42 @@ impl Rule {
         true
     }
 
+    /// Drafts past a grant: none when it stopped short of the held drafts
+    /// (the width did not bind), else `grant_slack`.
+    ///
+    /// Upstream: `depth.zig:253  fn slack`.
+    fn slack(&self, who: Who) -> i64 {
+        if who.grant_short {
+            self.k.short_slack
+        } else {
+            self.k.grant_slack
+        }
+    }
+
+    /// The last grant plus its slack (the deepest chain before any); after a
+    /// grant of none, a probe of `draft_slack`.
+    ///
+    /// Upstream: `depth.zig:262  fn grantDepth`.
+    fn grant_depth(&mut self, who: Who) -> Result<i64, Error> {
+        let most = (self.most_drafts as i64).min((who.draft_room - 1).max(1));
+        let Some(granted) = who.granted else {
+            return Ok(most);
+        };
+        self.rates(who)?;
+        // Safety: the stream's depth state, under the crate invariants.
+        let st = unsafe { (*who.state).as_mut().unwrap() };
+        if granted == 0 {
+            return Ok(if !self.plain_guard || self.probe_plain(st) {
+                most.min(self.k.draft_slack)
+            } else {
+                0
+            });
+        }
+        st.plain = Some(0);
+        st.wait = Some(self.k.depth_probe_every);
+        Ok(most.min(i64::from(granted) + self.slack(who)))
+    }
+
     /// Python `_head_depth`: the next round's head drafts for a stream (0 when
     /// forced, 1 with a copy ahead). Upstream: `headDepth`.
     pub fn head_depth(&mut self, who: &Who, budget: Option<i64>, probe: Probe) -> Result<i64, Error> {
@@ -344,6 +456,8 @@ impl Rule {
             0
         } else if let Some(b) = budget {
             b
+        } else if self.granted_depth {
+            self.grant_depth(*who)?
         } else if self.node_probabilities
             && !((who.sampled || self.k.floor_rates) && self.confidence_floor.is_some())
         {
@@ -500,6 +614,7 @@ mod tests {
             finished: false,
             forced: false,
             granted: None,
+            grant_short: false,
             stream: None,
         };
         assert_eq!(rule.depth(who).unwrap(), 3);

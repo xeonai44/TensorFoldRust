@@ -276,6 +276,8 @@ pub struct Stream<'a> {
     pub inflight: Option<u64>,
     pub served: Option<u64>,
     pub granted: Option<u32>,
+    /// The grant stopped short of the held drafts: the width did not bind.
+    pub grant_short: bool,
     pub copy_width: Option<u32>,
 }
 
@@ -345,6 +347,7 @@ impl<'a> Stream<'a> {
             inflight: None,
             served: None,
             granted: None,
+            grant_short: false,
             copy_width: None,
         }
     }
