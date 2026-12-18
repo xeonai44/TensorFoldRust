@@ -64,6 +64,11 @@ impl Random {
         self.next()
     }
 
+    /// `int(u8)`: the draw truncated to one byte.
+    pub fn u8(&mut self) -> u8 {
+        self.next() as u8
+    }
+
     /// `int(u32)`: the draw truncated to 32 bits.
     pub fn u32(&mut self) -> u32 {
         self.next() as u32
@@ -123,6 +128,42 @@ impl Random {
             }
         }
         (m >> 32) as u32
+    }
+
+    /// `uintLessThan(u8, n)` (n non-zero): Lemire's multiply-shift over one byte.
+    pub fn uint_less_than_u8(&mut self, less_than: u8) -> u8 {
+        assert!(less_than > 0);
+        let wide = u16::from(less_than);
+        let mut m = u16::from(self.u8()) * wide;
+        let mut l = m as u8;
+        if l < less_than {
+            let mut t = less_than.wrapping_neg();
+            if t >= less_than {
+                t -= less_than;
+                if t >= less_than {
+                    t %= less_than;
+                }
+            }
+            while l < t {
+                m = u16::from(self.u8()) * wide;
+                l = m as u8;
+            }
+        }
+        (m >> 8) as u8
+    }
+
+    /// `intRangeAtMost(i8, at_least, at_most)`: the wrapped byte range.
+    pub fn int_range_i8(&mut self, at_least: i8, at_most: i8) -> i8 {
+        assert!(at_least <= at_most);
+        let lo = at_least as u8;
+        let hi = at_most as u8;
+        let span = hi.wrapping_sub(lo);
+        let v = if span == u8::MAX {
+            self.u8()
+        } else {
+            self.uint_less_than_u8(span + 1)
+        };
+        lo.wrapping_add(v) as i8
     }
 
     /// `uintLessThan(usize, n)` for a 64-bit usize.
