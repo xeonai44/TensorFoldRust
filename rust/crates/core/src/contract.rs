@@ -97,6 +97,7 @@ pub mod idol_records;
 pub mod inc4_pending;
 pub mod inkling2_attention_metal_records;
 pub mod inkling2_attn_records;
+pub mod inkling2_attn_ref;
 pub mod inkling2_dense_metal_records;
 pub mod inkling2_dflash2_metal_records;
 pub mod inkling2_dspark_metal_records;
