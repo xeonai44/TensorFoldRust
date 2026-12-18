@@ -8226,3 +8226,9 @@ Gate: lanes 177 / 0, workspace 3122 / 0, strict all-target clippy clean, check c
 `core/lanes/depth_test.zig` → `crates/lanes/tests/depth_test.rs`: six of upstream's seven walks mirrored -- the acceptance estimate's configured weight, the priced depth and its probe, a shared round's drafts independent of the depths its overhead was measured at, granted depths fitting one hold pass (with the short-grant case), the copy-ahead draft (with `copy_first`), and the granted hold's pay-off ordering (the failing-allocator half omitted, since Rust's `Vec` aborts). The per-stream states are one array reached through a raw base pointer with disjoint entries, as upstream reaches them.
 
 Gate: lanes 177 / 0, workspace 3128 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-sixty-second tranche of the synced census -- the EXLR8 v4 specification digests)
+
+`core/exlr8_v4_test.zig` → `crates/core/tests/exlr8_v4.rs`: the codebook tables hashed raw and E4M3-rounded against their recorded digests (plus the fp16 books' integer digests), the 36 published tile digests over ring states, rounding and placement (with the width and unknown-codebook refusals), and the planted wrong-rounding and swapped-codebook controls over all 65,536 states. `Trellis` and its `Book` are `exlr8_codebooks`' `Trellis` and `Codebook`; the earlier "Trellis API unported" note was stale.
+
+Gate: core 976 / 0, workspace 3131 / 0, strict all-target clippy clean, check clean, doc clean.
