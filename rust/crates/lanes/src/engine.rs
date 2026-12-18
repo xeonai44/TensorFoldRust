@@ -693,7 +693,8 @@ impl<'a> Engine<'a> {
         let mut budgets = vec![0i64; heads.len()];
         {
             let probe = windows::probe(self);
-            self.rule.budgets(&whos, probe, &mut budgets)?;
+            let sampled = whos.iter().any(|w| w.sampled);
+            self.rule.budgets(&whos, probe, sampled, &mut budgets)?;
         }
         if self.log.is_some() {
             let ids: Vec<Value<'_>> = heads
