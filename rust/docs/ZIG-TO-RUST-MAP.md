@@ -8220,3 +8220,9 @@ Gate: lanes 177 / 0, workspace 3122 / 0, strict all-target clippy clean, check c
 `Rule::budgets` is now upstream's thin wrapper over the full **`budgets_for`** (`sampled` and `total_streams` included): the paired shared price choosing the stream count, the plain-streams early-out, the shared cap, the confidence-floor and node-probabilities branches (with `cap_pass` and `pay_holds_for` on a granted depth), the three allocate variants (paired price, extra draft step, measured head) with their head-cost options, the rotating **`probe_shared`**, and the plain-guard probe rewrite. `Rule` gains `plain_streams`, `draft_step_ms` and `shared_rounds`. The engine's round passes whether any stream is sampled.
 
 Gate: lanes 177 / 0, workspace 3122 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-sixty-first tranche of the synced census -- the depth rule's regressions)
+
+`core/lanes/depth_test.zig` → `crates/lanes/tests/depth_test.rs`: six of upstream's seven walks mirrored -- the acceptance estimate's configured weight, the priced depth and its probe, a shared round's drafts independent of the depths its overhead was measured at, granted depths fitting one hold pass (with the short-grant case), the copy-ahead draft (with `copy_first`), and the granted hold's pay-off ordering (the failing-allocator half omitted, since Rust's `Vec` aborts). The per-stream states are one array reached through a raw base pointer with disjoint entries, as upstream reaches them.
+
+Gate: lanes 177 / 0, workspace 3128 / 0, strict all-target clippy clean, check clean, doc clean.
