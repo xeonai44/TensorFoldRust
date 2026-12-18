@@ -211,6 +211,8 @@ pub mod row_cuda_records;
 pub mod row_wide_records;
 pub mod rows;
 pub mod scale_index_records;
+#[cfg(test)]
+pub mod seed_test;
 pub mod sensenova_linear_records;
 pub mod sensenova_mhc_records;
 pub mod simd_half_records;
