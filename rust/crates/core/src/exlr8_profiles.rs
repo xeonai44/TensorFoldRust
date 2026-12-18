@@ -338,8 +338,7 @@ pub fn validate_requires(value: &Value) -> Result<(), Error> {
         let mut fields = text.split(' ');
         let width = fields.next().ok_or(Error::BadExlr8Requirements)?;
         let book_text = fields.next().ok_or(Error::BadExlr8Requirements)?;
-        let book = crate::exlr8_codebooks::Codebook::parse(book_text)
-            .map_err(|_| Error::BadExlr8Requirements)?;
+        let book = crate::exlr8_codebooks::Codebook::parse(book_text).map_err(|_| Error::Codec)?;
         if fields.next().is_some() {
             return Err(Error::BadExlr8Requirements);
         }
@@ -352,8 +351,12 @@ pub fn validate_requires(value: &Value) -> Result<(), Error> {
             return Err(Error::BadExlr8Requirements);
         }
         previous = text;
-        if matches!(Store::named(text), Ok(Store::Trellis(_))) {
-            return Err(Error::BadExlr8Requirements);
+        // upstream propagates the store name's refusal (`try Store.named`),
+        // a trellis in the stores list being the bad requirement
+        match Store::named(text) {
+            Ok(Store::Trellis(_)) => return Err(Error::BadExlr8Requirements),
+            Ok(_) => {}
+            Err(_) => return Err(Error::Store),
         }
     }
     let mixing = meta::string(requirements.get("mixing"))?;

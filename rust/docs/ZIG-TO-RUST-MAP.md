@@ -8232,3 +8232,15 @@ Gate: lanes 177 / 0, workspace 3128 / 0, strict all-target clippy clean, check c
 `core/exlr8_v4_test.zig` → `crates/core/tests/exlr8_v4.rs`: the codebook tables hashed raw and E4M3-rounded against their recorded digests (plus the fp16 books' integer digests), the 36 published tile digests over ring states, rounding and placement (with the width and unknown-codebook refusals), and the planted wrong-rounding and swapped-codebook controls over all 65,536 states. `Trellis` and its `Book` are `exlr8_codebooks`' `Trellis` and `Codebook`; the earlier "Trellis API unported" note was stale.
 
 Gate: core 976 / 0, workspace 3131 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-sixty-third tranche of the synced census -- the EXLR8 layer fixture and its walks)
+
+`core/exlr8_layer_fixture.zig` → `crates/core/src/exlr8_layer_fixture.rs`: sparse synthetic EXLR8 releases with real expert geometry. **`Builder`** (the JSON header accumulated in memory, an entry reserving its data span, `add` aligning to 64 KiB with a `__pad.N` tensor, `write` laying the 65536-byte header -- first word 65528, spaces after -- then each chunk at its offset), and **`layer`/`layerBooks`/`layerFormat`** (the trellis width file with one seed unit per projection and zeros after, the mixed `trellis.codebook` id table, the index with a pairs table of absolute offsets and lengths and a checksum table per expert/unit, the per-projection `svh`/`suh` channel and `su_block`/`sv_block` scale tensors, 2-projection layers without a gate) and **`native`** (one v4 layer in a native store, two joined experts a projection).
+
+`core/exlr8_layer_test.zig` → `crates/core/tests/exlr8_layer.rs`: Qwen4's 2048/512/256 geometry loading mul1 and pmcgx without GLM metadata (every entry's length, the manifest-selected unit's book, each half verified and packed, the decoded tile digests `e24c0798dc46e799`/`e407108ab19f224c`); the half widths 1..12 through the same unit reader; the corrupt-unit and cross-projection offsets refused by name; and the mixed id table binding the full reader checksum, a flipped id refusing, plus both native stores verifying.
+
+`core/exlr8_profiles_test.zig` → `crates/core/tests/exlr8_profiles.rs`: per-unit v4 widths, stores and dense choices independent of GLM; Qwen4's scalar v2 widths over every expert and unit; requires refusing an undefined codebook, a bad width, an unknown store and an unknown mixing mode (plus missing requirements); the safetensors manifest binding name and set id while retaining the overlay payload; and Ergo's ungated projections with the independent shared unit count, walked through a 2-projection layer fixture.
+
+Two port bugs the mirrored walks caught: `Layer::parse_list` now skips empty comma fields as upstream's tokenizer does (an empty `shared_widths` refused), and `Document`'s requires validation propagates the store name's and codebook's refusals as upstream's `try` does, instead of folding them into `BadExlr8Requirements`.
+
+Gate: core 983 / 0 plus the nine new EXLR8 integration walks, workspace 3140 / 0, strict all-target clippy clean, check clean, doc clean.

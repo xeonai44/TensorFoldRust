@@ -707,6 +707,11 @@ pub fn parse_list(
         return Ok(());
     };
     for part in meta::string(Some(value))?.split(',') {
+        // upstream tokenizes: empty fields are skipped, whitespace-only ones
+        // still refuse
+        if part.is_empty() {
+            continue;
+        }
         let text = part.trim_matches(' ');
         let store = if widths {
             let h: f64 = text.parse().map_err(|_| Error::BadExlr8Widths)?;

@@ -981,3 +981,11 @@ no absolute meaning for callers; only its differences do.
 ### ADR-064: the handover copy keeps mkdir-then-chmod and O_NOFOLLOW, not mkdirat with an exact mode
 
 Upstream creates each import directory with `mkdirat` at mode 0700 and then `fchmod`s it, and opens every source file with no-follow. Rust's `std::fs::create_dir` honours the process umask, so the port creates the directory, immediately sets 0700, and removes it if that fails -- the same brief window upstream's `fchmod` has. The source open passes `O_NOFOLLOW` (libc) and the ownership check reads `MetadataExt` (uid and mode) exactly as upstream's `fstat` does; the destination is created `create_new` and locked to 0600. The random directory name comes from `/dev/urandom`, the port's established source (`rank_key`), not `std.Io.random`. Upstream returns early from both permission checks on Windows; this module is Unix-only, like the `MetadataExt` reads it needs.
+
+## ADR-065: The EXLR8 layer fixture is a library module; its walks are integration tests
+
+**Context:** `core/exlr8_layer_fixture.zig` is imported by two upstream test files (`exlr8_layer_test.zig`, `exlr8_profiles_test.zig`), yet it is an ordinary Zig module compiled into the library. The port's integration tests under `crates/core/tests/` link the library compiled without `cfg(test)`, so a `#[cfg(test)]` fixture would be invisible to them; the existing `exlr8_fixture` already sits in the library for the same reason.
+
+**Decision:** `crates/core/src/exlr8_layer_fixture.rs` is a `pub mod` beside `exlr8_fixture`, and the two upstream test files become `crates/core/tests/exlr8_layer.rs` and `crates/core/tests/exlr8_profiles.rs`. The fixture's allocator and `std.Io.Dir` arguments become owned `Vec`/`String` storage and a `&Path`; its `anyerror` becomes an explicit `Error` (IO, metadata, `FixtureHeaderTooLarge`, `FixtureCodebook`).
+
+**Consequences:** the fixture is part of the crate's public surface exactly as upstream's module is part of its library, and no test-only gate hides it from the walks that need it. Each walk owns a uniquely named temp directory and removes it, so parallel tests do not collide; the loader's leaked file views remain the existing arena stand-in.
