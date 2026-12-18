@@ -77,6 +77,7 @@ fn a_noisy_round_does_not_take_a_stream_off_the_depth_it_holds() {
         finished: false,
         forced: false,
         granted: None,
+        gain: None,
         grant_short: false,
         stream: None,
     };
@@ -129,6 +130,7 @@ fn a_probe_asks_one_draft_past_the_depth_a_stream_holds() {
         finished: false,
         forced: false,
         granted: None,
+        gain: None,
         grant_short: false,
         stream: None,
     };

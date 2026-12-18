@@ -54,6 +54,7 @@ fn a_greedy_stream_under_a_floor_drafts_the_most_by_default_and_its_rates_depth_
             finished: false,
             forced: false,
             granted: None,
+            gain: None,
             grant_short: false,
             stream: None,
         };
@@ -64,6 +65,7 @@ fn a_greedy_stream_under_a_floor_drafts_the_most_by_default_and_its_rates_depth_
             finished: false,
             forced: false,
             granted: None,
+            gain: None,
             grant_short: false,
             stream: None,
         };

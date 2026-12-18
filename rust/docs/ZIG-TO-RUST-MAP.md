@@ -8208,3 +8208,9 @@ Gate: lanes 172 / 0, workspace 3117 / 0, strict all-target clippy clean, check c
 The five remaining walks of `row_cost.zig`'s test set → `row_cost.rs`'s tests: rows the table underprices staying out of the overhead (and a losing draft not taken), a draft that pays at the learned price still taken, a forced row paying the excess, and the two closed-loop walks (the learner starts within 40 rounds and beats the blind rule; where the table fits it charges nothing and matches it), driven by the validated Zig-exact `Random` from the core crate. All 18 walks of the file now pass.
 
 Gate: lanes 177 / 0, workspace 3122 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-fifty-ninth tranche of the synced census -- the hold pass and the shared price)
+
+More of the lanes depth rule: **`Rule.shared_price`** and **`hold_order`** (the exact-count prices and the hold pass's reused stream order), **`Who.gain`** and **`Stream.grant_gain`** (what a grant measured it can gain), **`gain_of`** and **`rows_of`**, **`cap_pass`** (depths cut so the drafting streams' blocks fit one pass), **`shared_price`**/**`verify_price`** (the plain/drafted price with the head steps added for a verify), and the full **`pay_holds`**/**`pay_holds_for`**: granted holds kept, ordered by gain a row, priced against the forward table, the paired shared price or the measured head, the probe cost of a grant of none, and every stream past the last kept hold zeroed. The sort's gain reads are gathered first (the comparator can't borrow the rule), with upstream's ties to the lower stream.
+
+Gate: lanes 177 / 0, workspace 3122 / 0, strict all-target clippy clean, check clean, doc clean.
