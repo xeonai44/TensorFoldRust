@@ -48,6 +48,7 @@ pub mod pocket_usage;
 pub mod prefill_widths;
 pub mod readout;
 pub mod round_receipt;
+pub mod row_cost;
 pub mod step_cap;
 pub mod why;
 pub mod cache_modes;
