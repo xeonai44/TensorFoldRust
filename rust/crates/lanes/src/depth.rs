@@ -7,6 +7,7 @@ use crate::allocate;
 use crate::stream::Stream;
 
 pub use crate::depth_constants::Constants;
+use crate::row_cost::RowCost;
 use crate::table::Table;
 use crate::Error;
 
@@ -85,7 +86,10 @@ pub struct Probe {
 #[derive(Clone, Copy)]
 pub struct Overhead {
     pub streams: u32,
+    /// The fixed part: the forward's excess past its rows.
     pub ms: f64,
+    /// The head steps the measured rounds drafted.
+    pub head: f64,
 }
 
 /// Upstream: `depth.zig:48  pub const Rule`.
@@ -106,12 +110,18 @@ pub struct Rule {
     pub shared_cap: u32,
     /// Granted depths: the last grant plus its slack, not the priced depth.
     pub granted_depth: bool,
+    /// Heads are priced as one batched step.
+    pub batched_heads: bool,
     pub node_probabilities: bool,
     pub batch_rows: u32,
     /// A round's wall time by drafts, shared by every stream.
     pub round_ms: Table,
     /// A shared round's ms past its forward, by streams (insertion order).
     pub overhead: Vec<Overhead>,
+    /// The same for rounds without a sampled stream.
+    pub greedy_overhead: Vec<Overhead>,
+    /// What rows cost past the table on this machine, learned from rounds.
+    pub row_cost: RowCost,
 }
 
 impl Rule {
@@ -141,10 +151,13 @@ impl Rule {
             confidence_floor: None,
             shared_cap: 0,
             granted_depth: false,
+            batched_heads: false,
             node_probabilities,
             batch_rows,
             round_ms: Table::new(),
             overhead: Vec::new(),
+            greedy_overhead: Vec::new(),
+            row_cost: RowCost::default(),
         }
     }
 
@@ -506,7 +519,7 @@ impl Rule {
                 &ones,
                 &slices,
                 &*self.shared_costs,
-                self.overhead_ms(whos.len()),
+                self.overhead_ms(whos.len(), whos.iter().any(|w| w.sampled)),
                 whos.len().max(self.batch_rows as usize) as u64,
             )
         };
@@ -547,35 +560,151 @@ impl Rule {
         Ok(())
     }
 
-    /// A shared round's ms beyond its forward at this many streams (the nearest
-    /// measured count, first seen on ties). Upstream: `overheadMs`.
-    pub fn overhead_ms(&self, streams: usize) -> f64 {
-        if self.overhead.is_empty() {
-            return 8.0;
+    /// `sampled`: the round drew keyed samples, so it counts for sampled
+    /// streams' overhead alone; `head_ms` its drafts.
+    ///
+    /// Upstream: `observeOverhead`.
+    pub fn observe_overhead(
+        &mut self,
+        streams: u32,
+        rows: u64,
+        ms: f64,
+        sampled: bool,
+        head_ms: f64,
+    ) -> Result<(), Error> {
+        // Safety: shared_costs is the config's table.
+        let forward = unsafe { (*self.shared_costs).get(rows as i64) };
+        let Some(forward) = forward else {
+            return Ok(());
+        };
+        if self.k.learn_rows {
+            self.row_cost
+                .observe(streams, rows, ms - forward - head_ms, sampled);
         }
-        let mut best = self.overhead[0];
-        for o in &self.overhead[1..] {
+        // rows the table underprices are no fixed cost: called fixed, they
+        // would make the next draft look cheaper
+        let row_ms = self.row_cost.extra_ms(streams as usize, sampled);
+        // no fit yet: a wide round's excess may be its rows, and adding it to
+        // the overhead draws the next round wider
+        if self.k.learn_rows && streams > 1 && row_ms == 0.0 && rows > u64::from(streams) {
+            return Ok(());
+        }
+        // Safety: shared_costs is the config's table.
+        let paid = crate::allocate::row_term(
+            unsafe { &*self.shared_costs },
+            true,
+            crate::allocate::HeadCost {
+                row_ms,
+                ..Default::default()
+            },
+            rows,
+            u64::from(streams),
+        );
+        let extra = if ms - forward - paid > 0.0 {
+            ms - forward - paid
+        } else {
+            0.0
+        };
+        let fixed = if extra - head_ms > 0.0 { extra - head_ms } else { 0.0 };
+        Rule::add_overhead(&mut self.overhead, streams, fixed, extra - fixed);
+        if !sampled {
+            Rule::add_overhead(&mut self.greedy_overhead, streams, fixed, extra - fixed);
+        }
+        Ok(())
+    }
+}
+
+impl Rule {
+    /// The overhead record nearest `streams` in `sampled`'s list.
+    ///
+    /// Upstream: `depth.zig:501  fn nearest`.
+    fn nearest(&self, streams: usize, sampled: bool) -> Option<Overhead> {
+        let list = if sampled {
+            &self.overhead
+        } else {
+            &self.greedy_overhead
+        };
+        let mut best = *list.first()?;
+        for o in &list[1..] {
             if distance(o.streams, streams) < distance(best.streams, streams) {
                 best = *o;
             }
         }
-        best.ms
+        Some(best)
     }
 
-    /// Upstream: `observeOverhead`.
-    pub fn observe_overhead(&mut self, streams: u32, rows: u64, ms: f64) -> Result<(), Error> {
-        // Safety: shared_costs is the config's table.
-        let forward = unsafe { (*self.shared_costs).get(rows as i64) };
-        let Some(forward) = forward else { return Ok(()) };
-        let extra = if ms - forward > 0.0 { ms - forward } else { 0.0 };
-        for o in self.overhead.iter_mut() {
+    /// `overheadMs` without the head steps the measured rounds drafted.
+    ///
+    /// Upstream: `depth.zig:496  pub fn fixedMs`.
+    pub fn fixed_ms(&self, streams: usize, sampled: bool) -> f64 {
+        match self.nearest(streams, sampled) {
+            Some(o) => o.ms,
+            None => 8.0,
+        }
+    }
+
+    /// A shared round's overhead by streams: the fixed part and its head
+    /// steps.
+    ///
+    /// Upstream: `depth.zig:490  pub fn overheadMs`.
+    pub fn overhead_ms(&self, streams: usize, sampled: bool) -> f64 {
+        match self.nearest(streams, sampled) {
+            Some(o) => o.ms + o.head,
+            None => 8.0,
+        }
+    }
+
+    /// The head step's ms: the shared step when set, else the MTP step.
+    ///
+    /// Upstream: `depth.zig:511  pub fn sharedStepMs`.
+    pub fn shared_step_ms(&self) -> f64 {
+        self.k.shared_step_ms.unwrap_or(self.mtp_step_ms)
+    }
+
+    /// The modeled time of the head steps for the depths a round drafted.
+    ///
+    /// Upstream: `depth.zig:517  pub fn headMs`.
+    pub fn head_ms(&self, depths: &[i64]) -> f64 {
+        self.head_cost(depths, self.batched_heads)
+    }
+
+    /// `headMs` when a batched head prices as one step.
+    ///
+    /// Upstream: `depth.zig:521  pub fn pricedHeadMs`.
+    pub fn priced_head_ms(&self, depths: &[i64]) -> f64 {
+        self.head_cost(
+            depths,
+            self.batched_heads && crate::allocate::priced_batched(),
+        )
+    }
+
+    /// The head steps' time: their sum, or the deepest when batched.
+    ///
+    /// Upstream: `depth.zig:525  fn headCost`.
+    fn head_cost(&self, depths: &[i64], batched: bool) -> f64 {
+        let mut steps: i64 = 0;
+        for d in depths {
+            steps = if batched { steps.max(*d) } else { steps + *d };
+        }
+        self.shared_step_ms() * steps as f64
+    }
+
+    /// Blend a round into a list at a fifth.
+    ///
+    /// Upstream: `depth.zig:546  fn addOverhead`.
+    fn add_overhead(list: &mut Vec<Overhead>, streams: u32, fixed: f64, head: f64) {
+        for o in list.iter_mut() {
             if o.streams == streams {
-                o.ms = o.ms + 0.2 * (extra - o.ms);
-                return Ok(());
+                o.ms += 0.2 * (fixed - o.ms);
+                o.head += 0.2 * (head - o.head);
+                return;
             }
         }
-        self.overhead.push(Overhead { streams, ms: extra });
-        Ok(())
+        list.push(Overhead {
+            streams,
+            ms: fixed,
+            head,
+        });
     }
 }
 

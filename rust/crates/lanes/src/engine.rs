@@ -607,7 +607,8 @@ impl<'a> Engine<'a> {
                     f("ms", crate::events::bits(ms)),
                 ],
             )?;
-            self.rule.observe_overhead(1, rows as u64, ms)?;
+            self.rule
+                .observe_overhead(1, rows as u64, ms, unsafe { (*s).sampling.is_some() }, 0.0)?;
         }
         Ok(Result_ { rows: rows as u32, keep: o.path.len() as u32 })
     }
@@ -748,7 +749,11 @@ impl<'a> Engine<'a> {
                 f("ms", crate::events::bits(ms)),
             ],
         )?;
-        self.rule.observe_overhead(plans.len() as u32, total, ms)?;
+        let sampled = plans
+            .iter()
+            .any(|p| unsafe { (*p.stream).sampling.is_some() });
+        self.rule
+            .observe_overhead(plans.len() as u32, total, ms, sampled, 0.0)?;
         Ok(())
     }
 
