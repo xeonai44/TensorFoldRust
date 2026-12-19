@@ -8322,3 +8322,9 @@ Gate: h3 48 / 0 (14 lib + 28 geometry + 6 schedule geometry), workspace 3199 / 0
 `families/h3/qwen_copy.zig` → `crates/h3/src/qwen_copy.rs`: MiniMax-H3-Image's Qwen copy of a reference -- the 1,024 short edge and the 32-pixel unit (patch 16 times merge 2), Python's round-half-even snapping, the processor's smart-resize size inside its pixel bounds, and the LANCZOS pixels (the original kept when the short edge is already 1,024). Upstream has no walk; the port adds two (the snapping and its tie case with the size, and both the identity and the resampled copy).
 
 Gate: h3 50 / 0 (16 lib + 28 geometry + 6 schedule geometry), workspace 3201 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-seventy-fifth tranche of the synced census -- H3's VAE host rules)
+
+`families/h3/picture_vae.zig` → `crates/h3/src/picture_vae.rs`: MiniMax-H3-Image's VAE on the host -- its released config (latent statistics, tiling, rotary theta) accepted with every difference named, the axis split (tiles overlapping by at least the least, the spare spread 16 pixels at a time) with its edge and alignment checks, the tile assembler (band weights, top and left blending, scatter), the latent statistics both ways, ImageNet's pixel mapping with truncating quantisation, and the encoder's posterior kept as fp16 (a documented local round-to-nearest-even encoder over u16 bits, Rust's f16 being unstable, decoded by `tfq4_format::half_to_f32`). `families/h3/picture_vae_test.zig` → `crates/h3/tests/picture_vae.rs`: all six walks plus a pin of the fp16 encoder's tie cases.
+
+Gate: h3 56 / 0 (16 lib + 28 geometry + 6 schedule geometry + 6 VAE), workspace 3207 / 0, strict all-target clippy clean, check clean, doc clean.
