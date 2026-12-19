@@ -95,6 +95,7 @@ impl<'e> GlmBackend<'e> {
             drafts: 4,
             window_costs: &ONE_MAC_WINDOW_COSTS,
             mtp_step_ms: 1.3,
+            shared_step_ms: None,
             streams_exact: true,
             hidden_rows: true,
             batch_rows: MAX_ROWS as u32,

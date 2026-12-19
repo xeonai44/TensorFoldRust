@@ -8266,3 +8266,9 @@ Gate: core 983 / 0 plus the four new qheal walks, workspace 3150 / 0, strict all
 The walk corrected eight port defects in `exlr8_slices.rs` against upstream: the weights tensor is named `trellis.*` (not the store's `k4.*`); the channel and block reads take element offsets and counts, not bytes (readUnit, healedUnit's overrides and verifyBase -- chan `(at * 3 + proj) * 128` for 128 values, block `b`/`e * hidden / 128` for `hidden / 128` values); and the bundled tensor prefix is `slices.tpN.<store>.rankM.` with dots, not a slash after the TP count (its in-module walk updated).
 
 Gate: core 983 / 0 plus the two new slice walks, workspace 3152 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-sixty-seventh tranche of the synced census -- the shared head step)
+
+`core/lanes/shared_step_test.zig` → `crates/lanes/tests/shared_step.rs`: a shared head-price override reaching shared budgets and overhead subtraction while lone rounds keep their measured step. `Model` gains upstream's `shared_step_ms` (config.zig:49), wired into `Constants` (config.zig:206), so the lone round cost stays 110 ms, the shared head price is 0 with the override and 500 (100 ms a step) without, and two streams' budgets come out [3,3] overridden against [1,1] not.
+
+Gate: lanes 178 / 0, workspace 3153 / 0, strict all-target clippy clean, check clean, doc clean.
