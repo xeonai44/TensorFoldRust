@@ -417,14 +417,40 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
     let sampled = plans
         .iter()
         .any(|p| unsafe { (*p.stream).sampling.is_some() });
-    let overhead = e.rule.overhead_ms(plans.len(), sampled);
-    let counts = allocate::allocate(
-        &fixed,
-        &probs,
-        &e.cfg.shared_costs,
-        overhead,
-        plans.len().max(e.cfg.batch_rows as usize) as u64,
-    );
+    // The explicit floor path needs `draft_confidence`, not ported yet, so
+    // `explicit` is false as upstream's default (windows.zig:268).
+    let most = plans.len().max(e.cfg.batch_rows as usize) as u64;
+    let counts = match e.rule.verify_price(plans.len(), sampled) {
+        // the verify price pairs the draft curve with the measured head
+        Some(p) => allocate::allocate_drafts(
+            &fixed,
+            &probs,
+            &e.cfg.shared_costs,
+            p.fixed,
+            e.rule.row_cost.cap_rows(plans.len(), sampled, most),
+            allocate::HeadCost {
+                plain_ms: Some(p.plain),
+                row_ms: p.row,
+                least_rows: e.rule.row_cost.least_rows(plans.len(), sampled),
+                ..allocate::HeadCost::default()
+            },
+        ),
+        None => {
+            let overhead = e.rule.overhead_ms(plans.len(), sampled);
+            allocate::allocate_drafts(
+                &fixed,
+                &probs,
+                &e.cfg.shared_costs,
+                overhead,
+                most,
+                allocate::HeadCost {
+                    row_ms: e.rule.row_cost.extra_ms(plans.len(), sampled),
+                    least_rows: e.rule.row_cost.least_rows(plans.len(), sampled),
+                    ..allocate::HeadCost::default()
+                },
+            )
+        }
+    };
     for (p, (&chances, &c)) in plans.iter_mut().zip(probs.iter().zip(counts.iter())) {
         if p.kind == Kind::Head {
             // Safety: the stream pointer.
