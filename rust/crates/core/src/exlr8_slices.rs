@@ -362,7 +362,13 @@ impl Layer<'_> {
         let base = format!(
             "{}{}.{}",
             if shared { "shared." } else { "" },
-            store_name(self.slice.store),
+            // upstream names the weights tensor "trellis"; the store's own
+            // name is only for the base index (exlr8_slices.zig:133)
+            if matches!(self.slice.store, Store::Trellis(_)) {
+                "trellis".to_owned()
+            } else {
+                store_name(self.slice.store)
+            },
             proj.name()
         );
         let (tensor, result) = match self.slice.store {
@@ -396,13 +402,13 @@ impl Layer<'_> {
                     trellis: bytes,
                     chan: f16_slice(
                         self.chan.as_ref().expect("trellis has chan").data,
-                        at * 256,
-                        256,
+                        (at * 3 + p) * 128,
+                        128,
                     ),
                     block: f16_slice(
                         self.block.as_ref().expect("trellis has block").data,
-                        2 * b,
-                        self.geometry.hidden / 64,
+                        b,
+                        self.geometry.hidden / 128,
                     ),
                     signs: i8_slice(
                         self.signs.as_ref().expect("trellis has signs").data,
@@ -492,7 +498,7 @@ impl Layer<'_> {
                 "chan",
                 self.chan.as_ref().expect("chan"),
             )? {
-                half.chan = f16_slice(chan.data, (at * 3 + proj as usize) * 256, 256);
+                half.chan = f16_slice(chan.data, (at * 3 + proj as usize) * 128, 128);
             }
             if let Some(block) = slice_override(
                 &overlay.view,
@@ -500,8 +506,8 @@ impl Layer<'_> {
                 "block",
                 self.block.as_ref().expect("block"),
             )? {
-                let offset = (e * 3 + proj as usize) * self.geometry.hidden / 64;
-                half.block = f16_slice(block.data, offset, self.geometry.hidden / 64);
+                let offset = (e * 3 + proj as usize) * self.geometry.hidden / 128;
+                half.block = f16_slice(block.data, offset, self.geometry.hidden / 128);
             }
         }
         Ok(result)
@@ -605,11 +611,11 @@ impl Layer<'_> {
             return Err(Error::Exlr8SliceBaseMismatch);
         }
         let mut original = healed.clone();
-        original.chan = f16_slice(channel.data, (e * units + unit_) * 256, 256);
+        original.chan = f16_slice(channel.data, (e * units + unit_) * 128, 128);
         original.block = f16_slice(
             blocks.data,
-            e * self.geometry.hidden / 64,
-            self.geometry.hidden / 64,
+            e * self.geometry.hidden / 128,
+            self.geometry.hidden / 128,
         );
         if !original.verify() {
             return Err(Error::Exlr8ChecksumMismatch);
@@ -731,7 +737,7 @@ pub fn bundled<'a>(
         Value::String("exlr8-v4-index-slice".to_owned()),
     );
     view.geometry = Geometry::parse(&view.meta)?;
-    let prefix = format!("slices.tp{tp}/{}.rank{rank}.", store.name());
+    let prefix = format!("slices.tp{tp}.{}.rank{rank}.", store.name());
     for (name, tensor) in &manifest.names {
         if name.starts_with(&prefix) {
             view.names
@@ -879,7 +885,7 @@ mod tests {
         });
         let mut bundled_items: Vec<Item> = Vec::new();
         for item in &items {
-            let prefixed = format!("slices.tp1/k2.rank0.{}", item.name);
+            let prefixed = format!("slices.tp1.k2.rank0.{}", item.name);
             bundled_items.push(Item {
                 name: Box::leak(prefixed.into_boxed_str()),
                 dtype: item.dtype,
