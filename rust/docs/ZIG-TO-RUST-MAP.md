@@ -8334,3 +8334,9 @@ Gate: h3 56 / 0 (16 lib + 28 geometry + 6 schedule geometry + 6 VAE), workspace 
 `families/h3/picture.zig` → `crates/h3/src/picture.rs`: MiniMax-H3-Image's picture rules on the host -- the canvas (grown to its minimum area at its ratio, sides snapped to 32 half even), the distilled schedule (sigmas round-tripped through f32 timesteps, Euler deltas), the plain Euler step, the grid, the centred positions (text on t, each block by its own area), the 48-angle rotary laid twice over 96 dims, patchify/unpatchify, the tile map, the model folder's index and transformer checks, the shard count, the f64 distance with its fixed gates, bf16 ULPs and rounding, and the seeded start rows. `families/h3/picture_test.zig` → `crates/h3/tests/picture.rs`: all fifteen walks.
 
 Gate: h3 71 / 0 (16 lib + 28 geometry + 6 schedule geometry + 6 VAE + 15 picture), workspace 3222 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-seventy-seventh tranche of the synced census -- H3's prompt rules)
+
+`families/h3/picture_prompt.zig` → `crates/h3/src/picture_prompt.rs`: MiniMax-H3-Image's prompt rules on the host -- the encoder's text geometry and marks, the presentation (each segment tokenised and cut to 4,096 on its own, a reference's `Picture i: ` label and vision block, tags 0 inside a block and 1 elsewhere, each pad run's start), the image-pad rows checked against the ids, the M-RoPE positions over `core::qwen_vl_rope`, the interleaved rotary tables (bf16-rounded), the Qwen copy re-exports, the Qwen3-VL and refiner config gates at the released geometry, the text-model prefix finder, and the per-field tensor tables. `families/h3/picture_prompt_test.zig` → `crates/h3/tests/picture_prompt.rs`: all thirteen walks.
+
+Gate: h3 84 / 0 (16 lib + 28 geometry + 6 schedule geometry + 6 VAE + 15 picture + 13 prompt), workspace 3235 / 0, strict all-target clippy clean, check clean, doc clean.
