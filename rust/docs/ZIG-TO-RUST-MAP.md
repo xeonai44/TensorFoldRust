@@ -8294,3 +8294,9 @@ Gate: core 983 / 0 and h3 8 / 0, workspace 3156 / 0, strict all-target clippy cl
 The walk exposed a missing production wiring: `Stream` never consulted its `long_loop` index (the module was ported and tested standalone). The port now carries the index (`stream.zig:183`), reserves its runs before publishing tokens (`:484`), and checks the long cycle in `loop_cut` (`:58`) and in `commit`'s fire through `long_cycle` (`:377`, `:512`), so a repeated reasoning passage fires at `MIN_REPEAT`.
 
 Gate: lanes 177 / 0 plus the three long-loop walks, workspace 3159 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-seventy-first tranche of the synced census -- H3's host geometry)
+
+`families/h3/geometry.zig` → `crates/h3/src/geometry.rs`: H3's host admission before any shader or buffer work -- the checked shape products and row sums, the shader dimension bound, the case counts (prefix/video tiles, keep, text/condition/audio/held/video rows) with every refusal, the buffer table, the `Case` header/data reader, the checkpoint read (the geometry entry's rank/type/length, audio detection, the Q/FC2 matrix gates, the fused base layout, every consumed tensor's exact shape, the modulation/time indices, the tile sizes and slots with their partition), the per-step output head, the head offsets and the forward/step range checks. Upstream's `DynamicBitSetUnmanaged` is a `Vec<bool>`; `Case` borrows its header and data. `families/h3/geometry_test.zig` → `crates/h3/tests/geometry.rs`: 28 of its walks mirrored (the file's imports of sibling test files belong to their own tranches).
+
+Gate: h3 36 / 0 (8 lib + 28 geometry walks), workspace 3187 / 0, strict all-target clippy clean, check clean, doc clean.
