@@ -8271,4 +8271,4 @@ Gate: core 983 / 0 plus the two new slice walks, workspace 3152 / 0, strict all-
 
 `core/lanes/shared_step_test.zig` → `crates/lanes/tests/shared_step.rs`: a shared head-price override reaching shared budgets and overhead subtraction while lone rounds keep their measured step. `Model` gains upstream's `shared_step_ms` (config.zig:49), wired into `Constants` (config.zig:206), so the lone round cost stays 110 ms, the shared head price is 0 with the override and 500 (100 ms a step) without, and two streams' budgets come out [3,3] overridden against [1,1] not.
 
-Gate: lanes 178 / 0, workspace 3153 / 0, strict all-target clippy clean, check clean, doc clean.
+Gate: lanes 177 / 0 plus the shared-step walk, workspace 3153 / 0, strict all-target clippy clean, check clean, doc clean.
