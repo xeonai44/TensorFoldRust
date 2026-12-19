@@ -43,6 +43,9 @@ pub struct Model<'a> {
     pub window_costs: &'a [Cost],
     /// One chained head step (timed at load).
     pub mtp_step_ms: f64,
+    /// A shared round's head step when it differs from the lone price
+    /// (config.zig:49; null keeps `mtp_step_ms`).
+    pub shared_step_ms: Option<f64>,
     /// Shared forwards keep each stream's bits.
     pub streams_exact: bool,
     /// The backend runs several streams' windows in one forward.
@@ -77,6 +80,7 @@ impl Default for Model<'_> {
             drafts: 1,
             window_costs: &[],
             mtp_step_ms: 0.0,
+            shared_step_ms: None,
             streams_exact: true,
             hidden_rows: false,
             batch_rows: 0,
@@ -217,7 +221,10 @@ impl Config {
             mtp_step_ms: m.mtp_step_ms,
             enter_match: 8,
             copy_rate: 0.94,
-            k: Constants::default(),
+            k: Constants {
+                shared_step_ms: m.shared_step_ms,
+                ..Constants::default()
+            },
         })
     }
 }
