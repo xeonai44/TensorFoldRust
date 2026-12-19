@@ -8,3 +8,4 @@ rust-version.workspace = true
 
 [dependencies]
 tensorfold-safetensors = { path = "../safetensors" }
+serde_json.workspace = true

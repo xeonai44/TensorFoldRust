@@ -8300,3 +8300,13 @@ Gate: lanes 177 / 0 plus the three long-loop walks, workspace 3159 / 0, strict a
 `families/h3/geometry.zig` → `crates/h3/src/geometry.rs`: H3's host admission before any shader or buffer work -- the checked shape products and row sums, the shader dimension bound, the case counts (prefix/video tiles, keep, text/condition/audio/held/video rows) with every refusal, the buffer table, the `Case` header/data reader, the checkpoint read (the geometry entry's rank/type/length, audio detection, the Q/FC2 matrix gates, the fused base layout, every consumed tensor's exact shape, the modulation/time indices, the tile sizes and slots with their partition), the per-step output head, the head offsets and the forward/step range checks. Upstream's `DynamicBitSetUnmanaged` is a `Vec<bool>`; `Case` borrows its header and data. `families/h3/geometry_test.zig` → `crates/h3/tests/geometry.rs`: 28 of its walks mirrored (the file's imports of sibling test files belong to their own tranches).
 
 Gate: h3 36 / 0 (8 lib + 28 geometry walks), workspace 3187 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-seventy-second tranche of the synced census -- H3's schedule and modulation shapes)
+
+`families/h3/schedule.zig` → `crates/h3/src/schedule.rs`: FastH3's sampling schedule -- the contract (rungs from `fastvideo_inference.json`, or the scheduler folders' shifts), the even spread, the `Schedule` (shifted rungs cast once, the released model's f32 linspace with repeats dropped, the Euler pair), the row order and step plan (keyframe rows at 0.999, held audio at 1, the sorted distinct table and each row's index), the schedule validation and the grid points a step count needs. Its five inline walks are mirrored in-module.
+
+`families/h3/modulation_shape.zig` → `crates/h3/src/modulation_shape.rs`: the modulation dimensions checked before division or allocation -- a linear's count, an embedding's width over four tensors, a projection's width and the modulation lines.
+
+`families/h3/schedule_geometry_test.zig` → `crates/h3/tests/schedule_geometry.rs`: the six shared error walks.
+
+Gate: h3 47 / 0 (13 lib + 28 geometry + 6 schedule geometry), workspace 3198 / 0, strict all-target clippy clean, check clean, doc clean.
