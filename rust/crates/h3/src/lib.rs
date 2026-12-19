@@ -6,5 +6,7 @@ pub mod edit_options;
 pub mod euler;
 pub mod geometry;
 pub mod load_barrier;
+pub mod modulation_shape;
 pub mod report;
+pub mod schedule;
 pub mod schedule_replace;
