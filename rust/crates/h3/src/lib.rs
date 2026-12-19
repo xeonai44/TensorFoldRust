@@ -12,6 +12,7 @@ pub mod picture;
 pub mod picture_prompt;
 pub mod picture_reference;
 pub mod picture_vae;
+pub mod prompt_case;
 pub mod qwen_copy;
 pub mod report;
 pub mod schedule;

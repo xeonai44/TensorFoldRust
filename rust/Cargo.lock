@@ -1989,6 +1989,7 @@ version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
  "tensorfold-core",
+ "tensorfold-moss-image",
  "tensorfold-safetensors",
 ]
 

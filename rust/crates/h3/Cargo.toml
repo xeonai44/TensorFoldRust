@@ -10,3 +10,6 @@ rust-version.workspace = true
 tensorfold-core = { path = "../core" }
 tensorfold-safetensors = { path = "../safetensors" }
 serde_json.workspace = true
+
+[dev-dependencies]
+tensorfold-moss-image = { path = "../moss_image" }

@@ -8346,3 +8346,9 @@ Gate: h3 84 / 0 (16 lib + 28 geometry + 6 schedule geometry + 6 VAE + 15 picture
 `families/h3/picture_reference.zig` → `crates/h3/src/picture_reference.rs`: MiniMax-H3-Image's edit references on the host -- the bounded copies (the short edge kept in range, else scaled and snapped to 32 half even, the area capped), the 16-pixel crop and full/even grids, the encoder input (cropped top-left, ImageNet-normalised), one-pixel reflect padding, the released encoder's layer list (blocks, shortcuts, downsamples, quant_conv), the checkpoint header check naming its culprit, the GPU weight packing (the 3x3x3 last time slice, rows padded to 64), the encoder-tiling config gate, the clean rows (fp16 posterior sample, normalised, cropped, patchified) and the anchor blend. `families/h3/picture_reference_test.zig` → `crates/h3/tests/picture_reference.rs`: all nine walks.
 
 Gate: h3 93 / 0 (16 lib + 28 geometry + 6 schedule geometry + 6 VAE + 15 picture + 13 prompt + 9 reference), workspace 3244 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-seventy-ninth tranche of the synced census -- H3's prompt case)
+
+`families/h3/prompt_case.zig` → `crates/h3/src/prompt_case.rs`: the prompt stage's host case file -- the `WIDTHxHEIGHT` request parse, and the writer that lays the canvas and requested sizes, the seed's starting noise rows, the caller's extra tensors, then the text tags, ids and bf16 text rows through the aligned checkpoint fixture. `families/h3/prompt_case_test.zig` → `crates/h3/tests/prompt_case.rs`: both walks (the byte-for-byte layout against the old Metal tool's own writer, and the size parse's refusals).
+
+Gate: h3 95 / 0 (16 lib + 28 geometry + 6 schedule geometry + 6 VAE + 15 picture + 13 prompt + 9 reference + 2 prompt case), workspace 3246 / 0, strict all-target clippy clean, check clean, doc clean.
