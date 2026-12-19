@@ -468,12 +468,10 @@ mod tests {
             let acquired = COUNTS.try_lock();
             let blocked = acquired.is_err();
             let _ = tried_tx.send(blocked);
-            if !blocked {
-                let _guard = acquired;
-                held(&DEVICE_BYTES, 300);
-            } else {
-                held(&DEVICE_BYTES, 300);
-            }
+            // the guard must not be held across held(), which locks COUNTS
+            // itself: a successful try_lock is released here
+            drop(acquired);
+            held(&DEVICE_BYTES, 300);
             let _ = free_rx.recv();
             freed(&DEVICE_BYTES, 300);
         });
