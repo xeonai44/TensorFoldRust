@@ -8,6 +8,7 @@ pub mod geometry;
 pub mod load_barrier;
 pub mod modulation_shape;
 pub mod reference_decode;
+pub mod qwen_copy;
 pub mod report;
 pub mod schedule;
 pub mod schedule_replace;

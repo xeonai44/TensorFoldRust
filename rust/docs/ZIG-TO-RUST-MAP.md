@@ -8316,3 +8316,9 @@ Gate: h3 47 / 0 (13 lib + 28 geometry + 6 schedule geometry), workspace 3198 / 0
 `families/h3/reference_decode.zig` → `crates/h3/src/reference_decode.rs`: H3-Image's reference loaders -- the edit encoder's PNG-only path and the vision path over PNG/JPEG/WebP under the vision tool's pixel bounds, both dropping alpha through the same finish (the JPEG and WebP codecs refuse by name without a library). Its transparent-PNG walk is mirrored, pinning the exact RGB of both paths.
 
 Gate: h3 48 / 0 (14 lib + 28 geometry + 6 schedule geometry), workspace 3199 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-seventy-fourth tranche of the synced census -- the Qwen reference copy)
+
+`families/h3/qwen_copy.zig` → `crates/h3/src/qwen_copy.rs`: MiniMax-H3-Image's Qwen copy of a reference -- the 1,024 short edge and the 32-pixel unit (patch 16 times merge 2), Python's round-half-even snapping, the processor's smart-resize size inside its pixel bounds, and the LANCZOS pixels (the original kept when the short edge is already 1,024). Upstream has no walk; the port adds two (the snapping and its tie case with the size, and both the identity and the resampled copy).
+
+Gate: h3 50 / 0 (16 lib + 28 geometry + 6 schedule geometry), workspace 3201 / 0, strict all-target clippy clean, check clean, doc clean.
