@@ -8286,3 +8286,11 @@ Gate: lanes 177 / 0 plus the two verify-price walks, workspace 3155 / 0, strict 
 `core/cpu_weights.zig` → `crates/core/src/cpu_weights.rs`: the safetensors, bf16-rounding, gguf and gguf-reference re-exports the CPU weight loaders share. `families/h3/clock.zig` → `crates/h3/src/clock.rs`: the monotonic clock in seconds, anchored at process start (upstream reads `CLOCK_MONOTONIC`; only differences carry its meaning), with a forward-only walk. The census also listed `qmmw_source`, `gguf_refusal` and `chat_delta`, which were already ported; their files were left untouched.
 
 Gate: core 983 / 0 and h3 8 / 0, workspace 3156 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-seventieth tranche of the synced census -- the long loop guard)
+
+`core/lanes/long_loop_test.zig` → `crates/lanes/tests/long_loop.rs`: the loop guard on a stream -- the cap without a cycle, the short cycle's single latch closing thinking, and the 300-token passage closing at exactly `200 + 300 + MIN_REPEAT` whether committed a token at a time or six, driven by the Zig-exact `Random` of `core::contract::zig_random`.
+
+The walk exposed a missing production wiring: `Stream` never consulted its `long_loop` index (the module was ported and tested standalone). The port now carries the index (`stream.zig:183`), reserves its runs before publishing tokens (`:484`), and checks the long cycle in `loop_cut` (`:58`) and in `commit`'s fire through `long_cycle` (`:377`, `:512`), so a repeated reasoning passage fires at `MIN_REPEAT`.
+
+Gate: lanes 177 / 0 plus the three long-loop walks, workspace 3159 / 0, strict all-target clippy clean, check clean, doc clean.

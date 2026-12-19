@@ -100,7 +100,10 @@ pub fn loop_cut(s: &Stream, tokens: &[u32]) -> Option<usize> {
         if token as i64 == s.think_end {
             return None;
         }
-        if cycle_at(s.emitted(), tokens, s.emitted().len() + i + 1).is_some() {
+        let n = s.emitted().len() + i + 1;
+        if cycle_at(s.emitted(), tokens, n).is_some()
+            || s.long_loop.cycle_at(s.emitted(), tokens, n).is_some()
+        {
             return Some(i);
         }
     }
@@ -222,6 +225,9 @@ pub struct Stream<'a> {
     pub think_open: bool,
     pub loop_guard: bool,
     pub loop_period: Option<u32>,
+    /// The reasoning's runs, for passages repeated verbatim
+    /// (stream.zig:183).
+    long_loop: crate::long_loop::Index,
     pub chunks: &'a [u32],
     pub logprobs: Option<u8>,
     /// With `logprobs`: one row a token of emitted(), in order.
@@ -313,6 +319,7 @@ impl<'a> Stream<'a> {
             think_open,
             loop_guard: spec.loop_guard,
             loop_period: None,
+            long_loop: crate::long_loop::Index::default(),
             chunks: spec.chunks,
             logprobs: spec.logprobs,
             rows: Vec::new(),
@@ -375,6 +382,21 @@ impl<'a> Stream<'a> {
 
     pub fn prompt(&self) -> &[u32] {
         &self.context[..self.prompt_len]
+    }
+
+    /// A long cycle ending at the last committed token (the runs before it
+    /// indexed), then that token's run indexed (stream.zig:377 longCycle).
+    fn long_cycle(&mut self) -> Option<u32> {
+        let Stream {
+            context,
+            prompt_len,
+            long_loop,
+            ..
+        } = self;
+        let e = &context[*prompt_len..];
+        let period = long_loop.cycle_at(e, &[], e.len());
+        long_loop.add_assume_capacity(e);
+        period
     }
 
     pub fn emitted(&self) -> &[u32] {
@@ -481,6 +503,17 @@ impl<'a> Stream<'a> {
         if rows.len() != if self.logprobs.is_some() { tokens.len() } else { 0 } {
             return Err(Error::LogprobRowsMismatch);
         }
+        if self.loop_guard
+            && self.think_open
+            && self.think_end >= 0
+            && self.loop_period.is_none()
+        {
+            let end = tokens
+                .iter()
+                .position(|&t| t as i64 == self.think_end)
+                .unwrap_or(tokens.len());
+            self.long_loop.reserve(self.emitted().len() + end);
+        }
         let mut landed: usize = 0;
         for (i, &t) in tokens.iter().enumerate() {
             if self.finished {
@@ -499,7 +532,7 @@ impl<'a> Stream<'a> {
                 && self.think_end >= 0
                 && self.loop_period.is_none()
             {
-                detect_loop(self.emitted())
+                detect_loop(self.emitted()).or_else(|| self.long_cycle())
             } else {
                 None
             };
