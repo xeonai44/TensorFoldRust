@@ -8272,3 +8272,11 @@ Gate: core 983 / 0 plus the two new slice walks, workspace 3152 / 0, strict all-
 `core/lanes/shared_step_test.zig` → `crates/lanes/tests/shared_step.rs`: a shared head-price override reaching shared budgets and overhead subtraction while lone rounds keep their measured step. `Model` gains upstream's `shared_step_ms` (config.zig:49), wired into `Constants` (config.zig:206), so the lone round cost stays 110 ms, the shared head price is 0 with the override and 500 (100 ms a step) without, and two streams' budgets come out [3,3] overridden against [1,1] not.
 
 Gate: lanes 177 / 0 plus the shared-step walk, workspace 3153 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-sixty-eighth tranche of the synced census -- the verify price)
+
+`core/lanes/shared_verify_price_test.zig` → `crates/lanes/tests/shared_verify_price.rs`: width selection spends rows on drafts already held while producing the next drafts is priced separately -- the verify never pays another head step for an existing draft (3 ms and 300 ms a step agree), and each verify option retains the same measured head fixed cost (a free head drafts none; a 200 ms measured head drafts one each).
+
+The walk exposed a port gap in `windows::allocate`: it always took the overhead path, while upstream's `sharedCounts` prefers `Rule::verifyPrice`, passing its paired `plain`/`row` with `capRows`/`leastRows` to `allocateDrafts`; the non-paired path also gains upstream's `capRows`, `row_ms` and `least_rows` options. The paired path is now ported; the explicit-floor path still waits on `draft_confidence`. `Rule` gains **`observe_shared`**/**`observe_shared_price`** (depth.zig:474/:480) over the already-ported shared-price observers and overhead record.
+
+Gate: lanes 177 / 0 plus the two verify-price walks, workspace 3155 / 0, strict all-target clippy clean, check clean, doc clean.

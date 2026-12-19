@@ -742,6 +742,62 @@ impl Rule {
         }
     }
 
+    /// A shared round's price and overhead observed
+    /// (depth.zig:474 observeShared).
+    ///
+    /// # Errors
+    /// The overhead record's refusal.
+    #[allow(clippy::too_many_arguments)]
+    pub fn observe_shared(
+        &mut self,
+        streams: u32,
+        rows: u64,
+        ms: f64,
+        sampled: bool,
+        head_ms: f64,
+        plain: bool,
+        calibration: bool,
+    ) -> Result<(), Error> {
+        self.observe_shared_price(streams, rows, ms, sampled, head_ms, plain, calibration);
+        self.observe_overhead(streams, rows, ms, sampled, head_ms)
+    }
+
+    /// The shared price's independent residual, using the same batching
+    /// policy as next-draft allocation (depth.zig:480 observeSharedPrice).
+    #[allow(clippy::too_many_arguments)]
+    pub fn observe_shared_price(
+        &mut self,
+        streams: u32,
+        rows: u64,
+        ms: f64,
+        sampled: bool,
+        head_ms: f64,
+        plain: bool,
+        calibration: bool,
+    ) {
+        if streams > 1 && self.plain_guard && self.confidence_floor.is_none() {
+            // Safety: shared_costs is the config's table.
+            let forward = unsafe { (*self.shared_costs).get(rows as i64) };
+            if let Some(forward) = forward {
+                self.shared_price
+                    .observe_table(streams as usize, sampled, ms - head_ms, forward);
+            }
+            let residual = match forward {
+                Some(forward) => ms - forward - head_ms,
+                None => f64::NAN,
+            };
+            self.shared_price.observe_head(
+                streams as usize,
+                rows,
+                residual,
+                head_ms,
+                sampled,
+                plain,
+                calibration,
+            );
+        }
+    }
+
     /// `sampled`: the round drew keyed samples, so it counts for sampled
     /// streams' overhead alone; `head_ms` its drafts.
     ///
