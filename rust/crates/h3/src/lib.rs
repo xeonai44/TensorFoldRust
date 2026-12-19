@@ -10,6 +10,7 @@ pub mod modulation_shape;
 pub mod reference_decode;
 pub mod picture;
 pub mod picture_prompt;
+pub mod picture_reference;
 pub mod picture_vae;
 pub mod qwen_copy;
 pub mod report;
