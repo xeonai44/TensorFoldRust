@@ -90,6 +90,7 @@ pub mod gguf;
 pub mod gguf_repack;
 pub mod gguf_repack_blocks;
 pub mod gguf_repack_ref;
+pub mod cpu_weights;
 #[cfg(test)]
 pub mod gguf_repack_test;
 pub mod gguf_tensor;

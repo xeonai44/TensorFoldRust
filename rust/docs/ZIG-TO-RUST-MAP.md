@@ -8280,3 +8280,9 @@ Gate: lanes 177 / 0 plus the shared-step walk, workspace 3153 / 0, strict all-ta
 The walk exposed a port gap in `windows::allocate`: it always took the overhead path, while upstream's `sharedCounts` prefers `Rule::verifyPrice`, passing its paired `plain`/`row` with `capRows`/`leastRows` to `allocateDrafts`; the non-paired path also gains upstream's `capRows`, `row_ms` and `least_rows` options. The paired path is now ported; the explicit-floor path still waits on `draft_confidence`. `Rule` gains **`observe_shared`**/**`observe_shared_price`** (depth.zig:474/:480) over the already-ported shared-price observers and overhead record.
 
 Gate: lanes 177 / 0 plus the two verify-price walks, workspace 3155 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-sixty-ninth tranche of the synced census -- the shared weight formats and the h3 clock)
+
+`core/cpu_weights.zig` → `crates/core/src/cpu_weights.rs`: the safetensors, bf16-rounding, gguf and gguf-reference re-exports the CPU weight loaders share. `families/h3/clock.zig` → `crates/h3/src/clock.rs`: the monotonic clock in seconds, anchored at process start (upstream reads `CLOCK_MONOTONIC`; only differences carry its meaning), with a forward-only walk. The census also listed `qmmw_source`, `gguf_refusal` and `chat_delta`, which were already ported; their files were left untouched.
+
+Gate: core 983 / 0 and h3 8 / 0, workspace 3156 / 0, strict all-target clippy clean, check clean, doc clean.
