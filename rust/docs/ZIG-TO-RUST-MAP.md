@@ -8252,3 +8252,9 @@ Gate: core 983 / 0 plus the nine new EXLR8 integration walks, workspace 3140 / 0
 `core/exlr8_native_test.zig` (the half walk) → `crates/core/tests/exlr8_native.rs`: a `Half` at hidden 2048 with a mixed codebook id, its rows/cols, its width from `spec`, and a checksum that binds the id (flipping it fails). The file's two native-store walks wait on the GPU host dense kernel (`tf_exlr8_v4_host_dense`, unported), so they are not mirrored yet.
 
 Gate: core 983 / 0 plus the six new EXLR8 integration walks, workspace 3146 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-sixty-fifth tranche of the synced census -- the EXLR8 qheal walks)
+
+`core/exlr8_qheal_test.zig` → `crates/core/tests/exlr8_qheal.rs`: the four walks of the file -- a base matrix whose checksum is verified before any substitution (the healed E8M0 exponent decodes to ones while the base still reads 128, and a base planted with the healed-bytes hash is refused), the protected tensor names, an absent target, a nonfinite overlay value and ineligible overlay documents each refused by name, the owned profile file reading its scalar widths and refusing a duplicate JSON/safetensors identity and a traversal name, and a healed `suh` that breaks the shared rotation: the unhealed control keeps the shared form, the healed matrix packs in the own-rotation form, and `reconstruct_f32` over both packed code sets agrees bit for bit. The fp16 values are u16 bit patterns with a documented exact table (Rust's f16 is unstable).
+
+Gate: core 983 / 0 plus the four new qheal walks, workspace 3150 / 0, strict all-target clippy clean, check clean, doc clean.
