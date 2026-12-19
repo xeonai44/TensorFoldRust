@@ -8244,3 +8244,11 @@ Gate: core 976 / 0, workspace 3131 / 0, strict all-target clippy clean, check cl
 Two port bugs the mirrored walks caught: `Layer::parse_list` now skips empty comma fields as upstream's tokenizer does (an empty `shared_widths` refused), and `Document`'s requires validation propagates the store name's and codebook's refusals as upstream's `try` does, instead of folding them into `BadExlr8Requirements`.
 
 Gate: core 983 / 0 plus the nine new EXLR8 integration walks, workspace 3140 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-sixty-fourth tranche of the synced census -- the EXLR8 metadata and half walks)
+
+`core/exlr8_metadata_test.zig` → `crates/core/tests/exlr8_metadata.rs`: the five walks of the file -- every trellis width 1..12 round-tripping its name with `unit_bytes(128) = h KiB`, `mxfp4` 8704 and `fp8b32` 16400 with the unknown store and odd width refused; the tensor suffix selecting a declared codebook (`mul1`), a missing definition refusing, and a bare v2 tensor defaulting to `mcg`; the mixed table binding each expert id, a trellis width refusing, and an id past the table refused; the model geometry's units and cyclic expert/shared ownership (the shared row independent, overflow and zero-rank refusals, a 129 hidden width and the v5 format refused); and the dense-only geometry with zero expert dimensions.
+
+`core/exlr8_native_test.zig` (the half walk) → `crates/core/tests/exlr8_native.rs`: a `Half` at hidden 2048 with a mixed codebook id, its rows/cols, its width from `spec`, and a checksum that binds the id (flipping it fails). The file's two native-store walks wait on the GPU host dense kernel (`tf_exlr8_v4_host_dense`, unported), so they are not mirrored yet.
+
+Gate: core 983 / 0 plus the six new EXLR8 integration walks, workspace 3146 / 0, strict all-target clippy clean, check clean, doc clean.
