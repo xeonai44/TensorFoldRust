@@ -8310,3 +8310,9 @@ Gate: h3 36 / 0 (8 lib + 28 geometry walks), workspace 3187 / 0, strict all-targ
 `families/h3/schedule_geometry_test.zig` → `crates/h3/tests/schedule_geometry.rs`: the six shared error walks.
 
 Gate: h3 47 / 0 (13 lib + 28 geometry + 6 schedule geometry), workspace 3198 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-seventy-third tranche of the synced census -- H3's reference decode)
+
+`families/h3/reference_decode.zig` → `crates/h3/src/reference_decode.rs`: H3-Image's reference loaders -- the edit encoder's PNG-only path and the vision path over PNG/JPEG/WebP under the vision tool's pixel bounds, both dropping alpha through the same finish (the JPEG and WebP codecs refuse by name without a library). Its transparent-PNG walk is mirrored, pinning the exact RGB of both paths.
+
+Gate: h3 48 / 0 (14 lib + 28 geometry + 6 schedule geometry), workspace 3199 / 0, strict all-target clippy clean, check clean, doc clean.
