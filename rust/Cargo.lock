@@ -1986,6 +1986,9 @@ dependencies = [
 [[package]]
 name = "tensorfold-h3"
 version = "0.1.0-phase0"
+dependencies = [
+ "tensorfold-safetensors",
+]
 
 [[package]]
 name = "tensorfold-hip"
