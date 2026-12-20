@@ -8411,3 +8411,9 @@ Gate: lanes 177 / 0 plus the seven JSON-shadow walks, workspace 3286 / 0, strict
 `core/lanes/stream.zig`'s grammar wiring → `crates/lanes/src/stream.rs`: the spec's and stream's grammar pointer, the stream's `problem` text, the think-end trim of the forced close list, and the two commit checks (`follow` before a token lands, its refusal ending the reply as an error; `finished` ending the reply at the stop token). `grammar.rs` gains the `after` accessor, and the crate error carries the matcher's refusal. Three in-module walks mirror `stream.zig:306`, `:489` and `:504`. The `grammar_time` profile and the engine's grammar hand-off remain (the constraint is not armed by the engine yet).
 
 Gate: lanes 180 / 0 plus the integration walks, workspace 3289 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-eighty-eighth tranche of the synced census -- the proposal data halves)
+
+`core/lanes/proposal_head.zig`'s data half → `crates/lanes/src/proposal_head.rs`: the routing mode and plan kind, the recent-context bound, the borrowed artifact **`Map`** (its erased pointer over an **`Artifact`** trait, column and global lookups, fingerprint), the routed **`Plan`** and the backend **`Capabilities`**. `core/lanes/proposal_score.zig`'s data half → `crates/lanes/src/proposal_score.rs`: the **`Selection`**, the scorer **`Descriptor`**, the **`Normalized`** batch (features, streams, positions, queue, role), the result **`Buffer`** and the **`View`** whose `global` refuses a padding pick. Two in-module walks cover the map both ways and the view's refusals. The service, scorer and draft routing follow with the backend's proposal surface.
+
+Gate: lanes 182 / 0 plus the integration walks, workspace 3291 / 0, strict all-target clippy clean, check clean, doc clean.

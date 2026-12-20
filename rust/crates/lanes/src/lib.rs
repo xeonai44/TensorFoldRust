@@ -74,6 +74,8 @@ pub mod prompt_imprint;
 #[cfg(test)]
 pub(crate) mod prompt_cache_fake;
 pub mod prompt_learn;
+pub mod proposal_head;
+pub mod proposal_score;
 pub mod proposer;
 pub mod sampling;
 pub mod sampling_row;
@@ -123,6 +125,8 @@ pub enum Error {
     ContextTooLong,
     /// The reply's grammar matcher refused.
     Grammar(crate::grammar::Error),
+    /// A score picked a padding column.
+    ProposalPaddingPick,
     /// The backend serves no feature taps.
     NoFeatures,
     /// The head timer refused a sample.
@@ -156,6 +160,7 @@ impl std::fmt::Display for Error {
             Error::MinMatchBelowNgram => f.write_str("the minimum match is below the n-gram"),
             Error::ContextTooLong => f.write_str("the context is too long"),
             Error::Grammar(e) => write!(f, "grammar: {e}"),
+            Error::ProposalPaddingPick => f.write_str("ProposalPaddingPick"),
             Error::NoFeatures => f.write_str("the backend serves no feature taps"),
             Error::UnexpectedHead => f.write_str("UnexpectedHead"),
             Error::InvalidWindowCost => f.write_str("InvalidWindowCost"),
