@@ -443,9 +443,15 @@ mod tests {
         let t = |ok: bool| assert!(ok);
         t(std::mem::size_of::<Device>() == 664);
         t(std::mem::offset_of!(Device, name) == 24);
-        t(std::mem::size_of::<Qp>() == 184);
-        t(std::mem::size_of::<Cq>() == 152);
-        t(std::mem::size_of::<Context>() == 352);
+        // The pthread members make these three platform-specific: the
+        // macOS pthread_mutex_t is 24 bytes larger than glibc's.
+        #[cfg(target_os = "macos")]
+        let (qp, cq, context) = (184usize, 152usize, 352usize);
+        #[cfg(target_os = "linux")]
+        let (qp, cq, context) = (160usize, 128usize, 328usize);
+        t(std::mem::size_of::<Qp>() == qp);
+        t(std::mem::size_of::<Cq>() == cq);
+        t(std::mem::size_of::<Context>() == context);
         t(std::mem::size_of::<SendWr>() == 128);
         t(std::mem::size_of::<Wc>() == 48);
     }

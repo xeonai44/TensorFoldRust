@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 pub fn router(state: Arc<AppState>) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/v1/models", get(models))
         .route("/models", get(models))
         .route("/health", get(health))
@@ -29,13 +29,16 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/stats", get(stats))
         .route("/memory", get(memory))
         .route("/v1/memory", get(memory))
-        .route("/v1/chat/completions", post(crate::chat::chat_completions))
+        .route("/v1/chat/completions", post(crate::chat::chat_completions));
+    #[cfg(target_os = "macos")]
+    let router = router
         .route("/slide", get(crate::slide::view))
         .route(
             "/v1/slide/graph",
             get(crate::slide::graph).delete(crate::slide::forget),
         )
-        .route("/v1/slide/learn", post(crate::slide::learn))
+        .route("/v1/slide/learn", post(crate::slide::learn));
+    router
         .route("/v1/decisions", post(decisions))
         .route("/tokenize", post(tokenize))
         .route("/v1/tokenize", post(tokenize))

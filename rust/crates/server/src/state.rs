@@ -168,6 +168,7 @@ pub struct AppState {
     /// languages, the lesson count. The Mutex spans the upstream
     /// struct's own `mutex` and the /learn stream's `teacher.learning`
     /// lock — one /learn at a time, the teacher's sections under it.
+    #[cfg(target_os = "macos")]
     pub teacher: std::sync::Mutex<crate::slide_lesson::Teacher>,
 }
 
@@ -197,6 +198,7 @@ impl AppState {
             next_request_id: std::sync::atomic::AtomicU64::new(0),
             slide: slide_graph,
             keepalive: std::sync::Mutex::new(None),
+            #[cfg(target_os = "macos")]
             teacher: std::sync::Mutex::new(crate::slide_lesson::Teacher::default()),
         }
     }

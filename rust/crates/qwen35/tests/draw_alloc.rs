@@ -1,3 +1,4 @@
+#![cfg(target_os = "macos")]
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use tensorfold_engine::Sampling;

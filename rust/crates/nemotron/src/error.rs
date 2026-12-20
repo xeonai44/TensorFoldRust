@@ -52,6 +52,7 @@ pub enum Error {
     LearnedChangeFull,
     /// The Metal checkpoint's read-side failures, carried through
     /// (upstream's error propagation through learned.zig).
+#[cfg(target_os = "macos")]
     CkTensor(tensorfold_core::checkpoint_metal::Error),
     /// A lesson's shard write failed (upstream learned.zig's bake).
     ShardEdit(tensorfold_core::shard_edit::ShardEditError),
@@ -61,13 +62,16 @@ pub enum Error {
     /// (upstream model.zig:42 error.UnsupportedTimeStepLimit).
     UnsupportedTimeStepLimit,
     /// The weights' load failed (upstream model.zig's loadWeights).
+#[cfg(target_os = "macos")]
     WeightsLoad(crate::weights::LoadError),
     /// The model folder's shard list failed (upstream shards.shardFiles).
     ShardFiles(String),
     /// The frag layout check failed (upstream frags.check's error).
+#[cfg(target_os = "macos")]
     Frags(tensorfold_core::frags::FragsError),
     /// The simdgroup-attention check failed (upstream
     /// simd_attention.check).
+#[cfg(target_os = "macos")]
     SimdAttention(crate::simd_attention::Error),
     /// A command buffer failed (upstream error.GpuFailed).
     GpuFailed,
@@ -126,6 +130,7 @@ pub enum Error {
     Lanes(String),
     /// The lessons' linear algebra failed (upstream slide.zig's
     /// choice.refit).
+#[cfg(target_os = "macos")]
     Subspace(crate::subspace::SubspaceError),
     /// The queue's fence refused (upstream fence.zig's init).
     LanesFence(&'static str),
@@ -165,6 +170,7 @@ pub enum Error {
     PrebuiltMetallibMissing,
 }
 
+#[cfg(target_os = "macos")]
 impl From<tensorfold_core::checkpoint_metal::Error> for Error {
     fn from(e: tensorfold_core::checkpoint_metal::Error) -> Error {
         Error::CkTensor(e)
@@ -177,24 +183,28 @@ impl From<tensorfold_core::shard_edit::ShardEditError> for Error {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl From<crate::subspace::SubspaceError> for Error {
     fn from(e: crate::subspace::SubspaceError) -> Error {
         Error::Subspace(e)
     }
 }
 
+#[cfg(target_os = "macos")]
 impl From<crate::weights::LoadError> for Error {
     fn from(e: crate::weights::LoadError) -> Error {
         Error::WeightsLoad(e)
     }
 }
 
+#[cfg(target_os = "macos")]
 impl From<tensorfold_core::frags::FragsError> for Error {
     fn from(e: tensorfold_core::frags::FragsError) -> Error {
         Error::Frags(e)
     }
 }
 
+#[cfg(target_os = "macos")]
 impl From<crate::simd_attention::Error> for Error {
     fn from(e: crate::simd_attention::Error) -> Error {
         Error::SimdAttention(e)
@@ -315,15 +325,19 @@ impl std::fmt::Display for Error {
             Error::MissingTensor(name) => write!(f, "checkpoint has no tensor {name}"),
             Error::NoMtpHead => write!(f, "the checkpoint carries no MTP head"),
             Error::LearnedChangeFull => write!(f, "every lesson block's ranks are in use"),
+#[cfg(target_os = "macos")]
             Error::CkTensor(e) => write!(f, "{e}"),
             Error::ShardEdit(e) => write!(f, "{e}"),
             Error::NoMetalDevice => write!(f, "no Metal device"),
             Error::UnsupportedTimeStepLimit => {
                 write!(f, "the checkpoint's time-step limits the kernels do not read")
             }
+#[cfg(target_os = "macos")]
             Error::WeightsLoad(e) => write!(f, "{e}"),
             Error::ShardFiles(text) => write!(f, "{text}"),
+#[cfg(target_os = "macos")]
             Error::Frags(e) => write!(f, "{e}"),
+#[cfg(target_os = "macos")]
             Error::SimdAttention(e) => write!(f, "{e}"),
             Error::GpuFailed => write!(f, "a command buffer failed"),
             Error::PositionsNotAChain => write!(f, "a window's positions are not a chain"),
@@ -345,6 +359,7 @@ impl std::fmt::Display for Error {
             Error::Prefill(e) => write!(f, "{e}"),
             Error::SnapshotLayout => write!(f, "the snapshot's head does not match the stream's"),
             Error::Lanes(e) => write!(f, "{e}"),
+#[cfg(target_os = "macos")]
             Error::Subspace(e) => write!(f, "{e:?}"),
             Error::LanesFence(e) => write!(f, "{e}"),
             Error::BackendRestores => write!(f, "the prompt pass restores, before its first chunk"),

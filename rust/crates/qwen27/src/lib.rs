@@ -15,9 +15,13 @@ pub mod mtp_widths;
 pub mod landing;
 pub mod affine;
 pub mod attention;
+#[cfg(target_os = "macos")]
 pub mod attention_plan;
+#[cfg(target_os = "macos")]
 pub mod attention_plan_masks;
+#[cfg(target_os = "macos")]
 pub mod attention_memory;
+#[cfg(target_os = "macos")]
 pub mod attention_join;
 pub mod cache_fit;
 pub mod checkpoint;
@@ -96,7 +100,9 @@ mod family_root {
 }
 
 pub mod tied_head;
+#[cfg(target_os = "macos")]
 pub mod quant_schedule;
+#[cfg(target_os = "macos")]
 pub mod prompt_rows;
 pub mod round_fingerprint;
 pub mod kv_grow;
@@ -104,4 +110,5 @@ pub mod tap_gather;
 pub mod steer;
 pub mod slot_pages;
 pub mod ane_policy;
+#[cfg(target_os = "macos")]
 pub mod myelin_open;

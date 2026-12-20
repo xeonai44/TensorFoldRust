@@ -34,6 +34,7 @@ pub mod device;
 pub mod speech_tempo;
 pub mod video_library;
 pub mod slide_input;
+#[cfg(target_os = "macos")]
 pub mod slide_pick;
 pub mod slide_span;
 pub mod slide_units;
