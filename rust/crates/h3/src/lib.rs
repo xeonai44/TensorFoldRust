@@ -6,6 +6,7 @@ pub mod clock;
 pub mod edit_options;
 pub mod euler;
 pub mod geometry;
+pub mod image_decoder;
 pub mod load_barrier;
 pub mod modulation_shape;
 pub mod reference_decode;
