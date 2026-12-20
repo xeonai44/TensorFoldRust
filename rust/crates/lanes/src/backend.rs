@@ -126,6 +126,9 @@ pub struct DraftRequest<'a, 's> {
     pub lanes: Option<&'a Shape>,
     /// Also keep each chained level's best tokens (alternatives(), for grafts).
     pub ranks: bool,
+    /// The proposal plan this request is routed to (None until the service
+    /// chooses one) (backend.zig:74).
+    pub plan: Option<&'a crate::proposal_head::Plan<'a>>,
 }
 
 impl<'a, 's> DraftRequest<'a, 's> {
@@ -142,6 +145,7 @@ impl<'a, 's> DraftRequest<'a, 's> {
             early: false,
             lanes: None,
             ranks: false,
+            plan: None,
         }
     }
 }
@@ -172,6 +176,16 @@ pub trait Backend {
     /// Absorb kept rows and hold drafts for the next round (one batch for a shared
     /// round).
     fn draft(&mut self, requests: &[DraftRequest<'_, '_>]) -> Result<(), Error>;
+
+    /// Run the routed proposal head (optional). Upstream: optional
+    /// `proposal_draft`.
+    fn proposal_draft(&mut self, _requests: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+        Err(Error::Backend("the backend has no proposal head".into()))
+    }
+
+    /// Clear a stream's proposals (optional). Upstream: optional
+    /// `clear_proposals`.
+    fn clear_proposals(&mut self, _s: *mut Stream<'_>) {}
 
     /// Undo an early speculation whose round was cut (the drafts come from a late
     /// request instead). Upstream: optional `unspeculate`.
