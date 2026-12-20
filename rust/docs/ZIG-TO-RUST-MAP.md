@@ -8423,3 +8423,9 @@ Gate: lanes 182 / 0 plus the integration walks, workspace 3291 / 0, strict all-t
 `core/lanes/backend.zig`'s proposal surface → `crates/lanes/src/{backend,stream}.rs`: the draft request's routed **`plan`**, the backend's optional **`proposal_draft`** (refusing by default, as the absent vtable entry does) and **`clear_proposals`**, and the stream's **`proposal_depth`**, reset with the round state (stream.zig:258, :343). One in-module walk pins the defaults and the reset. The **`Service`**/**`Scorer`** halves wait on where the proposal artifact type is owned (upstream keeps it outside the lanes tree), which is the next design step.
 
 Gate: lanes 183 / 0 plus the integration walks, workspace 3292 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-ninetieth tranche of the synced census -- the proposal vocabulary)
+
+`core/proposal_vocab.zig` → `crates/core/src/proposal_vocab.rs`: the identity-bound proposal vocabulary -- the document read strictly (serde's unknown-field, typed-integer and duplicate-field refusals standing in for upstream's manual walk), the immutable artifact (ids, binary-search column, padded physical count, coverage count), identity validation and matching, id hashing, and the whole load gate (size, version, provenance kind, identity, ordered ids, mandatory controls, checksums, provenance digests, coverage totals). `core/proposal_legacy.zig` → `crates/core/src/proposal_legacy.rs`: the explicit legacy recipe (delimited id text tiled to its size) and the legacy artifact with its own fingerprint. `core/proposal_vocab_test.zig` → `crates/core/tests/proposal_vocab.rs`: eight of its nine walks (the allocation-failure walk is not portable: Rust aborts on OOM), with the three upstream fixtures copied byte-identical.
+
+Gate: core 983 / 0 plus the eight proposal-vocabulary walks, workspace 3300 / 0, strict all-target clippy clean, check clean, doc clean.
