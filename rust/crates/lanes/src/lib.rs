@@ -127,6 +127,10 @@ pub enum Error {
     Grammar(crate::grammar::Error),
     /// A score picked a padding column.
     ProposalPaddingPick,
+    ProposalIdentityMismatch,
+    ProposalPlacementUnsupported,
+    ProposalPaused,
+    ProposalScoreShape,
     /// The backend serves no feature taps.
     NoFeatures,
     /// The head timer refused a sample.
@@ -161,6 +165,10 @@ impl std::fmt::Display for Error {
             Error::ContextTooLong => f.write_str("the context is too long"),
             Error::Grammar(e) => write!(f, "grammar: {e}"),
             Error::ProposalPaddingPick => f.write_str("ProposalPaddingPick"),
+            Error::ProposalIdentityMismatch => f.write_str("ProposalIdentityMismatch"),
+            Error::ProposalPlacementUnsupported => f.write_str("ProposalPlacementUnsupported"),
+            Error::ProposalPaused => f.write_str("ProposalPaused"),
+            Error::ProposalScoreShape => f.write_str("ProposalScoreShape"),
             Error::NoFeatures => f.write_str("the backend serves no feature taps"),
             Error::UnexpectedHead => f.write_str("UnexpectedHead"),
             Error::InvalidWindowCost => f.write_str("InvalidWindowCost"),

@@ -27,7 +27,8 @@ pub enum Kind {
 /// Context rows the routing reads (proposal_head.zig:6).
 pub const RECENT: usize = 16;
 
-/// What the map reads from a model-owned artifact (upstream's `anytype`).
+/// What the map (and the scorer) reads from a model-owned artifact
+/// (upstream's `anytype`).
 pub trait Artifact {
     /// The artifact's id table, logical order.
     fn ids(&self) -> &[u32];
@@ -37,6 +38,23 @@ pub trait Artifact {
     fn column(&self, id: u32) -> Option<usize>;
     /// The global id of a column, if any.
     fn global(&self, at: usize) -> Option<u32>;
+    /// Whether the artifact is the legacy (uncalibrated) form
+    /// (proposal_head.zig:49).
+    fn is_legacy(&self) -> bool;
+    /// Whether `actual` is this artifact's model (proposal_head.zig:56).
+    fn matches(&self, actual: &Self) -> bool
+    where
+        Self: Sized;
+    /// Its vocabulary size (proposal_score.zig:54).
+    fn vocab(&self) -> u32;
+    /// Its hidden width (proposal_score.zig:54).
+    fn hidden(&self) -> u32;
+    /// Its quantization group (proposal_score.zig:54).
+    fn group(&self) -> u32;
+    /// Its weight format (proposal_score.zig:54).
+    fn format(&self) -> &str;
+    /// Its scale recipe (proposal_score.zig:54).
+    fn scale_recipe(&self) -> &str;
 }
 
 /// A model artifact's id map, borrowed from it
@@ -142,6 +160,27 @@ mod tests {
         }
         fn global(&self, at: usize) -> Option<u32> {
             self.ids.get(at).copied()
+        }
+        fn is_legacy(&self) -> bool {
+            true
+        }
+        fn matches(&self, actual: &Self) -> bool {
+            self.ids == actual.ids
+        }
+        fn vocab(&self) -> u32 {
+            self.ids.len() as u32
+        }
+        fn hidden(&self) -> u32 {
+            8
+        }
+        fn group(&self) -> u32 {
+            0
+        }
+        fn format(&self) -> &str {
+            "bf16"
+        }
+        fn scale_recipe(&self) -> &str {
+            "none"
         }
     }
 
