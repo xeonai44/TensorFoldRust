@@ -8386,3 +8386,17 @@ Gate: h3 119 / 0 (26 lib + 28 geometry + 6 schedule geometry + 6 VAE + 15 pictur
 `families/h3/image_decoder_host.zig` → `crates/h3/src/image_decoder_host.rs`: MiniMax-H3-Image's image decoder on the host, the reference decoder over every tile across cores with no GPU -- the capped file read, the VAE config, the RGB/PNG write with an optional LANCZOS resize, the decoder over the plan's bf16 weights (loaded or synthetic), and the tiled decode behind a `Spawner` seam (workers over contiguous tile ranges, each with its own scratch, the assembly all-or-nothing on failure). `families/h3/image_decoder_host_test.zig` → `crates/h3/tests/image_decoder_host.rs`: both walks (the bit-exact tiled picture against the serial reference chain, and a failed worker start leaving the output untouched).
 
 Gate: h3 121 / 0 (26 lib + 28 geometry + 6 schedule geometry + 6 VAE + 15 picture + 13 prompt + 9 reference + 2 prompt case + 7 prompt-path oracle + 7 image decoder + 7 decoder reference + 2 host decoder), workspace 3279 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Deferred units and their exact blockers (the post-1185 census)
+
+The h3 host side is now whole for the portable files; what remains is GPU-bound or waits on a dependency.
+
+| Upstream | Blocked on |
+|---|---|
+| `core/lanes/drafted.zig` (541), `drafter.zig` (120) and the drafted/drafter test cluster (75 files, 8,035 lines) | `drafter.zig`'s types: `proposal_head.zig` (135, itself needing `proposal_score.zig`) and `config.zig`'s `DraftKv`; `drafted.zig` then needs `drafted_test.zig`'s harness. |
+| `core/lanes/json_copy.zig` (189) + its walk (210) | Nothing missing (proposer is ported): the next self-contained lanes pair. |
+| `families/h3/read_ahead.zig` (53) | `core.checkpoint_read_ahead` (unported). |
+| `families/h3/{image,block,prompt,modulation,prompt_weights,prompt_kernels,tensors,h3,source}.zig` and the `cuda*`/`metal*` files | GPU-bound (Metal/CUDA), hardware-gated. |
+| `families/h3/{image_encoder,image_decoder*_metal,cuda*}` | GPU-bound (Metal/CUDA), hardware-gated. |
+
+The Linux gating pass (1181) and the control-clock fix (`affdf3950`) keep the whole workspace compiling on the Ubuntu box; the full Linux suite runs there.
