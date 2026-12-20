@@ -512,6 +512,12 @@ fn mismatch(_tensor: &str, _shard: &str) -> BindingsError {
 mod tests {
     use super::*;
 
+    /// A per-process fixture directory: another run's test binary must not
+    /// share it.
+    fn fixture_dir(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("tf-checkpoint-{name}-{}", std::process::id()))
+    }
+
     /// Writes one safetensors file the way the Zig fixtures do.
     fn shard(dir: &Path, name: &str, header: &str, data: &[u8]) {
         let mut out = Vec::new();
@@ -524,7 +530,7 @@ mod tests {
     /// Mirrors checkpoint.zig:158-170: an index's two shards map as one namespace.
     #[test]
     fn opens_an_indexed_checkpoint() {
-        let dir = std::env::temp_dir().join("tf-checkpoint-index-test");
+        let dir = fixture_dir("index-test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         shard(
@@ -557,7 +563,7 @@ mod tests {
     /// rule), and a model shard the index does not name is a leftover, refused.
     #[test]
     fn refuses_missing_then_leftover_shards() {
-        let dir = std::env::temp_dir().join("tf-checkpoint-leftover-test");
+        let dir = fixture_dir("leftover-test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         shard(
@@ -603,7 +609,7 @@ mod tests {
     /// No index: every model*.safetensors serves (checkpoint.zig:38).
     #[test]
     fn opens_unindexed_folder() {
-        let dir = std::env::temp_dir().join("tf-checkpoint-plain-test");
+        let dir = fixture_dir("plain-test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         shard(
@@ -638,7 +644,7 @@ mod tests {
     /// refused, and a prefix view checks only what it loaded.
     #[test]
     fn the_index_binding_check_follows_what_a_prefix_loaded() {
-        let dir = std::env::temp_dir().join("tf-checkpoint-bindings-test");
+        let dir = fixture_dir("bindings-test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         shard(
@@ -688,7 +694,7 @@ mod tests {
     /// Without an index there is nothing to bind.
     #[test]
     fn no_index_means_nothing_to_bind() {
-        let dir = std::env::temp_dir().join("tf-checkpoint-bindings-plain");
+        let dir = fixture_dir("bindings-plain");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         shard(
