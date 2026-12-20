@@ -209,7 +209,9 @@ pub(crate) fn ticks() -> u64 {
     use std::sync::OnceLock;
     use std::time::Instant;
     static T0: OnceLock<Instant> = OnceLock::new();
-    T0.get_or_init(Instant::now).elapsed().as_nanos() as u64
+    // The wait limits count 24 MHz ticks (mach_absolute_time on Apple CPUs):
+    // scale nanoseconds to that unit so their durations are the same here.
+    (T0.get_or_init(Instant::now).elapsed().as_nanos() * 24 / 1000) as u64
 }
 
 /// The pair's control state over one Rdma endpoint (upstream
