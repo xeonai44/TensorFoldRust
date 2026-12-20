@@ -285,6 +285,9 @@ pub struct Stream<'a> {
     pub grammar: Option<*mut grammar::Constraint>,
     /// Why the reply ended, when it was not a stop or a length.
     pub problem: &'static str,
+    /// The last routed proposal request's depth (None: legacy; zero until
+    /// it succeeds) (stream.zig:258).
+    pub proposal_depth: Option<u32>,
     pub depth: Option<State>,
     pub mode: Option<Mode>,
     pub next: Option<Held>,
@@ -370,6 +373,7 @@ impl<'a> Stream<'a> {
             copy_width: None,
             grammar: spec.grammar,
             problem: "",
+            proposal_depth: None,
         };
         // under a grammar a forced close ends at the think end: the grammar
         // takes the reply from the next token (stream.zig:306)
@@ -395,6 +399,7 @@ impl<'a> Stream<'a> {
         self.served = None;
         self.granted = None;
         self.copy_width = None;
+        self.proposal_depth = None;
     }
 
     /// Upstream: `dropHeld`.
@@ -712,6 +717,25 @@ mod tests {
         assert!(!s.finished && s.force.is_empty());
         s.commit(&[8], &[]).unwrap();
         assert!(!s.finished && s.loop_period == Some(1));
+    }
+
+    /// The proposal plumbing's defaults: a request is unrouted, a backend
+    /// without a proposal head refuses, and the depth resets with the round
+    /// state (backend.zig:74, stream.zig:258).
+    #[test]
+    fn the_proposal_plumbing_defaults_and_resets() {
+        let mut s = Stream::init(Spec::new("p", &[1], 4));
+        s.proposal_depth = Some(3);
+        s.drop_round_state();
+        assert_eq!(s.proposal_depth, None);
+        let r = crate::backend::DraftRequest::new(&mut s, &[], 0, 1, 0);
+        assert!(r.plan.is_none());
+        let mut f = crate::fake::Fake::new();
+        assert!(matches!(
+            crate::backend::Backend::proposal_draft(&mut f, &[]),
+            Err(Error::Backend(_))
+        ));
+        crate::backend::Backend::clear_proposals(&mut f, &mut s);
     }
 
     /// A grammar taking only token 5.

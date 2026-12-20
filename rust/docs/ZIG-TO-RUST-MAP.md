@@ -8417,3 +8417,9 @@ Gate: lanes 180 / 0 plus the integration walks, workspace 3289 / 0, strict all-t
 `core/lanes/proposal_head.zig`'s data half → `crates/lanes/src/proposal_head.rs`: the routing mode and plan kind, the recent-context bound, the borrowed artifact **`Map`** (its erased pointer over an **`Artifact`** trait, column and global lookups, fingerprint), the routed **`Plan`** and the backend **`Capabilities`**. `core/lanes/proposal_score.zig`'s data half → `crates/lanes/src/proposal_score.rs`: the **`Selection`**, the scorer **`Descriptor`**, the **`Normalized`** batch (features, streams, positions, queue, role), the result **`Buffer`** and the **`View`** whose `global` refuses a padding pick. Two in-module walks cover the map both ways and the view's refusals. The service, scorer and draft routing follow with the backend's proposal surface.
 
 Gate: lanes 182 / 0 plus the integration walks, workspace 3291 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-eighty-ninth tranche of the synced census -- the proposal plumbing)
+
+`core/lanes/backend.zig`'s proposal surface → `crates/lanes/src/{backend,stream}.rs`: the draft request's routed **`plan`**, the backend's optional **`proposal_draft`** (refusing by default, as the absent vtable entry does) and **`clear_proposals`**, and the stream's **`proposal_depth`**, reset with the round state (stream.zig:258, :343). One in-module walk pins the defaults and the reset. The **`Service`**/**`Scorer`** halves wait on where the proposal artifact type is owned (upstream keeps it outside the lanes tree), which is the next design step.
+
+Gate: lanes 183 / 0 plus the integration walks, workspace 3292 / 0, strict all-target clippy clean, check clean, doc clean.
