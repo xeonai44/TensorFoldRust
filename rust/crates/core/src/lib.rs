@@ -282,3 +282,5 @@ pub use config::{ConfigError, ModelConfig};
 pub use template::{ChatTemplate, RenderOptions, TemplateError, render_ids};
 pub use tensorfold_safetensors::{DType, MAX_RANK, SafeTensors, Tensor};
 pub use tokenizer::{Tokenizer, TokenizerError};
+pub mod proposal_vocab;
+pub mod proposal_legacy;
