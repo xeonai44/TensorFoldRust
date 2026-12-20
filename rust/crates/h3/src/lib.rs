@@ -7,6 +7,7 @@ pub mod edit_options;
 pub mod euler;
 pub mod geometry;
 pub mod image_decoder;
+pub mod image_decoder_host;
 pub mod image_decoder_reference;
 pub mod load_barrier;
 pub mod modulation_shape;

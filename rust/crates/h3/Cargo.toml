@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 tensorfold-core = { path = "../core" }
+tensorfold-moss-image = { path = "../moss_image" }
 tensorfold-safetensors = { path = "../safetensors" }
 serde_json.workspace = true
 memmap2.workspace = true
@@ -15,5 +16,3 @@ memmap2.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
-[dev-dependencies]
-tensorfold-moss-image = { path = "../moss_image" }
