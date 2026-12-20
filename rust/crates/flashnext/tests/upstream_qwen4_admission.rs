@@ -1,5 +1,6 @@
 //! Regression tests for upstream's Qwen4-35B-A3B FlashNext admission.
 
+#![cfg(target_os = "macos")]
 use tensorfold_flashnext::{config, index, load_admission};
 
 const CHECKED_CONFIG: &str = include_str!("../fixtures/config.json");

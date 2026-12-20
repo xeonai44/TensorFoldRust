@@ -4,6 +4,7 @@
 //! The fixtures live under `crates/flashnext/fixtures/`, byte-identical to
 //! upstream's `families/flashnext/fixtures/`.
 
+#![cfg(target_os = "macos")]
 use tensorfold_flashnext::config::{self};
 use tensorfold_flashnext::index;
 use tensorfold_flashnext::load_admission;

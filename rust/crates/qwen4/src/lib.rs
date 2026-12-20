@@ -37,6 +37,7 @@ pub mod metal_attention_source;
 pub mod mapped_admission;
 pub mod metal_control;
 pub mod metal_draw;
+#[cfg(target_os = "macos")]
 pub mod metal_storage;
 pub mod metal_tfq6;
 pub mod moe_quant;
@@ -64,8 +65,13 @@ pub mod exlr8_experts;
 pub mod exlr8_host_values;
 pub mod exlr8_pack;
 pub mod exlr8_runtime;
+#[cfg(target_os = "macos")]
 pub mod limits_sources;
+#[cfg(target_os = "macos")]
 pub mod metal_exlr8;
+#[cfg(target_os = "macos")]
 pub mod metal_experts;
+#[cfg(target_os = "macos")]
 pub mod metal_hc;
+#[cfg(target_os = "macos")]
 pub mod metal_ple;

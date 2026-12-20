@@ -5,6 +5,7 @@
 //! admission, and the load check (upstream's load_admission).
 
 pub mod affine;
+#[cfg(target_os = "macos")]
 pub mod ane_contract_math;
 pub mod ane_policy;
 pub mod batch_meta;
@@ -32,9 +33,12 @@ pub mod host_pool;
 #[cfg(target_os = "macos")]
 pub mod engine;
 pub mod env_validate;
+#[cfg(target_os = "macos")]
 pub mod engine_warm;
+#[cfg(target_os = "macos")]
 pub mod engine_widths;
 pub mod forward_graph;
+#[cfg(target_os = "macos")]
 pub mod experts4;
 pub mod fsr_buffer;
 pub mod fsr_prompt_source;
@@ -48,7 +52,9 @@ pub mod hybrid_hc_sources;
 pub mod hybrid_ple_source;
 pub mod hybrid_sources;
 pub mod index;
+#[cfg(target_os = "macos")]
 pub mod lane_w;
+#[cfg(target_os = "macos")]
 pub mod load_admission;
 pub mod load_prefix;
 pub mod replay_expert_source;
@@ -68,14 +74,18 @@ pub mod prompt;
 pub mod proposal_table;
 #[cfg(target_os = "macos")]
 pub mod prompt_index_source;
+#[cfg(target_os = "macos")]
 pub mod prompt_w;
 pub mod replay;
 pub mod replay_hc_source;
 pub mod roles_gen;
 pub mod rotary_config;
+#[cfg(target_os = "macos")]
 pub mod rotary_domain;
 pub mod rows_w;
+#[cfg(target_os = "macos")]
 pub mod rotary_fixture;
+#[cfg(target_os = "macos")]
 pub mod scale_index;
 pub mod scale_pairs;
 pub mod shape;
@@ -89,8 +99,10 @@ pub mod tp_poll;
 pub mod tp_sync_stats;
 pub mod vision_memory;
 pub mod weights;
+#[cfg(target_os = "macos")]
 pub mod variants;
 pub mod widths;
+#[cfg(target_os = "macos")]
 pub mod window_config;
 
 /// The host clock in mach ticks (upstream's `std.c.mach_absolute_time`;

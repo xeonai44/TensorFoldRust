@@ -138,6 +138,7 @@ pub mod train;
 pub mod metal_host;
 pub mod pocket_clock;
 pub mod slide;
+#[cfg(target_os = "macos")]
 pub mod slide_engine;
 /// The learned prompt states (--learn) (upstream
 /// families/nemotron/learned_prompts.zig).
