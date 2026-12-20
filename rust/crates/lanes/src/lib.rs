@@ -59,6 +59,7 @@ pub mod config;
 pub mod depth;
 pub mod embedding;
 pub mod engine;
+pub mod json_copy;
 pub mod events;
 pub mod fake;
 pub mod fill;
@@ -118,6 +119,8 @@ pub enum Error {
     BadMaxRows,
     BadNgram,
     MinMatchBelowNgram,
+    /// The history and tail together exceed a usize.
+    ContextTooLong,
     /// The backend serves no feature taps.
     NoFeatures,
     /// The head timer refused a sample.
@@ -149,6 +152,7 @@ impl std::fmt::Display for Error {
             Error::BadMaxRows => f.write_str("max rows must be one or more"),
             Error::BadNgram => f.write_str("the n-gram size is out of range"),
             Error::MinMatchBelowNgram => f.write_str("the minimum match is below the n-gram"),
+            Error::ContextTooLong => f.write_str("the context is too long"),
             Error::NoFeatures => f.write_str("the backend serves no feature taps"),
             Error::UnexpectedHead => f.write_str("UnexpectedHead"),
             Error::InvalidWindowCost => f.write_str("InvalidWindowCost"),
