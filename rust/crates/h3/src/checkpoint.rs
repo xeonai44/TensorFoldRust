@@ -142,7 +142,7 @@ impl Map for FileMap {
             // SAFETY: the mapping is live and its address and length are the
             // kernel's own, and the fd is open; the advice only drops pages.
             unsafe {
-                libc::madvise(bytes.as_ptr().cast(), bytes.len(), libc::MADV_DONTNEED);
+                libc::madvise(bytes.as_ptr().cast_mut().cast(), bytes.len(), libc::MADV_DONTNEED);
                 libc::posix_fadvise(self.file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED);
             }
         }
