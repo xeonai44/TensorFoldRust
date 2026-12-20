@@ -8394,7 +8394,7 @@ The h3 host side is now whole for the portable files; what remains is GPU-bound 
 | Upstream | Blocked on |
 |---|---|
 | `core/lanes/drafted.zig` (541), `drafter.zig` (120) and the drafted/drafter test cluster (75 files, 8,035 lines) | `drafter.zig`'s types: `proposal_head.zig` (135, itself needing `proposal_score.zig`) and `config.zig`'s `DraftKv`; `drafted.zig` then needs `drafted_test.zig`'s harness. |
-| `core/lanes/json_copy.zig` (189) + its walk (210) | Nothing missing (proposer is ported): the next self-contained lanes pair. |
+| `core/lanes/json_copy.zig` (189) + its walk (210) | `proposer.TextCodec` and `SuffixLookup`'s codec/JSON-shadow fields (the Rust proposer has the raw lookup only), so the pair lands after the proposer's codec extension. |
 | `families/h3/read_ahead.zig` (53) | `core.checkpoint_read_ahead` (unported). |
 | `families/h3/{image,block,prompt,modulation,prompt_weights,prompt_kernels,tensors,h3,source}.zig` and the `cuda*`/`metal*` files | GPU-bound (Metal/CUDA), hardware-gated. |
 | `families/h3/{image_encoder,image_decoder*_metal,cuda*}` | GPU-bound (Metal/CUDA), hardware-gated. |
