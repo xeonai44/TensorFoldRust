@@ -121,6 +121,8 @@ pub enum Error {
     MinMatchBelowNgram,
     /// The history and tail together exceed a usize.
     ContextTooLong,
+    /// The reply's grammar matcher refused.
+    Grammar(crate::grammar::Error),
     /// The backend serves no feature taps.
     NoFeatures,
     /// The head timer refused a sample.
@@ -153,6 +155,7 @@ impl std::fmt::Display for Error {
             Error::BadNgram => f.write_str("the n-gram size is out of range"),
             Error::MinMatchBelowNgram => f.write_str("the minimum match is below the n-gram"),
             Error::ContextTooLong => f.write_str("the context is too long"),
+            Error::Grammar(e) => write!(f, "grammar: {e}"),
             Error::NoFeatures => f.write_str("the backend serves no feature taps"),
             Error::UnexpectedHead => f.write_str("UnexpectedHead"),
             Error::InvalidWindowCost => f.write_str("InvalidWindowCost"),
@@ -169,6 +172,12 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl From<crate::grammar::Error> for Error {
+    fn from(e: crate::grammar::Error) -> Self {
+        Error::Grammar(e)
+    }
+}
 
 /// The words a family's error maps to inside the core (upstream funnels `anyerror`
 /// through; the port keeps the message).

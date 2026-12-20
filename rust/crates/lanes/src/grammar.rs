@@ -141,6 +141,13 @@ impl Constraint {
         self.budget.as_mut()
     }
 
+    /// The think-end token the grammar waits for, when thinking is on
+    /// (stream.zig:306 reads it).
+    #[must_use]
+    pub fn after(&self) -> Option<u32> {
+        self.after
+    }
+
     /// Draws the reply may still make at the row `depth` past the matcher,
     /// itself included; None without a budget.
     ///

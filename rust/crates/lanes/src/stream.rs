@@ -4,6 +4,7 @@
 //! Port of `zig/src/core/lanes/stream.zig`.
 
 use crate::depth::State;
+use crate::grammar;
 use crate::plan_lanes::{self, Measured};
 use crate::proposer::Proposer;
 use crate::shape::{self, Odds, Shape};
@@ -181,6 +182,9 @@ pub struct Spec<'a> {
     /// The target's log probabilities for each committed token, with this many best
     /// tokens.
     pub logprobs: Option<u8>,
+    /// The reply's grammar, followed at each committed token (None: free).
+    /// The creator frees it.
+    pub grammar: Option<*mut grammar::Constraint>,
 }
 
 impl Spec<'_> {
@@ -204,6 +208,7 @@ impl Spec<'_> {
             chunks: &[],
             reuse: Reuse::default(),
             logprobs: None,
+            grammar: None,
         }
     }
 }
@@ -276,6 +281,10 @@ pub struct Stream<'a> {
     pub priced: Option<(usize, f64)>,
     pub min_rows: u32,
     pub paused: bool,
+    /// The reply's grammar, followed at each committed token.
+    pub grammar: Option<*mut grammar::Constraint>,
+    /// Why the reply ended, when it was not a stop or a length.
+    pub problem: &'static str,
     pub depth: Option<State>,
     pub mode: Option<Mode>,
     pub next: Option<Held>,
@@ -303,7 +312,7 @@ impl<'a> Stream<'a> {
             .unwrap_or(spec.think_budget > 0 || (spec.loop_guard && spec.think_end >= 0));
         let mut context = Vec::with_capacity(spec.prompt.len());
         context.extend_from_slice(spec.prompt);
-        Stream {
+        let mut s = Stream {
             id: spec.id,
             prompt_len: spec.prompt.len(),
             max_new: spec.max_new,
@@ -359,7 +368,21 @@ impl<'a> Stream<'a> {
             grant_gain: None,
             grant_short: false,
             copy_width: None,
+            grammar: spec.grammar,
+            problem: "",
+        };
+        // under a grammar a forced close ends at the think end: the grammar
+        // takes the reply from the next token (stream.zig:306)
+        if let Some(g) = spec.grammar {
+            // SAFETY: the constraint is the creator's, live for the stream.
+            let g = unsafe { &mut *g };
+            if let Some(end) = g.after()
+                && let Some(at) = s.think_close.iter().position(|t| *t == end)
+            {
+                s.think_close = &s.think_close[..=at];
+            }
         }
+        s
     }
 
     /// Forget the round loop's state (Python `_release_stream_state`).
@@ -519,6 +542,15 @@ impl<'a> Stream<'a> {
             if self.finished {
                 break;
             }
+            if let Some(g) = self.grammar {
+                // SAFETY: the constraint is the creator's, live for the stream.
+                if !unsafe { &mut *g }.follow(t)? {
+                    self.finished = true;
+                    self.reason = Reason::Error;
+                    self.problem = "the reply's grammar rejected a chosen token";
+                    break;
+                }
+            }
             self.context.push(t);
             if !rows.is_empty() {
                 self.rows.push(rows[i]);
@@ -526,6 +558,15 @@ impl<'a> Stream<'a> {
             landed += 1;
             if t as i64 == self.think_end {
                 self.think_open = false;
+            }
+            if let Some(g) = self.grammar {
+                // SAFETY: the constraint is the creator's, live for the stream.
+                if unsafe { &*g }.finished() && !self.is_eos(t) {
+                    // the grammar's stop token ends the reply (eos ignored or not)
+                    self.finished = true;
+                    self.reason = Reason::Stop;
+                    break;
+                }
             }
             let fire = if self.loop_guard
                 && self.think_open
@@ -671,5 +712,97 @@ mod tests {
         assert!(!s.finished && s.force.is_empty());
         s.commit(&[8], &[]).unwrap();
         assert!(!s.finished && s.loop_period == Some(1));
+    }
+
+    /// A grammar taking only token 5.
+    struct OnlyFive;
+
+    impl crate::grammar::Rules for OnlyFive {
+        fn accept(&mut self, token: u32) -> Result<bool, crate::grammar::Error> {
+            Ok(token == 5)
+        }
+        fn rollback(&mut self, _: usize) -> Result<(), crate::grammar::Error> {
+            Ok(())
+        }
+        fn terminated(&self) -> bool {
+            false
+        }
+        fn fill(&mut self, words: &mut [u32]) -> Result<(), crate::grammar::Error> {
+            if let Some(w) = words.first_mut() {
+                *w = 1 << 5;
+            }
+            Ok(())
+        }
+        fn drafts(&mut self, _: &mut [u32]) -> Result<usize, crate::grammar::Error> {
+            Ok(0)
+        }
+    }
+
+    /// Mirrors stream.zig:489: a rejected token never lands and ends the reply
+    /// as an error.
+    #[test]
+    fn a_grammar_rejects_a_token_before_it_lands() {
+        let mut c = crate::grammar::Constraint::init(Box::new(OnlyFive), 1, None);
+        let mut s = Stream::init(Spec {
+            grammar: Some(&mut c),
+            ..Spec::new("g", &[1], 8)
+        });
+        assert_eq!(s.commit(&[5], &[]).unwrap(), 1);
+        assert_eq!(s.commit(&[6], &[]).unwrap(), 0);
+        assert!(s.finished);
+        assert_eq!(s.reason, Reason::Error);
+        assert_eq!(s.problem, "the reply's grammar rejected a chosen token");
+        assert_eq!(s.emitted(), [5]);
+    }
+
+    /// A grammar that terminates once it takes 5.
+    struct FiveDone {
+        done: bool,
+    }
+
+    impl crate::grammar::Rules for FiveDone {
+        fn accept(&mut self, token: u32) -> Result<bool, crate::grammar::Error> {
+            self.done = token == 5;
+            Ok(self.done)
+        }
+        fn rollback(&mut self, _: usize) -> Result<(), crate::grammar::Error> {
+            Ok(())
+        }
+        fn terminated(&self) -> bool {
+            self.done
+        }
+        fn fill(&mut self, _: &mut [u32]) -> Result<(), crate::grammar::Error> {
+            Ok(())
+        }
+        fn drafts(&mut self, _: &mut [u32]) -> Result<usize, crate::grammar::Error> {
+            Ok(0)
+        }
+    }
+
+    /// Mirrors stream.zig:504: the grammar's stop token ends the reply.
+    #[test]
+    fn a_finished_grammar_ends_the_reply_at_its_stop_token() {
+        let mut c = crate::grammar::Constraint::init(Box::new(FiveDone { done: false }), 1, None);
+        let mut s = Stream::init(Spec {
+            grammar: Some(&mut c),
+            ..Spec::new("g", &[1], 8)
+        });
+        assert_eq!(s.commit(&[5], &[]).unwrap(), 1);
+        assert!(s.finished);
+        assert_eq!(s.reason, Reason::Stop);
+    }
+
+    /// Mirrors stream.zig:306: a grammar's think end trims the forced close
+    /// list.
+    #[test]
+    fn a_grammars_think_end_trims_the_forced_close_list() {
+        let mut c = crate::grammar::Constraint::init(Box::new(OnlyFive), 1, Some(91));
+        let s = Stream::init(Spec {
+            grammar: Some(&mut c),
+            think_close: &[90, 91, 92],
+            think_end: 91,
+            ..Spec::new("g", &[1], 8)
+        });
+        assert_eq!(s.think_close, [90, 91]);
     }
 }

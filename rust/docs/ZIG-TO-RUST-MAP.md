@@ -8405,3 +8405,9 @@ The Linux gating pass (1181) and the control-clock fix (`affdf3950`) keep the wh
 `core/lanes/json_copy.zig` → `crates/lanes/src/json_copy.rs`: the lazy JSON-escaped prompt shadow index -- the incremental escape cue over history and a speculative tail (a piece fast path or a decode), the escaped prompt's n-gram index built once, the longest earlier copy, the zero-acceptance silence window, and JSON escaping. `core/lanes/proposer.zig`'s codec half → `crates/lanes/src/proposer.rs`: **`TextCodec`** (decode/encode/piece over the owner's context), the params' `codec`/`prompt_len`, the lookup's `last_end`/`last_source`/`json`, **`propose_after`** (the raw match first, the shadow copy when it beats it, the trail fields) with `propose` delegating to it, and `observe` routing a shadow proposal to its own silence tracker. `core/lanes/json_copy_test.zig` → `crates/lanes/tests/json_copy.rs`: all six walks.
 
 Gate: lanes 177 / 0 plus the seven JSON-shadow walks, workspace 3286 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-eighty-seventh tranche of the synced census -- the stream's grammar)
+
+`core/lanes/stream.zig`'s grammar wiring → `crates/lanes/src/stream.rs`: the spec's and stream's grammar pointer, the stream's `problem` text, the think-end trim of the forced close list, and the two commit checks (`follow` before a token lands, its refusal ending the reply as an error; `finished` ending the reply at the stop token). `grammar.rs` gains the `after` accessor, and the crate error carries the matcher's refusal. Three in-module walks mirror `stream.zig:306`, `:489` and `:504`. The `grammar_time` profile and the engine's grammar hand-off remain (the constraint is not armed by the engine yet).
+
+Gate: lanes 180 / 0 plus the integration walks, workspace 3289 / 0, strict all-target clippy clean, check clean, doc clean.
