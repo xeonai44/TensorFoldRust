@@ -291,7 +291,10 @@ mod tests {
             eprintln!("skipping: no Metal device");
             return;
         };
-        let dir = std::env::temp_dir().join("tf-checkpoint-metal-test");
+        let dir = std::env::temp_dir().join(format!(
+            "tf-checkpoint-metal-test-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let header = r#"{"padding":{"dtype":"U8","shape":[4],"data_offsets":[0,4]},
