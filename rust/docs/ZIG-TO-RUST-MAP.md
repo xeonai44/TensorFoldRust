@@ -8368,3 +8368,9 @@ The workspace compiles on Linux again, validated on the Ubuntu box: Metal-only m
 `families/h3/checkpoint.zig` → `crates/h3/src/checkpoint.rs`: one safetensors file mapped read-only with its tensors found by name in core's index -- the `Span` locator, the `Map` seam (the real `memmap2` mapping with Linux page-cache eviction, and the walks' counting map), the checkpoint (header, checked tensor reads, f32/bf16 floats, the one-file shard view, bf16 entries), the advertised block count, `Shards` (released and diffusers stems; entry/read/floats/layers lookups) and the lazily-mapped `Folder`. All ten upstream walks are mirrored in-module; the one difference documented there is serde_json keeping a duplicate JSON key where upstream's parser refuses it.
 
 Gate: h3 105 / 0 (26 lib + 28 geometry + 6 schedule geometry + 6 VAE + 15 picture + 13 prompt + 9 reference + 2 prompt case + 7 prompt-path oracle), workspace 3263 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-eighty-third tranche of the synced census -- H3's image decoder)
+
+`families/h3/image_decoder.zig` → `crates/h3/src/image_decoder.rs`: MiniMax-H3-Image's image decoder on the host -- the head/block/tail tensor tables with their aligned buffer plan and items, the header check naming its culprit, the safetensors weights read and rounded to bf16, the synthetic self-test fill, a tile's token sequence (cells, registers, zero), the bf16-rounded axis ids, inverse frequencies, 32 angles and the cos/sin rotary table, unpatchify to pixel planes, and the tile map, latent length and requested size. `families/h3/image_decoder_test.zig` → `crates/h3/tests/image_decoder.rs`: all seven walks.
+
+Gate: h3 112 / 0 (26 lib + 28 geometry + 6 schedule geometry + 6 VAE + 15 picture + 13 prompt + 9 reference + 2 prompt case + 7 prompt-path oracle + 7 image decoder), workspace 3270 / 0, strict all-target clippy clean, check clean, doc clean.
