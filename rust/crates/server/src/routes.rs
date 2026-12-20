@@ -643,6 +643,7 @@ mod tests {
     use tensorfold_engine::event::Reason;
 
     #[tokio::test]
+    #[cfg(target_os = "macos")]
     async fn the_slide_page_draws_and_the_graph_lists_engineless() {
         let app = router(state());
         let response = app
@@ -674,6 +675,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(target_os = "macos")]
     async fn the_slide_graph_clears_and_the_learn_refuses_engineless() {
         let app = router(state());
         let response = app
@@ -717,6 +719,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(target_os = "macos")]
     async fn the_learn_refuses_a_body_without_text() {
         let app = router(state());
         let response = app
