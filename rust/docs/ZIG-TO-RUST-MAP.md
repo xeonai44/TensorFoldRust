@@ -8394,9 +8394,14 @@ The h3 host side is now whole for the portable files; what remains is GPU-bound 
 | Upstream | Blocked on |
 |---|---|
 | `core/lanes/drafted.zig` (541), `drafter.zig` (120) and the drafted/drafter test cluster (75 files, 8,035 lines) | `drafter.zig`'s types: `proposal_head.zig` (135, itself needing `proposal_score.zig`) and `config.zig`'s `DraftKv`; `drafted.zig` then needs `drafted_test.zig`'s harness. |
-| `core/lanes/json_copy.zig` (189) + its walk (210) | `proposer.TextCodec` and `SuffixLookup`'s codec/JSON-shadow fields (the Rust proposer has the raw lookup only), so the pair lands after the proposer's codec extension. |
 | `families/h3/read_ahead.zig` (53) | `core.checkpoint_read_ahead` (unported). |
 | `families/h3/{image,block,prompt,modulation,prompt_weights,prompt_kernels,tensors,h3,source}.zig` and the `cuda*`/`metal*` files | GPU-bound (Metal/CUDA), hardware-gated. |
 | `families/h3/{image_encoder,image_decoder*_metal,cuda*}` | GPU-bound (Metal/CUDA), hardware-gated. |
 
 The Linux gating pass (1181) and the control-clock fix (`affdf3950`) keep the whole workspace compiling on the Ubuntu box; the full Linux suite runs there.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-eighty-sixth tranche of the synced census -- the proposer's codec and JSON shadow)
+
+`core/lanes/json_copy.zig` → `crates/lanes/src/json_copy.rs`: the lazy JSON-escaped prompt shadow index -- the incremental escape cue over history and a speculative tail (a piece fast path or a decode), the escaped prompt's n-gram index built once, the longest earlier copy, the zero-acceptance silence window, and JSON escaping. `core/lanes/proposer.zig`'s codec half → `crates/lanes/src/proposer.rs`: **`TextCodec`** (decode/encode/piece over the owner's context), the params' `codec`/`prompt_len`, the lookup's `last_end`/`last_source`/`json`, **`propose_after`** (the raw match first, the shadow copy when it beats it, the trail fields) with `propose` delegating to it, and `observe` routing a shadow proposal to its own silence tracker. `core/lanes/json_copy_test.zig` → `crates/lanes/tests/json_copy.rs`: all six walks.
+
+Gate: lanes 177 / 0 plus the seven JSON-shadow walks, workspace 3286 / 0, strict all-target clippy clean, check clean, doc clean.
