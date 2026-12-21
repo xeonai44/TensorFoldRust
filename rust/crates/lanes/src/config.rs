@@ -15,6 +15,32 @@ pub const DEFAULT_PRIOR: [f64; 15] = [
     0.85, 0.75, 0.7, 0.65, 0.6, 0.55, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
 ];
 
+/// A draft head's KV cache shape (config.zig:10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DraftKv {
+    pub bytes: u64,
+    pub dtype: KvDtype,
+    pub scope: KvScope,
+}
+
+/// A draft KV's element type (config.zig:12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KvDtype {
+    Bf16,
+    F16,
+    Fp8,
+    Fp8Bf16,
+}
+
+/// Which streams share a draft KV (config.zig:13).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KvScope {
+    #[default]
+    Stream,
+    StreamLimit,
+    Rank,
+}
+
 /// What a backend reports about its loaded model: the attributes the Python engine
 /// reads at setup. Upstream: `config.zig:14  pub const Model` (the family's
 /// `facts()` fills this). The field defaults mirror upstream's own

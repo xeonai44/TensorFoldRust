@@ -7,6 +7,10 @@
 
 use core::ffi::c_void;
 
+use crate::Error;
+use crate::backend::{Backend, DraftRequest, Feed};
+use crate::proposal_score::{Normalized, Scorer, Selection, View};
+
 /// The routing mode (proposal_head.zig:4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -139,6 +143,290 @@ impl Default for Capabilities {
     }
 }
 
+
+/// Construct before publication, keep at a stable address, and drain queues
+/// before destroying its artifact (proposal_head.zig:40 Service).
+#[derive(Clone, Copy)]
+pub struct Service<'a> {
+    pub mode: Mode,
+    pub scorer: Option<&'a Scorer<'a>>,
+    pub compact: Plan<'a>,
+    pub complete: Plan<'a>,
+    pub paused: Plan<'a>,
+}
+
+impl<'a> Service<'a> {
+    /// The legacy routing: every request the compact plan
+    /// (proposal_head.zig:48).
+    ///
+    /// # Errors
+    /// [`Error::ProposalIdentityMismatch`] for a calibrated artifact.
+    pub fn legacy<A: Artifact>(artifact: &'a A) -> Result<Service<'a>, Error> {
+        if !artifact.is_legacy() {
+            return Err(Error::ProposalIdentityMismatch);
+        }
+        Ok(Service {
+            mode: Mode::Legacy,
+            scorer: None,
+            compact: Plan {
+                kind: Kind::Subset,
+                vocab: artifact.vocab(),
+                map: Some(Map::from(artifact)),
+            },
+            complete: Plan {
+                kind: Kind::Paused,
+                vocab: 0,
+                map: None,
+            },
+            paused: Plan {
+                kind: Kind::Paused,
+                vocab: 0,
+                map: None,
+            },
+        })
+    }
+
+    /// A calibrated routing over `artifact`, checked against the actual model
+    /// and the backend's capabilities (proposal_head.zig:52).
+    ///
+    /// # Errors
+    /// [`Error::ProposalIdentityMismatch`],
+    /// [`Error::ProposalSubsetUnsupported`] or
+    /// [`Error::ProposalPlacementUnsupported`].
+    pub fn calibrated<A: Artifact>(
+        artifact: &'a A,
+        actual: &A,
+        caps: Capabilities,
+    ) -> Result<Service<'a>, Error> {
+        if artifact.is_legacy() || !artifact.matches(actual) {
+            return Err(Error::ProposalIdentityMismatch);
+        }
+        if !caps.subset {
+            return Err(Error::ProposalSubsetUnsupported);
+        }
+        if caps.ranks != 1 {
+            return Err(Error::ProposalPlacementUnsupported);
+        }
+        let vocab = actual.vocab();
+        Ok(Service {
+            mode: Mode::Calibrated,
+            scorer: None,
+            compact: Plan {
+                kind: Kind::Subset,
+                vocab,
+                map: Some(Map::from(artifact)),
+            },
+            complete: Plan {
+                kind: if caps.full { Kind::Full } else { Kind::Paused },
+                vocab,
+                map: None,
+            },
+            paused: Plan {
+                kind: Kind::Paused,
+                vocab,
+                map: None,
+            },
+        })
+    }
+
+    /// The full routing: every request the complete plan
+    /// (proposal_head.zig:58).
+    ///
+    /// # Errors
+    /// [`Error::ProposalFullUnsupported`] with no vocabulary or availability.
+    pub fn full(vocab: u32, available: bool) -> Result<Service<'a>, Error> {
+        if !available || vocab == 0 {
+            return Err(Error::ProposalFullUnsupported);
+        }
+        Ok(Service {
+            mode: Mode::Full,
+            scorer: None,
+            compact: Plan {
+                kind: Kind::Paused,
+                vocab: 0,
+                map: None,
+            },
+            complete: Plan {
+                kind: Kind::Full,
+                vocab,
+                map: None,
+            },
+            paused: Plan {
+                kind: Kind::Paused,
+                vocab,
+                map: None,
+            },
+        })
+    }
+
+    /// The service bound to a scorer, its generation and width checked
+    /// (proposal_head.zig:62).
+    ///
+    /// # Errors
+    /// [`Error::ProposalServiceUnsupported`],
+    /// [`Error::ProposalIdentityMismatch`] or [`Error::ProposalScoreShape`].
+    pub fn with_scorer(mut self, scorer: &'a Scorer<'a>) -> Result<Service<'a>, Error> {
+        if self.mode == Mode::Legacy || scorer.descriptor.vocab != self.complete.vocab {
+            return Err(Error::ProposalServiceUnsupported);
+        }
+        if let Some(m) = self.compact.map {
+            let generation = scorer.generation.ok_or(Error::ProposalIdentityMismatch)?;
+            if generation != m.fingerprint {
+                return Err(Error::ProposalIdentityMismatch);
+            }
+        }
+        let logical: usize = self
+            .compact
+            .map
+            .map_or(self.complete.vocab as usize, |m| m.ids.len());
+        match scorer.selection {
+            Selection::TopK(k) | Selection::CoupledTopK(k) => {
+                if k as usize > logical {
+                    return Err(Error::ProposalScoreShape);
+                }
+            }
+            Selection::Argmax | Selection::Keyed => {}
+        }
+        self.scorer = Some(scorer);
+        Ok(self)
+    }
+
+    /// The scorer's view of one of this service's own plans
+    /// (proposal_head.zig:77).
+    ///
+    /// # Errors
+    /// [`Error::ProposalIdentityMismatch`] for another plan,
+    /// [`Error::ProposalServiceUnsupported`] without a scorer, or the
+    /// scorer's.
+    pub fn score<'p>(
+        &'p self,
+        plan: &'p Plan<'a>,
+        input: Normalized<'_, '_>,
+    ) -> Result<View<'p>, Error> {
+        if !std::ptr::eq(plan, &self.compact)
+            && !std::ptr::eq(plan, &self.complete)
+            && !std::ptr::eq(plan, &self.paused)
+        {
+            return Err(Error::ProposalIdentityMismatch);
+        }
+        let scorer = self.scorer.ok_or(Error::ProposalServiceUnsupported)?;
+        scorer.score(plan, input)
+    }
+
+    /// The plan a request routes to: legacy always compact; a finished,
+    /// paused or cancelled stream pauses; full is complete; else compact only
+    /// when the grammar, forces, eos, first feed, recent context and follow
+    /// tail all map (proposal_head.zig:86).
+    pub fn choose(&self, r: &mut DraftRequest<'_, '_>) -> &Plan<'a> {
+        if self.mode == Mode::Legacy {
+            return &self.compact;
+        }
+        // SAFETY: the request's stream is live under the crate's invariants.
+        let stream = unsafe { &mut *r.stream };
+        if stream.finished || stream.paused || stream.is_cancelled() {
+            return &self.paused;
+        }
+        if self.mode == Mode::Full {
+            return &self.complete;
+        }
+        let m = self.compact.map.expect("a calibrated service has a map");
+        if stream.grammar.is_some() {
+            return &self.complete;
+        }
+        for id in &stream.force {
+            if m.column(*id).is_none() {
+                return &self.complete;
+            }
+        }
+        for id in stream.eos {
+            if m.column(*id).is_none() {
+                return &self.complete;
+            }
+        }
+        if let Some(feed) = r.first {
+            match feed {
+                Feed::Handle(_) => return &self.complete,
+                Feed::Value(id) => {
+                    if m.column(id).is_none() {
+                        return &self.complete;
+                    }
+                }
+            }
+        }
+        let context = &stream.context;
+        if context.len() < RECENT {
+            return &self.complete;
+        }
+        for id in &context[context.len() - RECENT..] {
+            if m.column(*id).is_none() {
+                return &self.complete;
+            }
+        }
+        if let Some(last) = r.follow.last() {
+            if m.column(*last).is_none() {
+                return &self.complete;
+            }
+        }
+        &self.compact
+    }
+}
+
+/// Route each request to a plan and run the backend's proposal head
+/// (proposal_head.zig:107 draft).
+///
+/// # Errors
+/// The backend's proposal refusal; every stream's depth is cleared first.
+pub fn draft<'a, 's>(
+    service: &Service<'a>,
+    b: &mut dyn Backend,
+    requests: &mut [DraftRequest<'a, 's>],
+) -> Result<(), Error> {
+    for r in requests.iter_mut() {
+        // SAFETY: the request's stream is live under the crate's invariants.
+        unsafe {
+            (*r.stream).proposal_depth = Some(0);
+        }
+        b.clear_proposals(r.stream);
+    }
+    let mut routed: Vec<DraftRequest<'a, 's>> = requests.to_vec();
+    for r in &mut routed {
+        let plan: *const Plan<'a> = service.choose(r);
+        r.plan = Some(plan);
+        // SAFETY: the plan is the service's, read only.
+        if unsafe { (*plan).kind } == Kind::Paused {
+            r.depth = 0;
+            r.lanes = None;
+            r.ranks = false;
+        }
+    }
+    match b.proposal_draft(&routed) {
+        Ok(()) => {
+            for r in &routed {
+                // SAFETY: the request's stream is live under the crate's invariants.
+                unsafe {
+                    if (*r.stream).is_cancelled() {
+                        b.clear_proposals(r.stream);
+                        (*r.stream).proposal_depth = None;
+                    } else {
+                        (*r.stream).proposal_depth = Some(r.depth);
+                    }
+                }
+            }
+            Ok(())
+        }
+        Err(e) => {
+            for r in requests.iter() {
+                // SAFETY: the request's stream is live under the crate's invariants.
+                unsafe {
+                    (*r.stream).proposal_depth = None;
+                }
+                b.clear_proposals(r.stream);
+            }
+            Err(e)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +434,7 @@ mod tests {
     /// An artifact whose ids are a small permutation.
     struct Shuffled {
         ids: [u32; 4],
+        legacy: bool,
     }
 
     impl Artifact for Shuffled {
@@ -162,7 +451,7 @@ mod tests {
             self.ids.get(at).copied()
         }
         fn is_legacy(&self) -> bool {
-            true
+            self.legacy
         }
         fn matches(&self, actual: &Self) -> bool {
             self.ids == actual.ids
@@ -188,7 +477,10 @@ mod tests {
     /// fingerprint (proposal_head.zig:9-25).
     #[test]
     fn the_map_reaches_the_artifacts_table_both_ways() {
-        let a = Shuffled { ids: [3, 1, 0, 2] };
+        let a = Shuffled {
+            ids: [3, 1, 0, 2],
+            legacy: true,
+        };
         let m = Map::from(&a);
         assert_eq!(m.ids, [3, 1, 0, 2]);
         assert_eq!(m.fingerprint, [7; 32]);
@@ -203,5 +495,66 @@ mod tests {
         };
         assert_eq!(plan.map.unwrap().global(1), Some(1));
         assert_eq!(Capabilities::default().ranks, 1);
+    }
+
+    /// The service routes by mode and committed context, and needs its
+    /// scorer to score (proposal_head.zig:86).
+    #[test]
+    fn the_service_routes_by_mode_and_context_and_needs_its_scorer() {
+        use crate::backend::{Dtype, Features, Space};
+        use crate::proposal_score::Role;
+        use crate::stream::{Spec, Stream};
+        let legacy = Shuffled {
+            ids: [0, 1, 2, 3],
+            legacy: true,
+        };
+        let s = Service::legacy(&legacy).unwrap();
+        assert_eq!(s.mode, Mode::Legacy);
+        let mut stream = Stream::init(Spec::new("s", &[0, 1, 2, 3], 8));
+        let mut r = DraftRequest::new(&mut stream, &[], 0, 1, 0);
+        assert!(std::ptr::eq(s.choose(&mut r), &s.compact));
+        let empty = Normalized {
+            rows: Features {
+                space: Space::Host,
+                dtype: Dtype::Bf16,
+                buffer: 0,
+                offset: 0,
+                rows: 0,
+                row_bytes: 0,
+                device: 0,
+                ready: None,
+            },
+            streams: &[],
+            positions: &[],
+            queue: 0,
+            role: Role::Decode,
+        };
+        assert!(matches!(
+            s.score(&s.compact, empty),
+            Err(Error::ProposalServiceUnsupported)
+        ));
+        let calibrated = Shuffled {
+            ids: [0, 1, 2, 3],
+            legacy: false,
+        };
+        let s = Service::calibrated(
+            &calibrated,
+            &calibrated,
+            Capabilities {
+                subset: true,
+                full: true,
+                ranks: 1,
+            },
+        )
+        .unwrap();
+        let mut stream = Stream::init(Spec::new("s", &[0, 1, 2, 3], 8));
+        let mut r = DraftRequest::new(&mut stream, &[], 0, 1, 0);
+        assert!(std::ptr::eq(s.choose(&mut r), &s.complete));
+        stream.context.extend(std::iter::repeat_n(0u32, 20));
+        let mut r = DraftRequest::new(&mut stream, &[], 0, 1, 0);
+        assert!(std::ptr::eq(s.choose(&mut r), &s.compact));
+        stream.finished = true;
+        let mut r = DraftRequest::new(&mut stream, &[], 0, 1, 0);
+        assert!(std::ptr::eq(s.choose(&mut r), &s.paused));
     }
 }

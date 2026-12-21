@@ -127,8 +127,9 @@ pub struct DraftRequest<'a, 's> {
     /// Also keep each chained level's best tokens (alternatives(), for grafts).
     pub ranks: bool,
     /// The proposal plan this request is routed to (None until the service
-    /// chooses one) (backend.zig:74).
-    pub plan: Option<&'a crate::proposal_head::Plan<'a>>,
+    /// chooses one) (backend.zig:74). A pointer, as upstream keeps it: the
+    /// plan belongs to the service, which outlives this request.
+    pub plan: Option<*const crate::proposal_head::Plan<'a>>,
 }
 
 impl<'a, 's> DraftRequest<'a, 's> {
