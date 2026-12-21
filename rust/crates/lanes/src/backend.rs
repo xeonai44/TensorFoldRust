@@ -232,6 +232,85 @@ pub trait Backend {
     /// The stream left the rounds: free its caches and held drafts.
     fn release(&mut self, s: *mut Stream<'_>);
 
+    /// One prompt-pass chunk of at most `max_rows` rows when capped (0:
+    /// uncapped); false when the pass runs whole instead.
+    ///
+    /// Upstream: `backend.zig  prefill_step`.
+    fn prefill_step(&mut self, _s: *mut Stream<'_>, _max_rows: u32) -> Result<bool, Error> {
+        Ok(false)
+    }
+
+    /// Keep a cancelled partial prompt before release, between
+    /// `prefill_step` calls; no prompt work may run.
+    ///
+    /// Upstream: `backend.zig  cancel_prefill`.
+    fn cancel_prefill(&mut self, _s: *mut Stream<'_>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Several prompts in one pass, each as after `prefill`; false or an
+    /// error leaves none prefilled.
+    ///
+    /// Upstream: `backend.zig  prefill_many`.
+    fn prefill_many(&mut self, _ss: &[*mut Stream<'_>]) -> Result<bool, Error> {
+        Ok(false)
+    }
+
+    /// Prompts of at most this many tokens `prefill_many` takes while prompts
+    /// otherwise fill by chunks (0: none).
+    ///
+    /// Upstream: `backend.zig  many_rows`.
+    fn many_rows(&self) -> u32 {
+        0
+    }
+
+    /// Before a verify: false when the stream's caches find no memory for
+    /// `w`'s rows (it then ends with length).
+    ///
+    /// Upstream: `backend.zig  grow`.
+    fn grow(&mut self, _w: Window<'_>) -> bool {
+        false
+    }
+
+    /// The current per-stream proposal capacity.
+    ///
+    /// Upstream: `backend.zig  draft_capacity`.
+    fn draft_capacity(&mut self, _s: *mut Stream<'_>) -> u32 {
+        0
+    }
+
+    /// Whether the target reads held drafts from the drafter itself.
+    ///
+    /// Upstream: `backend.zig  held`.
+    fn held(&mut self, _s: *mut Stream<'_>) -> Result<bool, Error> {
+        Ok(false)
+    }
+
+    /// The first prompt position whose taps the target keeps for the stream's
+    /// first draft, past its last chunk's.
+    ///
+    /// Upstream: `backend.zig  prompt_held`.
+    fn prompt_held(&mut self, _s: *mut Stream<'_>) -> Option<u64> {
+        None
+    }
+
+    /// After prompt work, synchronously write full-width vectors into the
+    /// caller's host output before release.
+    ///
+    /// Upstream: `backend.zig  embedding`.
+    fn embedding(&mut self, _s: *mut Stream<'_>, _out: &mut [f32]) -> Result<(), Error> {
+        Err(Error::NoFeatures)
+    }
+
+    /// After a readout's prompt work, write its BF16 logits into the request's
+    /// slice; its state goes at release.
+    ///
+    /// Upstream: `backend.zig  readout_finish`.
+    fn readout_finish(&mut self, _s: *mut Stream<'_>, _out: &mut [u16]) -> Result<(), Error> {
+        Err(Error::NoFeatures)
+    }
+
+
     /// A driver of its own starts a stream: the prompt pass and its first token,
     /// committed; a cancel or failure releases it. Upstream: `opening`
     /// (backend.zig:132).
