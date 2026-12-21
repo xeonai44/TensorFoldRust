@@ -8513,3 +8513,29 @@ Gate: workspace 3317 / 0 (the loop-stop and prompt-cuts walks included), strict 
 `core/prompt_cache_lookup_log.zig` → `crates/lanes/src/prompt_cache_lookup_log.rs` (beside the ported `Store`): a failed lookup counted and the first of a run named, the run's end noted once with its length, with the `Store`'s `lookup_failing` beside `Counts.lookup_failed`. One walk pins the counters and the single reset; the note lines themselves are `core::prompt_cache_note`'s, already walked there.
 
 Gate: workspace 3318 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## The ranked queue's head (each stem checked against this tree)
+
+From the parallel read-only census (155 qualifying portable files, 10-300 lines):
+
+| Rank | Upstream | Status |
+|---|---|---|
+| 1 | `families/gemma4/model_parts.zig` (11) | Blocked: a GPU `Ops` loader (pipelines, buffers). |
+| 2 | `sessions/disk_refuse.zig` (14) | Blocked: no Rust session restart-scan subsystem. |
+| 3 | `core/prompt_cache_restore.zig` (15) | Next: needs `Details`/`Log` over `prompt_cache_note` (a small design). |
+| 4 | `living/learner_failure.zig` (15) | Blocked: needs the `learner` and `whole` modules. |
+| 5 | `core/prompt_cache_lookup_log.zig` (16) | Ported (1199). |
+| 6 | `families/lfm3/vision_residency.zig` (16) | Blocked: GPU residency. |
+| 7 | `native/fsr_options.zig` (16) | Covered in spirit by flashnext's load admission/window config. |
+| 8 | `server/native_reply.zig` (16) | Next: a shared reply `Result`; check the server's reply types first. |
+| 9 | `core/prompt_cache_shed.zig` (18) | Blocked: needs the store's victim/trim surface. |
+| 10 | `server/std_options.zig` (18) | Not portable: Zig's `std.Options` has no Rust analogue. |
+| 11 | `families/lfm3/prefill_control.zig` (20) | Check the lfm3 crate's surface. |
+| 12 | `native/qwen27_prompt_rows.zig` (20) | Blocked: needs the qwen27 runner/batch surface (the same-stem `prompt_rows.rs` is a different upstream file). |
+| 13 | `core/prompt_radix_bookkeeping.zig` (21) | Check `prompt_radix`'s ported surface. |
+| 14 | `native/flashnext_batch_budget.zig` (21) | `cache_budget` is ported: likely next. |
+| 15 | `server/loop_stop.zig` (21) | Ported (1198). |
+| 16 | `core/lane_host_progress.zig` (22) | Next: `lane_host` is ported. |
+| 17 | `core/prompt_cuts.zig` (22) | Ported (1198). |
+| 18 | `families/deepseek_v41/cuda_format.zig` (22) | Blocked: CUDA format gate. |
+| 19 | `platform/windows_library.zig` (24) | Not portable here: Windows-only loader. |
