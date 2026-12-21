@@ -8507,3 +8507,9 @@ Gate: h3 122 / 0 (27 lib + the walks), workspace 3315 / 0, strict all-target cli
 `server/loop_stop.zig` → `crates/server/src/loop_stop.rs`: the loop-guard stop's finish reason (`content_filter`), its error code (`reasoning_loop`), and the OpenAI-shaped error body naming the repeated cycle and the `--loop-guard-stop` flag. `core/prompt_cuts.zig` → `crates/lanes/src/prompt_cuts.rs` (beside the ported `cache_modes`): the chunk start at or before a position, and the whole-chunk end of a pass from its last start, span edges or the pass start. Both have a port-added walk (upstream has none).
 
 Gate: workspace 3317 / 0 (the loop-stop and prompt-cuts walks included), strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-ninety-ninth tranche of the synced census -- the failed-lookup log)
+
+`core/prompt_cache_lookup_log.zig` → `crates/lanes/src/prompt_cache_lookup_log.rs` (beside the ported `Store`): a failed lookup counted and the first of a run named, the run's end noted once with its length, with the `Store`'s `lookup_failing` beside `Counts.lookup_failed`. One walk pins the counters and the single reset; the note lines themselves are `core::prompt_cache_note`'s, already walked there.
+
+Gate: workspace 3318 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -216,6 +216,8 @@ pub struct Counts {
     pub evicted: u64,
     pub refused: u64,
     pub failed: u64,
+    /// Lookups that failed (prompt_cache_lookup_log.zig).
+    pub lookup_failed: u64,
 }
 
 /// Where a prompt pass starts and where it stops to keep its state (marks
@@ -246,6 +248,9 @@ pub struct Store<F: Snapshots> {
     /// borrows the host's; the port's owns it, `imprint` the observation.
     pub(crate) imprint: Option<Imprint>,
     pub counts: Counts,
+    /// Failed lookups since the last that succeeded
+    /// (prompt_cache_lookup_log.zig).
+    pub lookup_failing: u64,
     /// The tokens of recently planned shared cuts, hashed (at most
     /// SHARED_KEYS).
     shared_keys: Vec<u64>,
@@ -270,6 +275,7 @@ impl<F: Snapshots> Store<F> {
             entries: Vec::new(),
             imprint: None,
             counts: Counts::default(),
+            lookup_failing: 0,
             shared_keys: Vec::new(),
             active_rewind_at: 0,
             next_id: 0,
