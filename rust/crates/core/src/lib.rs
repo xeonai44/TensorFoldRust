@@ -285,3 +285,4 @@ pub use tokenizer::{Tokenizer, TokenizerError};
 pub mod proposal_vocab;
 pub mod proposal_legacy;
 pub mod checkpoint_prefetch;
+pub mod checkpoint_read_ahead;
