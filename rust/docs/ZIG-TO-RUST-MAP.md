@@ -8493,3 +8493,5 @@ Gate: core 985 / 0, workspace 3312 / 0, strict all-target clippy clean, check cl
 ## Ported (Phase 3, one-thousand-and-hundred-and-ninety-sixth tranche of the synced census -- the checked read-ahead)
 
 `core/checkpoint_read_ahead.zig`'s reader half → `crates/core/src/checkpoint_read_ahead.rs`: the checked load-time reader over the prefetch spans -- the opt-in TF_LOAD_PREFETCH counts, the shared work with a preallocated buffer a reader, the first failure recorded with its file and reason, the `Problem` it reports, `check` waiting and returning the bytes read (or the named refusal), and `checkpoint` opening a prefix's read-ahead over `Checkpoint` + `Keep`. Two walks are mirrored (the opt-in rules, and a missing file as a named problem beside a real file's counted bytes). The pack walk follows once a family pack-index type exists.
+
+Gate: core 987 / 0, workspace 3314 / 0, strict all-target clippy clean, check clean, doc clean.
