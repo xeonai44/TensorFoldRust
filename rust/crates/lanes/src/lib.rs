@@ -131,6 +131,9 @@ pub enum Error {
     ProposalPlacementUnsupported,
     ProposalPaused,
     ProposalScoreShape,
+    ProposalSubsetUnsupported,
+    ProposalFullUnsupported,
+    ProposalServiceUnsupported,
     /// The backend serves no feature taps.
     NoFeatures,
     /// The head timer refused a sample.
@@ -169,6 +172,9 @@ impl std::fmt::Display for Error {
             Error::ProposalPlacementUnsupported => f.write_str("ProposalPlacementUnsupported"),
             Error::ProposalPaused => f.write_str("ProposalPaused"),
             Error::ProposalScoreShape => f.write_str("ProposalScoreShape"),
+            Error::ProposalSubsetUnsupported => f.write_str("ProposalSubsetUnsupported"),
+            Error::ProposalFullUnsupported => f.write_str("ProposalFullUnsupported"),
+            Error::ProposalServiceUnsupported => f.write_str("ProposalServiceUnsupported"),
             Error::NoFeatures => f.write_str("the backend serves no feature taps"),
             Error::UnexpectedHead => f.write_str("UnexpectedHead"),
             Error::InvalidWindowCost => f.write_str("InvalidWindowCost"),
@@ -197,3 +203,5 @@ impl From<crate::grammar::Error> for Error {
 pub fn backend_error(text: impl Into<String>) -> Error {
     Error::Backend(text.into())
 }
+
+pub mod drafter;
