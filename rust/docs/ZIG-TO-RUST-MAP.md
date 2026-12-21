@@ -8394,7 +8394,7 @@ The h3 host side is now whole for the portable files; what remains is GPU-bound 
 | Upstream | Blocked on |
 |---|---|
 | `core/lanes/drafted.zig` (541), `drafter.zig` (120) and the drafted/drafter test cluster (75 files, 8,035 lines) | The proposal chain in order: (1) `Stream.grammar` wiring (upstream `stream.zig:189`, absent in the port), (2) `DraftRequest.plan`, `Stream.proposal_depth` and the backend's `proposal_draft`/`clear_proposals`, (3) an artifact/scorer trait surface for `proposal_head` (135) and `proposal_score` (73), (4) `config.DraftKv`, (5) `drafted_test.zig`'s harness. |
-| `families/h3/read_ahead.zig` (53) | `core.checkpoint_read_ahead` (unported). |
+| `families/h3/read_ahead.zig` (53) | The prefetch chain in order: the Rust `Checkpoint`'s per-shard path/mapped-state surface (what `checkpoint_prefetch.zig`'s `cut` reads), then `core/checkpoint_prefetch.zig` (260, Linux-only walks), then `core/checkpoint_read_ahead.zig` (202), then the h3 module. |
 | `families/h3/{image,block,prompt,modulation,prompt_weights,prompt_kernels,tensors,h3,source}.zig` and the `cuda*`/`metal*` files | GPU-bound (Metal/CUDA), hardware-gated. |
 | `families/h3/{image_encoder,image_decoder*_metal,cuda*}` | GPU-bound (Metal/CUDA), hardware-gated. |
 
