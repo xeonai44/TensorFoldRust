@@ -8489,3 +8489,7 @@ Gate: core 983 / 0, workspace 3310 / 0, strict all-target clippy clean, check cl
 `core/checkpoint_prefetch.zig`'s range half → `crates/core/src/checkpoint_prefetch.rs`: the TF_LOAD_PREFETCH reader count (16 when unset, 0 for none, up to the limit, a refusal past it or for a word) and its configured read, the `Span` record and the `Keep` hook, and **`cut`** -- the byte ranges of a prefix's tensors in each mapped file, a family's kept ranges clipped to their own tensor, overlaps joined where they touch, and each run cut into 8 MiB pieces. Both upstream walks are mirrored (the count's refusals, and the joined cut over a real checkpoint). `Ahead` and its reader threads follow.
 
 Gate: core 985 / 0, workspace 3312 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-ninety-sixth tranche of the synced census -- the checked read-ahead)
+
+`core/checkpoint_read_ahead.zig`'s reader half → `crates/core/src/checkpoint_read_ahead.rs`: the checked load-time reader over the prefetch spans -- the opt-in TF_LOAD_PREFETCH counts, the shared work with a preallocated buffer a reader, the first failure recorded with its file and reason, the `Problem` it reports, `check` waiting and returning the bytes read (or the named refusal), and `checkpoint` opening a prefix's read-ahead over `Checkpoint` + `Keep`. Two walks are mirrored (the opt-in rules, and a missing file as a named problem beside a real file's counted bytes). The pack walk follows once a family pack-index type exists.
