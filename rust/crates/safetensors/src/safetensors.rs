@@ -342,6 +342,11 @@ impl<'a> SafeTensors<'a> {
     }
 
     /// The header's entries in name order (the Metal checkpoint's walk).
+    /// Where tensor bytes start in the file (after the header).
+    pub fn data_start(&self) -> usize {
+        self.data_start
+    }
+
     pub fn entries(&self) -> &[(String, Entry)] {
         &self.entries
     }

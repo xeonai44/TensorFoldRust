@@ -143,6 +143,16 @@ pub struct Checkpoint {
     used: RefCell<HashSet<String>>,
 }
 
+/// One mapped shard as the read-ahead walk sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct ShardView<'a> {
+    pub path: &'a Path,
+    /// Where tensor bytes start in the file.
+    pub data: usize,
+    /// The header's entries (name, dtype, shape, byte span).
+    pub entries: &'a [(String, tensorfold_safetensors::Entry)],
+}
+
 /// What `info`-style reads report for one tensor: where it lives and what it is.
 #[derive(Clone, Debug)]
 pub struct TensorInfo {
@@ -197,6 +207,16 @@ impl Checkpoint {
     /// The shard paths, in name order.
     pub fn shard_paths(&self) -> impl Iterator<Item = &Path> + '_ {
         self.shards.iter().map(|s| s.path.as_path())
+    }
+
+    /// Every mapped shard in open order: its file, where tensor bytes start
+    /// and its header entries (what `checkpoint_prefetch.zig:86` walks).
+    pub fn shards(&self) -> impl Iterator<Item = ShardView<'_>> + '_ {
+        self.shards.iter().map(|s| ShardView {
+            path: &s.path,
+            data: s.st.data_start(),
+            entries: s.st.entries(),
+        })
     }
 
     /// The whole namespace's tensor names, shard by shard, each shard in name order.
@@ -552,6 +572,9 @@ mod tests {
         .unwrap();
         let ckpt = Checkpoint::open(&dir).unwrap();
         assert_eq!(ckpt.shard_paths().count(), 2);
+        let shards: Vec<ShardView<'_>> = ckpt.shards().collect();
+        assert_eq!(shards.len(), 2);
+        assert!(shards.iter().all(|s| s.data > 8 && !s.entries.is_empty()));
         assert!(ckpt.get("a.weight").unwrap().is(DType::U32, &[2, 3]));
         assert!(ckpt.get("b.bias").unwrap().is(DType::BF16, &[3]));
         assert!(ckpt.contains("a.weight"));

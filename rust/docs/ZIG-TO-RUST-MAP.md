@@ -8477,3 +8477,9 @@ Gate: lanes 190 / 0, workspace 3309 / 0, strict all-target clippy clean, check c
 `core/lanes/drafted.zig` → `crates/lanes/src/drafted.rs`: the target backend with an external drafter in front -- the per-stream lane state (rows absorbed, fillers, the grown tree, owed rows and their follow tokens, lazy prompt chunks), and the wrapper's backend surface (target facts shaped by the drafter's depth, step cost, prior, guard, batching, trees, copy match and absorb cost; a round's windows with held drafts swapped for host tokens; the absorbs and holds; verify, keep, draft, held, release, tree and chances over the target and drafter). Its in-module walk covers prefill absorbing the prompt and a draft absorbing then holding; the stepped prompt pass, the proposal routing and the Mock walk are deferred and marked in the module. `config.rs` gains the model facts the chain reads (`draft_kv`, the shared-draft allocation caps, shared heads, fixed draft blocks, copy-first, hold costs and absorb timing).
 
 Gate: lanes 190 / 0 plus the integration walks, workspace 3310 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-ninety-fourth tranche of the synced census -- the shard view)
+
+`core/checkpoint.zig`'s shard surface (the read-ahead chain's first link) → `crates/core/src/checkpoint.rs` + `crates/safetensors/src/safetensors.rs`: **`ShardView`** -- each mapped shard's file path, where tensor bytes start and its header entries -- through **`Checkpoint::shards`**, and the safetensors reader's **`data_start`** accessor. The indexed checkpoint walk now reads both shards' views. `checkpoint_prefetch.zig`'s `cut` reads exactly this per shard.
+
+Gate: core 983 / 0, workspace 3310 / 0, strict all-target clippy clean, check clean, doc clean.
