@@ -8483,3 +8483,9 @@ Gate: lanes 190 / 0 plus the integration walks, workspace 3310 / 0, strict all-t
 `core/checkpoint.zig`'s shard surface (the read-ahead chain's first link) → `crates/core/src/checkpoint.rs` + `crates/safetensors/src/safetensors.rs`: **`ShardView`** -- each mapped shard's file path, where tensor bytes start and its header entries -- through **`Checkpoint::shards`**, and the safetensors reader's **`data_start`** accessor. The indexed checkpoint walk now reads both shards' views. `checkpoint_prefetch.zig`'s `cut` reads exactly this per shard.
 
 Gate: core 983 / 0, workspace 3310 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-ninety-fifth tranche of the synced census -- the read-ahead's range half)
+
+`core/checkpoint_prefetch.zig`'s range half → `crates/core/src/checkpoint_prefetch.rs`: the TF_LOAD_PREFETCH reader count (16 when unset, 0 for none, up to the limit, a refusal past it or for a word) and its configured read, the `Span` record and the `Keep` hook, and **`cut`** -- the byte ranges of a prefix's tensors in each mapped file, a family's kept ranges clipped to their own tensor, overlaps joined where they touch, and each run cut into 8 MiB pieces. Both upstream walks are mirrored (the count's refusals, and the joined cut over a real checkpoint). `Ahead` and its reader threads follow.
+
+Gate: core 985 / 0, workspace 3312 / 0, strict all-target clippy clean, check clean, doc clean.
