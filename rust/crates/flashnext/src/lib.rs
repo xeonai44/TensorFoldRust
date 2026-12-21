@@ -9,6 +9,7 @@ pub mod affine;
 pub mod ane_contract_math;
 pub mod ane_policy;
 pub mod batch_meta;
+pub mod batch_budget;
 pub mod call_log;
 pub mod generated_sources;
 pub mod tfq3_check;

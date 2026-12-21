@@ -8539,3 +8539,9 @@ From the parallel read-only census (155 qualifying portable files, 10-300 lines)
 | 17 | `core/prompt_cuts.zig` (22) | Ported (1198). |
 | 18 | `families/deepseek_v41/cuda_format.zig` (22) | Blocked: CUDA format gate. |
 | 19 | `platform/windows_library.zig` (24) | Not portable here: Windows-only loader. |
+
+## Ported (Phase 3, two-thousandth tranche of the synced census -- the Flash Next batch budget)
+
+`native/flashnext_batch_budget.zig` → `crates/flashnext/src/batch_budget.rs`: the prompt-state reservation before session sizing (an explicit over-cap cache reserves nothing, the session budget the cap past ready, margin and reservation), the room left after the sessions (an allocation or margin past the cap, or a reservation past the room, refused as `OverMemoryLimit`), and the startup line that prints the same plan's named budgets. A port-added walk pins the reservation, the three refusals and the line (upstream has none).
+
+Gate: workspace 3319 / 0, strict all-target clippy clean, check clean, doc clean.
