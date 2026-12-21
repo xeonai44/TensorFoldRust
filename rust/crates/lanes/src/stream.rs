@@ -172,6 +172,11 @@ pub struct Spec<'a> {
     pub think_budget: u32,
     pub think_close: &'a [u32],
     pub think_end: i64,
+    /// Reply tokens after `think_end` at most, within `max_new` (0: `max_new`
+    /// alone).
+    pub answer_max: u32,
+    /// Folded Memory Weights v3 state injected as virtual prefix.
+    pub memory_active: bool,
     /// None: open when a budget is set (the server's rule).
     pub think_open: Option<bool>,
     pub loop_guard: bool,
@@ -203,6 +208,8 @@ impl Spec<'_> {
             think_budget: 0,
             think_close: &[],
             think_end: -1,
+            answer_max: 0,
+            memory_active: false,
             think_open: None,
             loop_guard: false,
             chunks: &[],
@@ -228,6 +235,9 @@ pub struct Stream<'a> {
     pub think_close: &'a [u32],
     pub think_end: i64,
     pub think_open: bool,
+    pub answer_max: u32,
+    /// The emitted index after the first `think_end`: the answer starts there.
+    pub answer_from: Option<usize>,
     pub loop_guard: bool,
     pub loop_period: Option<u32>,
     /// The reasoning's runs, for passages repeated verbatim
@@ -281,6 +291,8 @@ pub struct Stream<'a> {
     pub priced: Option<(usize, f64)>,
     pub min_rows: u32,
     pub paused: bool,
+    /// Folded Memory Weights v3 state injected as virtual prefix.
+    pub memory_active: bool,
     /// The reply's grammar, followed at each committed token.
     pub grammar: Option<*mut grammar::Constraint>,
     /// Why the reply ended, when it was not a stop or a length.
@@ -328,6 +340,8 @@ impl<'a> Stream<'a> {
             think_budget: spec.think_budget,
             think_close: spec.think_close,
             think_end: spec.think_end,
+            answer_max: spec.answer_max,
+            answer_from: None,
             think_open,
             loop_guard: spec.loop_guard,
             loop_period: None,
@@ -369,6 +383,7 @@ impl<'a> Stream<'a> {
             served: None,
             granted: None,
             grant_gain: None,
+            memory_active: spec.memory_active,
             grant_short: false,
             copy_width: None,
             grammar: spec.grammar,
@@ -432,7 +447,14 @@ impl<'a> Stream<'a> {
     }
 
     pub fn budget_left(&self) -> i64 {
-        self.max_new as i64 - self.emitted().len() as i64
+        let left = self.max_new as i64 - self.emitted().len() as i64;
+        let Some(at) = self.answer_from else {
+            return left;
+        };
+        if self.answer_max == 0 {
+            return left;
+        }
+        left.min(self.answer_max as i64 - (self.emitted().len() - at) as i64)
     }
 
     /// Whether the request was cancelled (false with no hook); a prompt pass asks
@@ -563,6 +585,9 @@ impl<'a> Stream<'a> {
             landed += 1;
             if t as i64 == self.think_end {
                 self.think_open = false;
+                if self.answer_from.is_none() {
+                    self.answer_from = Some(self.emitted().len());
+                }
             }
             if let Some(g) = self.grammar {
                 // SAFETY: the constraint is the creator's, live for the stream.

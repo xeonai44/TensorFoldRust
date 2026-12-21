@@ -8453,3 +8453,9 @@ Gate: lanes 186 / 0, workspace 3303 / 0, strict all-target clippy clean, check c
 `core/lanes/comb.zig` → `crates/lanes/src/comb.rs`: a drafter chain with one runner-up leaf per depth -- **`plan`** (the two chains must match in length, the spine is the chain up to the budget, each depth whose runner-up differs earns a leaf while the budget lasts, the spine's parents are its depth minus one and each leaf's is its depth's parent, with `i32` bounds checked). The accept tree gained `Clone`, `Debug`, `Default`, `PartialEq` and `Eq`. Two upstream walks are mirrored: the full spine preceding runner-up leaves, and every budget keeping a parent-closed spine that `sanitize_tree` leaves unchanged (with the row-count refusal and the empty plan); the allocation-failure walk is not portable.
 
 Gate: lanes 188 / 0, workspace 3305 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-ninety-fourth tranche of the synced census -- the memory-restore refusal and the answer limit)
+
+`core/lanes/memory_restore.zig` → `crates/lanes/src/memory_restore.rs`: a folded-memory prefix a backend could not restore -- `refuse_fallback` returns `MemoryRestoreFailed` when the stream's memory state is active, so its pass stops before a placeholder row is fed as text; `Stream` and its `Spec` gained upstream's `memory_active` flag, set from the spec at init. The stream's answer limit came across too: `Spec.answer_max`, `Stream.answer_max`/`answer_from` (set when the first `think_end` lands), and `budget_left` clamped to the answer's remaining tokens within `max_new`, so a reply cannot outrun its post-think allowance. One walk pins the memory refusal (and a plain stream's pass).
+
+Gate: lanes 189 / 0, workspace 3306 / 0, strict all-target clippy clean, check clean, doc clean.
