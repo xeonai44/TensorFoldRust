@@ -8471,3 +8471,9 @@ Gate: lanes 189 / 0 plus the integration walks, workspace 3309 / 0, strict all-t
 `core/lanes/backend.zig`'s optional vtable entries → the `Backend` trait in `crates/lanes/src/backend.rs`: **`prefill_step`**, **`cancel_prefill`**, **`prefill_many`**, **`many_rows`**, **`grow`**, **`draft_capacity`**, **`held`**, **`prompt_held`**, **`embedding`** and **`readout_finish`**, each with upstream's null-pointer default (a refusal, no work, or zero). One walk pins the defaults on the minimal backend.
 
 Gate: lanes 190 / 0, workspace 3309 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-ninety-third tranche of the synced census -- the drafted wrapper)
+
+`core/lanes/drafted.zig` → `crates/lanes/src/drafted.rs`: the target backend with an external drafter in front -- the per-stream lane state (rows absorbed, fillers, the grown tree, owed rows and their follow tokens, lazy prompt chunks), and the wrapper's backend surface (target facts shaped by the drafter's depth, step cost, prior, guard, batching, trees, copy match and absorb cost; a round's windows with held drafts swapped for host tokens; the absorbs and holds; verify, keep, draft, held, release, tree and chances over the target and drafter). Its in-module walk covers prefill absorbing the prompt and a draft absorbing then holding; the stepped prompt pass, the proposal routing and the Mock walk are deferred and marked in the module. `config.rs` gains the model facts the chain reads (`draft_kv`, the shared-draft allocation caps, shared heads, fixed draft blocks, copy-first, hold costs and absorb timing).
+
+Gate: lanes 190 / 0 plus the integration walks, workspace 3310 / 0, strict all-target clippy clean, check clean, doc clean.

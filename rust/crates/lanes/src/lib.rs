@@ -146,6 +146,18 @@ pub enum Error {
     EmptyCopyChances,
     /// The hold pass was given more streams than a batch holds.
     BadHoldStreamCount,
+    /// A window carried both held drafts and host tokens.
+    MixedDrafts,
+    /// A tree request where the drafter builds none.
+    TreesNotBuilt,
+    /// A stream the drafter has not opened.
+    NotDrafting,
+    /// No first token was given or read.
+    NoFirstToken,
+    /// Owed rows did not end where the round began.
+    OwedRowsNotContiguous,
+    /// Two rounds' windows disagree.
+    WindowMismatch,
     /// The backend gives no first-row logprob.
     LogprobsUnsupported,
     /// A backend refused a position it does not hold.
@@ -182,6 +194,12 @@ impl std::fmt::Display for Error {
             Error::InvalidWindowCost => f.write_str("InvalidWindowCost"),
             Error::EmptyCopyChances => f.write_str("EmptyCopyChances"),
             Error::BadHoldStreamCount => f.write_str("BadHoldStreamCount"),
+            Error::MixedDrafts => f.write_str("MixedDrafts"),
+            Error::TreesNotBuilt => f.write_str("TreesNotBuilt"),
+            Error::NotDrafting => f.write_str("NotDrafting"),
+            Error::NoFirstToken => f.write_str("NoFirstToken"),
+            Error::OwedRowsNotContiguous => f.write_str("OwedRowsNotContiguous"),
+            Error::WindowMismatch => f.write_str("WindowMismatch"),
             Error::LogprobsUnsupported => f.write_str("the backend gives no first-row logprob"),
             Error::PositionMismatch => f.write_str("a backend refused a position it does not hold"),
             Error::RowsNotHeld => f.write_str("the backend holds fewer rows than asked"),
@@ -206,4 +224,5 @@ pub fn backend_error(text: impl Into<String>) -> Error {
     Error::Backend(text.into())
 }
 
+pub mod drafted;
 pub mod drafter;

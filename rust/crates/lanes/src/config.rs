@@ -6,6 +6,7 @@
 use crate::allocate::extend_costs;
 pub use crate::allocate::Cost;
 use crate::depth::Constants;
+use crate::hold_price::HoldCost;
 use crate::table::Table;
 use crate::Error;
 
@@ -72,6 +73,25 @@ pub struct Model<'a> {
     /// A shared round's head step when it differs from the lone price
     /// (config.zig:49; null keeps `mtp_step_ms`).
     pub shared_step_ms: Option<f64>,
+    /// The draft head's KV cache shape (config.zig:21).
+    pub draft_kv: Option<DraftKv>,
+    /// A positive draft depth runs one fixed block pass (config.zig:22).
+    pub fixed_draft_block: bool,
+    /// Reserve useful shared head rows before a proposal pass
+    /// (config.zig:25).
+    pub allocate_shared_drafts: bool,
+    /// Retain the cost rule's depth cap before reserving shared rows
+    /// (config.zig:26).
+    pub limit_shared_drafts: bool,
+    /// A shared round's streams may take head drafts (config.zig:27).
+    pub shared_heads: bool,
+    /// A hold costs a pass of its own: none is asked for a stream with a copy
+    /// ahead (config.zig:53).
+    pub copy_first: bool,
+    /// The hold pass's ms by blocks and depth (config.zig:54).
+    pub hold_costs: &'a [HoldCost],
+    /// One absorb pass's ms (config.zig:59).
+    pub absorb_ms: f64,
     /// Shared forwards keep each stream's bits.
     pub streams_exact: bool,
     /// The backend runs several streams' windows in one forward.
@@ -107,6 +127,14 @@ impl Default for Model<'_> {
             window_costs: &[],
             mtp_step_ms: 0.0,
             shared_step_ms: None,
+            draft_kv: None,
+            fixed_draft_block: false,
+            allocate_shared_drafts: false,
+            limit_shared_drafts: false,
+            shared_heads: true,
+            copy_first: false,
+            hold_costs: &[],
+            absorb_ms: 0.0,
             streams_exact: true,
             hidden_rows: false,
             batch_rows: 0,
@@ -249,6 +277,9 @@ impl Config {
             copy_rate: 0.94,
             k: Constants {
                 shared_step_ms: m.shared_step_ms,
+                fixed_draft_block: m.fixed_draft_block,
+                copy_first: m.copy_first,
+                absorb_ms: m.absorb_ms,
                 ..Constants::default()
             },
         })

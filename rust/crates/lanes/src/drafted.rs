@@ -1,0 +1,813 @@
+//! A target backend with an external drafter in front; dropping releases no
+//! stream, so callers release first.
+//!
+//! Port of `zig/src/core/lanes/drafted.zig` (541 lines). Upstream's
+//! function-pointer vtable is the [`Backend`] trait here, so `Drafted`
+//! implements it directly (the 32 comptime vtable shapes are runtime checks)
+//! and the wrapper owns its target and drafter as trait objects. The
+//! per-stream lanes are a `HashMap` over the raw stream pointers, as upstream
+//! keys them. The stepped prompt pass (`prefill_step`), the proposal routing
+//! and the Mock walk are deferred: they read stream fields the port has not
+//! reached.
+
+use std::collections::HashMap;
+
+use crate::backend::{
+    Alternative, Backend, DraftRequest, Features, Feed, Verified, Window,
+};
+use crate::drafter::{Absorb, Drafter, Hold, OWED_MAX};
+use crate::stream::{Held, Stream};
+use tensorfold_engine::LogprobRow;
+use crate::Error;
+
+/// What the wrapper knows of a drafting stream.
+///
+/// Upstream: `drafted.zig:11  const Lane`.
+#[derive(Clone, Copy)]
+struct Lane {
+    /// The drafter has absorbed the row before the next draft (it can draft).
+    rows: bool,
+    /// Drafts the next verify takes as fillers instead (a prompt restored
+    /// whole: no row to draft from).
+    filler: u32,
+    /// The first token of the grown tree read back this round, until a verify
+    /// carries it.
+    tree_first: Option<u32>,
+    /// The grown tree's nodes the last verify carried, told to the drafter
+    /// with its kept rows.
+    offered: u32,
+    /// A prompt pass going a step at a time: the prompt rows the drafter has
+    /// been given.
+    #[expect(dead_code, reason = "the stepped prompt pass is deferred")]
+    stepped: Option<u64>,
+    /// The first kept row the drafter has not absorbed (`owed_n` of them,
+    /// depth-0 rounds').
+    owed_from: u64,
+    owed_n: u32,
+    /// The token after each owed row, as its round gave it.
+    owed_follow: [u32; OWED_MAX],
+    /// A lazy drafter's prompt chunks from here wait in the target, absorbed
+    /// at the last.
+    #[expect(dead_code, reason = "the lazy prompt path is deferred")]
+    prompt_from: Option<u64>,
+    /// True when prefill `take()` already absorbed `prompt_len - 1`.
+    warmed_last: bool,
+}
+
+impl Default for Lane {
+    fn default() -> Lane {
+        Lane {
+            rows: false,
+            filler: 0,
+            tree_first: None,
+            offered: 0,
+            stepped: None,
+            owed_from: 0,
+            owed_n: 0,
+            owed_follow: [0; OWED_MAX],
+            prompt_from: None,
+            warmed_last: false,
+        }
+    }
+}
+
+/// The drafting wrapper.
+///
+/// Upstream: `drafted.zig:24  pub const Drafted`. The lanes are keyed by the
+/// stream's address (the lifetime erased, as upstream's pointers carry none),
+/// and a round's scratch is local: only the last verify's stream addresses
+/// are kept, for `keep`'s position check.
+pub struct Drafted<'a> {
+    pub target: Box<dyn Backend + 'a>,
+    pub drafter: Box<dyn Drafter + 'a>,
+    /// Streams the drafter has opened, by address.
+    lanes: HashMap<usize, Lane>,
+    /// The streams of the last verify, in window order.
+    last_streams: Vec<usize>,
+    /// The target reads held drafts from the drafter itself (`Window::held`),
+    /// so windows without fillers pass as they are.
+    pub held_on_target: bool,
+    pub first_rows: bool,
+}
+
+impl<'a> Drafted<'a> {
+    /// The wrapper, with the target told the drafter's taps before any
+    /// forward.
+    ///
+    /// Upstream: `drafted.zig:42  pub fn init`.
+    ///
+    /// # Errors
+    /// The target's feature-preparation refusal.
+    pub fn init(
+        mut target: Box<dyn Backend + 'a>,
+        drafter: Box<dyn Drafter + 'a>,
+    ) -> Result<Drafted<'a>, Error> {
+        target.prepare_features(drafter.taps())?;
+        Ok(Drafted {
+            target,
+            drafter,
+            lanes: HashMap::new(),
+            last_streams: Vec::new(),
+            held_on_target: false,
+            first_rows: false,
+        })
+    }
+
+    /// The proposal mode the drafter is in.
+    #[expect(dead_code, reason = "the proposal routing is deferred")]
+    fn planned(&self) -> bool {
+        match self.drafter.proposal_head() {
+            Some(service) => service.mode != crate::proposal_head::Mode::Legacy,
+            None => false,
+        }
+    }
+
+    /// A reply of one token is the first token alone: no draft reads its
+    /// prompt, so nothing is absorbed.
+    ///
+    /// Upstream: `drafted.zig:160  fn drafting`.
+    fn drafting(s: &Stream<'_>) -> bool {
+        s.max_new > 1
+    }
+
+    /// Where the target's prompt pass started: the restore, or below it where
+    /// the pass re-ran the kept rows.
+    ///
+    /// Upstream: `drafted.zig:165  fn passFrom`. The port's `Stream` has only
+    /// `cached`, so a re-run below the restore is not told apart.
+    fn pass_from(s: &Stream<'_>) -> u32 {
+        s.cached
+    }
+
+    /// A fresh_only drafter's slot holds no restored row: unless the pass
+    /// re-ran its reach, holds are fillers.
+    ///
+    /// Upstream: `drafted.zig:170  fn restored`.
+    fn restored(&self, s: &Stream<'_>) -> bool {
+        let from = Drafted::pass_from(s);
+        if !self.drafter.fresh_only() || from == 0 {
+            return false;
+        }
+        let reach = self.drafter.facts().prompt_reach; // 0: unbounded
+        reach == 0
+            || u64::from(from)
+                > (s.prompt().len() as u64)
+                    .saturating_sub(1)
+                    .saturating_sub(u64::from(reach))
+    }
+
+    /// Drop a stream: release the drafter's lane and the target's stream.
+    ///
+    /// Upstream: `drafted.zig:465  fn dropStream`.
+    fn drop_stream(&mut self, s: *mut Stream<'_>) {
+        if self.lanes.remove(&(s as usize)).is_some() {
+            self.drafter.release(s);
+        }
+        self.target.release(s);
+    }
+
+    /// Prompt rows `[kept, to)` the drafter's reach reads, cut to it.
+    ///
+    /// Upstream: `drafted.zig:200  fn absorbPrompt`.
+    ///
+    /// # Errors
+    /// The target's feature-read refusal or the drafter's absorb refusal.
+    fn absorb_prompt(&mut self, s: *mut Stream<'_>, kept: u64, to: u64) -> Result<(), Error> {
+        let reach = self.drafter.facts().prompt_reach;
+        // Safety: the caller passes a live stream.
+        let prompt_len = unsafe { (*s).prompt().len() } as u64;
+        let from = if reach > 0 {
+            kept.max((prompt_len - 1).saturating_sub(u64::from(reach)))
+        } else {
+            kept
+        };
+        if to > from {
+            let f = self
+                .target
+                .features(s, self.drafter.taps(), from, (to - from) as u32)?;
+            self.take(s, f, from)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Absorb one feature view's rows, keeping the follow tokens the stream's
+    /// prompt gives.
+    ///
+    /// Upstream: `drafted.zig:243  fn take`.
+    ///
+    /// # Errors
+    /// The drafter's absorb refusal.
+    fn take(&mut self, s: *mut Stream<'_>, f: Features, start: u64) -> Result<(), Error> {
+        // Safety: the caller passes a live stream.
+        let s_ref = unsafe { &mut *s };
+        let ids_len = s_ref.prompt().len();
+        let warm_last = self.drafter.facts().prefill_warm_last_row;
+        let limit: u64 = if warm_last {
+            ids_len as u64
+        } else {
+            ids_len as u64 - 1
+        };
+        if start >= limit || !Drafted::drafting(s_ref) {
+            return Ok(());
+        }
+        let mut rows = f;
+        rows.rows = (rows.rows as u64).min(limit - start) as u32;
+        let follow_start = ((start + 1) as usize).min(ids_len);
+        let follow_len = (rows.rows as usize).min(ids_len - follow_start);
+        let ids = s_ref.prompt();
+        self.drafter.absorb(&[Absorb {
+            stream: s,
+            features: rows,
+            start,
+            follow: &ids[follow_start..follow_start + follow_len],
+            rows: None,
+            prompt: true,
+            propose: true,
+            offered: 0,
+        }])?;
+        if warm_last && start + u64::from(rows.rows) == ids_len as u64 {
+            if let Some(lane) = self.lanes.get_mut(&(s as usize)) {
+                lane.warmed_last = true;
+                lane.rows = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// One absorb for every request's kept rows, then one hold for every
+    /// request that wants drafts and can draft.
+    ///
+    /// Upstream: `drafted.zig:344  fn draft`.
+    ///
+    /// # Errors
+    /// [`Error::TreesNotBuilt`] for a tree request without tree support,
+    /// [`Error::NotDrafting`] for a stream the drafter has not opened, and
+    /// the target's and drafter's own refusals.
+    fn draft_requests(&mut self, requests: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+        let mut absorbs: Vec<Absorb<'_, '_>> = Vec::new();
+        let mut holds: Vec<Hold<'_, '_>> = Vec::new();
+        let mut firsts = vec![0u32; requests.len()];
+        let (trees, lazy) = {
+            let facts = self.drafter.facts();
+            (facts.trees, facts.lazy_rows.min(OWED_MAX as u32))
+        };
+        let mut warmed_first = false;
+        for (i, r) in requests.iter().enumerate() {
+            if r.lanes.is_some() && !trees {
+                return Err(Error::TreesNotBuilt);
+            }
+            let stream = r.stream;
+            if !self.lanes.contains_key(&(stream as usize)) {
+                return Err(Error::NotDrafting);
+            }
+            self.lanes.get_mut(&(stream as usize)).unwrap().filler = 0;
+            // a new request supersedes fillers a copy round left unused
+            if self.restored(unsafe { &*stream }) {
+                // no absorb or hold: fillers until a rebuilt state; the first
+                // token still read
+                let tok = if r.rows.is_none() {
+                    self.first_token(r)?
+                } else {
+                    0
+                };
+                self.lanes.get_mut(&(stream as usize)).unwrap().filler = r.depth;
+                if r.rows.is_none() {
+                    firsts[i] = tok;
+                }
+                continue;
+            }
+            let pending: u32;
+            match r.rows {
+                Some(rows) => {
+                    let mut prefix = true;
+                    for (j, row) in rows.iter().enumerate() {
+                        prefix = prefix && *row as usize == j;
+                    }
+                    let lane = *self.lanes.get(&(stream as usize)).unwrap();
+                    let next = lane.owed_from + u64::from(lane.owed_n) == r.start;
+                    let defer = prefix
+                        && r.depth == 0
+                        && lane.offered == 0
+                        && lane.owed_n + rows.len() as u32 <= lazy
+                        && (lane.owed_n == 0 || next);
+                    if lane.owed_n > 0 && !defer {
+                        self.pay_debt(stream, next)?;
+                    }
+                    if defer {
+                        let lane = self.lanes.get_mut(&(stream as usize)).unwrap();
+                        if lane.owed_n == 0 {
+                            lane.owed_from = r.start;
+                        }
+                        let at = lane.owed_n as usize;
+                        lane.owed_follow[at..at + rows.len()]
+                            .copy_from_slice(&r.follow[..rows.len()]);
+                        lane.owed_n += rows.len() as u32;
+                        lane.rows = true;
+                        continue;
+                    }
+                    let n: u32 = if prefix {
+                        rows.len() as u32
+                    } else {
+                        rows[rows.len() - 1] + 1
+                    };
+                    let taps = self.drafter.taps();
+                    let f = self.target.features(stream, taps, r.start, n)?;
+                    let offered = self.lanes.get_mut(&(stream as usize)).unwrap().offered;
+                    self.lanes.get_mut(&(stream as usize)).unwrap().offered = 0;
+                    absorbs.push(Absorb {
+                        stream,
+                        features: f,
+                        start: r.start,
+                        follow: &r.follow[..rows.len()],
+                        rows: if prefix { None } else { Some(rows) },
+                        prompt: false,
+                        propose: r.depth > 0,
+                        offered,
+                    });
+                    pending = r.follow[rows.len() - 1];
+                    self.lanes.get_mut(&(stream as usize)).unwrap().rows = true;
+                }
+                None => {
+                    let lane = *self.lanes.get(&(stream as usize)).unwrap();
+                    if lane.owed_n > 0 {
+                        self.pay_debt(stream, true)?;
+                    }
+                    let tok = self.first_token(r)?;
+                    firsts[i] = tok;
+                    pending = tok;
+                    // Safety: the caller passes a live stream.
+                    let last = unsafe { (*stream).prompt_len as u64 - 1 };
+                    if lane.warmed_last {
+                        self.lanes.get_mut(&(stream as usize)).unwrap().warmed_last = false;
+                        self.lanes.get_mut(&(stream as usize)).unwrap().rows = true;
+                        warmed_first = true;
+                    } else if u64::from(unsafe { (*stream).cached }) <= last
+                        && r.depth == 0
+                        && lazy > 0
+                    {
+                        let lane = self.lanes.get_mut(&(stream as usize)).unwrap();
+                        lane.owed_from = last;
+                        lane.owed_follow[0] = tok;
+                        lane.owed_n = 1;
+                        lane.rows = true;
+                    } else if u64::from(unsafe { (*stream).cached }) <= last {
+                        let taps = self.drafter.taps();
+                        let f = self.target.features(stream, taps, last, 1)?;
+                        absorbs.push(Absorb {
+                            stream,
+                            features: f,
+                            start: last,
+                            follow: &[],
+                            rows: None,
+                            prompt: false,
+                            propose: r.depth > 0,
+                            offered: 0,
+                        });
+                        self.lanes.get_mut(&(stream as usize)).unwrap().rows = true;
+                    }
+                }
+            }
+            if r.depth == 0 {
+                continue;
+            }
+            let lane = *self.lanes.get(&(stream as usize)).unwrap();
+            if !lane.rows {
+                // nothing to draft from yet: fillers this round, the drafter
+                // from the next
+                self.lanes.get_mut(&(stream as usize)).unwrap().filler = r.depth;
+                continue;
+            }
+            // Safety: the caller passes a live stream.
+            let s_ref = unsafe { &*stream };
+            holds.push(Hold {
+                stream,
+                pending,
+                position: r.position,
+                depth: r.depth,
+                plan: r.plan,
+                lanes: r.lanes.map(|x| x as *const _),
+                tokens: &s_ref.context,
+                // the engine's Sampling has no bridge to the lanes one yet
+                sampling: None,
+            });
+        }
+        if warmed_first && absorbs.is_empty() && !holds.is_empty() {
+            return self.drafter.hold(&holds);
+        }
+        if !absorbs.is_empty() {
+            self.drafter.absorb(&absorbs)?;
+        }
+        if !holds.is_empty() {
+            self.drafter.hold(&holds)?;
+        }
+        Ok(())
+    }
+
+    /// A request's prompt-last token: read back from the target, or the value
+    /// it was given.
+    ///
+    /// Upstream: `drafted.zig:423  fn firstToken`.
+    fn first_token(&mut self, r: &DraftRequest<'_, '_>) -> Result<u32, Error> {
+        let Some(feed) = r.first else {
+            return Err(Error::NoFirstToken);
+        };
+        match feed {
+            Feed::Handle(h) => self.target.read(h),
+            Feed::Value(v) => Ok(v),
+        }
+    }
+
+    /// The owed rows, oldest first, ahead of this round's: one view of the
+    /// target's features (at most `OWED_MAX` rows).
+    ///
+    /// Upstream: `drafted.zig:432  fn payDebt`.
+    fn pay_debt(&mut self, s: *mut Stream<'_>, contiguous: bool) -> Result<(), Error> {
+        if !contiguous {
+            return Err(Error::OwedRowsNotContiguous);
+        }
+        let lane = *self.lanes.get(&(s as usize)).unwrap();
+        let taps = self.drafter.taps();
+        let f = self
+            .target
+            .features(s, taps, lane.owed_from, lane.owed_n)?;
+        self.drafter.absorb(&[Absorb {
+            stream: s,
+            features: f,
+            start: lane.owed_from,
+            follow: &lane.owed_follow[..lane.owed_n as usize],
+            rows: None,
+            prompt: false,
+            propose: true,
+            offered: 0,
+        }])?;
+        self.lanes.get_mut(&(s as usize)).unwrap().owed_n = 0;
+        Ok(())
+    }
+
+    /// A stream another driver decoded on the drafter's own state (a lone
+    /// driver): the next draft absorbs and holds.
+    ///
+    /// Upstream: `drafted.zig:457  pub fn adopt`.
+    ///
+    /// # Errors
+    /// The drafter's open refusal.
+    pub fn adopt(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        if !self.lanes.contains_key(&(s as usize)) {
+            self.drafter.open(s)?;
+        }
+        self.lanes.insert(s as usize, Lane {
+            rows: true,
+            ..Lane::default()
+        });
+        Ok(())
+    }
+}
+
+impl<'a> Backend for Drafted<'a> {
+    /// The target's prompt pass, then the drafter absorbs its rows but the
+    /// last.
+    ///
+    /// Upstream: `drafted.zig:178  fn prefill`.
+    fn prefill(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        self.target.prefill(s)?;
+        // Safety: the caller passes a live stream.
+        let s_ref = unsafe { &*s };
+        if !s_ref.drafts {
+            return Ok(());
+        }
+        // before open: a stream opened is always one the wrapper releases
+        self.drafter.open(s)?;
+        self.lanes.insert(s as usize, Lane::default());
+        let ids_len = s_ref.prompt().len();
+        let from = Drafted::pass_from(s_ref) as usize;
+        if ids_len < from + 2 || !Drafted::drafting(s_ref) || self.restored(s_ref) {
+            return Ok(());
+        }
+        self.absorb_prompt(s, from as u64, ids_len as u64 - 1)
+    }
+
+    fn first(&mut self, s: *mut Stream<'_>, position: u64) -> Result<u64, Error> {
+        self.target.first(s, position)
+    }
+
+    fn first_row(&mut self, s: *mut Stream<'_>) -> Result<LogprobRow, Error> {
+        self.target.first_row(s)
+    }
+
+    fn queue(&mut self, s: *mut Stream<'_>, feed: Feed, position: u64) -> Result<u64, Error> {
+        self.target.queue(s, feed, position)
+    }
+
+    fn read(&mut self, handle: u64) -> Result<u32, Error> {
+        self.target.read(handle)
+    }
+
+    /// Held drafts reach the target as host tokens, all streams read back in
+    /// one call (fillers: the pending token).
+    ///
+    /// Upstream: `drafted.zig:283  fn verify`.
+    // The cast below shortens the stream's lifetime to the window's.
+    #[expect(clippy::unnecessary_cast, reason = "shortens the stream lifetime to the window's")]
+    fn verify(&mut self, windows: &[Window<'_>], out: &mut [Verified<'_>]) -> Result<(), Error> {
+        // a window carrying the stream's grown tree: how many nodes it offers
+        for w in windows {
+            if let Some(lane) = self.lanes.get_mut(&(w.stream as usize)) {
+                let Some(head) = lane.tree_first else {
+                    continue;
+                };
+                lane.offered = if w.held == 0 && !w.tokens.is_empty() && w.tokens[0] == head {
+                    w.tokens.len() as u32
+                } else {
+                    0
+                };
+                lane.tree_first = None;
+            }
+        }
+        let mut total: usize = 0;
+        let mut through = self.held_on_target;
+        for w in windows {
+            if w.held > 0 && !w.tokens.is_empty() {
+                return Err(Error::MixedDrafts);
+            }
+            total += w.held as usize;
+            if through && w.held > 0 {
+                let Some(lane) = self.lanes.get(&(w.stream as usize)) else {
+                    return Err(Error::NotDrafting);
+                };
+                if lane.filler > 0 {
+                    through = false;
+                }
+            }
+        }
+        self.last_streams.clear();
+        self.last_streams
+            .extend(windows.iter().map(|w| w.stream as usize));
+        if total == 0 || through {
+            return self.target.verify(windows, out);
+        }
+        // a window's held drafts become host tokens: fill them, read them all
+        // back in one call, then verify the windows that carry them
+        let mut tokens = vec![0u32; total];
+        let mut streams: Vec<*mut Stream<'_>> = Vec::new();
+        let mut ranges: Vec<(usize, Option<(usize, usize)>)> = Vec::new();
+        let mut at = 0usize;
+        for (i, w) in windows.iter().enumerate() {
+            if w.held == 0 {
+                continue;
+            }
+            let Some(lane) = self.lanes.get(&(w.stream as usize)) else {
+                return Err(Error::NotDrafting);
+            };
+            let filler = lane.filler;
+            let start = at;
+            at += w.held as usize;
+            if filler > 0 {
+                for slot in &mut tokens[start..start + w.held as usize] {
+                    *slot = w.pending;
+                }
+                if let Some(l) = self.lanes.get_mut(&(w.stream as usize)) {
+                    l.filler = 0;
+                }
+                ranges.push((i, Some((start, start + w.held as usize))));
+                continue;
+            }
+            streams.push(w.stream);
+            ranges.push((i, Some((start, start + w.held as usize))));
+        }
+        if !streams.is_empty() {
+            let mut rest = tokens.as_mut_slice();
+            let mut last = 0usize;
+            let mut outs: Vec<&mut [u32]> = Vec::with_capacity(streams.len());
+            for (_, range) in &ranges {
+                let Some((start, end)) = *range else { continue };
+                let (_, tail) = rest.split_at_mut(start - last);
+                let (part, tail) = tail.split_at_mut(end - start);
+                outs.push(part);
+                rest = tail;
+                last = end;
+            }
+            self.drafter.held(&streams, &mut outs)?;
+        }
+        let mut swapped: HashMap<usize, (usize, usize)> = HashMap::new();
+        for (i, range) in &ranges {
+            if let Some(r) = *range {
+                swapped.insert(*i, r);
+            }
+        }
+        // every window's borrowed parts from local buffers, so no window
+        // outlives the borrow it was built from
+        let mut kept = Vec::new();
+        let mut kept_ranges: HashMap<usize, (usize, usize)> = HashMap::new();
+        let mut parent_buf: Vec<i32> = Vec::new();
+        let mut parent_ranges: HashMap<usize, Option<(usize, usize)>> = HashMap::new();
+        let mut position_buf: Vec<u64> = Vec::new();
+        let mut position_ranges: HashMap<usize, (usize, usize)> = HashMap::new();
+        for (i, w) in windows.iter().enumerate() {
+            if !swapped.contains_key(&i) {
+                let start = kept.len();
+                kept.extend_from_slice(w.tokens);
+                kept_ranges.insert(i, (start, kept.len()));
+            }
+            let pr = w.parents.map(|ps| {
+                let start = parent_buf.len();
+                parent_buf.extend_from_slice(ps);
+                (start, parent_buf.len())
+            });
+            parent_ranges.insert(i, pr);
+            let start = position_buf.len();
+            position_buf.extend_from_slice(w.positions);
+            position_ranges.insert(i, (start, position_buf.len()));
+        }
+        // Declared after the buffers it borrows, so it drops first.
+        let mut local: Vec<Window<'_>> = Vec::with_capacity(windows.len());
+        for (i, w) in windows.iter().enumerate() {
+            let tokens_here = match swapped.get(&i) {
+                Some((start, end)) => &tokens[*start..*end],
+                None => {
+                    let (start, end) = kept_ranges[&i];
+                    &kept[start..end]
+                }
+            };
+            let (pa, pb) = position_ranges[&i];
+            local.push(Window {
+                stream: w.stream as *mut Stream<'_>,
+                pending: w.pending,
+                held: if swapped.contains_key(&i) { 0 } else { w.held },
+                tokens: tokens_here,
+                parents: parent_ranges[&i].map(|(a, b)| &parent_buf[a..b]),
+                positions: &position_buf[pa..pb],
+                early: w.early,
+            });
+        }
+        self.target.verify(&local, out)
+    }
+
+    /// The target keeps from the windows it verified, position for position.
+    ///
+    /// Upstream: `drafted.zig:336  fn keep`.
+    fn keep(&mut self, windows: &[Window<'_>], paths: &[&[u32]]) -> Result<(), Error> {
+        if windows.len() != self.last_streams.len() {
+            return Err(Error::WindowMismatch);
+        }
+        for (w, v) in windows.iter().zip(self.last_streams.iter()) {
+            if w.stream as usize != *v {
+                return Err(Error::WindowMismatch);
+            }
+        }
+        self.target.keep(windows, paths)
+    }
+
+    fn draft(&mut self, requests: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+        self.draft_requests(requests)
+    }
+
+    fn release(&mut self, s: *mut Stream<'_>) {
+        self.drop_stream(s);
+    }
+
+    fn unspeculate(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        self.target.unspeculate(s)
+    }
+
+    fn probabilities(&mut self, _s: *mut Stream<'_>, _out: &mut [f64]) -> Result<bool, Error> {
+        Ok(false)
+    }
+
+    fn tree(&mut self, _s: *mut Stream<'_>) -> Result<Option<Held>, Error> {
+        Ok(None)
+    }
+
+    fn alternatives(
+        &mut self,
+        _s: *mut Stream<'_>,
+        _out: &mut [Alternative],
+    ) -> Result<usize, Error> {
+        Ok(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{Dtype, Space};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    /// Counters the mock target and drafter share with the walk.
+    #[derive(Clone, Default)]
+    struct Counts {
+        absorbs: Rc<Cell<u32>>,
+        holds: Rc<Cell<u32>>,
+    }
+
+    /// A target that does nothing but hand out a feature view.
+    struct MockTarget(#[expect(dead_code, reason = "the counters are read through their clones")] Counts);
+
+    impl Backend for MockTarget {
+        fn prefill(&mut self, _s: *mut Stream<'_>) -> Result<(), Error> {
+            Ok(())
+        }
+        fn first(&mut self, _s: *mut Stream<'_>, _position: u64) -> Result<u64, Error> {
+            Ok(0)
+        }
+        fn queue(
+            &mut self,
+            _s: *mut Stream<'_>,
+            _feed: Feed,
+            _position: u64,
+        ) -> Result<u64, Error> {
+            Ok(0)
+        }
+        fn read(&mut self, _handle: u64) -> Result<u32, Error> {
+            Ok(7)
+        }
+        fn verify(&mut self, _w: &[Window<'_>], _out: &mut [Verified<'_>]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn keep(&mut self, _w: &[Window<'_>], _paths: &[&[u32]]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn draft(&mut self, _r: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn release(&mut self, _s: *mut Stream<'_>) {}
+        fn prepare_features(&mut self, _taps: &[u32]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn features(
+            &mut self,
+            _s: *mut Stream<'_>,
+            _taps: &[u32],
+            _start: u64,
+            rows: u32,
+        ) -> Result<Features, Error> {
+            Ok(Features {
+                space: Space::Host,
+                dtype: Dtype::U32,
+                buffer: 0,
+                offset: 0,
+                rows,
+                row_bytes: 4,
+                device: 0,
+                ready: None,
+            })
+        }
+    }
+
+    /// A drafter that counts the absorb and hold calls it gets.
+    struct MockDrafter(Counts);
+
+    impl Drafter for MockDrafter {
+        fn taps(&self) -> &[u32] {
+            &[0]
+        }
+        fn facts(&self) -> crate::drafter::Facts<'_> {
+            crate::drafter::Facts {
+                depth: 2,
+                step_ms: 0.5,
+                ..Default::default()
+            }
+        }
+        fn open(&mut self, _s: *mut Stream<'_>) -> Result<(), Error> {
+            Ok(())
+        }
+        fn absorb(&mut self, _items: &[Absorb<'_, '_>]) -> Result<(), Error> {
+            self.0.absorbs.set(self.0.absorbs.get() + 1);
+            Ok(())
+        }
+        fn hold(&mut self, _items: &[Hold<'_, '_>]) -> Result<(), Error> {
+            self.0.holds.set(self.0.holds.get() + 1);
+            Ok(())
+        }
+        fn hold_legacy(&mut self, items: &[Hold<'_, '_>]) -> Result<(), Error> {
+            self.hold(items)
+        }
+        fn held(&mut self, _streams: &[*mut Stream<'_>], _out: &mut [&mut [u32]]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn release(&mut self, _s: *mut Stream<'_>) {}
+    }
+
+    /// A prompt absorbs its rows but the last at prefill, and a draft absorbs
+    /// the pending row and then holds (the port splits the round upstream fuses).
+    #[test]
+    fn prefill_absorbs_the_prompt_and_a_draft_absorbs_then_holds() {
+        let counts = Counts::default();
+        let mut x = Drafted::init(
+            Box::new(MockTarget(counts.clone())),
+            Box::new(MockDrafter(counts.clone())),
+        )
+        .unwrap();
+        let mut s = Stream::init(crate::stream::Spec::new("dr", &[10, 20, 30, 40], 4));
+        let sp = &mut s as *mut Stream<'_>;
+        x.prefill(sp).unwrap();
+        assert_eq!(counts.absorbs.get(), 1);
+        let mut req = DraftRequest::new(sp, &[], 4, 5, 2);
+        req.first = Some(Feed::Value(50));
+        x.draft(std::slice::from_ref(&req)).unwrap();
+        assert_eq!(counts.absorbs.get(), 2);
+        assert_eq!(counts.holds.get(), 1);
+        x.release(sp);
+    }
+}
