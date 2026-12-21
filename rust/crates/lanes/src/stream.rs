@@ -613,7 +613,7 @@ impl<'a> Stream<'a> {
                 self.reason = Reason::Stop;
             } else if let Some(period) = fire {
                 self.loop_period = Some(period);
-                if self.emitted().len() >= self.max_new as usize {
+                if self.budget_left() <= 0 {
                     self.finished = true;
                     self.reason = Reason::Length;
                 } else if self.think_close.is_empty() {
@@ -625,7 +625,7 @@ impl<'a> Stream<'a> {
                     self.force.extend_from_slice(self.think_close);
                 }
                 break;
-            } else if self.emitted().len() >= self.max_new as usize {
+            } else if self.budget_left() <= 0 {
                 self.finished = true;
                 self.reason = Reason::Length;
             }
