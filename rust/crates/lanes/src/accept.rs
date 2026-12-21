@@ -72,6 +72,7 @@ pub fn accept_path(tokens: &[u32], parents: &[i32], picks: &[u32]) -> Vec<u32> {
 }
 
 /// Upstream: `accept.zig:59  pub const Tree`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tree {
     pub tokens: Vec<u32>,
     pub parents: Vec<i32>,
