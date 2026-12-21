@@ -8465,3 +8465,9 @@ Gate: lanes 189 / 0, workspace 3306 / 0, strict all-target clippy clean, check c
 `core/lanes/stream_test.zig` → `crates/lanes/tests/stream_test.rs`: all three walks -- commit stopping at EOS and at length (leaving the emitted prefix and a stop reason), a logprob stream landing one row a token and refusing tokens without rows, and `answer_max` limiting the reply after the think block (the reasoning itself uncounted, `budget_left` reporting the post-think allowance and the length reason once it is spent). The walk caught that `commit` compared the emitted length to `max_new` directly instead of upstream's `budgetLeft() <= 0`, so the answer clamp never cut; both checks now go through `budget_left`.
 
 Gate: lanes 189 / 0 plus the integration walks, workspace 3309 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-ninety-sixth tranche of the synced census -- the optional backend entries)
+
+`core/lanes/backend.zig`'s optional vtable entries → the `Backend` trait in `crates/lanes/src/backend.rs`: **`prefill_step`**, **`cancel_prefill`**, **`prefill_many`**, **`many_rows`**, **`grow`**, **`draft_capacity`**, **`held`**, **`prompt_held`**, **`embedding`** and **`readout_finish`**, each with upstream's null-pointer default (a refusal, no work, or zero). One walk pins the defaults on the minimal backend.
+
+Gate: lanes 190 / 0, workspace 3309 / 0, strict all-target clippy clean, check clean, doc clean.
