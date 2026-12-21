@@ -8495,3 +8495,9 @@ Gate: core 985 / 0, workspace 3312 / 0, strict all-target clippy clean, check cl
 `core/checkpoint_read_ahead.zig`'s reader half → `crates/core/src/checkpoint_read_ahead.rs`: the checked load-time reader over the prefetch spans -- the opt-in TF_LOAD_PREFETCH counts, the shared work with a preallocated buffer a reader, the first failure recorded with its file and reason, the `Problem` it reports, `check` waiting and returning the bytes read (or the named refusal), and `checkpoint` opening a prefix's read-ahead over `Checkpoint` + `Keep`. Two walks are mirrored (the opt-in rules, and a missing file as a named problem beside a real file's counted bytes). The pack walk follows once a family pack-index type exists.
 
 Gate: core 987 / 0, workspace 3314 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-ninety-seventh tranche of the synced census -- the h3 read-ahead)
+
+`families/h3/read_ahead.zig` → `crates/h3/src/read_ahead.rs`: the weight bytes read into the page cache before the GPU or a loader faults their mapping, through core's checked reader -- the span alias, the TF_LOAD_PREFETCH reader count (none: nothing read), each span cut into 8 MiB pieces, and the checked read that fails on a short or missing file. Its walk is mirrored (a span crossing a piece boundary across two files, the empty span, and the short and missing refusals). This completes the read-ahead chain on the Linux side; the pack walk still waits on a family pack-index type.
+
+Gate: h3 122 / 0 (27 lib + the walks), workspace 3315 / 0, strict all-target clippy clean, check clean, doc clean.
