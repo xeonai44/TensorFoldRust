@@ -8501,3 +8501,9 @@ Gate: core 987 / 0, workspace 3314 / 0, strict all-target clippy clean, check cl
 `families/h3/read_ahead.zig` → `crates/h3/src/read_ahead.rs`: the weight bytes read into the page cache before the GPU or a loader faults their mapping, through core's checked reader -- the span alias, the TF_LOAD_PREFETCH reader count (none: nothing read), each span cut into 8 MiB pieces, and the checked read that fails on a short or missing file. Its walk is mirrored (a span crossing a piece boundary across two files, the empty span, and the short and missing refusals). This completes the read-ahead chain on the Linux side; the pack walk still waits on a family pack-index type.
 
 Gate: h3 122 / 0 (27 lib + the walks), workspace 3315 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, one-thousand-and-hundred-and-ninety-eighth tranche of the synced census -- the loop stop and the prompt cuts)
+
+`server/loop_stop.zig` → `crates/server/src/loop_stop.rs`: the loop-guard stop's finish reason (`content_filter`), its error code (`reasoning_loop`), and the OpenAI-shaped error body naming the repeated cycle and the `--loop-guard-stop` flag. `core/prompt_cuts.zig` → `crates/lanes/src/prompt_cuts.rs` (beside the ported `cache_modes`): the chunk start at or before a position, and the whole-chunk end of a pass from its last start, span edges or the pass start. Both have a port-added walk (upstream has none).
+
+Gate: workspace 3317 / 0 (the loop-stop and prompt-cuts walks included), strict all-target clippy clean, check clean, doc clean.

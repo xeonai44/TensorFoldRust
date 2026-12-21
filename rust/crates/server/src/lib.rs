@@ -62,6 +62,7 @@ pub mod json;
 pub mod json_parse;
 pub mod log;
 pub mod json_write;
+pub mod loop_stop;
 pub mod logprobs;
 pub mod pyrepr;
 pub mod responses;
