@@ -1013,3 +1013,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** `atomic_file::ShardWrite` carries the `io::Error` itself (Display prints "ShardWrite (<cause>)", `source()` returns it); no thread-local `causeName` is ported. `discard_stale` parses upstream's `<file>.tmp.<pid>.<serial>` names and removes one only when `libc::kill(pid, 0)` fails with ESRCH; non-Unix hosts keep stale temporaries (no portable pid probe). `shard_edit`'s hand-rolled `path.tmp` writer becomes `atomic_file::replace`, upstream's `const writeFile = atomic_file.replace` (shard_edit.zig:219).
 
 **Consequences:** The failure's cause travels with the result and survives across threads; callers format it their own way instead of reading a global. The seven walks cover the stage/commit round trip, unique names, the private mode, a failed commit's cleanup, replace, the stale rules and the name parser. `O_NOFOLLOW` rides `custom_flags(libc::O_NOFOLLOW)` on Unix; CLOEXEC is Rust's default for opened files.
+
+## ADR-069: The mesh shard lives in the cluster crate
+
+**Context:** `fabric/mesh/shard.zig` cuts a tensor by `cluster/canon.zig`'s `partition` and `cover`. The port keeps `canon` in `tensorfold-cluster`, and cluster already depends on `tensorfold-fabric` (the mesh types, the exactness suite). Putting shard in fabric would need fabric → cluster, a dependency cycle.
+
+**Decision:** `mesh_shard` is a module of `tensorfold-cluster`, beside `canon`, importing `tensorfold_fabric::mesh::Group`. The map records the destination, and the module's header says why.
+
+**Consequences:** The workspace graph stays acyclic and shard reuses the exact `canon` arithmetic it is defined over; the cost is that one upstream `fabric/mesh` file lives in another crate, which the map names explicitly.
