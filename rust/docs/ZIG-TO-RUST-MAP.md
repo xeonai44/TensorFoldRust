@@ -8738,3 +8738,9 @@ Gate: core 1057 / 0, workspace 3392 / 0, strict all-target clippy clean, check c
 `core/joint_schema/tensors.zig` → `crates/core/src/joint_schema/tensors.rs`: the head's weights tree over a leaf type -- the generic **`LinearOf`**/**`NormOf`/**`AttentionOf`**/**`EvidenceOf`**/**`DecoderOf`**/**`WeightsOf`** with their Tensor aliases, **`count`** (22 + 14 an evidence layer + 18 a decoder layer), **`fill`**/**`fill_of`** (every safetensors name in order with its exact shape, through the **`Source`** trait the mapped file or a listing serves), and **`Listing`** (names and shapes kept, a zero-length tensor out). Upstream's walk is mirrored: Clef-Flash's 122 unique names and eight spot shapes.
 
 Gate: core 1058 / 0, workspace 3393 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-thirty-third tranche of the synced census -- the joint head loads)
+
+`core/joint_schema/{tiny,load}.zig` → `crates/core/src/joint_schema/{tiny,load}.rs`: the tiny golden head -- the counter streams (**`splitmix64`**, **`fnv1a`**, the **`Recipe`** grid, the name-and-shape **`recipe`**, the scalar overrides, the BF16 **`bits`**, the hidden rows, the output table and the ids) and the checkpoint writer with its **`Edit`**s (drop, extra, dtype, shape, config) -- and the loader -- **`CONFIG_FILE`**/**`WEIGHTS_FILE`**, the **`Head`** mapped once with its weights, the flat **`Error`**, **`open`** (the config parsed, the file mapped and parsed as the unbounded view, `problem` naming each refusal) and **`check`** (every tensor by name, dtype and shape through the file source, a surplus tensor named against the listing). Upstream's two loader walks are mirrored (the generated head loads with 122 tensors; ten malformed heads refuse by name), the release walk gated by `TF_CLEF_DIR`, plus a port-added walk of the generator's streams.
+
+Gate: core 1062 / 0, workspace 3397 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -8,4 +8,6 @@
 pub use config::{Config, Problem};
 
 pub mod config;
+pub mod load;
 pub mod tensors;
+pub mod tiny;
