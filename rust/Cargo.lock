@@ -2207,6 +2207,7 @@ dependencies = [
  "sha2",
  "tensorfold-core",
  "tensorfold-engine",
+ "tensorfold-uocr",
  "tokenizers",
  "tokio",
  "tokio-stream",
