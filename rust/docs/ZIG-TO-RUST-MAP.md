@@ -8868,3 +8868,9 @@ Gate: core 1092 / 0, workspace 3438 / 0, strict all-target clippy clean, check c
 `sessions/store.zig`'s plain types → `crates/core/src/session_store.rs`: **`Policy`** with upstream's defaults (the RAM tier's bytes, the optional chat and resident caps, prefix parking, covered-entry skipping, delta parks, async I/O), **`Hit`** (an entry's id, RAM residency and position) and **`Stats`** (the saves, duplicates, RAM and disk hits, parks and deltas, drops, chat evictions and times). A port-added walk pins the defaults. **`Bounded`**, **`Extra`** and the **`Store`** follow.
 
 Gate: core 1093 / 0, workspace 3439 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-fifty-fifth tranche of the synced census -- the store's bounded state and entry)
+
+`sessions/store.zig`'s `Bounded` and `Extra` → `crates/core/src/session_store.rs`: **`Bounded`** as the port's trait (a bounded state's byte count, its park blobs owned by the caller, its release, and the optional logical bytes for split-rank parking), **`BoundedError`**, and **`Extra`** (a RAM entry's pool pages, bounded state, file flag, used bytes, origin, covered flag, kind, unsettled job id, and chain ends), defaulting its chain ends to none. A port-added walk covers a fake bounded state through the trait and the entry's defaults.
+
+Gate: core 1094 / 0, workspace 3440 / 0, strict all-target clippy clean, check clean, doc clean.
