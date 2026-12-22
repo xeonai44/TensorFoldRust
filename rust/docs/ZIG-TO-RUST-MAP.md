@@ -8678,3 +8678,9 @@ Gate: workspace 3347 / 0, strict all-target clippy clean, check clean, doc clean
 `families/uocr/chat.zig` → `crates/uocr/src/chat.rs` (the model type and the embedded chat template, copied byte-identically from `chat_template.jinja`) and `server/hf_text_parse.zig` → `crates/server/src/hf_text_parse.rs`: **`builtIn`** -- Nemotron Parse's template replaces the checkpoint's, Unlimited-OCR-2's fills in only when the checkpoint ships none, everything else keeps its own. `hf_text_parse.zig`'s eight-case walk is mirrored (the two templates embedded byte-identically from upstream's fixture files).
 
 Gate: workspace 3348 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-twenty-third tranche of the synced census -- the header-only admission)
+
+`core/safetensors.zig`'s `Metadata` → `crates/safetensors/src/safetensors.rs` and `core/checkpoint_weights.zig` → `crates/core/src/checkpoint_weights.rs`: **`Metadata::read`** (the length prefix and header alone, every range checked against the file, the size re-read after) and **`visionTensor`** (the seven families' tower/projector prefixes) with **`count`** (each shard's tensor bytes from its header, one header at a time, a repeated name each time; the save guard first, an overflow refused). The port's dimension rule was reconciled with upstream's on the way: a zero-sized dimension is legal (`uint(d)`, safetensors.zig:115-117), where the port had refused it. The portable upstream walks are mirrored (mixed shards against the mapped checkpoint, the repeated name, the RADIO exclusion, the tower prefix table, the short/oversized/short-payload/overlap refusals); the allocation-failure, read-probe and mmap-fallback halves have no Rust counterpart.
+
+Gate: safetensors 9 / 0, core 1045 / 0, workspace 3353 / 0, strict all-target clippy clean, check clean, doc clean.
