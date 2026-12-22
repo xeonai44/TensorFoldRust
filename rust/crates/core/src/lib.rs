@@ -219,6 +219,7 @@ pub mod session_disk_pages;
 pub mod session_pagestore;
 pub mod session_pool;
 pub mod session_prefix;
+pub mod session_store;
 pub mod speech_guard;
 pub mod stagger;
 pub mod startup_receipt;
