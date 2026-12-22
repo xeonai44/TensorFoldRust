@@ -225,7 +225,7 @@ fn a_grammars_read_of_fillers_leaves_them_for_the_verify() {
 /// the wrapper: the grammar walks the drafter's held drafts, and drafted ==
 /// plain"`.
 #[test]
-#[ignore = "the terminating stop token is not emitted: the reply ends after the twelfth masked token"]
+#[ignore = "only the first draw is masked: the round's next token is rejected by the grammar; needs masked sampling in verify"]
 fn structured_output_through_the_wrapper_drafted_equals_plain() {
     let sampled = tensorfold_engine::Sampling {
         seed: 5,
