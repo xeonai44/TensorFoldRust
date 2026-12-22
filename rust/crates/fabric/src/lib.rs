@@ -44,7 +44,10 @@ pub mod stage_plan;
 pub mod stage_ring;
 pub mod stage_secret;
 pub mod step_header;
+pub mod step_message;
 pub mod step_section;
+#[cfg(test)]
+pub(crate) mod step_fixtures;
 pub mod tp;
 pub mod tp_gpu_cli;
 pub mod verbs;

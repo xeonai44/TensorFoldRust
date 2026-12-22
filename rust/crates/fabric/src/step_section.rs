@@ -19,6 +19,25 @@ pub enum Id {
     Family = 15,
 }
 
+impl Id {
+    /// The id for a stored byte, None when unknown (`std.enums.fromInt` in
+    /// the message's walk).
+    pub fn of(code: u8) -> Option<Id> {
+        match code {
+            1 => Some(Id::Streams),
+            2 => Some(Id::Tokens),
+            3 => Some(Id::Cuts),
+            4 => Some(Id::Sampling),
+            5 => Some(Id::Pages),
+            6 => Some(Id::Copies),
+            7 => Some(Id::Snapshots),
+            8 => Some(Id::Rows),
+            15 => Some(Id::Family),
+            _ => None,
+        }
+    }
+}
+
 /// The prefix: `id` u8, `version` u8, reserved u16, `count` u32.
 pub const PREFIX: usize = 8;
 pub const VERSION: u8 = 1;
@@ -45,14 +64,20 @@ pub enum Op {
 }
 
 impl Op {
-    fn of(code: u8) -> Op {
+    /// The op for a stored byte, None when unknown (the message's admission).
+    pub fn try_of(code: u8) -> Option<Op> {
         match code {
-            1 => Op::Open,
-            2 => Op::Continue,
-            3 => Op::Close,
-            4 => Op::Cancel,
-            _ => Op::Resume,
+            1 => Some(Op::Open),
+            2 => Some(Op::Continue),
+            3 => Some(Op::Close),
+            4 => Some(Op::Cancel),
+            5 => Some(Op::Resume),
+            _ => None,
         }
+    }
+
+    fn of(code: u8) -> Op {
+        Self::try_of(code).unwrap_or(Op::Resume)
     }
 }
 
@@ -131,6 +156,18 @@ pub enum SnapOp {
     Drop = 1,
     Restore = 2,
     Save = 3,
+}
+
+impl SnapOp {
+    /// The op for a stored byte, None when unknown (the message's admission).
+    pub fn try_of(code: u8) -> Option<SnapOp> {
+        match code {
+            1 => Some(SnapOp::Drop),
+            2 => Some(SnapOp::Restore),
+            3 => Some(SnapOp::Save),
+            _ => None,
+        }
+    }
 }
 
 /// A kept state (upstream section.zig:64 Snapshot).
