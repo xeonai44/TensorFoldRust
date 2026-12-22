@@ -212,6 +212,12 @@ pub enum Error {
     HasDependents,
     /// A lane job refused.
     Lane(crate::session_lanes::OpError),
+    /// The file belongs to another model, rank, world or compatibility set.
+    Foreign,
+    /// The file is another session format version.
+    UnsupportedSessionVersion,
+    /// A chunk digest does not match the header.
+    ChecksumMismatch,
 }
 
 impl std::fmt::Display for Error {
@@ -228,6 +234,9 @@ impl std::fmt::Display for Error {
             Error::Truncated => f.write_str("Truncated"),
             Error::HasDependents => f.write_str("HasDependents"),
             Error::Lane(e) => write!(f, "{e}"),
+            Error::Foreign => f.write_str("Foreign"),
+            Error::UnsupportedSessionVersion => f.write_str("UnsupportedSessionVersion"),
+            Error::ChecksumMismatch => f.write_str("ChecksumMismatch"),
         }
     }
 }
@@ -595,7 +604,10 @@ impl Disk<'_> {
                 pread_all(fd, &mut buf[4096..whole], 4096)
                     .map_err(|e| Error::Io(std::io::Error::other(e)))?;
             }
-            Layout::decode(&buf[..whole], self.staging.size() as u64).map_err(|_| Error::BadHeader)
+            Layout::decode(&buf[..whole], self.staging.size() as u64).map_err(|e| match e {
+                format::Error::UnsupportedSessionVersion => Error::UnsupportedSessionVersion,
+                _ => Error::BadHeader,
+            })
         })();
         self.staging.put(hb);
         result
@@ -905,6 +917,209 @@ fn drain(
     Ok(())
 }
 
+
+/// A valid file found on restart: its header, size and verified ids (tokens
+/// [first_page x page, pos), owned).
+///
+/// Upstream: `disk.zig:433  pub const Found`.
+#[derive(Clone, Debug)]
+pub struct Found {
+    pub head: Head,
+    pub size: u64,
+    pub mtime: i64,
+    pub ids: Vec<i32>,
+}
+
+/// What a restart scan does with a file it cannot index: another format
+/// version stays on disk, damage is deleted.
+///
+/// Upstream: `disk_refuse.zig:5  pub fn refused`.
+fn refused(d: &mut Disk<'_>, name: &str, err: &Error) {
+    if matches!(err, Error::UnsupportedSessionVersion) {
+        d.stats.old_format += 1;
+        return;
+    }
+    d.stats.bad += 1;
+    let _ = std::fs::remove_file(d.dir.path().join(name));
+}
+
+impl Disk<'_> {
+    /// Deletes a file without dependents (an error when one stacks on it).
+    ///
+    /// Upstream: `disk.zig:566  pub fn remove`.
+    ///
+    /// # Errors
+    /// [`Error::HasDependents`].
+    pub fn remove(&mut self, key: Digest) -> Result<(), Error> {
+        let Some(&id) = self.by_key.get(&key) else {
+            return Ok(());
+        };
+        let r = self.recs[id as usize];
+        if r.refs > 0 {
+            return Err(Error::HasDependents);
+        }
+        if r.base != NONE {
+            self.recs[r.base as usize].refs -= 1;
+        }
+        self.unlink(id);
+        self.by_key.remove(&key);
+        self.used -= r.charge;
+        self.recs[id as usize].live = false;
+        let _ = std::fs::remove_file(self.dir.path().join(Disk::file_name(key, "tfs")));
+        self.free_recs.push(id);
+        Ok(())
+    }
+
+    /// Deletes least recently used files without dependents while over budget;
+    /// their keys go to `out`.
+    ///
+    /// Upstream: `disk.zig:582  pub fn trim`.
+    ///
+    /// # Errors
+    /// [`Error::HasDependents`] from a removal.
+    pub fn trim(&mut self, out: &mut Vec<Digest>) -> Result<(), Error> {
+        let mut id = self.oldest;
+        while self.used > self.opts.budget && id != NONE {
+            let next = self.recs[id as usize].newer;
+            if self.recs[id as usize].refs == 0 {
+                let key = self.recs[id as usize].key;
+                self.remove(key)?;
+                out.push(key);
+                self.stats.evicted += 1;
+                id = self.oldest; // a removed file may free its base
+                continue;
+            }
+            id = next;
+        }
+        Ok(())
+    }
+
+    /// Indexes the directory on restart: drops `.tmp` and bad files, keeps other
+    /// versions' unread, bases before deltas.
+    ///
+    /// Upstream: `disk.zig:444  pub fn scan`.
+    ///
+    /// # Errors
+    /// The directory's or an index insertion's refusal.
+    pub fn scan(&mut self, out: &mut Vec<Found>) -> Result<(), Error> {
+        let entries = std::fs::read_dir(self.dir.path()).map_err(Error::Io)?;
+        for entry in entries {
+            let entry = entry.map_err(Error::Io)?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".tmp") {
+                let _ = std::fs::remove_file(entry.path());
+                continue;
+            }
+            if !name.ends_with(".tfs") {
+                continue;
+            }
+            match self.found(&name) {
+                Ok(f) => out.push(f),
+                Err(e) => refused(self, &name, &e),
+            }
+        }
+        out.sort_by(|a, b| {
+            a.mtime
+                .cmp(&b.mtime)
+                .then(a.head.first_page.cmp(&b.head.first_page))
+        });
+        let mut i = 0;
+        while i < out.len() {
+            let f = &out[i];
+            let base = if f.head.has_base() { Some(f.head.base) } else { None };
+            let mut bad = base.is_some_and(|b| !self.by_key.contains_key(&b));
+            let charged = match crate::session_disk_charge::charge_head(&f.head, f.size) {
+                Ok(c) => c,
+                Err(_) => {
+                    bad = true;
+                    0
+                }
+            };
+            if bad {
+                self.stats.bad += 1;
+                let _ = std::fs::remove_file(
+                    self.dir.path().join(Disk::file_name(f.head.key, "tfs")),
+                );
+                out.remove(i);
+                continue;
+            }
+            let head = f.head;
+            self.add(
+                head.key,
+                base,
+                head.tag,
+                head.kind,
+                head.pos,
+                head.first_page,
+                head.npages,
+                f.size,
+                charged,
+            )?;
+            i += 1;
+        }
+        Ok(())
+    }
+
+    /// One named file indexed: its header, identity and checked ids.
+    ///
+    /// Upstream: `disk.zig:492  fn found`.
+    ///
+    /// # Errors
+    /// The open's or header's refusal, [`Error::Foreign`] for another model or
+    /// rank, [`Error::Truncated`] under the header's total, or a bad ids segment
+    /// or digest.
+    fn found(&mut self, name: &str) -> Result<Found, Error> {
+        use std::os::fd::AsRawFd;
+        let opened = self.open_file(name, false)?;
+        let fd = opened.file.as_raw_fd();
+        let lay = self.read_head(&opened.file)?;
+        let h = lay.head;
+        if Disk::file_name(h.key, "tfs") != name {
+            return Err(Error::BadHeader);
+        }
+        if h.compat != self.opts.compat || h.rank != self.opts.rank || h.world != self.opts.world {
+            return Err(Error::Foreign);
+        }
+        let md = opened.file.metadata().map_err(Error::Io)?;
+        if md.len() < h.total {
+            return Err(Error::Truncated);
+        }
+        let seg = lay.find(format::SegKind::IDS, b"ids").ok_or(Error::BadHeader)?;
+        let rows = u64::from(h.first_page) * u64::from(h.page);
+        if seg.nbytes % 4 != 0 || h.pos < rows || seg.nbytes / 4 != h.pos - rows {
+            return Err(Error::BadHeader);
+        }
+        let mut ids = vec![0i32; (seg.nbytes / 4) as usize];
+        let sb = self.staging.get();
+        for ci in 0..seg.nchunks {
+            let c = seg.chunk_at(ci);
+            let buf = self.staging.buf(sb);
+            let read = pread_all(fd, &mut buf[..c.span as usize], c.off);
+            let ok = read.is_ok() && {
+                use sha2::{Digest, Sha256};
+                let d: [u8; 32] = Sha256::digest(&buf[..c.data as usize]).into();
+                d == lay.digests[(seg.first_digest + ci) as usize]
+            };
+            if !ok {
+                self.staging.put(sb);
+                return Err(if read.is_err() { Error::Truncated } else { Error::ChecksumMismatch });
+            }
+            let at = ci as usize * seg.chunk as usize / 4;
+            for k in 0..c.data as usize / 4 {
+                ids[at + k] = i32::from_ne_bytes(buf[4 * k..][..4].try_into().expect("4 bytes"));
+            }
+        }
+        self.staging.put(sb);
+        let mtime = md
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as i64)
+            .unwrap_or(0);
+        Ok(Found { head: h, size: md.len(), mtime, ids })
+    }
+}
+
 impl Drop for Disk<'_> {
     fn drop(&mut self) {
         self.lanes.shutdown();
@@ -1138,6 +1353,54 @@ mod index_tests {
         assert!(d
             .read_file(Extent { key: [6; 16], ..ext }, &mut sink, true)
             .is_err());
+        drop(d);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A restart scans the parked files back into the index; a removal and a
+    /// zero budget then unlink them.
+    #[test]
+    fn a_restart_scans_and_the_budget_trims() {
+        let mut store = NoStore;
+        let root = std::env::temp_dir().join(format!("tf-disk-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let mut d = Disk::open(Options { root: &root_text, world: 1, ..Options::default() }).unwrap();
+        for k in [1u8, 2] {
+            let ids = [1i32, 2];
+            let mut src = WriteSrc {
+                key: [k; 16],
+                base: None,
+                tag: 0,
+                kind: 0,
+                page: 256,
+                pos: 2,
+                first_page: 0,
+                npages: 2,
+                ids: &ids,
+                store: &mut store,
+                fence: 0,
+                families: &[],
+                pages: &[],
+                blobs: &[],
+                measure: 0,
+            };
+            d.write_file(&mut src).unwrap();
+        }
+        let mut found = Vec::new();
+        d.scan(&mut found).unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(d.by_key.len(), 2);
+        assert_eq!(found[0].ids, [1, 2]);
+        d.remove([1; 16]).unwrap();
+        assert!(!d.dir.path().join(Disk::file_name([1; 16], "tfs")).exists());
+        d.opts.budget = 0;
+        let mut out = Vec::new();
+        d.trim(&mut out).unwrap();
+        assert_eq!(out, [[2; 16]]);
+        assert!(d.by_key.is_empty());
+        assert_eq!(d.stats.evicted, 1);
+        assert!(!d.dir.path().join(Disk::file_name([2; 16], "tfs")).exists());
         drop(d);
         std::fs::remove_dir_all(&root).unwrap();
     }

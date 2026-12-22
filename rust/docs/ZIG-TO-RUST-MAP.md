@@ -8856,3 +8856,9 @@ Gate: core 1090 / 0; the workspace run passed 3435 of 3436, the one failure the 
 `sessions/disk.zig`'s read pump → `crates/core/src/session_disk.rs`: **`read_file`** (one restore file opened and its header checked against the extent and the sink, the file's size against the header, a job a pool chunk in the owned range or a blob's chunk, the pump keeping staging-1 reads in flight with a digest slot a job, finished reads copied into the restored blobs or drained into the sink's pages, a failed restore's staging given back) and **`drain`** (a checked chunk's owned pages, in batches, written into the sink's family pages). A port-added walk parks an entry and restores its blob, asks without blobs, and refuses a wrong key.
 
 Gate: core 1091 / 0, workspace 3437 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-fifty-third tranche of the synced census -- the NVMe tier's file side)
+
+`sessions/disk.zig`'s file-side index → `crates/core/src/session_disk.rs` (with `disk_refuse.zig`'s policy): **`remove`** (a file without dependents unlinked, its base's refs given back, its record freed), budget **`trim`** (the LRU evicted while over the budget, restarting from the oldest when a base frees), restart **`scan`** (`.tmp` dropped, each `.tfs` indexed or refused by name -- another format kept, damage deleted -- the found files sorted by modification time and first page, a delta without its base or an unreadable charge dropped) and **`found`** (the header, the name's key, the compatibility set and rank, the file's size, the ids segment's extent against the position, each chunk read and digested). `Found` joins the records. The `Disk` is now whole; a port-added walk restarts over two parked files, removes one and trims the other at a zero budget.
+
+Gate: core 1092 / 0, workspace 3438 / 0, strict all-target clippy clean, check clean, doc clean.
