@@ -133,6 +133,8 @@ pub enum Error {
     Grammar(crate::grammar::Error),
     /// A score picked a padding column.
     ProposalPaddingPick,
+    /// A stream's device bytes overflow a usize.
+    StreamSizeOverflow,
     ProposalIdentityMismatch,
     ProposalPlacementUnsupported,
     ProposalPaused,
@@ -186,6 +188,7 @@ impl std::fmt::Display for Error {
             Error::ContextTooLong => f.write_str("the context is too long"),
             Error::Grammar(e) => write!(f, "grammar: {e}"),
             Error::ProposalPaddingPick => f.write_str("ProposalPaddingPick"),
+            Error::StreamSizeOverflow => f.write_str("StreamSizeOverflow"),
             Error::ProposalIdentityMismatch => f.write_str("ProposalIdentityMismatch"),
             Error::ProposalPlacementUnsupported => f.write_str("ProposalPlacementUnsupported"),
             Error::ProposalPaused => f.write_str("ProposalPaused"),
