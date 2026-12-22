@@ -109,6 +109,8 @@ pub mod handover_copy;
 pub mod hybrid_offload;
 pub mod index_rows;
 pub mod memory_api;
+pub mod memory_policy;
+pub mod memory_pressure_linux;
 pub mod myelin;
 pub mod myelin_api;
 pub mod nvfp4_csf32;
