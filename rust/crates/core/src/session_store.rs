@@ -1,7 +1,82 @@
 //! The prompt-session store: RAM entries and their NVMe park.
 //!
-//! Port of `zig/src/sessions/store.zig` (579 lines): this is the plain-types
-//! slice; `Bounded`, `Extra` and the `Store` follow.
+//! Port of `zig/src/sessions/store.zig` (579 lines): this is the types slice;
+//! the `Store` follows.
+
+use crate::session_disk::{OwnedBlob, NONE};
+use crate::session_pool::Origin;
+
+
+/// A slot's bounded state (rings, carries, lookback, taps) as the family
+/// snapshots it: opaque to the store.
+///
+/// Upstream: `store.zig:20  pub const Bounded` (a pointer and vtable; the
+/// port's trait, its blobs owned as upstream allocates them).
+pub trait Bounded {
+    /// Its bytes.
+    fn nbytes(&self) -> u64;
+    /// Host copies of its pieces for a park, owned by the caller.
+    fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError>;
+    /// Give its resources back.
+    fn release(&mut self);
+    /// For split-rank parking; physical residency may differ between ranks.
+    fn logical_bytes(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// Why a bounded state gave no blobs.
+///
+/// Upstream: the vtable's `anyerror`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoundedError(pub String);
+
+impl std::fmt::Display for BoundedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BoundedError {}
+
+/// One RAM entry's own state beside the prefix index's.
+///
+/// Upstream: `store.zig:50  pub const Extra` (its `*Job` is the job's id here,
+/// since the jobs module is not ported yet).
+pub struct Extra {
+    /// RAM: the pool pages it holds, logical [0, npages).
+    pub pages: Vec<u32>,
+    pub bounded: Option<Box<dyn Bounded>>,
+    /// A file with this key is registered on the NVMe tier.
+    pub file: bool,
+    pub used: u64,
+    pub origin: Option<Origin>,
+    /// A newer entry of its chain was parked from RAM: writing this one again
+    /// is redundant.
+    pub covered_by: bool,
+    pub kind: u32,
+    /// An unsettled park of it: the job's id.
+    pub job: Option<u32>,
+    pub older: u32,
+    pub newer: u32,
+}
+
+impl Default for Extra {
+    fn default() -> Self {
+        Extra {
+            pages: Vec::new(),
+            bounded: None,
+            file: false,
+            used: 0,
+            origin: None,
+            covered_by: false,
+            kind: 0,
+            job: None,
+            older: NONE,
+            newer: NONE,
+        }
+    }
+}
 
 /// What the RAM tier and the park policy keep.
 ///
@@ -86,4 +161,39 @@ mod tests {
         assert_eq!(Stats::default(), Stats { saves: 0, dups: 0, hits_ram: 0, hits_disk: 0, parks: 0, delta_parks: 0, drops: 0, covered_drops: 0, chat_evictions: 0, park_ns: 0, restore_ns: 0 });
         assert_eq!(Hit::default(), Hit { id: 0, ram: false, pos: 0 });
     }
+    /// The port adds this walk: a bounded state's bytes, owned blobs and
+    /// release through the trait, and an entry's chain ends start at none.
+    #[test]
+    fn a_bounded_state_and_an_entries_defaults() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct Fake {
+            released: Rc<Cell<u32>>,
+        }
+        impl Bounded for Fake {
+            fn nbytes(&self) -> u64 {
+                12
+            }
+            fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> {
+                Ok(vec![OwnedBlob { name: "taps".into(), bytes: vec![1, 2] }])
+            }
+            fn release(&mut self) {
+                self.released.set(self.released.get() + 1);
+            }
+            fn logical_bytes(&self) -> Option<u64> {
+                Some(8)
+            }
+        }
+        let released = Rc::new(Cell::new(0));
+        let mut b: Box<dyn Bounded> = Box::new(Fake { released: Rc::clone(&released) });
+        assert_eq!(b.nbytes(), 12);
+        assert_eq!(b.logical_bytes(), Some(8));
+        assert_eq!(b.blobs().unwrap(), [OwnedBlob { name: "taps".into(), bytes: vec![1, 2] }]);
+        b.release();
+        assert_eq!(released.get(), 1);
+        let e = Extra::default();
+        assert_eq!((e.job, e.older, e.newer), (None, NONE, NONE));
+        assert!(!e.file && e.bounded.is_none() && e.pages.is_empty());
+    }
+
 }
