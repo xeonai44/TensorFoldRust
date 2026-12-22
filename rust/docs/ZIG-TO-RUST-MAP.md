@@ -8666,3 +8666,9 @@ Gate: lanes 250 / 0, workspace 3345 / 0, strict all-target clippy clean, check c
 `server/deepseek_schema.zig` → `crates/server/src/deepseek_schema.rs`: **`schemaFor`** (the native DeepSeek renderer's `## Response Format` envelope -- `json_object` as `{"type": "object"}`, `json_schema` reading `schema` or the older `json_schema` key, a string schema parsed as JSON and refused when malformed, any other shape null, independent of tokenizer loading). Upstream has no walk; the port adds one over both formats, the parsed string, and the non-envelope shapes.
 
 Gate: workspace 3346 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-twenty-first tranche of the synced census -- the crash's temporaries)
+
+`server/stale_temps.zig` → `crates/server/src/stale_temps.rs`: **`discard`** clears the staged temporaries a crash left beside the compact memory's notes (every stale one in the folder) and the Sliding Weights graph (only that file's, in its directory), through `atomic_file::discard_stale`; `AppState::new` runs it at open, as `Server.init` does (server.zig:143). Upstream has no walk; the port adds one over both paths and an unrelated temporary that stays.
+
+Gate: workspace 3347 / 0, strict all-target clippy clean, check clean, doc clean.
