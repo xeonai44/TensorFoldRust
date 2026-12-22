@@ -8588,3 +8588,9 @@ Gate: workspace 3326 / 0, strict all-target clippy clean, check clean. The doc l
 `core/lanes/drafted_test.zig`'s **`Strict`** → `crates/lanes/tests/harness/mod.rs`: the harness target that holds features exactly as `Features` promises -- a per-stream snapshot (start, rows, valid count) fed by prefill and verify, cut and poisoned by keep, feature reads bounded by the valid rows (a refusal counted), taps required before any forward, and a target draft refused. One walk covers the held rows, the counted over-read and the unprepared taps. Upstream's `first_masked` forwarding is omitted (the Rust trait has no such entry).
 
 Gate: workspace 3327 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-eighth tranche of the synced census -- the restored stream)
+
+`core/lanes/drafted_test.zig`'s **`Restored`** and the shared **`long`** prompt → `crates/lanes/tests/harness/mod.rs`, adapted to the port's shape (`Drafted` is the backend itself, so there is no `backend()` accessor; the saved state is left to the test's end; the stream is boxed before prefill because the fake keys its lanes by address). One walk streams the whole prompt restored from a kept state and reads its first token. This unblocks the drafted-family walks that start from a restore.
+
+Gate: workspace 3328 / 0, strict all-target clippy clean, check clean, doc clean.
