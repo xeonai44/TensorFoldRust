@@ -8612,3 +8612,9 @@ Gate: workspace 3330 / 0, strict all-target clippy clean, check clean, doc clean
 `core/lanes/drafted_test.zig`'s **`run`** driver and shared fixtures → `crates/lanes/tests/harness/mod.rs` (`Mode`, `Case`, `Out`, `base()`, the lazy-rows knob, the **`Shared`** drafter handle over `Rc<RefCell<FakeDrafter>>`, the `Restored` head, and the engine wiring: one stream a case with its proposer, prompt-cache reuse and grammar, run to completion, then the tokens and counters). `core/lanes/drafted_grammar_test.zig` → `crates/lanes/tests/drafted_harness.rs`: the filler walk is mirrored (a grammar's read leaves the fillers for the verify, which sees the pending token); the structured-output walk is compiled but **ignored**, its `Backend("Shape")` refusal inside the wrapper's absorb follow length still to be reconciled.
 
 Gate: workspace 3331 / 0 (the driver's filler walk included, its structured-output walk ignored with its reason), strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-twelfth tranche of the synced census -- the pending row's follow)
+
+`core/lanes/drafted.zig`'s absorb of the single pending row → `crates/lanes/src/drafted.rs`: the follow token is kept in a stable per-request buffer on the wrapper and the queued absorb is materialized after the loop, so the one-element follow slice lives long enough (upstream's pointer into the request's own tokens), and the warmed-path shortcut accounts for those deferred absorbs. The harness's structured-output walk still refuses on a hold position mismatch in that warmed path, and stays ignored with that reason.
+
+Gate: workspace 3331 / 0, strict all-target clippy clean, check clean, doc clean.

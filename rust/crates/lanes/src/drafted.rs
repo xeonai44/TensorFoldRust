@@ -87,6 +87,10 @@ pub struct Drafted<'a> {
     /// so windows without fillers pass as they are.
     pub held_on_target: bool,
     pub first_rows: bool,
+    /// The pending token of each request that absorbs its row without a
+    /// follow list: a stable buffer so the queued absorb may borrow it
+    /// (drafted.zig's pointer into the request's own tokens).
+    pending_follow: Vec<u32>,
 }
 
 impl<'a> Drafted<'a> {
@@ -109,6 +113,7 @@ impl<'a> Drafted<'a> {
             last_streams: Vec::new(),
             held_on_target: false,
             first_rows: false,
+            pending_follow: Vec::new(),
         })
     }
 
@@ -313,10 +318,13 @@ impl<'a> Drafted<'a> {
     /// [`Error::TreesNotBuilt`] for a tree request without tree support,
     /// [`Error::NotDrafting`] for a stream the drafter has not opened, and
     /// the target's and drafter's own refusals.
-    fn draft_requests(&mut self, requests: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+    fn draft_requests<'s>(&mut self, requests: &[DraftRequest<'_, 's>]) -> Result<(), Error> {
         let mut absorbs: Vec<Absorb<'_, '_>> = Vec::new();
         let mut holds: Vec<Hold<'_, '_>> = Vec::new();
         let mut firsts = vec![0u32; requests.len()];
+        self.pending_follow.clear();
+        self.pending_follow.resize(requests.len(), 0);
+        let mut deferred: Vec<(usize, *mut Stream<'s>, Features, u64, bool)> = Vec::new();
         let (trees, lazy) = {
             let facts = self.drafter.facts();
             (facts.trees, facts.lazy_rows.min(OWED_MAX as u32))
@@ -423,16 +431,10 @@ impl<'a> Drafted<'a> {
                     } else if u64::from(unsafe { (*stream).cached }) <= last {
                         let taps = self.drafter.taps();
                         let f = self.target.features(stream, taps, last, 1)?;
-                        absorbs.push(Absorb {
-                            stream,
-                            features: f,
-                            start: last,
-                            follow: &[],
-                            rows: None,
-                            prompt: false,
-                            propose: r.depth > 0,
-                            offered: 0,
-                        });
+                        // the follow slice is made after the loop, from a
+                        // stable buffer
+                        self.pending_follow[i] = tok;
+                        deferred.push((i, stream, f, last, r.depth > 0));
                         self.lanes.get_mut(&(stream as usize)).unwrap().rows = true;
                     }
                 }
@@ -461,8 +463,20 @@ impl<'a> Drafted<'a> {
                 sampling: None,
             });
         }
-        if warmed_first && absorbs.is_empty() && !holds.is_empty() {
+        if warmed_first && absorbs.is_empty() && deferred.is_empty() && !holds.is_empty() {
             return self.drafter.hold(&holds);
+        }
+        for (i, stream, features, start, propose) in deferred {
+            absorbs.push(Absorb {
+                stream,
+                features,
+                start,
+                follow: &self.pending_follow[i..][..1],
+                rows: None,
+                prompt: false,
+                propose,
+                offered: 0,
+            });
         }
         if !absorbs.is_empty() {
             self.drafter.absorb(&absorbs)?;
