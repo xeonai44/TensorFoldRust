@@ -213,6 +213,8 @@ pub mod segments;
 pub mod simd_qmm;
 pub mod session_format;
 pub mod session_lanes;
+pub mod session_disk;
+pub mod session_disk_charge;
 pub mod session_disk_pages;
 pub mod session_pagestore;
 pub mod session_pool;
