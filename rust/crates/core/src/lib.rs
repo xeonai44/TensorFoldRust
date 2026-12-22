@@ -147,6 +147,7 @@ pub mod hc_pointwise;
 #[cfg(target_os = "macos")]
 pub mod hc_pointwise_metal_impl;
 pub mod image_rows;
+pub mod joint_schema;
 pub mod json_depth;
 pub mod kv_groups;
 pub mod kv_ledger;
