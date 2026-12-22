@@ -14,6 +14,7 @@ pub mod affine_mm;
 pub mod attention_precision;
 pub mod attention_range;
 pub mod attention_ref;
+pub mod atomic_file;
 #[cfg(target_os = "macos")]
 pub mod audio;
 pub mod benchmark_info;
