@@ -24,6 +24,7 @@ pub mod cache_budget;
 pub mod checkpoint_fixture;
 pub mod checkpoint_metal;
 pub mod checkpoint_names;
+pub mod checkpoint_weights;
 pub mod chunked_write;
 pub mod cuda_pool_sizing;
 #[cfg(target_os = "macos")]

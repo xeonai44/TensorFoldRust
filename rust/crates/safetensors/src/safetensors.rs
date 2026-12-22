@@ -267,6 +267,53 @@ pub fn parse_header_prefix(
     Ok(out)
 }
 
+/// One shard's header read alone: its entries, the data region's start and the
+/// file's size.
+///
+/// Upstream: `safetensors.zig:184  pub const Metadata`.
+#[derive(Debug)]
+pub struct Metadata {
+    pub names: Header,
+    pub data: usize,
+    pub file_size: usize,
+}
+
+impl Metadata {
+    /// Read `path`'s length prefix and header only, checking every entry's range
+    /// against the file's size; no tensor byte is read.
+    ///
+    /// Upstream: `safetensors.zig:190  pub fn read`.
+    ///
+    /// # Errors
+    /// [`Error::BadSafetensors`] for a short file, an out-of-range header or a
+    /// short header read; [`Error::NotUtf8`] for a non-UTF-8 header;
+    /// [`Error::OverlappingTensors`] for overlapping data; [`Error::Io`] when the
+    /// file cannot be opened or its length read.
+    pub fn read(path: &Path) -> Result<Metadata, Error> {
+        use std::io::Read;
+        let mut file = fs::File::open(path).map_err(|_| Error::Io)?;
+        let size = file.metadata().map_err(|_| Error::Io)?.len();
+        let file_size = usize::try_from(size).map_err(|_| Error::BadSafetensors)?;
+        let mut prefix = [0u8; 8];
+        file.read_exact(&mut prefix).map_err(|_| Error::BadSafetensors)?;
+        let header_len = header_size(u64::from_le_bytes(prefix), size)?;
+        let mut text = vec![0u8; header_len];
+        file.read_exact(&mut text).map_err(|_| Error::BadSafetensors)?;
+        let text = std::str::from_utf8(&text).map_err(|_| Error::NotUtf8)?;
+        let names = parse_header(text, file_size - 8 - header_len)?;
+        // the length the ranges were checked against must still hold once the
+        // header is read (safetensors.zig:203)
+        if file.metadata().map_err(|_| Error::Io)?.len() != size {
+            return Err(Error::BadSafetensors);
+        }
+        Ok(Metadata {
+            names,
+            data: 8 + header_len,
+            file_size,
+        })
+    }
+}
+
 impl<'a> SafeTensors<'a> {
     /// Parse `bytes` (a whole safetensors file).
     /// The prefix-filtered parse: only the entries naming `prefix` (the
@@ -378,10 +425,11 @@ fn parse_entry(_name: &str, spec: &Value, data_len: usize) -> Result<Entry, Erro
     let mut shape = Vec::with_capacity(dims.len());
     let mut count: usize = 1;
     for d in dims {
-        // Only whole, positive dimensions; -1, 1.0 and "1" are refusals
-        // (safetensors.zig:260-262).
+        // Whole dimensions; -1, 1.0 and "1" are refusals. Zero is a legal
+        // (empty) dimension, as upstream's uint accepts it
+        // (safetensors.zig:115-117).
         let dim = d.as_u64().ok_or(Error::BadShape)? as usize;
-        if dim == 0 || dim > i64::MAX as usize {
+        if dim > i64::MAX as usize {
             return Err(Error::BadShape);
         }
         count = count.checked_mul(dim).ok_or(Error::BadShape)?;
@@ -570,5 +618,45 @@ mod tests {
             parse_header_options(overlap, 8, ParseOptions::default()),
             Err(Error::OverlappingTensors)
         ));
+    }
+
+    /// The port adds this walk (upstream's Metadata walk needs its Io vtable and
+    /// failing allocator): a header read alone agrees with the whole parse, and
+    /// the same refusals hold.
+    #[test]
+    fn metadata_reads_the_header_alone_and_agrees_with_the_whole_parse() {
+        let dir = std::env::temp_dir().join(format!("tf-safetensors-meta-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("model.safetensors");
+        let header = r#"{"x":{"dtype":"F32","shape":[2,3],"data_offsets":[0,24]},"empty":{"dtype":"BF16","shape":[0,4],"data_offsets":[24,24]}}"#;
+        let bytes = image(header, &[0u8; 24]);
+        fs::write(&path, &bytes).unwrap();
+        let meta = Metadata::read(&path).unwrap();
+        let full = SafeTensors::parse(&bytes).unwrap();
+        assert_eq!(meta.data, full.data_start());
+        assert_eq!(meta.file_size, bytes.len());
+        assert_eq!(meta.names.len(), full.entries().len());
+        for (name, entry) in full.entries() {
+            let m = &meta.names[name];
+            assert_eq!(m.dtype, entry.dtype);
+            assert_eq!(m.shape, entry.shape);
+            assert_eq!((m.start, m.end), (entry.start, entry.end));
+        }
+        // a short file, an oversized header, a short payload and overlapping data
+        fs::write(&path, b"short").unwrap();
+        assert!(matches!(Metadata::read(&path), Err(Error::BadSafetensors)));
+        fs::write(&path, (MAX_HEADER_BYTES + 1).to_le_bytes()).unwrap();
+        assert!(matches!(Metadata::read(&path), Err(Error::BadSafetensors)));
+        fs::write(
+            &path,
+            image(r#"{"x":{"dtype":"U8","shape":[9],"data_offsets":[0,9]}}"#, &[0u8; 8]),
+        )
+        .unwrap();
+        assert!(matches!(Metadata::read(&path), Err(Error::BadSafetensors)));
+        let overlap = r#"{"x":{"dtype":"U8","shape":[8],"data_offsets":[0,8]},"y":{"dtype":"U8","shape":[8],"data_offsets":[4,12]}}"#;
+        fs::write(&path, image(overlap, &[0u8; 12])).unwrap();
+        assert!(matches!(Metadata::read(&path), Err(Error::OverlappingTensors)));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
