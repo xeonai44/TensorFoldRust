@@ -10,11 +10,12 @@ use std::collections::HashMap;
 use tensorfold_engine::Sampling;
 use tensorfold_lanes::Error;
 use tensorfold_lanes::backend::{
-    Backend as DrafterBackend, DraftRequest, Dtype, Feed, Features, Space, Verified, Window,
+    Backend as DrafterBackend, DraftRequest, Dtype, Features, Feed, Space, Verified, Window,
 };
+use tensorfold_lanes::drafted::Drafted;
 use tensorfold_lanes::drafter::{Absorb, Drafter, Facts, Hold};
-use tensorfold_lanes::fake::{self, next};
-use tensorfold_lanes::stream::Stream;
+use tensorfold_lanes::fake::{self, Fake, next};
+use tensorfold_lanes::stream::{Reuse, Spec, Stream};
 
 /// What a lane keeps: the history rebuilt from the target's rows and the
 /// drafts held (drafted_test.zig:37 Lane).
@@ -385,5 +386,50 @@ impl DrafterBackend for Strict {
     fn release(&mut self, s: *mut Stream<'_>) {
         self.inner.release(s);
         self.snaps.remove(&(s as usize));
+    }
+}
+
+/// A twenty-token prompt the walks share (drafted_test.zig:342).
+pub const LONG: &[u32] = &[3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3, 2, 3, 8, 4];
+
+/// The wrapper over the strict target, streaming [`LONG`] restored whole from
+/// a kept state: the head has no row yet (drafted_test.zig:475 Restored).
+pub struct Restored {
+    pub wrapped: Drafted<'static>,
+    pub s: Box<Stream<'static>>,
+}
+
+impl Restored {
+    /// Opens the target, saves the whole prompt, and streams it restored.
+    ///
+    /// # Panics
+    /// The fake target's refusal.
+    #[must_use]
+    pub fn new() -> Restored {
+        let mut target = Fake::new();
+        let mut early = Stream::init(Spec::new("early", LONG, 1));
+        target.prefill(&mut early).unwrap();
+        // SAFETY: the early stream is live and owned here; the saved state is
+        // left to the test's end, as tests may.
+        let saved = unsafe { target.save_for_test(&mut early, LONG.len() as u32) }.unwrap();
+        target.release(&mut early);
+        let strict = Strict {
+            inner: target,
+            ..Strict::new()
+        };
+        let head = FakeDrafter::default();
+        let mut wrapped = Drafted::init(Box::new(strict), Box::new(head)).unwrap();
+        // boxed before the prefill: the fake keys its lanes by the stream's
+        // address, which a move would change
+        let mut s = Box::new(Stream::init(Spec {
+            reuse: Reuse {
+                saved: saved as *mut core::ffi::c_void,
+                at: LONG.len() as u32,
+                ..Reuse::default()
+            },
+            ..Spec::new("s", LONG, 32)
+        }));
+        wrapped.prefill(&mut *s).unwrap();
+        Restored { wrapped, s }
     }
 }

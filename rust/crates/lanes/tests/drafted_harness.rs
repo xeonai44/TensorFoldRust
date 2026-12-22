@@ -2,7 +2,7 @@
 
 mod harness;
 
-use tensorfold_lanes::backend::{Dtype, Features, Space};
+use tensorfold_lanes::backend::{Backend, Dtype, Features, Space};
 use tensorfold_lanes::drafter::{Absorb, Drafter, Hold};
 use tensorfold_lanes::stream::{Spec, Stream};
 
@@ -89,12 +89,23 @@ fn the_strict_target_holds_only_its_valid_rows() {
     target.prefill(&mut s).unwrap();
     let from = u64::from(s.cached);
     let held = s.prompt_len as u32 - s.cached;
-    let f = target
-        .features(&mut s, &[1, 2], from, held.min(2))
-        .unwrap();
+    let f = target.features(&mut s, &[1, 2], from, held.min(2)).unwrap();
     assert_eq!(f.rows, held.min(2));
-    assert_eq!((f.space, f.dtype, f.row_bytes), (Space::Host, Dtype::U32, 4));
+    assert_eq!(
+        (f.space, f.dtype, f.row_bytes),
+        (Space::Host, Dtype::U32, 4)
+    );
     assert!(target.features(&mut s, &[1, 2], from, held + 1).is_err());
     assert_eq!(target.refused, 1);
     assert!(target.features(&mut s, &[9], from, 1).is_err());
+}
+
+/// A whole-restore stream reaches the wrapper and reads its first token.
+#[test]
+fn a_whole_restore_streams_the_long_prompt() {
+    let mut r = harness::Restored::new();
+    let n = harness::LONG.len() as u64;
+    let handle = r.wrapped.first(&mut *r.s, n).unwrap();
+    let t = r.wrapped.read(handle).unwrap();
+    assert!(t < tensorfold_lanes::fake::VOCAB);
 }
