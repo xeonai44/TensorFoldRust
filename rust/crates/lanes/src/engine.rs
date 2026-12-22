@@ -208,7 +208,16 @@ impl<'a> Engine<'a> {
         stream.pending = None;
         stream.cache_len = stream.prompt_len as u64;
         let position: u64 = stream.prompt_len as u64;
-        let drawn = self.backend.first(s, position)?;
+        let drawn = match stream.grammar {
+            Some(g) => {
+                // SAFETY: the constraint is the creator's, live for the stream.
+                match unsafe { &mut *g }.next()? {
+                    Some(bits) => self.backend.first_masked(s, position, &bits)?,
+                    None => self.backend.first(s, position)?,
+                }
+            }
+            None => self.backend.first(s, position)?,
+        };
         let mut feed = Feed::Handle(drawn);
         if let Some(t) = self.forced_next(s)? {
             feed = Feed::Value(t);

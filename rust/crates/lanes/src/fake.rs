@@ -225,6 +225,27 @@ impl Backend for Fake {
         Ok(drawn.len() as u64 - 1)
     }
 
+    /// The first token drawn under a mask: the fake's own draw when the
+    /// grammar allows it, else the lowest allowed token
+    /// (upstream's `firstMasked`).
+    ///
+    /// Safety: `s` per the crate invariants.
+    fn first_masked(&mut self, s: *mut Stream<'_>, position: u64, mask: &[u32]) -> Result<u64, Error> {
+        let handle = self.first(s, position)?;
+        let at = handle as usize;
+        let allowed = |t: u32| {
+            mask.get(t as usize / 32)
+                .is_some_and(|w| w & (1u32 << (t % 32)) != 0)
+        };
+        if !allowed(self.drawn[at]) {
+            let lowest = (0..mask.len() as u32 * 32)
+                .find(|t| allowed(*t))
+                .unwrap_or(0);
+            self.drawn[at] = lowest;
+        }
+        Ok(handle)
+    }
+
     /// Upstream: `firstRow` (fake.zig:174).
     ///
     /// Safety: `s` per the crate invariants.

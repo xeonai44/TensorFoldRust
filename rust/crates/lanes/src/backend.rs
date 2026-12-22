@@ -166,6 +166,21 @@ pub trait Backend {
     /// Feed one token and queue the draw of the next at `position` (a one-token
     /// round); a handle to it.
     fn queue(&mut self, s: *mut Stream<'_>, feed: Feed, position: u64) -> Result<u64, Error>;
+
+    /// Draw the first token under a grammar mask (bit t % 32 of word t / 32
+    /// allows token t), from the prompt's last row at `position`; a handle to
+    /// it (optional). Upstream: `first_masked`.
+    ///
+    /// # Errors
+    /// The backend's refusal.
+    fn first_masked(
+        &mut self,
+        s: *mut Stream<'_>,
+        position: u64,
+        _mask: &[u32],
+    ) -> Result<u64, Error> {
+        self.first(s, position)
+    }
     /// The value of a drawn token (waits for the GPU).
     fn read(&mut self, handle: u64) -> Result<u32, Error>;
     /// One forward over every window, each row drawn with its stream's sampling at

@@ -8618,3 +8618,9 @@ Gate: workspace 3331 / 0 (the driver's filler walk included, its structured-outp
 `core/lanes/drafted.zig`'s absorb of the single pending row → `crates/lanes/src/drafted.rs`: the follow token is kept in a stable per-request buffer on the wrapper and the queued absorb is materialized after the loop, so the one-element follow slice lives long enough (upstream's pointer into the request's own tokens), and the warmed-path shortcut accounts for those deferred absorbs. The harness's structured-output walk still refuses on a hold position mismatch in that warmed path, and stays ignored with that reason.
 
 Gate: workspace 3331 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-thirteenth tranche of the synced census -- the masked first draw)
+
+`core/lanes/backend.zig`'s `first_masked` and its use in `crates/lanes/src/{backend,fake,engine}.rs`: the optional masked first-token draw (the default the plain draw), the fake's mask-honouring version (its own draw when the mask allows it, else the lowest allowed token), and the engine's first draw consulting the stream's grammar mask; the harness's strict target forwards it. With this the structured-output grammar walk runs real rounds; it stays ignored because the wrapped run's tokens then diverge from the plain run, the next unit.
+
+Gate: workspace 3331 / 0, strict all-target clippy clean, check clean, doc clean.
