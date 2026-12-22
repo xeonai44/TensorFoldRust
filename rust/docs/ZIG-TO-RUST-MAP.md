@@ -8900,3 +8900,9 @@ Gate: core 1098 / 0; the workspace run passed 3299 of 3300 before the known-flak
 `sessions/store.zig`'s disk and runner fields → `crates/core/src/session_store.rs`: the Store's optional **`Disk`** and inline **`Runner`**, wired by **`with_tier`** (ADR-070: the store owns the disk and jobs run inline until a caller needs the tier thread). The existing walks stay green; the `find`/`keep`/`park`/`restore` flow follows.
 
 Gate: core 1098 / 0, workspace 3444 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-sixty-first tranche of the synced census -- the store's RAM LRU)
+
+`sessions/store.zig`'s RAM order → `crates/core/src/session_store.rs`: **`link`** (an entry newest), **`unlink`** (out of the list, both ends fixed) and **`touch`** (the clock, the entry's used time, and a RAM entry moved newest), over the index entries' `Extra` chain ends. A port-added walk pins the order, a non-RAM entry keeping its place, and the empty ends.
+
+Gate: core 1099 / 0, workspace 3445 / 0, strict all-target clippy clean, check clean, doc clean.

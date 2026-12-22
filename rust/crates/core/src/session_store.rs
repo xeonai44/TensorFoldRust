@@ -211,6 +211,60 @@ impl<'a> Store<'a> {
         &self.scratch
     }
 
+    /// Links an entry newest in the RAM LRU.
+    ///
+    /// Upstream: `store.zig:172  pub fn link`.
+    pub fn link(&mut self, id: u32) {
+        let newest = self.newest;
+        {
+            let x = &mut self.index.entries[id as usize].extra;
+            x.older = newest;
+            x.newer = NONE;
+        }
+        if newest != NONE {
+            self.index.entries[newest as usize].extra.newer = id;
+        } else {
+            self.oldest = id;
+        }
+        self.newest = id;
+    }
+
+    /// Takes an entry out of the RAM LRU.
+    ///
+    /// Upstream: `store.zig:180  fn unlink`.
+    pub fn unlink(&mut self, id: u32) {
+        let (older, newer) = {
+            let x = &self.index.entries[id as usize].extra;
+            (x.older, x.newer)
+        };
+        if older != NONE {
+            self.index.entries[older as usize].extra.newer = newer;
+        } else {
+            self.oldest = newer;
+        }
+        if newer != NONE {
+            self.index.entries[newer as usize].extra.older = older;
+        } else {
+            self.newest = older;
+        }
+    }
+
+    /// Marks an entry used now, moving a RAM one to the newest slot.
+    ///
+    /// Upstream: `store.zig:186  pub fn touch`.
+    pub fn touch(&mut self, id: u32) {
+        self.clock += 1;
+        let ram = {
+            let e = &mut self.index.entries[id as usize];
+            e.extra.used = self.clock;
+            e.ram
+        };
+        if ram {
+            self.unlink(id);
+            self.link(id);
+        }
+    }
+
     /// The entry `id`.
     ///
     /// Upstream: `store.zig:158  pub fn entry`.
@@ -463,6 +517,37 @@ mod tests {
         t.note(6, [9; 16], Reason::Evicted);
         let td = t.digests(1, &prompt).to_vec();
         assert_eq!(t.miss_of(1, &prompt, &td, look(None, 0, false)).reason, Reason::Cold);
+    }
+
+    /// The port adds this walk: the RAM LRU links newest-first, unlinks both
+    /// ends, and a touch moves only a RAM entry.
+    #[test]
+    fn the_ram_lru_links_unlinks_and_touches() {
+        use crate::session_pool::{Layout, Pool};
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let mut s = Store::new(pool, Policy::default());
+        for _ in 0..3 {
+            s.index.entries.push(prefix::Entry { key: [0; 16], tag: 0, pos: 0, node: 0, tail: Vec::new(), ram: true, next_at: u32::MAX, prev_at: u32::MAX, live: true, extra: Extra::default() });
+        }
+        s.link(0);
+        s.link(1);
+        s.link(2);
+        assert_eq!((s.oldest, s.newest), (0, 2));
+        s.touch(0);
+        assert_eq!((s.oldest, s.newest), (1, 0));
+        assert_eq!(s.clock, 1);
+        assert_eq!(s.index.entries[0].extra.used, 1);
+        // a non-RAM entry keeps its place
+        s.index.entries[1].ram = false;
+        s.touch(1);
+        assert_eq!((s.oldest, s.newest), (1, 0));
+        // unlinking leaves the middle entry at both ends, then empties them
+        s.unlink(2);
+        s.unlink(0);
+        assert_eq!((s.oldest, s.newest), (1, 1));
+        s.unlink(1);
+        assert_eq!((s.oldest, s.newest), (NONE, NONE));
     }
 
 }
