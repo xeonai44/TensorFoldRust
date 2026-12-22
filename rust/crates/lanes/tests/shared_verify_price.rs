@@ -64,6 +64,7 @@ fn held(step_ms: f64, observed_head: f64, residual: f64, chance: f64) -> [usize;
             branch_from: 0,
             tried: false,
             lanes: None,
+            masks: &[],
         },
         Plan {
             stream: &mut streams[1],
@@ -77,6 +78,7 @@ fn held(step_ms: f64, observed_head: f64, residual: f64, chance: f64) -> [usize;
             branch_from: 0,
             tried: false,
             lanes: None,
+            masks: &[],
         },
     ];
     windows::allocate(&mut e, &mut plans).unwrap();
