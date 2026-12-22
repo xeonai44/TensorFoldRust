@@ -8884,3 +8884,7 @@ Gate: core 1095 / 0, workspace 3441 / 0, strict all-target clippy clean, check c
 ## Ported (Phase 3, two-thousand-and-fifty-seventh tranche of the synced census -- the job and the inline runner)
 
 `sessions/jobs.zig`'s payload and runner (the inline path) → `crates/core/src/session_jobs.rs`: **`Job`** (its shared state, kind, entry, the park's source and written size, the restore's extents, sink and restored state, slot, held pages and owned buffers), **`run`** (a park streamed through the Disk, a restore reading every extent into the sink, keeping the last one's blobs and publishing), the private **`restore`**, and **`Runner`** -- `init`, `submit` running the job now (upstream's null-thread path, the default `async_io` off), `wait` (already done), `deinit`. A port-added walk parks an entry and restores its blob through the runner. The optional tier thread follows, with the Disk-sharing ownership decision it needs.
+
+## Ported (Phase 3, two-thousand-and-fifty-eighth tranche of the synced census -- the miss account's types)
+
+`sessions/store_miss.zig`'s types → `crates/core/src/session_store.rs`: **`Reason`** (none, cold, prompt changed, ends inside, between marks, evicted, expired, not kept -- the shared prompt-cache reasons), **`Gone`** (a removed entry's position, key and reason) and **`Miss`** (the last find's reason, shared depth and resumed position), with the removed ring's 64 entries. A port-added walk pins the reason default, an empty miss and a gone record. The account's functions (`note`, `gone_match`, `miss_of`) follow with the `Store`.

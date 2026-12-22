@@ -1,10 +1,11 @@
 //! The prompt-session store: RAM entries and their NVMe park.
 //!
-//! Port of `zig/src/sessions/store.zig` (579 lines): this is the types slice;
-//! the `Store` follows.
+//! Port of `zig/src/sessions/store.zig` (579 lines) and the miss account of
+//! `store_miss.zig`: this is the types slice; the `Store` and its walks follow.
 
 use crate::session_disk::{OwnedBlob, NONE};
 use crate::session_pool::Origin;
+use crate::session_prefix::Digest;
 
 
 /// A slot's bounded state (rings, carries, lookback, taps) as the family
@@ -77,6 +78,62 @@ impl Default for Extra {
         }
     }
 }
+
+
+/// Why a `find` resumed no further (#3686); the reply maps the names onto the
+/// shared prompt-cache reasons.
+///
+/// Upstream: `store_miss.zig:10  pub const Reason`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reason {
+    /// Resumed as deep as any stored or removed path shares.
+    #[default]
+    None,
+    /// Nothing stored shares the prompt.
+    Cold,
+    /// A stored path shares `shared` tokens, then the prompt parts from it.
+    PromptChanged,
+    /// A kept entry holds the whole prompt: a resume must leave a row to
+    /// compute.
+    EndsInside,
+    /// The prompt extends a kept entry but nothing was kept between its end
+    /// and `shared`.
+    BetweenMarks,
+    /// The deeper entry was removed for room (RAM or the NVMe budget).
+    Evicted,
+    /// The deeper entry's restore failed earlier and it was dropped (or its
+    /// file could not be read).
+    Expired,
+    /// The deeper entry was never kept on its own: a newer entry covered it.
+    NotKept,
+}
+
+/// A removed entry's identity; a later lookup recomputes its key over the
+/// prompt to name it.
+///
+/// Upstream: `store_miss.zig:24  pub const Gone`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Gone {
+    pub pos: u64,
+    pub key: Digest,
+    pub reason: Reason,
+}
+
+/// The last `find`'s account: `shared` the deepest stored-or-removed shared
+/// prefix, `resumed` the hit's pos.
+///
+/// Upstream: `store_miss.zig:29  pub const Miss`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Miss {
+    pub reason: Reason,
+    pub shared: u32,
+    pub resumed: u32,
+}
+
+/// How many removed entries a store remembers.
+///
+/// Upstream: `store.zig`'s `removed: [64]Gone`.
+pub const REMOVED: usize = 64;
 
 /// What the RAM tier and the park policy keep.
 ///
@@ -194,6 +251,18 @@ mod tests {
         let e = Extra::default();
         assert_eq!((e.job, e.older, e.newer), (None, NONE, NONE));
         assert!(!e.file && e.bounded.is_none() && e.pages.is_empty());
+    }
+
+    /// The port adds this walk: the miss reasons' default is none, and a gone
+    /// record remembers its position, key and reason.
+    #[test]
+    fn miss_reasons_and_a_gone_record() {
+        assert_eq!(Reason::default(), Reason::None);
+        assert_eq!(Miss::default(), Miss { reason: Reason::None, shared: 0, resumed: 0 });
+        let g = Gone { pos: 512, key: [7; 16], reason: Reason::Expired };
+        assert_eq!(g.pos, 512);
+        assert_eq!(g.reason, Reason::Expired);
+        assert_ne!(Reason::Cold, Reason::Evicted);
     }
 
 }
