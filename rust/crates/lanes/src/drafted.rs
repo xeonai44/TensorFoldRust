@@ -12,13 +12,12 @@
 
 use std::collections::HashMap;
 
-use crate::backend::{
-    Alternative, Backend, DraftRequest, Features, Feed, Verified, Window,
-};
+use crate::Error;
+use crate::backend::{Alternative, Backend, DraftRequest, Features, Feed, Verified, Window};
+use crate::config::Model;
 use crate::drafter::{Absorb, Drafter, Hold, OWED_MAX};
 use crate::stream::{Held, Stream};
 use tensorfold_engine::LogprobRow;
-use crate::Error;
 
 /// What the wrapper knows of a drafting stream.
 ///
@@ -111,6 +110,76 @@ impl<'a> Drafted<'a> {
             held_on_target: false,
             first_rows: false,
         })
+    }
+
+    /// The target's facts shaped by this drafter's
+    /// (drafted.zig:99 facts).
+    pub fn facts<'t>(&'t self, target: Model<'t>) -> Model<'t> {
+        let d = self.drafter.facts();
+        let mut m = target;
+        m.mtp = true;
+        m.draft_kv = d.draft_kv;
+        m.speculate = true;
+        m.speculate_early = false;
+        m.allocate_shared_drafts = true;
+        m.drafts = d.depth.min(target.exact_width.saturating_sub(1));
+        m.mtp_step_ms = d.step_ms;
+        m.fixed_draft_block = d.fixed_block;
+        m.draft_prior = d.prior;
+        m.plain_guard = d.plain_guard;
+        m.draft_streams = d.batched;
+        m.shared_heads = target.shared_heads && d.shared_heads;
+        m.draft_probabilities = false;
+        m.head_trees = d.trees;
+        m.copy_first = d.copy_first;
+        m.hold_costs = d.hold_costs;
+        m.absorb_ms = if d.lazy_rows > 0 { d.absorb_ms } else { 0.0 };
+        if d.chances && self.drafter.has_chances() {
+            // a chain's drafts priced by the drafter's own chances; the next
+            // hold as deep as the grant and its slack
+            m.draft_probabilities = d.confidence_floor.is_none();
+            m.draft_confidence = d.confidence_floor;
+            m.granted_depth = d.confidence_floor.is_none();
+            m.draft_slack = d.slack;
+        }
+        if d.tree_nodes > 0 {
+            // the drafter grows its own trees, best first, and prices their
+            // nodes
+            m.drafts = d.tree_nodes.min(target.exact_width.saturating_sub(1));
+            if d.shared_cap > 0 {
+                m.shared_mtp_cap = if m.shared_mtp_cap > 0 {
+                    m.shared_mtp_cap.min(d.shared_cap)
+                } else {
+                    d.shared_cap
+                };
+            }
+            m.draft_probabilities = self.drafter.has_chances();
+            m.head_trees = false;
+        }
+        m.limit_shared_drafts = (target.limit_shared_drafts || d.limit_shared_drafts)
+            && !m.draft_probabilities
+            && m.draft_confidence.is_none();
+        if d.copy_match > 0 {
+            m.copy_match = d.copy_match;
+        }
+        if !d.window_costs.is_empty() {
+            m.window_costs = d.window_costs;
+        }
+        if !d.lane_costs.is_empty() {
+            m.lane_costs = d.lane_costs;
+        }
+        m
+    }
+
+    /// Device bytes an admitted stream takes: the target's own and the
+    /// drafter's for the same stream (drafted.zig:142).
+    ///
+    /// # Errors
+    /// [`Error::StreamSizeOverflow`] for an overflowing sum.
+    pub fn stream_bytes(&self, target: usize) -> Result<usize, Error> {
+        target
+            .checked_add(self.drafter.facts().stream_bytes)
+            .ok_or(Error::StreamSizeOverflow)
     }
 
     /// The proposal mode the drafter is in.
@@ -428,9 +497,7 @@ impl<'a> Drafted<'a> {
         }
         let lane = *self.lanes.get(&(s as usize)).unwrap();
         let taps = self.drafter.taps();
-        let f = self
-            .target
-            .features(s, taps, lane.owed_from, lane.owed_n)?;
+        let f = self.target.features(s, taps, lane.owed_from, lane.owed_n)?;
         self.drafter.absorb(&[Absorb {
             stream: s,
             features: f,
@@ -456,10 +523,13 @@ impl<'a> Drafted<'a> {
         if !self.lanes.contains_key(&(s as usize)) {
             self.drafter.open(s)?;
         }
-        self.lanes.insert(s as usize, Lane {
-            rows: true,
-            ..Lane::default()
-        });
+        self.lanes.insert(
+            s as usize,
+            Lane {
+                rows: true,
+                ..Lane::default()
+            },
+        );
         Ok(())
     }
 }
@@ -532,7 +602,10 @@ impl<'a> Backend for Drafted<'a> {
     ///
     /// Upstream: `drafted.zig:283  fn verify`.
     // The cast below shortens the stream's lifetime to the window's.
-    #[expect(clippy::unnecessary_cast, reason = "shortens the stream lifetime to the window's")]
+    #[expect(
+        clippy::unnecessary_cast,
+        reason = "shortens the stream lifetime to the window's"
+    )]
     fn verify(&mut self, windows: &[Window<'_>], out: &mut [Verified<'_>]) -> Result<(), Error> {
         // a window carrying the stream's grown tree: how many nodes it offers
         for w in windows {
@@ -726,7 +799,9 @@ mod tests {
     }
 
     /// A target that does nothing but hand out a feature view.
-    struct MockTarget(#[expect(dead_code, reason = "the counters are read through their clones")] Counts);
+    struct MockTarget(
+        #[expect(dead_code, reason = "the counters are read through their clones")] Counts,
+    );
 
     impl Backend for MockTarget {
         fn prefill(&mut self, _s: *mut Stream<'_>) -> Result<(), Error> {
@@ -807,7 +882,11 @@ mod tests {
         fn hold_legacy(&mut self, items: &[Hold<'_, '_>]) -> Result<(), Error> {
             self.hold(items)
         }
-        fn held(&mut self, _streams: &[*mut Stream<'_>], _out: &mut [&mut [u32]]) -> Result<(), Error> {
+        fn held(
+            &mut self,
+            _streams: &[*mut Stream<'_>],
+            _out: &mut [&mut [u32]],
+        ) -> Result<(), Error> {
             Ok(())
         }
         fn release(&mut self, _s: *mut Stream<'_>) {}
@@ -861,5 +940,36 @@ mod tests {
         assert_eq!(counts.absorbs.get(), 2);
         assert_eq!(counts.holds.get(), 1);
         x.release(sp);
+    }
+
+    /// The wrapper shapes the target's facts from the drafter's
+    /// (drafted.zig:99): its depth, step cost, guard and batching, the
+    /// speculative switches on, the probabilities off.
+    #[test]
+    fn the_drafter_shapes_the_targets_facts() {
+        fn base() -> Model<'static> {
+            Model {
+                exact_width: 16,
+                ..Model::default()
+            }
+        }
+        let counts = Counts::default();
+        let x = Drafted::init(
+            Box::new(MockTarget(counts.clone())),
+            Box::new(MockDrafter(counts)),
+        )
+        .unwrap();
+        let m = x.facts(base());
+        assert!(m.mtp && m.speculate && !m.speculate_early && m.allocate_shared_drafts);
+        assert_eq!(m.drafts, 2);
+        assert_eq!(m.mtp_step_ms, 0.5);
+        assert!(m.plain_guard && m.shared_heads && !m.draft_probabilities);
+        assert_eq!(m.absorb_ms, 0.0);
+        let narrow = Model {
+            exact_width: 1,
+            ..base()
+        };
+        assert_eq!(x.facts(narrow).drafts, 0);
+        assert_eq!(x.stream_bytes(1000).unwrap(), 1000);
     }
 }

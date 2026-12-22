@@ -254,6 +254,17 @@ pub trait Drafter {
     /// The stream left the rounds (drafter.zig:80).
     fn release(&mut self, s: *mut Stream<'_>);
 
+    /// Whether the chances entry stands (upstream's `vtable.chances !=
+    /// null`).
+    fn has_chances(&self) -> bool {
+        false
+    }
+
+    /// Whether the tree entry stands (upstream's `vtable.tree != null`).
+    fn has_tree(&self) -> bool {
+        false
+    }
+
     /// A grown tree's drafts and parents, or none (drafter.zig:82).
     ///
     /// # Errors

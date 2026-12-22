@@ -92,6 +92,19 @@ pub struct Model<'a> {
     pub hold_costs: &'a [HoldCost],
     /// One absorb pass's ms (config.zig:59).
     pub absorb_ms: f64,
+    /// The most head drafts a stream chains in a shared round
+    /// (config.zig:46).
+    pub shared_mtp_cap: u32,
+    /// A head whose steps cost more than the floor's cut saves
+    /// (config.zig:44).
+    pub draft_confidence: Option<f64>,
+    /// Granted depths: the last grant plus its slack (config.zig:50).
+    pub granted_depth: bool,
+    /// Drafts past a grant (config.zig:51).
+    pub draft_slack: u32,
+    /// Matching tokens a copy needs beside a drafter's proposals
+    /// (config.zig:55).
+    pub copy_match: i64,
     /// Shared forwards keep each stream's bits.
     pub streams_exact: bool,
     /// The backend runs several streams' windows in one forward.
@@ -135,6 +148,11 @@ impl Default for Model<'_> {
             copy_first: false,
             hold_costs: &[],
             absorb_ms: 0.0,
+            shared_mtp_cap: 0,
+            draft_confidence: None,
+            granted_depth: false,
+            draft_slack: 0,
+            copy_match: 0,
             streams_exact: true,
             hidden_rows: false,
             batch_rows: 0,

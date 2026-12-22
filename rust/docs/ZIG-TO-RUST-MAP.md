@@ -8600,3 +8600,9 @@ Gate: workspace 3328 / 0, strict all-target clippy clean, check clean, doc clean
 `core/lanes/drafted.zig`'s held entry → `crates/lanes/src/{backend,drafted}.rs`: the backend's optional **`held_drafts`** beside `held`, and the wrapper's implementation -- a filler round hands back its pending token for every draft, else the drafter's own held drafts are read for the stream -- with a walk over both branches and the unopened-stream refusal. This is the first half of what the drafted grammar walk needs; the `run` driver remains.
 
 Gate: workspace 3329 / 0, strict all-target clippy clean, check clean. The doc leg was stopped to keep code moving (no documentation error reported; rerunnable alone).
+
+## Ported (Phase 3, two-thousand-and-tenth tranche of the synced census -- the wrapper's facts)
+
+`core/lanes/drafted.zig`'s facts and stream bytes → `crates/lanes/src/drafted.rs`: the target's facts shaped by the drafter's -- the speculative switches on, the early one off, shared allocation on, drafts capped by the exact width, the drafter's step cost, prior, guard, batching, shared heads (both), trees, copy-first, hold costs and absorb timing (only while it owes rows), the chances branch (probabilities by the confidence floor, granted depths, the slack), the tree branch (the node count, the shared cap, probabilities by the chances, no head trees), the shared-draft limit, the copy match, and the window/lane costs when given -- and the device bytes of a stream (the target's plus the drafter's, an overflow refused). The `Drafter` trait gains `has_chances`/`has_tree`, the `Model` its remaining facts, and one walk pins the shaping.
+
+Gate: workspace 3330 / 0, strict all-target clippy clean, check clean, doc clean.
