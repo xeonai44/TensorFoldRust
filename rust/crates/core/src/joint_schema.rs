@@ -8,3 +8,4 @@
 pub use config::{Config, Problem};
 
 pub mod config;
+pub mod tensors;

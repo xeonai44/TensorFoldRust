@@ -8732,3 +8732,9 @@ Gate: core 1056 / 0, workspace 3391 / 0, strict all-target clippy clean, check c
 `core/joint_schema/config.zig` → `crates/core/src/joint_schema/config.rs` over the new `joint_schema.rs` umbrella: Clef's joint-head geometry -- **`Config`** with the release shape (**`CLEF_FLASH`**), **`head_dim`** and **`eql`**, the refusal **`Problem`** text, and **`parse`** (every field an integer from 1 to 2^20 and read, an unknown field refused by name, `dropout` admitted as a probability, heads dividing width). Upstream's walk is mirrored (the release shape, a tiny head, and nine refusals each naming its field).
 
 Gate: core 1057 / 0, workspace 3392 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-thirty-second tranche of the synced census -- the joint head's tensors)
+
+`core/joint_schema/tensors.zig` → `crates/core/src/joint_schema/tensors.rs`: the head's weights tree over a leaf type -- the generic **`LinearOf`**/**`NormOf`/**`AttentionOf`**/**`EvidenceOf`**/**`DecoderOf`**/**`WeightsOf`** with their Tensor aliases, **`count`** (22 + 14 an evidence layer + 18 a decoder layer), **`fill`**/**`fill_of`** (every safetensors name in order with its exact shape, through the **`Source`** trait the mapped file or a listing serves), and **`Listing`** (names and shapes kept, a zero-length tensor out). Upstream's walk is mirrored: Clef-Flash's 122 unique names and eight spot shapes.
+
+Gate: core 1058 / 0, workspace 3393 / 0, strict all-target clippy clean, check clean, doc clean.
