@@ -11,5 +11,7 @@ pub mod config;
 pub mod device;
 pub mod load;
 pub mod plan;
+pub mod reference;
+pub mod reference_attn;
 pub mod tensors;
 pub mod tiny;
