@@ -8690,3 +8690,9 @@ Gate: safetensors 9 / 0, core 1045 / 0, workspace 3353 / 0, strict all-target cl
 `platform/memory_policy.zig` and `platform/memory_pressure_linux.zig` → `crates/core/src/{memory_policy,memory_pressure_linux}.rs`: the shared reserve (**`MARGIN`** 2 GiB, **`available_bytes`** over free plus reclaimable inactive pages, **`growth`** with a falling footprint as none), the host readings (macOS free+inactive bytes through `host_statistics64`, the pressure level through `sysctlbyname` or Linux's PSI, the process footprint through `proc_pid_rusage`), and Linux's bounded pressure reading (**`Reading`** with its experimental levels, the strict `avg10=` and the PSI/meminfo **`parse`** where incomplete, duplicate or malformed data stays unknown, and the no-allocation **`read_at`** over a proc root). Upstream has no walks; the port adds them for the page arithmetic and growth edges, a good reading and its levels, the malformed refusals, a planted proc root, and the live platform reads on macOS.
 
 Gate: core 1050 / 0, workspace 3358 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-twenty-fifth tranche of the synced census -- the directory lease)
+
+`platform/folder_lock.zig` → `crates/core/src/folder_lock.rs` (Unix-gated; the Windows lock file is `win_lock.zig`, not ported): the folder lease serving, rollback and cache mutation share -- **`LOCK_FILE`** and **`is_lock_file`**, the **`Lease`** an open descriptor holds until it closes (an explicit release unlocks first), **`hold`** as a reader or exclusive writer without waiting, **`no_follow`** refusing a link before its target is locked, and **`hold_writer`** with the optional wait. Upstream has no walks; the port adds four (readers share while a writer is refused, a waiting writer takes the folder when the reader goes, a link refused, the lock file's name).
+
+Gate: core 1054 / 0, workspace 3362 / 0, strict all-target clippy clean, check clean, doc clean.
