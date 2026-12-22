@@ -185,6 +185,8 @@ impl AppState {
         // The none-backend message, the engine-less build's refusal (none.zig:14).
         let engineless_problem = "the native engine has no backend for this checkpoint yet; the Python engine 0.6.6 may serve them: python -m pip install git+https://github.com/ashhart/TensorFold.git@v0.6.6".to_string();
         let slide_graph = crate::slide_graph::Graph::init(config.slide_graph.clone());
+        // A crash's temporaries beside the note and the graph (server.zig:143).
+        crate::stale_temps::discard(&config);
         AppState {
             config,
             engine_info: None,
