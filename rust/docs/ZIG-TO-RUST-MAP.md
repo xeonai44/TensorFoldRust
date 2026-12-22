@@ -8564,3 +8564,9 @@ Gate: workspace 3321 / 0, strict all-target clippy clean, check clean, doc clean
 `core/prompt_cache_restore.zig` → `crates/lanes/src/prompt_cache_restore.rs`: one counted restore failure -- its **`Details`** (kept tokens, prompt length, expiry, the store error), the **`Log`** sink with its plain and optional detailed writers, and **`report`** (the sink when given, else the cache's log line naming the reason and the error). `StoreError` gains the standard derives for it. One walk pins the detailed and plain sink paths and the no-sink line.
 
 Gate: workspace 3322 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-fourth tranche of the synced census -- the stepped prefill seam)
+
+`core/lanes/backend.zig`'s `prefill_step` and its use in `crates/lanes/src/engine.rs`: the seam now says which of three things happened -- `Some(true)` while more rows remain, `Some(false)` when the stepped pass is done, `None` when the backend runs the pass whole -- and `add_stream` drives the prompt loop with it, falling back to one whole `prefill` when the backend has no stepped pass. No backend overrides it yet: the fallback is walked (the default returns `None`) and covered by every engine walk. The host's `chunk`/`filled` emits follow the engine-to-host progress hook.
+
+Gate: workspace 3323 / 0, strict all-target clippy clean, check clean, doc clean.
