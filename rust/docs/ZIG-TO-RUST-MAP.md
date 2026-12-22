@@ -8552,3 +8552,9 @@ Gate: workspace 3319 / 0, strict all-target clippy clean, check clean, doc clean
 The progress surface `core/lane_host_progress.zig` reads, across `crates/engine` and `crates/lanes`: the request's **`return_progress`**, the **`Event::Progress { done, total, cached }`** variant (the server's two consumers ignore it until an SSE field carries it), the stream's atomic **`fill_at`**, and the backend's optional **`reports_fill`**. One walk pins the counter and the event's counts. The host module's emit sites follow.
 
 Gate: workspace 3320 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-second tranche of the synced census -- the native reply result)
+
+`server/native_reply.zig` → `crates/server/src/native_reply.rs`: the common result of a family's token-aware full-reply parser -- content and reasoning, the optional OpenAI-format calls, reasoning tokens, the rejection flags, the kept envelopes, the bare / cut-calls / open-think markers and the recovered last call -- with `tool_parse::Parsed` gaining `Clone`/`Debug` for it. A port-added walk pins the defaults (upstream has none).
+
+Gate: workspace 3321 / 0, strict all-target clippy clean, check clean, doc clean.
