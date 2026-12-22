@@ -8642,3 +8642,9 @@ Gate: lanes 245 / 0 (the windows-grammar walk included), workspace 3333 / 0, str
 `core/prompt_rules.zig`'s synced field set at the lanes seam → `crates/lanes/src/prompt_cache.rs`: the stale six-field inline **`Rules`** is replaced by a re-export of core's ported `prompt_rules::Rules` (`prompt_cache.zig:59`'s `pub const Rules = @import("prompt_rules.zig").Rules`), and the two warm-policy reads are ported against upstream's three-state enum -- **`warm != .off`** at the endpoint bytes (`prompt_cache.zig:354`) and **`warm == .on`** near the resume point (`:513`); the tests' literals say `Warm::On`. The remaining fields (chunk, page, tail, fork, intermediate, message_starts...) are declared in core and wait on the code paths that read them.
 
 Gate: lanes 245 / 0, workspace 3333 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-seventeenth tranche of the synced census -- the paged reuse identity)
+
+`core/prompt_radix_query.zig` → `crates/lanes/src/prompt_radix_query.rs`: the schedule generic over a query -- **`Query`** as the port's trait (the key's words, the prompt's length, the request's own starts), **`keyed`** (the key names the prompt's rows one word each), **`start_at`** (a planned store's request starts, else its grid; unplanned, the position itself), **`usable`** (a page edge on that schedule), **`mark_at`** (the wanted position's chunk start floored to a page edge, none when that is no start), and **`Resumable`** (the predicate the tree's walks take). Both upstream walks are mirrored (the grid/own-starts/unplanned arithmetic and the keyed length check).
+
+Gate: lanes 247 / 0, workspace 3335 / 0, strict all-target clippy clean, check clean, doc clean.

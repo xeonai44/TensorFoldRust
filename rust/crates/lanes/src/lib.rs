@@ -80,6 +80,7 @@ pub mod prompt_imprint;
 #[cfg(test)]
 pub(crate) mod prompt_cache_fake;
 pub mod prompt_learn;
+pub mod prompt_radix_query;
 pub mod proposal_head;
 pub mod proposal_score;
 pub mod proposer;
