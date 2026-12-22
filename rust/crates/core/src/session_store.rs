@@ -137,6 +137,31 @@ pub struct Miss {
 pub const REMOVED: usize = 64;
 
 
+/// Why a history read refused.
+///
+/// Upstream: `store.zig:201  historyOf`'s error set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryError {
+    /// The output is not the entry's length.
+    BadLength,
+    /// A non-RAM entry's tokens are no longer in the index.
+    NotInRam,
+    /// The given prompt's prefix is not the entry.
+    NotTheEntry,
+}
+
+impl std::fmt::Display for HistoryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            HistoryError::BadLength => "BadLength",
+            HistoryError::NotInRam => "NotInRam",
+            HistoryError::NotTheEntry => "NotTheEntry",
+        })
+    }
+}
+
+impl std::error::Error for HistoryError {}
+
 /// The prompt-session store: RAM entries and their NVMe park.
 ///
 /// Upstream: `store.zig:94  pub const Store` (the disk, runner and pending
@@ -263,6 +288,47 @@ impl<'a> Store<'a> {
             self.unlink(id);
             self.link(id);
         }
+    }
+
+    /// A restored entry's ids (pos long): RAM from the index, else `given`,
+    /// the prompt's prefix, checked.
+    ///
+    /// Upstream: `store.zig:201  pub fn historyOf`.
+    ///
+    /// # Errors
+    /// [`Error::BadLength`], [`Error::NotInRam`] or [`Error::NotTheEntry`].
+    pub fn history_of(
+        &mut self,
+        id: u32,
+        given: Option<&[i32]>,
+        out: &mut [i32],
+    ) -> Result<(), HistoryError> {
+        let (pos, ram, tag, key) = {
+            let e = self.index.entry(id);
+            (e.pos, e.ram, e.tag, e.key)
+        };
+        if out.len() as u64 != pos {
+            return Err(HistoryError::BadLength);
+        }
+        if ram {
+            return self.index.ids_of(id, out).map_err(|_| HistoryError::BadLength);
+        }
+        // an NVMe entry's tokens left the index with its RAM: only the prompt
+        // still holds them
+        let ids = given.ok_or(HistoryError::NotInRam)?;
+        if ids.len() < pos as usize {
+            return Err(HistoryError::BadLength);
+        }
+        let pos = pos as usize;
+        let page = self.pool.book.page as usize;
+        let full = pos / page;
+        let d = self.digests(tag, &ids[..pos]).to_vec();
+        let node = if full == 0 { prefix::root(tag) } else { d[full - 1] };
+        if prefix::entry_key(&node, pos as u64, &ids[full * page..pos]) != key {
+            return Err(HistoryError::NotTheEntry);
+        }
+        out.copy_from_slice(&ids[..pos]);
+        Ok(())
     }
 
     /// The entry `id`.
@@ -548,6 +614,28 @@ mod tests {
         assert_eq!((s.oldest, s.newest), (1, 1));
         s.unlink(1);
         assert_eq!((s.oldest, s.newest), (NONE, NONE));
+    }
+
+    /// The port adds this walk: a non-RAM entry's ids come from the prompt,
+    /// checked against its key; without one the read refuses.
+    #[test]
+    fn a_non_ram_entrys_history_is_the_checked_prompt_prefix() {
+        use crate::session_pool::{Layout, Pool};
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let mut s = Store::new(pool, Policy::default());
+        let prompt: [i32; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+        let d = s.digests(1, &prompt).to_vec();
+        let key = prefix::entry_key(&d[0], 4, &[]);
+        s.index.entries.push(prefix::Entry { key, tag: 1, pos: 4, node: 0, tail: Vec::new(), ram: false, next_at: u32::MAX, prev_at: u32::MAX, live: true, extra: Extra::default() });
+        let mut out = [0i32; 4];
+        s.history_of(0, Some(&prompt), &mut out).unwrap();
+        assert_eq!(out, [1, 2, 3, 4]);
+        assert_eq!(s.history_of(0, None, &mut out), Err(HistoryError::NotInRam));
+        let mut short = [0i32; 3];
+        assert_eq!(s.history_of(0, Some(&prompt), &mut short), Err(HistoryError::BadLength));
+        s.index.entries[0].key = [9; 16];
+        assert_eq!(s.history_of(0, Some(&prompt), &mut out), Err(HistoryError::NotTheEntry));
     }
 
 }
