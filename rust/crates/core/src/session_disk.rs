@@ -303,6 +303,13 @@ impl<'a> Disk<'a> {
         })
     }
 
+    /// Whether the tier takes a state of `pos` tokens.
+    ///
+    /// Upstream: `disk.zig:173  pub fn accepts`.
+    pub fn accepts(&self, pos: u64) -> bool {
+        pos >= self.opts.min_tokens
+    }
+
     /// The record of `key`, if held.
     ///
     /// Upstream: `disk.zig:177  pub fn get`.
