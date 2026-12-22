@@ -211,7 +211,7 @@ pub struct Index<X> {
     pub blocks: Vec<Vec<i32>>,
 }
 
-impl<X: Clone> Index<X> {
+impl<X> Index<X> {
     /// An empty index of `page`-sized pages.
     ///
     /// Upstream: `prefix.zig:95  pub fn init`.

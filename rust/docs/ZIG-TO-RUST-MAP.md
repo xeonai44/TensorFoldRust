@@ -8888,3 +8888,9 @@ Gate: core 1095 / 0, workspace 3441 / 0, strict all-target clippy clean, check c
 ## Ported (Phase 3, two-thousand-and-fifty-eighth tranche of the synced census -- the miss account's types)
 
 `sessions/store_miss.zig`'s types → `crates/core/src/session_store.rs`: **`Reason`** (none, cold, prompt changed, ends inside, between marks, evicted, expired, not kept -- the shared prompt-cache reasons), **`Gone`** (a removed entry's position, key and reason) and **`Miss`** (the last find's reason, shared depth and resumed position), with the removed ring's 64 entries. A port-added walk pins the reason default, an empty miss and a gone record. The account's functions (`note`, `gone_match`, `miss_of`) follow with the `Store`.
+
+## Ported (Phase 3, two-thousand-and-fifty-ninth tranche of the synced census -- the store's index side)
+
+`sessions/store.zig`'s index fields and `store_miss.zig`'s functions → `crates/core/src/session_store.rs`: **`Store`** over its pool, prefix index, policy, clock, bounded total, RAM LRU ends and count, digest scratch, stats, removed ring and last miss -- with **`new`**, **`digests`** (the chained page digests), **`entry`**, **`note`** (a removal recorded, the same entry renamed), the private **`gone_match`** (the deepest remembered removal still prefixing the prompt, its key recomputed) and **`miss_of`** (the resumed position, the shared depth, and the reason: a removal's, ends-inside, cold, prompt-changed, between-marks or none). The prefix index's `X: Clone` bound is dropped (nothing in it clones). A port-added walk covers a cold prompt, a parted stored path, an inside entry, a hit with a mark between, a named removal, its rename and a non-matching key.
+
+Gate: core 1098 / 0; the workspace run passed 3299 of 3300 before the known-flaky fabric `link_fake` walk failed (it passes in isolation); strict all-target clippy clean, check clean, doc clean.
