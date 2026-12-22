@@ -8576,3 +8576,9 @@ Gate: workspace 3323 / 0, strict all-target clippy clean, check clean, doc clean
 `core/lane_host_progress.zig` → `crates/lanes/src/lane_host_progress.rs`, with the engine-to-host hook it needed: **`chunk`** (a stepped prompt call's rows, clamped to the prompt and never counted back, only for `return_progress` requests) and **`filled`** (the pass's end at the whole prompt, before the prefilled event). `Engine::add_stream_with` reports each stepped chunk to a progress callback (`add_stream` passes a no-op), and the host routes it into the job. One walk pins the forward-only counts, the clamp, the single end and the `return_progress` gate.
 
 Gate: workspace 3324 / 0, strict all-target clippy clean, check clean. The doc leg was killed after its rustdoc jobs stalled at ~0% CPU on the loaded machine (no documentation error was reported); it can be rerun alone.
+
+## Ported (Phase 3, two-thousand-and-sixth tranche of the synced census -- the drafted harness)
+
+`core/lanes/drafted_test.zig`'s **`FakeDrafter`** → `crates/lanes/tests/harness/mod.rs` (walked by `tests/drafted_harness.rs`): the harness's fake drafter over per-stream lanes -- it rebuilds each stream's history from the target's feature rows (refusing a wrong space, dtype, row width or follow token), drafts after the absorbed rows through the fake's own sampler (now and then wrong), hands the held drafts back, and counts opens, absorbs, proposed absorbs, holds, releases and rows (prompt against live). Two walks cover the open-once and absorb/draft flow and the shape, empty-history and injected refusals. The `Strict` backend follows.
+
+Gate: workspace 3326 / 0, strict all-target clippy clean, check clean. The doc leg was killed after its rustdoc jobs wedged at 0% CPU on the loaded machine (no documentation error was reported); it can be rerun alone.
