@@ -632,6 +632,32 @@ impl<'a> Store<'a> {
         Ok(bounded)
     }
 
+    /// A chat is live while a slot maps its leaf's first page.
+    ///
+    /// Upstream: `store.zig:477  fn idleLeaf`.
+    fn idle_leaf(&self, id: u32) -> bool {
+        let e = self.index.entry(id);
+        e.extra.job.is_none()
+            && self.index.is_leaf(id)
+            && (e.extra.pages.is_empty()
+                || self.pool.book.slot_refs[e.extra.pages[0] as usize] == 0)
+    }
+
+    /// Idle resident chats and the pool bytes held by entries alone.
+    ///
+    /// Upstream: `store.zig:570  pub fn resident`.
+    pub fn resident(&self) -> (u32, u64) {
+        let mut n: u32 = 0;
+        let mut id = self.oldest;
+        while id != NONE {
+            if self.idle_leaf(id) {
+                n += 1;
+            }
+            id = self.index.entry(id).extra.newer;
+        }
+        (n, self.pool.book.entry_only_bytes(&self.pool.layout))
+    }
+
     /// A restored entry's ids (pos long): RAM from the index, else `given`,
     /// the prompt's prefix, checked.
     ///
@@ -1167,6 +1193,25 @@ mod tests {
         assert_eq!(released.get(), 1);
         assert_eq!(s.stats.dups, 1);
         assert_eq!(s.ram_count, 1);
+    }
+
+    /// The port adds this walk: a leaf whose first page no slot maps is an
+    /// idle chat; a slot reference makes it live.
+    #[test]
+    fn an_idle_chat_is_a_leaf_no_slot_maps() {
+        use crate::session_pool::{Layout, Pool};
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let mut s = Store::new(pool, Policy::default());
+        let prompt = [1i32, 2, 3, 4];
+        let d = s.digests(0, &prompt).to_vec();
+        let id = s.index.insert(0, &prompt, &d, true, Extra::default()).id;
+        let pg = s.pool.book.take_at(0).unwrap();
+        s.index.entries[id as usize].extra.pages = vec![pg];
+        s.link(id);
+        assert_eq!(s.resident().0, 1);
+        s.pool.book.slot_refs[pg as usize] = 1;
+        assert_eq!(s.resident().0, 0);
     }
 
 }
