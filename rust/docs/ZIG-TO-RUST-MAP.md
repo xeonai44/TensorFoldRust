@@ -8906,3 +8906,9 @@ Gate: core 1098 / 0, workspace 3444 / 0, strict all-target clippy clean, check c
 `sessions/store.zig`'s RAM order → `crates/core/src/session_store.rs`: **`link`** (an entry newest), **`unlink`** (out of the list, both ends fixed) and **`touch`** (the clock, the entry's used time, and a RAM entry moved newest), over the index entries' `Extra` chain ends. A port-added walk pins the order, a non-RAM entry keeping its place, and the empty ends.
 
 Gate: core 1099 / 0, workspace 3445 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-sixty-second tranche of the synced census -- the store's history read)
+
+`sessions/store.zig`'s history → `crates/core/src/session_store.rs`: **`history_of`** -- a restored entry's ids, pos long: a RAM entry's from the index, a non-RAM entry's from the prompt prefix the caller still holds, checked against the entry's key (a page-chained digest), with the short-output, no-prompt and wrong-entry refusals as **`HistoryError`**. A port-added walk covers the checked prefix and all three refusals.
+
+Gate: core 1100 / 0, workspace 3446 / 0, strict all-target clippy clean, check clean, doc clean.
