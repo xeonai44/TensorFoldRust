@@ -8810,3 +8810,7 @@ Gate: core 1081 / 0, workspace 3427 / 0, strict all-target clippy clean, check c
 `sessions/pagestore.zig` → `crates/core/src/session_pagestore.rs`: the bytes behind the pool's pages -- **`PageStore`** as the port's trait (a page run read/written, a page copied, the round fence and its wait, the publish; upstream's pointer-and-vtable), the flat **`Error`**, and **`HostPool`** (every family's tensor zeroed in host memory, a page viewed by index) implementing it, with the fence a no-op on the host. Upstream's walk is mirrored (pages written and read back, a page copied, the null page zero, a wrong buffer length refused).
 
 Gate: core 1082 / 0, workspace 3428 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-forty-fifth tranche of the synced census -- the restore sink)
+
+`sessions/disk_pages.zig` → `crates/core/src/session_disk_pages.rs`: where a restore puts rows -- **`ReadSink`** (the page store, the families, the page size, the world and rank, and per family the family-tensor page of each logical page) and the page arithmetic -- **`ownedIn`** (this rank's logical pages of [first, k) for a split family, every page otherwise) and **`logicalOf`** (the first owned logical page at or after first, then every world). A port-added walk pins the split and single-rank cases.
