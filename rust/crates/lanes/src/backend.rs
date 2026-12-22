@@ -294,6 +294,16 @@ pub trait Backend {
         Ok(false)
     }
 
+    /// Each held draft of the stream, into its output slice; false when the
+    /// backend keeps none (optional). Upstream: the `held` vtable entry's out
+    /// parameter.
+    ///
+    /// # Errors
+    /// The backend's refusal.
+    fn held_drafts(&mut self, _s: *mut Stream<'_>, _out: &mut [&mut [u32]]) -> Result<bool, Error> {
+        Ok(false)
+    }
+
     /// The first prompt position whose taps the target keeps for the stream's
     /// first draft, past its last chunk's.
     ///
