@@ -6,6 +6,7 @@
 //! not ported yet.
 
 pub use crate::mesh_contract as contract;
+pub use crate::mesh_launch as launch;
 
 /// An axis of the mesh.
 ///
