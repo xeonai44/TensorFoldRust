@@ -138,6 +138,21 @@ impl<'a> Engine<'a> {
     /// `s` is a live, boxed stream this engine owns from its admission until
     /// its release (the crate's invariants, lib.rs).
     pub unsafe fn add_stream(&mut self, s: *mut Stream<'a>) -> Result<(), Error> {
+        // Safety: the stream pointer, under the crate invariants.
+        unsafe { self.add_stream_with(s, &mut |_, _, _| {}) }
+    }
+
+    /// [`Engine::add_stream`] reporting each stepped prompt chunk's
+    /// (filled rows, prompt rows, cached rows) to `progress`.
+    ///
+    /// # Safety
+    ///
+    /// As [`Engine::add_stream`].
+    pub unsafe fn add_stream_with(
+        &mut self,
+        s: *mut Stream<'a>,
+        progress: &mut dyn FnMut(u32, u32, u32),
+    ) -> Result<(), Error> {
         self.reset_arena();
         // Safety: the stream pointer, under the crate invariants.
         let stream = unsafe { &mut *s };
@@ -150,7 +165,15 @@ impl<'a> Engine<'a> {
         let mut stepped = false;
         loop {
             match self.backend.prefill_step(s, 0) {
-                Ok(Some(true)) => stepped = true,
+                Ok(Some(true)) => {
+                    stepped = true;
+                    let done = stream
+                        .fill_at
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        .max(stream.cached)
+                        .min(stream.prompt_len as u32);
+                    progress(done, stream.prompt_len as u32, stream.cached);
+                }
                 Ok(Some(false)) => {
                     stepped = true;
                     break;

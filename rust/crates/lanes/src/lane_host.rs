@@ -70,11 +70,11 @@ pub enum LoneFailure {
 /// One admitted or queued request. The job owns the request, the sink, the
 /// stream and the proposer for as long as it lives (upstream's Job holds the
 /// same four).
-struct Job {
+pub(crate) struct Job {
     id: Id,
-    request: Box<Request<'static>>,
+    pub(crate) request: Box<Request<'static>>,
     sink: Option<Box<dyn EventSink + Send>>,
-    stream: Option<Box<Stream<'static>>>,
+    pub(crate) stream: Option<Box<Stream<'static>>>,
     delivered: usize,
     rows_delivered: usize,
     began: Option<std::time::Instant>,
@@ -94,6 +94,8 @@ struct Job {
     /// a lone driver's prefilled event went out (lane_host.zig:61's
     /// prefill_sent)
     lone_prefill_sent: bool,
+    /// Prompt rows already reported, never a count back.
+    pub(crate) progress_rows: u32,
 }
 
 struct Shared {
@@ -346,6 +348,7 @@ impl Engine for LaneHost {
             kept0: 0,
             started: false,
             lone_prefill_sent: false,
+            progress_rows: 0,
         }));
         let background = job.lock().unwrap().request.background;
         let mut shared = self.lock();
@@ -767,6 +770,7 @@ fn lone_prefilled(h: &Arc<LaneHost>, j: &mut Job) {
     }
     j.prefilled = Some(done);
     reported(h, j, &**j.stream.as_ref().unwrap() as *const Stream as *mut Stream);
+    crate::lane_host_progress::filled(j);
     emit(j, Event::Prefilled(cached));
 }
 
@@ -1020,9 +1024,14 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
     }
     let result = {
         let mut core = h.core.lock().unwrap();
+        let progress_job = Arc::clone(&job);
+        let mut progress = move |done: u32, total: u32, cached: u32| {
+            let mut j = progress_job.lock().unwrap();
+            crate::lane_host_progress::chunk(&mut j, done, total, cached);
+        };
         // Safety: the job owns the box and outlives the core's live-list entry;
         // deliver/cancel drop it only after the core has released the stream.
-        unsafe { core.add_stream(ptr) }
+        unsafe { core.add_stream_with(ptr, &mut progress) }
     };
     // The pass reports (lane_host.zig:384's reported at prefilled): the
     // restored prefix's copy stands or failed. The job lock re-taken.
@@ -1204,7 +1213,7 @@ fn stats_with_prefill(stats: Stats, j: &Job) -> Stats {
     stats
 }
 
-fn emit(j: &mut Job, event: Event<'static>) {
+pub(crate) fn emit(j: &mut Job, event: Event<'static>) {
     if let Some(sink) = j.sink.as_mut() {
         sink.event(j.id, event);
     }
@@ -1721,5 +1730,51 @@ mod engine_tests {
             .expect("the queue");
         again.wait();
         assert_eq!(wait_reason(&replies), Reason::Length);
+    }
+
+    /// A prompt fill reports its rows forward only, and its end once
+    /// (lane_host_progress.zig:5-20).
+    #[test]
+    fn the_prompt_progress_never_counts_back_and_ends_once() {
+        let mut j = Job {
+            id: 0,
+            request: Box::new(Request {
+                return_progress: true,
+                ..Request::default()
+            }),
+            sink: None,
+            stream: Some(Box::new(Stream::init(Spec::new("p", &[1, 2, 3, 4], 8)))),
+            delivered: 0,
+            rows_delivered: 0,
+            began: None,
+            prefilled: None,
+            decoded_mark: None,
+            entry: None,
+            marks: Vec::new(),
+            kept0: 0,
+            started: false,
+            lone_prefill_sent: false,
+            progress_rows: 0,
+        };
+        crate::lane_host_progress::chunk(&mut j, 2, 4, 0);
+        assert_eq!(j.progress_rows, 2);
+        // never back
+        crate::lane_host_progress::chunk(&mut j, 1, 4, 0);
+        assert_eq!(j.progress_rows, 2);
+        // clamped to the prompt
+        crate::lane_host_progress::chunk(&mut j, 9, 4, 0);
+        assert_eq!(j.progress_rows, 4);
+        // the end is not sent again
+        crate::lane_host_progress::filled(&mut j);
+        assert_eq!(j.progress_rows, 4);
+        // a fresh fill ends at the whole prompt
+        j.progress_rows = 1;
+        crate::lane_host_progress::filled(&mut j);
+        assert_eq!(j.progress_rows, 4);
+        // without return_progress nothing is reported
+        j.request.return_progress = false;
+        j.progress_rows = 0;
+        crate::lane_host_progress::chunk(&mut j, 2, 4, 0);
+        assert_eq!(j.progress_rows, 0);
     }
 }

@@ -8570,3 +8570,9 @@ Gate: workspace 3322 / 0, strict all-target clippy clean, check clean, doc clean
 `core/lanes/backend.zig`'s `prefill_step` and its use in `crates/lanes/src/engine.rs`: the seam now says which of three things happened -- `Some(true)` while more rows remain, `Some(false)` when the stepped pass is done, `None` when the backend runs the pass whole -- and `add_stream` drives the prompt loop with it, falling back to one whole `prefill` when the backend has no stepped pass. No backend overrides it yet: the fallback is walked (the default returns `None`) and covered by every engine walk. The host's `chunk`/`filled` emits follow the engine-to-host progress hook.
 
 Gate: workspace 3323 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-fifth tranche of the synced census -- the prompt progress)
+
+`core/lane_host_progress.zig` → `crates/lanes/src/lane_host_progress.rs`, with the engine-to-host hook it needed: **`chunk`** (a stepped prompt call's rows, clamped to the prompt and never counted back, only for `return_progress` requests) and **`filled`** (the pass's end at the whole prompt, before the prefilled event). `Engine::add_stream_with` reports each stepped chunk to a progress callback (`add_stream` passes a no-op), and the host routes it into the job. One walk pins the forward-only counts, the clamp, the single end and the `return_progress` gate.
+
+Gate: workspace 3324 / 0, strict all-target clippy clean, check clean. The doc leg was killed after its rustdoc jobs stalled at ~0% CPU on the loaded machine (no documentation error was reported); it can be rerun alone.

@@ -56,6 +56,7 @@ pub mod cache_modes;
 pub mod cost_cache;
 pub mod cost_rule;
 pub mod lane_host;
+pub mod lane_host_progress;
 pub mod comb;
 pub mod config;
 pub mod depth;
