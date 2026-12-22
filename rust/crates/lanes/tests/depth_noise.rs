@@ -25,6 +25,7 @@ fn a_lone_window_keeps_the_probe_a_depth_rule_asked_for() {
         branch_from: 0,
         tried: false,
         lanes: None,
+        masks: &[],
     };
     let mut counts = [1u32];
     win::keep_probe(&probed, &mut counts);

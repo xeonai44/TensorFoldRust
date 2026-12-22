@@ -21,6 +21,7 @@ pub enum Kind {
     Copy,
     Head,
     Fill,
+    Grammar,
     None,
 }
 
@@ -31,6 +32,7 @@ impl Kind {
             Kind::Copy => "copy",
             Kind::Head => "head",
             Kind::Fill => "fill",
+            Kind::Grammar => "grammar",
             Kind::None => "none",
         }
     }
@@ -58,6 +60,9 @@ pub struct Plan<'s> {
     pub tried: bool,
     /// The held drafts' tree shape (each lane's depth and rank).
     pub lanes: Option<*const shape::Shape>,
+    /// The grammar's allowed bits a row, kept rows then the grammar's extra
+    /// drafts (grammar_window.zig:35 apply); empty: none.
+    pub masks: &'static [u32],
 }
 
 impl Plan<'_> {
@@ -95,6 +100,7 @@ where
         branch_from: 0,
         tried: false,
         lanes: None,
+        masks: &[],
     };
     let queued = stream.next.take();
     if !stream.force.is_empty() {
@@ -536,12 +542,101 @@ pub fn build<'e, 's>(e: &mut Engine<'e>, p: &Plan<'s>, early: bool) -> Result<Wi
         stream,
         pending,
         held: p.held,
-        masks: &[],
+        masks: p.masks,
         tokens: p.tokens,
         parents: if p.parents.is_some() { Some(parents) } else { None },
         positions,
         early,
     })
+}
+
+/// The grammar walks a plan's rows and keeps what an accepted path can use:
+/// held drafts become host tokens, the kept tokens (and the grammar's own
+/// extra drafts) replace the plan's, its parents follow, and each row's allowed
+/// bits ride the window.
+///
+/// Upstream: `windows.zig:558  pub const constrain` →
+/// `grammar_window.zig:62  pub fn constrain`, with `prepare` (:18) and `apply`
+/// (:35). The graft-recall flags and `grammar_from` are not ported (the
+/// proposer stats that read them are absent).
+///
+/// # Errors
+/// The matcher's refusal, or [`Error::Backend`] when held drafts cannot be read.
+pub fn constrain(e: &mut Engine<'_>, p: &mut Plan<'_>) -> Result<(), Error> {
+    // Safety: the plan's stream pointer, under the crate invariants.
+    let Some(g) = (unsafe { (*p.stream).grammar }) else {
+        return Ok(());
+    };
+    let arena = e.arena();
+    if p.held > 0 {
+        // The held drafts come back as host tokens for the walk
+        // (grammar_window.zig:18 prepare).
+        let held: &'static mut [u32] = arena.alloc_slice_fill_default(p.held as usize);
+        let mut slices: [&mut [u32]; 1] = [held];
+        if !e.backend.held_drafts(p.stream, &mut slices)? {
+            return Err(Error::Backend("HeldDraftsUnreadable".into()));
+        }
+        let mut tokens: Vec<u32> = Vec::with_capacity(held.len() + p.tokens.len());
+        tokens.extend_from_slice(held);
+        tokens.extend_from_slice(p.tokens);
+        p.tokens = arena.alloc_slice_copy(&tokens);
+        p.held = 0;
+    }
+    let rows: &'static mut [u32] = arena.alloc_slice_fill_default(1 + p.tokens.len());
+    // Safety: a round's stream holds its pending token.
+    rows[0] = unsafe { (*p.stream).pending.expect("a round's stream holds a pending token") };
+    rows[1..].copy_from_slice(p.tokens);
+    let parents = crate::accept::row_parents(rows.len(), p.parents);
+    let forced = p.kind == Kind::Forced;
+    // Safety: the stream's drafts switch.
+    let grows = unsafe { (*p.stream).drafts } && !forced && e.alone;
+    let room = if grows {
+        rows.len().max(e.cfg.family_width as usize)
+    } else {
+        rows.len()
+    };
+    // Safety: the constraint is the creator's, live for the stream.
+    let w = unsafe { &mut *g }.window(rows, &parents, forced, room)?;
+    p.masks = arena.alloc_slice_copy(&w.masks);
+    if w.rows.len() == rows.len() && w.extra.is_empty() {
+        return Ok(());
+    }
+    if w.rows.len() < rows.len() {
+        p.lanes = None; // the tree shape no longer matches the rows
+    }
+    let kept: &'static mut [u32] =
+        arena.alloc_slice_fill_default(w.rows.len() - 1 + w.extra.len());
+    for (t, &r) in kept.iter_mut().zip(&w.rows[1..]) {
+        *t = rows[r as usize];
+    }
+    kept[w.rows.len() - 1..].copy_from_slice(&w.extra);
+    p.tokens = kept;
+    if p.parents.is_some() {
+        // The grammar drafts only past a chain's last kept row, so its drafts
+        // extend that chain (grammar_window.zig:47).
+        let mut out: Vec<i32> = Vec::with_capacity(kept.len());
+        for i in 0..kept.len() {
+            out.push(if i + 1 < w.parents.len() {
+                w.parents[i + 1] - 1
+            } else {
+                i as i32 - 1
+            });
+        }
+        p.parents = if crate::accept::is_chain(&out) {
+            None
+        } else {
+            Some(arena.alloc_slice_copy(&out))
+        };
+    }
+    if p.branch_from > 0 {
+        // Grafts below the branch keep their place in window order; the
+        // recalled flags are not ported.
+        p.branch_from = w.rows.iter().filter(|&&r| r < p.branch_from).count() as u32;
+    }
+    if p.kind != Kind::Forced && w.rows.len() == 1 {
+        p.kind = if w.extra.is_empty() { Kind::None } else { Kind::Grammar };
+    }
+    Ok(())
 }
 
 /// Upstream: `windows.zig:226  pub fn rowParents`.

@@ -513,57 +513,6 @@ impl<'a> Engine<'a> {
         Ok(out)
     }
 
-    /// Fill a window's row masks from the stream's grammar, when it has one:
-    /// the grammar walks the window's rows (held drafts read back as host
-    /// tokens) and each kept row's allowed bits land on its backend row. A row
-    /// the grammar drops stays unconstrained; no accepted path can enter it,
-    /// since its kept parent's mask excludes its token.
-    ///
-    /// Upstream: `grammar_window.zig:62  pub fn constrain` (the walk and its
-    /// masks; the plan rewrite of `apply` (grammar_window.zig:35) is not ported,
-    /// nor are the grammar's own extra drafts grown into the window).
-    fn constrain_window(
-        &mut self,
-        s: *mut Stream<'a>,
-        w: &mut Window<'static>,
-        forced: bool,
-        room: usize,
-    ) -> Result<(), Error> {
-        // Safety: the stream pointer under the crate's invariants.
-        let Some(g) = (unsafe { (*s).grammar }) else {
-            return Ok(());
-        };
-        let rows = w.rows();
-        let arena = self.arena();
-        let tokens: &'static mut [u32] = arena.alloc_slice_fill_default(rows);
-        tokens[0] = w.pending;
-        if w.held > 0 {
-            // The held drafts come back as host tokens for the walk
-            // (grammar_window.zig:18 prepare).
-            let mut slices: [&mut [u32]; 1] = [&mut tokens[1..1 + w.held as usize]];
-            if !self.backend.held_drafts(s, &mut slices)? {
-                return Err(Error::Backend("HeldDraftsUnreadable".into()));
-            }
-        }
-        tokens[1 + w.held as usize..].copy_from_slice(w.tokens);
-        let parents = crate::accept::row_parents(rows, w.parents);
-        // Safety: the constraint is the creator's, live for the stream.
-        let window = unsafe { &mut *g }.window(tokens, &parents, forced, room)?;
-        if window.masks.is_empty() {
-            return Ok(());
-        }
-        let kept = window.rows.len() + window.extra.len();
-        let words = window.masks.len() / kept;
-        let masks: &'static mut [u32] = arena.alloc_slice_fill_default(rows * words);
-        masks.fill(u32::MAX);
-        for (i, &r) in window.rows.iter().enumerate() {
-            masks[r as usize * words..][..words]
-                .copy_from_slice(&window.masks[i * words..][..words]);
-        }
-        w.masks = masks;
-        Ok(())
-    }
-
     /// One stream's round: verify pending and drafted tokens together, keep drafts
     /// to the first mismatch. Upstream: `familyRound` (engine.zig:262).
     fn family_round(
@@ -575,31 +524,26 @@ impl<'a> Engine<'a> {
         // Safety: the stream pointer.
         let priced = unsafe { (*s).priced.take() };
         let mut plans = [self.plan_one(s, copied)?];
+        if plans[0].kind == Kind::Head && self.cfg.node_probabilities {
+            windows::allocate(self, &mut plans)?;
+        }
+        // The grammar walks the plan's rows before the window is built
+        // (engine.zig:214's `win.constrain` after the plan and its allocation).
+        windows::constrain(self, &mut plans[0])?;
         let plan_kind = plans[0].kind;
         let plan_parents = plans[0].parents.is_some();
         let plan_lanes = plans[0].lanes.is_some();
         let plan_position = plans[0].position;
-        if plan_kind == Kind::Head && self.cfg.node_probabilities {
-            windows::allocate(self, &mut plans)?;
-        }
         let plan = &plans[0];
         let early = self.cfg.family_mtp
             && unsafe { (*s).drafts }
             && plan_kind != Kind::Forced
             && self.cfg.speculate_early
-            && !plan_parents;
-        let mut window = windows::build(self, plan, early)?;
-        // The grammar constrains the window's rows (engine.zig:214's
-        // `win.constrain` after the plan and its allocation).
-        let forced = plan_kind == Kind::Forced;
-        // Safety: the stream pointer.
-        let grows = unsafe { (*s).drafts } && !forced && self.alone;
-        let room = if grows {
-            window.rows().max(self.cfg.family_width as usize)
-        } else {
-            window.rows()
-        };
-        self.constrain_window(s, &mut window, forced, room)?;
+            && !plan_parents
+            // a grammar's rows are walked, never speculatively drafted
+            // (engine.zig:216)
+            && unsafe { (*s).grammar.is_none() };
+        let window = windows::build(self, plan, early)?;
         let rows = window.rows();
         let arena = self.arena();
         let out_sampled: &'static mut [u32] = arena.alloc_slice_fill_default(rows);
@@ -743,16 +687,18 @@ impl<'a> Engine<'a> {
             plans.push(self.plan_one(s, None)?);
         }
         windows::allocate(self, &mut plans)?;
+        // The grammar walks every plan's rows before the windows are built
+        // (shared_round.zig:41's `grammar_parallel.constrain` after the
+        // allocate).
+        for p in &mut plans {
+            windows::constrain(self, p)?;
+        }
         let mut windows_out: Vec<Window<'static>> = Vec::with_capacity(plans.len());
         // Safety: the plan's stream pointers.
         let mut verified: Vec<Verified<'static>> = Vec::with_capacity(plans.len());
         let mut total: u64 = 0;
         for p in &plans {
-            let mut w = windows::build(self, p, false)?;
-            // The grammar constrains the window's rows (shared_round.zig:41's
-            // `grammar_parallel.constrain` after the allocate).
-            let room = w.rows();
-            self.constrain_window(p.stream, &mut w, p.kind == Kind::Forced, room)?;
+            let w = windows::build(self, p, false)?;
             let rows = w.rows();
             let sampled: &'static mut [u32] = arena.alloc_slice_fill_default(rows);
             let drafts: &'static mut [u32] = arena.alloc_slice_fill_default(rows - 1);
