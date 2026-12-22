@@ -211,6 +211,7 @@ pub mod runtime_lora_target;
 pub mod segments;
 #[cfg(target_os = "macos")]
 pub mod simd_qmm;
+pub mod session_format;
 pub mod session_prefix;
 pub mod speech_guard;
 pub mod stagger;
