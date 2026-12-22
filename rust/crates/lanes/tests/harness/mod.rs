@@ -16,6 +16,9 @@ use tensorfold_lanes::drafted::Drafted;
 use tensorfold_lanes::drafter::{Absorb, Drafter, Facts, Hold};
 use tensorfold_lanes::fake::{self, Fake, next};
 use tensorfold_lanes::stream::{Reuse, Spec, Stream};
+use tensorfold_lanes::backend::FixedClock;
+use tensorfold_lanes::grammar::Constraint;
+use tensorfold_lanes::proposer::{Params, SuffixLookup};
 
 /// What a lane keeps: the history rebuilt from the target's rows and the
 /// drafts held (drafted_test.zig:37 Lane).
@@ -397,6 +400,8 @@ pub const LONG: &[u32] = &[3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3, 2, 3,
 pub struct Restored {
     pub wrapped: Drafted<'static>,
     pub s: Box<Stream<'static>>,
+    /// The head's counters, shared with the wrapper's drafter.
+    pub head: std::rc::Rc<std::cell::RefCell<FakeDrafter>>,
 }
 
 impl Restored {
@@ -417,8 +422,8 @@ impl Restored {
             inner: target,
             ..Strict::new()
         };
-        let head = FakeDrafter::default();
-        let mut wrapped = Drafted::init(Box::new(strict), Box::new(head)).unwrap();
+        let head = std::rc::Rc::new(std::cell::RefCell::new(FakeDrafter::default()));
+        let mut wrapped = Drafted::init(Box::new(strict), Box::new(Shared(head.clone()))).unwrap();
         // boxed before the prefill: the fake keys its lanes by the stream's
         // address, which a move would change
         let mut s = Box::new(Stream::init(Spec {
@@ -430,6 +435,268 @@ impl Restored {
             ..Spec::new("s", LONG, 32)
         }));
         wrapped.prefill(&mut *s).unwrap();
-        Restored { wrapped, s }
+        Restored { wrapped, s, head }
     }
+}
+
+/// The run mode (drafted_test.zig:259).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Plain,
+    Wrapped,
+    #[expect(dead_code, reason = "the early-first walks are still coming")]
+    WrappedEarly,
+}
+
+/// One run's case (drafted_test.zig:260).
+#[derive(Clone, Copy)]
+pub struct Case<'a> {
+    #[expect(dead_code, reason = "the root-copy walks are still coming")]
+    pub root_copies: bool,
+    pub prompt: &'a [u32],
+    pub max_new: u32,
+    pub sampling: Option<Sampling>,
+    pub drafts: bool,
+    pub restored: u32,
+    pub grammar: Option<*mut Constraint>,
+}
+
+impl Default for Case<'_> {
+    fn default() -> Self {
+        Case {
+            root_copies: false,
+            prompt: &[],
+            max_new: 40,
+            sampling: None,
+            drafts: true,
+            restored: 0,
+            grammar: None,
+        }
+    }
+}
+
+/// What a run left (drafted_test.zig:261).
+pub struct Out {
+    pub tokens: Vec<Vec<u32>>,
+    pub drafted: u64,
+    pub accepted: u64,
+    #[expect(dead_code, reason = "the restore walks read it next")]
+    pub cached: u32,
+    pub head: std::rc::Rc<std::cell::RefCell<FakeDrafter>>,
+    #[expect(dead_code, reason = "the round-count walks are still coming")]
+    pub rounds: u64,
+}
+
+/// `Facts.lazy_rows` of a run's drafter (drafted_lazy_test sets it)
+/// (drafted_test.zig:286).
+pub static LAZY_ROWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The model the driver starts from (drafted_test.zig:270).
+#[must_use]
+pub fn base() -> tensorfold_lanes::config::Model<'static> {
+    static COSTS: std::sync::LazyLock<Vec<tensorfold_lanes::config::Cost>> =
+        std::sync::LazyLock::new(|| {
+            (1..=16)
+                .map(|w| tensorfold_lanes::config::Cost {
+                    width: w,
+                    ms: 5.0 + 0.8 * f64::from(w),
+                })
+                .collect()
+        });
+    tensorfold_lanes::config::Model {
+        exact_width: 16,
+        gpu_tokens: true,
+        window_costs: COSTS.as_slice(),
+        hidden_rows: true,
+        batch_rows: 32,
+        max_streams: 8,
+        ..tensorfold_lanes::config::Model::default()
+    }
+}
+
+/// The drafter handle the walk keeps beside the wrapper's
+/// (drafted_test.zig:286): shared state is `Rc<RefCell<_>>` where upstream
+/// keeps a pointer.
+pub struct Shared(std::rc::Rc<std::cell::RefCell<FakeDrafter>>);
+
+impl Drafter for Shared {
+    fn taps(&self) -> &[u32] {
+        &TAPS
+    }
+
+    fn facts(&self) -> Facts<'_> {
+        let inner = self.0.borrow();
+        let f = inner.facts();
+        // the slice fields are the walk's defaults; the scalars are copied
+        Facts {
+            draft_kv: f.draft_kv,
+            fixed_block: f.fixed_block,
+            limit_shared_drafts: f.limit_shared_drafts,
+            depth: f.depth,
+            step_ms: f.step_ms,
+            prior: &[],
+            plain_guard: f.plain_guard,
+            batched: f.batched,
+            shared_heads: f.shared_heads,
+            stream_bytes: f.stream_bytes,
+            trees: f.trees,
+            window_costs: &[],
+            lane_costs: &[],
+            copy_match: f.copy_match,
+            tree_nodes: f.tree_nodes,
+            shared_cap: f.shared_cap,
+            chances: f.chances,
+            confidence_floor: f.confidence_floor,
+            slack: f.slack,
+            copy_first: f.copy_first,
+            hold_costs: &[],
+            lazy_rows: f.lazy_rows,
+            prompt_reach: f.prompt_reach,
+            absorb_ms: f.absorb_ms,
+            prefill_warm_last_row: f.prefill_warm_last_row,
+        }
+    }
+
+    fn open(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        self.0.borrow_mut().open(s)
+    }
+
+    fn absorb(&mut self, items: &[Absorb<'_, '_>]) -> Result<(), Error> {
+        self.0.borrow_mut().absorb(items)
+    }
+
+    fn hold_legacy(&mut self, items: &[Hold<'_, '_>]) -> Result<(), Error> {
+        self.0.borrow_mut().hold_legacy(items)
+    }
+
+    fn held(
+        &mut self,
+        streams: &[*mut Stream<'_>],
+        out: &mut [&mut [u32]],
+    ) -> Result<(), Error> {
+        self.0.borrow_mut().held(streams, out)
+    }
+
+    fn release(&mut self, s: *mut Stream<'_>) {
+        self.0.borrow_mut().release(s);
+    }
+}
+
+/// The engine over either the plain target or the wrapped one.
+enum Under<'a> {
+    Plain(Fake),
+    Wrapped(Drafted<'a>),
+}
+
+impl Under<'_> {
+    fn backend<'b>(&'b mut self) -> &'b mut (dyn DrafterBackend + 'b) {
+        match self {
+            Under::Plain(f) => f,
+            Under::Wrapped(d) => d,
+        }
+    }
+}
+
+/// Runs every case to completion in `mode`, returning the tokens and the
+/// counters (drafted_test.zig:288 run).
+///
+/// # Panics
+/// Any refusal of the engine, the fake or the drafter.
+pub fn run(cases: &[Case<'_>], mode: Mode, batched: bool) -> Out {
+    let head = std::rc::Rc::new(std::cell::RefCell::new(FakeDrafter {
+        facts: Facts {
+            depth: 6,
+            step_ms: 0.5,
+            batched,
+            lazy_rows: LAZY_ROWS.load(std::sync::atomic::Ordering::Relaxed),
+            ..Facts::default()
+        },
+        ..FakeDrafter::default()
+    }));
+    let mut under: Under<'static> = if mode == Mode::Plain {
+        Under::Plain(Fake::new())
+    } else {
+        let strict = Strict {
+            inner: Fake::new(),
+            ..Strict::new()
+        };
+        Under::Wrapped(
+            Drafted::init(Box::new(strict), Box::new(Shared(head.clone()))).unwrap(),
+        )
+    };
+    let cfg = {
+        // the drafter's facts shape the target's for a wrapped run; the
+        // borrow ends with the model
+        let m = match &under {
+            Under::Plain(_) => base(),
+            Under::Wrapped(d) => d.facts(base()),
+        };
+        tensorfold_lanes::config::Config::new(&m, 16, 15).unwrap()
+    };
+    let mut clock = FixedClock::default();
+    let backend = under.backend();
+    let mut engine = tensorfold_lanes::engine::Engine::init(&cfg, backend, &mut clock);
+    let mut streams: Vec<Box<Stream<'_>>> = Vec::new();
+    for c in cases {
+        let saved: *mut Vec<u32> = if c.restored > 0 {
+            let mut early_target = Fake::new();
+            let mut early = Stream::init(Spec::new(
+                "early",
+                &c.prompt[..c.restored as usize],
+                1,
+            ));
+            early_target.prefill(&mut early).unwrap();
+            // SAFETY: the early stream is live and owned here; the state is
+            // left to the test's end.
+            unsafe { early_target.save_for_test(&mut early, c.restored) }.unwrap()
+        } else {
+            std::ptr::null_mut()
+        };
+        let proposer: Option<Box<dyn tensorfold_lanes::proposer::Proposer>> = if c.drafts {
+            Some(Box::new(
+                SuffixLookup::new(Params {
+                    min_match: 4,
+                    ..Params::default()
+                })
+                .unwrap(),
+            ))
+        } else {
+            None
+        };
+        let mut s = Box::new(Stream::init(Spec {
+            eos: &[96],
+            sampling: c.sampling,
+            drafts: c.drafts,
+            proposer,
+            reuse: Reuse {
+                saved: saved as *mut core::ffi::c_void,
+                at: c.restored,
+                ..Reuse::default()
+            },
+            grammar: c.grammar,
+            ..Spec::new("s", c.prompt, c.max_new)
+        }));
+        // SAFETY: the boxed stream is stable and the engine adopts it.
+        unsafe { engine.add_stream(&mut *s) }.unwrap();
+        streams.push(s);
+    }
+    let mut rounds: u64 = 0;
+    while engine.active_count() > 0 {
+        engine.step().unwrap();
+        rounds += 1;
+    }
+    let mut out = Out {
+        tokens: Vec::new(),
+        drafted: 0,
+        accepted: 0,
+        cached: streams[0].cached,
+        head,
+        rounds,
+    };
+    for s in &streams {
+        out.tokens.push(s.emitted().to_vec());
+        out.drafted += s.drafted;
+        out.accepted += s.accepted;
+    }
+    out
 }
