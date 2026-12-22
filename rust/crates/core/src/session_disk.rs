@@ -6,7 +6,7 @@
 
 use crate::disk_namespace::{self, Namespace};
 use crate::session_format::{self as format, Head, Layout, Seg};
-use crate::session_lanes::{pread_all, up, Lanes, Staging};
+use crate::session_lanes::{pread_all, pwrite_all, up, DigestSlot, Job, Kind, Lanes, Op, Staging};
 use crate::session_pagestore::PageStore;
 use crate::session_pool::Family;
 use crate::session_prefix::Digest;
@@ -209,6 +209,8 @@ pub enum Error {
     Truncated,
     /// A file has dependents and cannot be removed.
     HasDependents,
+    /// A lane job refused.
+    Lane(crate::session_lanes::OpError),
 }
 
 impl std::fmt::Display for Error {
@@ -224,6 +226,7 @@ impl std::fmt::Display for Error {
             Error::HeaderTooLarge => f.write_str("HeaderTooLarge"),
             Error::Truncated => f.write_str("Truncated"),
             Error::HasDependents => f.write_str("HasDependents"),
+            Error::Lane(e) => write!(f, "{e}"),
         }
     }
 }
@@ -598,6 +601,126 @@ impl Disk<'_> {
     }
 }
 
+
+impl Disk<'_> {
+    /// Writes an entry's file streamed (the pump copies pages to staging, the
+    /// lanes hash and write); the file's bytes.
+    ///
+    /// Upstream: `disk.zig:225  pub fn writeFile`.
+    ///
+    /// # Errors
+    /// The plan's, the page store's, a lane job's, or the file's I/O.
+    pub fn write_file(&mut self, src: &mut WriteSrc<'_>) -> Result<u64, Error> {
+        use std::os::fd::AsRawFd;
+        let mut lay = self.plan(src)?;
+        let tmp = Disk::file_name(src.key, "tmp");
+        let target = Disk::file_name(src.key, "tfs");
+        let opened = self.open_file(&tmp, true)?;
+        let fd = opened.file.as_raw_fd();
+        let written = self.write_stream(src, &mut lay, fd);
+        let total = match written {
+            Ok(total) => total,
+            Err(e) => {
+                let _ = std::fs::remove_file(self.dir.path().join(&tmp));
+                return Err(e);
+            }
+        };
+        opened.file.sync_data().map_err(Error::Io)?;
+        std::fs::rename(self.dir.path().join(&tmp), self.dir.path().join(&target))
+            .map_err(Error::Io)?;
+        Ok(total)
+    }
+
+    /// Every section's chunks queued to the lanes, then the header written.
+    fn write_stream(
+        &mut self,
+        src: &mut WriteSrc<'_>,
+        lay: &mut Layout,
+        fd: std::os::fd::RawFd,
+    ) -> Result<u64, Error> {
+        use std::sync::Arc;
+        src.store
+            .wait_fence(src.fence)
+            .map_err(|e| Error::Io(std::io::Error::other(e)))?;
+        let id_bytes: Vec<u8> = src.ids.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        let op = Arc::new(Op::init(Arc::clone(&self.staging)));
+        let mut result = Ok(());
+        for s in &lay.segs {
+            for ci in 0..s.nchunks {
+                if let Some(e) = op.failed() {
+                    result = Err(Error::Lane(e));
+                    break;
+                }
+                let c = s.chunk_at(ci);
+                let sb = self.staging.get();
+                let at = u64::from(ci) * u64::from(s.chunk);
+                let buf = self.staging.buf(sb);
+                if s.kind == format::SegKind::IDS {
+                    buf[..c.data as usize]
+                        .copy_from_slice(&id_bytes[at as usize..][..c.data as usize]);
+                } else if s.kind == format::SegKind::BLOB {
+                    let b = blob_of(src, s);
+                    buf[..c.data as usize]
+                        .copy_from_slice(&b.bytes[at as usize..][..c.data as usize]);
+                } else if s.kind == format::SegKind::POOL {
+                    let pb = src.families[s.family as usize].page_bytes(src.page);
+                    let p0 = (at / pb) as usize;
+                    let n = (u64::from(c.data) / pb) as usize;
+                    if let Err(e) = src.store.read(
+                        s.family,
+                        &src.pages[s.family as usize][p0..][..n],
+                        buf,
+                    ) {
+                        self.staging.put(sb);
+                        result = Err(Error::Io(std::io::Error::other(e)));
+                        break;
+                    }
+                } else {
+                    unreachable!("a segment the plan wrote");
+                }
+                self.lanes.submit(Job {
+                    kind: Kind::Write,
+                    fd,
+                    staging: sb,
+                    data: c.data,
+                    span: c.span,
+                    off: c.off,
+                    digest: DigestSlot(&raw mut lay.digests
+                        [(s.first_digest + ci) as usize]),
+                    op: Arc::clone(&op),
+                    tag: 0,
+                });
+            }
+            if result.is_err() {
+                break;
+            }
+        }
+        // every queued job drains before the header's digests are read
+        op.wait().map_err(Error::Lane)?;
+        result?;
+        let hb = self.staging.get();
+        if lay.head_span > self.staging.size() as u64 {
+            self.staging.put(hb);
+            return Err(Error::HeaderTooLarge);
+        }
+        lay.encode(self.staging.buf(hb));
+        let span = lay.head_span as usize;
+        let wrote = pwrite_all(fd, &self.staging.buf(hb)[..span], 0);
+        self.staging.put(hb);
+        wrote.map_err(|e| Error::Io(std::io::Error::other(e)))?;
+        Ok(lay.head.total)
+    }
+}
+
+/// The blob a blob segment names.
+fn blob_of<'b>(src: &'b WriteSrc<'_>, s: &Seg) -> Blob<'b> {
+    *src
+        .blobs
+        .iter()
+        .find(|b| b.name.as_bytes() == s.name_of())
+        .expect("a blob segment names a blob")
+}
+
 impl Drop for Disk<'_> {
     fn drop(&mut self) {
         self.lanes.shutdown();
@@ -731,5 +854,58 @@ mod index_tests {
         drop(d);
         std::fs::remove_dir_all(&root).unwrap();
     }
+    /// A park streams its sections through the lanes, indexes the file, and
+    /// the header reads back with the ids and blob intact.
+    #[test]
+    fn a_park_writes_its_file_and_index() {
+        let mut store = NoStore;
+        let root = std::env::temp_dir().join(format!("tf-disk-park-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let mut d = Disk::open(Options { root: &root_text, world: 1, ..Options::default() }).unwrap();
+        let ids = [1i32, 2, 3];
+        let mut src = WriteSrc {
+            key: [5; 16],
+            base: None,
+            tag: 1,
+            kind: 0,
+            page: 256,
+            pos: 512,
+            first_page: 0,
+            npages: 2,
+            ids: &ids,
+            store: &mut store,
+            fence: 0,
+            families: &[],
+            pages: &[],
+            blobs: &[Blob { name: "taps", bytes: &[9; 4] }],
+            measure: 0,
+        };
+        let total = d.write_file(&mut src).unwrap();
+        let name = Disk::file_name([5; 16], "tfs");
+        let reader = d.open_file(&name, false).unwrap();
+        let lay = d.read_head(&reader.file).unwrap();
+        assert_eq!(lay.head.key, [5; 16]);
+        assert_eq!(lay.head.pos, 512);
+        assert_eq!(lay.head.npages, 2);
+        assert_eq!(total, lay.head.total);
+        assert_eq!(
+            std::fs::metadata(d.dir.path().join(&name)).unwrap().len(),
+            total
+        );
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&reader.file);
+        let ids_seg = lay.find(format::SegKind::IDS, b"ids").unwrap();
+        let mut got = vec![0u8; ids_seg.nbytes as usize];
+        pread_all(fd, &mut got, ids_seg.offset).unwrap();
+        let want: Vec<u8> = ids.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        assert_eq!(got, want);
+        let blob = lay.find(format::SegKind::BLOB, b"taps").unwrap();
+        let mut b = vec![0u8; blob.nbytes as usize];
+        pread_all(fd, &mut b, blob.offset).unwrap();
+        assert_eq!(b, [9; 4]);
+        drop(d);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
 }
 
