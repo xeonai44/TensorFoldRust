@@ -290,6 +290,42 @@ impl<'a> Store<'a> {
         }
     }
 
+    /// A RAM entry lets go of its pages and bounded state; it stays indexed
+    /// if a file holds it.
+    ///
+    /// Upstream: `store.zig:381  pub fn leaveRam`.
+    ///
+    /// # Errors
+    /// The pool's drop refusal.
+    pub fn leave_ram(&mut self, id: u32) -> Result<(), crate::session_pool::Error> {
+        if !self.index.entry(id).ram {
+            return Ok(());
+        }
+        let (pos, key) = {
+            let e = self.index.entry(id);
+            (e.pos, e.key)
+        };
+        let pages = std::mem::take(&mut self.index.entries[id as usize].extra.pages);
+        if let Err(e) = self.pool.book.drop(&pages) {
+            self.index.entries[id as usize].extra.pages = pages;
+            return Err(e);
+        }
+        if let Some(mut b) = self.index.entries[id as usize].extra.bounded.take() {
+            self.bounded_total -= b.nbytes();
+            b.release();
+        }
+        self.unlink(id);
+        self.ram_count -= 1;
+        self.index
+            .set_ram(id, false, None)
+            .expect("the entry is indexed");
+        if !self.index.entry(id).extra.file {
+            self.note(pos, key, Reason::Evicted);
+            self.index.remove(id);
+        }
+        Ok(())
+    }
+
     /// A restored entry's ids (pos long): RAM from the index, else `given`,
     /// the prompt's prefix, checked.
     ///
@@ -636,6 +672,63 @@ mod tests {
         assert_eq!(s.history_of(0, Some(&prompt), &mut short), Err(HistoryError::BadLength));
         s.index.entries[0].key = [9; 16];
         assert_eq!(s.history_of(0, Some(&prompt), &mut out), Err(HistoryError::NotTheEntry));
+    }
+
+    /// The port adds this walk: leaving RAM releases the pages and bounded
+    /// state; an entry no file holds goes with a miss note, one a file holds
+    /// stays indexed.
+    #[test]
+    fn leaving_ram_releases_and_removes_only_unfiled_entries() {
+        use crate::session_pool::{Layout, Pool};
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct Fake {
+            released: Rc<Cell<u32>>,
+        }
+        impl Bounded for Fake {
+            fn nbytes(&self) -> u64 {
+                12
+            }
+            fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> {
+                Ok(Vec::new())
+            }
+            fn release(&mut self) {
+                self.released.set(self.released.get() + 1);
+            }
+        }
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let mut s = Store::new(pool, Policy::default());
+        let prompt: [i32; 4] = [1, 2, 3, 4];
+        let d = s.digests(0, &prompt).to_vec();
+        let id = s.index.insert(0, &prompt, &d, true, Extra::default()).id;
+        let released = Rc::new(Cell::new(0));
+        let pg = s.pool.book.take_at(0).unwrap();
+        {
+            let e = &mut s.index.entries[id as usize];
+            e.extra.pages = vec![pg];
+            e.extra.bounded = Some(Box::new(Fake { released: Rc::clone(&released) }));
+        }
+        s.ram_count = 1;
+        s.bounded_total = 12;
+        s.link(id);
+        s.leave_ram(id).unwrap();
+        assert_eq!(released.get(), 1);
+        assert_eq!((s.ram_count, s.bounded_total), (0, 0));
+        assert_eq!((s.oldest, s.newest), (NONE, NONE));
+        assert!(!s.index.entries[id as usize].live);
+        assert_eq!(s.removed[0].reason, Reason::Evicted);
+        // a filed entry stays, unflagged for RAM
+        let id = s.index.insert(1, &prompt, &d, true, Extra { file: true, ..Extra::default() }).id;
+        let pg = s.pool.book.take_at(1).unwrap();
+        s.index.entries[id as usize].extra.pages = vec![pg];
+        s.ram_count = 1;
+        s.link(id);
+        s.leave_ram(id).unwrap();
+        assert_eq!(s.ram_count, 0);
+        assert!(s.index.entries[id as usize].live);
+        assert!(!s.index.entries[id as usize].ram);
+        assert!(s.index.entries[id as usize].extra.pages.is_empty());
     }
 
 }
