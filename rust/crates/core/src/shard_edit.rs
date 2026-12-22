@@ -9,9 +9,8 @@
 use memmap2::Mmap;
 use serde_json::{json, Map, Value};
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::{FileExt, MetadataExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tensorfold_safetensors::{DType, SafeTensors};
 
 /// A tensor written in place of `name`; `drop` names companions that
@@ -308,29 +307,12 @@ fn write_json(path: &Path, v: &Value) -> Result<(), ShardEditError> {
     write_file(path, &[text.into_bytes(), b"\n".to_vec()])
 }
 
-/// `parts` to `path` through `path.tmp`, synced, then renamed over it;
-/// a reader sees the old file or the new one (upstream
-/// shard_edit.zig:219 writeFile).
+/// `parts` to `path` through a staged sibling, synced, then renamed over
+/// it; a reader sees the old file or the new one (upstream
+/// shard_edit.zig:219 `const writeFile = atomic_file.replace`).
 fn write_file(path: &Path, parts: &[Vec<u8>]) -> Result<(), ShardEditError> {
-    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
-    let res = (|| {
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&tmp)?;
-        for p in parts {
-            f.write_all(p)?;
-        }
-        f.sync_all()?;
-        drop(f);
-        fs::rename(&tmp, path)?;
-        Ok(())
-    })();
-    if res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    res
+    let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    crate::atomic_file::replace(path, &parts).map_err(|_| ShardEditError::ShardWrite)
 }
 
 #[cfg(test)]
