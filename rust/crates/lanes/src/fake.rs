@@ -49,6 +49,23 @@ pub fn row_at(history: &[u32], pick: u32, count: u8) -> LogprobRow {
     r
 }
 
+/// Structured output's draw: the first allowed token from the target's own (a
+/// function of the row and its bits).
+///
+/// Upstream: `fake.zig:404  fn allowed`.
+fn allowed(token: u32, mask: &[u32]) -> Result<u32, Error> {
+    if mask.is_empty() {
+        return Ok(token);
+    }
+    for i in 0..VOCAB {
+        let t = (token + i) % VOCAB;
+        if crate::grammar::allows(mask, t as usize) {
+            return Ok(t);
+        }
+    }
+    Err(Error::Backend("NoAllowedToken".into()))
+}
+
 /// `targetNext` with the fake's controls taken by value/reference, so the callers
 /// can hold a lane borrow at the same time. Upstream: `fake.zig:44  fn targetNext`.
 fn target_next(
@@ -226,23 +243,14 @@ impl Backend for Fake {
     }
 
     /// The first token drawn under a mask: the fake's own draw when the
-    /// grammar allows it, else the lowest allowed token
+    /// grammar allows it, else the next allowed token
     /// (upstream's `firstMasked`).
     ///
     /// Safety: `s` per the crate invariants.
     fn first_masked(&mut self, s: *mut Stream<'_>, position: u64, mask: &[u32]) -> Result<u64, Error> {
         let handle = self.first(s, position)?;
         let at = handle as usize;
-        let allowed = |t: u32| {
-            mask.get(t as usize / 32)
-                .is_some_and(|w| w & (1u32 << (t % 32)) != 0)
-        };
-        if !allowed(self.drawn[at]) {
-            let lowest = (0..mask.len() as u32 * 32)
-                .find(|t| allowed(*t))
-                .unwrap_or(0);
-            self.drawn[at] = lowest;
-        }
+        self.drawn[at] = allowed(self.drawn[at], mask)?;
         Ok(handle)
     }
 
@@ -348,7 +356,7 @@ impl Backend for Fake {
                 if w.positions[r] != lane.history.len() as u64 {
                     return Err(Error::PositionMismatch);
                 }
-                sampled.push(target_next(
+                let mut token = target_next(
                     *cycle_after,
                     *probe_prompt,
                     pattern,
@@ -356,9 +364,15 @@ impl Backend for Fake {
                     &lane.history,
                     sampling,
                     w.positions[r],
-                ));
+                );
+                if !w.masks.is_empty() {
+                    // The row's grammar bits (fake.zig:478).
+                    let words = w.masks.len() / lane.rows.len();
+                    token = allowed(token, &w.masks[r * words..][..words])?;
+                }
+                sampled.push(token);
                 if !o.rows.is_empty() {
-                    rows.push(row_at(&lane.history, sampled[r], logprobs.unwrap()));
+                    rows.push(row_at(&lane.history, token, logprobs.unwrap()));
                 }
             }
             o.sampled.copy_from_slice(&sampled);
