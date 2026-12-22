@@ -8912,3 +8912,9 @@ Gate: core 1099 / 0, workspace 3445 / 0, strict all-target clippy clean, check c
 `sessions/store.zig`'s history → `crates/core/src/session_store.rs`: **`history_of`** -- a restored entry's ids, pos long: a RAM entry's from the index, a non-RAM entry's from the prompt prefix the caller still holds, checked against the entry's key (a page-chained digest), with the short-output, no-prompt and wrong-entry refusals as **`HistoryError`**. A port-added walk covers the checked prefix and all three refusals.
 
 Gate: core 1100 / 0, workspace 3446 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-sixty-third tranche of the synced census -- leaving RAM)
+
+`sessions/store.zig`'s `leaveRam` → `crates/core/src/session_store.rs`: a RAM entry lets go of its pages and bounded state -- the pool pages dropped (still theirs on refusal), the bounded state released and its bytes uncounted, the entry unlinked from the RAM LRU and unflagged in the index, and (when no file holds it) removed with an evicted miss note. A port-added walk covers the unfiled removal and a filed entry that stays.
+
+Gate: core 1101 / 0, workspace 3447 / 0, strict all-target clippy clean, check clean, doc clean.
