@@ -8582,3 +8582,9 @@ Gate: workspace 3324 / 0, strict all-target clippy clean, check clean. The doc l
 `core/lanes/drafted_test.zig`'s **`FakeDrafter`** → `crates/lanes/tests/harness/mod.rs` (walked by `tests/drafted_harness.rs`): the harness's fake drafter over per-stream lanes -- it rebuilds each stream's history from the target's feature rows (refusing a wrong space, dtype, row width or follow token), drafts after the absorbed rows through the fake's own sampler (now and then wrong), hands the held drafts back, and counts opens, absorbs, proposed absorbs, holds, releases and rows (prompt against live). Two walks cover the open-once and absorb/draft flow and the shape, empty-history and injected refusals. The `Strict` backend follows.
 
 Gate: workspace 3326 / 0, strict all-target clippy clean, check clean. The doc leg was killed after its rustdoc jobs wedged at 0% CPU on the loaded machine (no documentation error was reported); it can be rerun alone.
+
+## Ported (Phase 3, two-thousand-and-seventh tranche of the synced census -- the strict target)
+
+`core/lanes/drafted_test.zig`'s **`Strict`** → `crates/lanes/tests/harness/mod.rs`: the harness target that holds features exactly as `Features` promises -- a per-stream snapshot (start, rows, valid count) fed by prefill and verify, cut and poisoned by keep, feature reads bounded by the valid rows (a refusal counted), taps required before any forward, and a target draft refused. One walk covers the held rows, the counted over-read and the unprepared taps. Upstream's `first_masked` forwarding is omitted (the Rust trait has no such entry).
+
+Gate: workspace 3327 / 0, strict all-target clippy clean, check clean, doc clean.
