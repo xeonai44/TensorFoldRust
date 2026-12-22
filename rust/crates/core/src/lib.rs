@@ -212,6 +212,7 @@ pub mod segments;
 #[cfg(target_os = "macos")]
 pub mod simd_qmm;
 pub mod session_format;
+pub mod session_disk_pages;
 pub mod session_pagestore;
 pub mod session_pool;
 pub mod session_prefix;
