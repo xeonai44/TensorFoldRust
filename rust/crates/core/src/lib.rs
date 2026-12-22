@@ -21,6 +21,7 @@ pub mod benchmark_info;
 #[cfg(target_os = "macos")]
 pub mod checkpoint_config;
 pub mod cache_budget;
+pub mod cache_salt_key;
 pub mod checkpoint_fixture;
 pub mod checkpoint_metal;
 pub mod checkpoint_names;
