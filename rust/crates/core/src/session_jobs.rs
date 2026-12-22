@@ -1,9 +1,13 @@
 //! Parks and restores off the round: a tier thread runs each job's file I/O
 //! until the plan settles it (`Store.settle`).
 //!
-//! Port of `zig/src/sessions/jobs.zig` (149 lines): this is the job's shared
-//! state half; the payload and the runner follow.
+//! Port of `zig/src/sessions/jobs.zig` (149 lines): the job's shared state, its
+//! payload and the runner's inline path. The optional tier thread follows (the
+//! Disk is shared between the store and the thread upstream by a raw pointer,
+//! whose Rust ownership needs its own decision).
 
+use crate::session_disk::{Disk, Extent, OwnedBlob, Restored, WriteSrc};
+use crate::session_disk_pages::ReadSink;
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 
@@ -120,6 +124,150 @@ impl JobState {
     }
 }
 
+
+/// The monotonically increasing nanoseconds the timings use.
+fn now_ns() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+/// One park or restore: its shared state and the payload the runner executes.
+///
+/// Upstream: `jobs.zig:11  pub const Job` (the payload's self-referential
+/// buffers are the caller's stable storage here).
+pub struct Job<'a> {
+    pub state: JobState,
+    pub kind: Kind,
+    /// The store's entry.
+    pub entry: u32,
+    /// Park: the file to write (its buffers the caller keeps alive).
+    pub src: Option<WriteSrc<'a>>,
+    /// Park: the written size.
+    pub size: u64,
+    /// Restore: files base first, the sink, the bounded state read.
+    pub extents: Vec<Extent>,
+    pub sink: Option<ReadSink<'a>>,
+    pub restored: Option<Restored>,
+    /// Restore: the slot it fills.
+    pub slot: u32,
+    /// Pool pages the job holds until settled.
+    pub held: Vec<u32>,
+    /// Owned buffers.
+    pub ids: Vec<i32>,
+    pub lists: Vec<Vec<u32>>,
+    pub blobs: Vec<OwnedBlob>,
+}
+
+impl Default for Job<'_> {
+    fn default() -> Self {
+        Job {
+            state: JobState::new(),
+            kind: Kind::Park,
+            entry: 0,
+            src: None,
+            size: 0,
+            extents: Vec::new(),
+            sink: None,
+            restored: None,
+            slot: 0,
+            held: Vec::new(),
+            ids: Vec::new(),
+            lists: Vec::new(),
+            blobs: Vec::new(),
+        }
+    }
+}
+
+impl Job<'_> {
+    /// Runs the job's file I/O now, recording its outcome.
+    ///
+    /// Upstream: `jobs.zig:55  fn run`.
+    ///
+    /// # Errors
+    /// The disk's or the sink's refusal.
+    pub fn run(&mut self, disk: &mut Disk<'_>) -> Result<(), crate::session_disk::Error> {
+        let t0 = now_ns();
+        self.state.start(t0);
+        let result = match self.kind {
+            Kind::Park => match &mut self.src {
+                Some(src) => disk.write_file(src).map(|n| {
+                    self.size = n;
+                }),
+                None => Err(crate::session_disk::Error::BadHeader),
+            },
+            Kind::Restore => self.restore(disk),
+        };
+        self.state.finish(
+            result.as_ref().err().map(ToString::to_string),
+            self.size,
+            now_ns(),
+        );
+        result
+    }
+
+    /// Every extent read into the sink, the last one's blobs kept, then the sink published.
+    ///
+    /// Upstream: `jobs.zig:69  fn restore`.
+    fn restore(&mut self, disk: &mut Disk<'_>) -> Result<(), crate::session_disk::Error> {
+        let sink = self.sink.as_mut().ok_or(crate::session_disk::Error::BadHeader)?;
+        let mut restored = None;
+        for (i, e) in self.extents.iter().enumerate() {
+            let last = i + 1 == self.extents.len();
+            let r = disk.read_file(*e, sink, last)?;
+            if last {
+                restored = r;
+            }
+        }
+        sink.store
+            .publish()
+            .map_err(|e| crate::session_disk::Error::Io(std::io::Error::other(e)))?;
+        self.restored = restored;
+        Ok(())
+    }
+}
+
+/// The tier runner: jobs run inline on the caller's thread (`async_io` off).
+///
+/// Upstream: `jobs.zig:81  pub const Runner` (its optional thread follows).
+#[derive(Default)]
+pub struct Runner;
+
+impl Runner {
+    /// A runner with no tier thread.
+    ///
+    /// Upstream: `jobs.zig:93  pub fn init`.
+    pub fn init() -> Runner {
+        Runner
+    }
+
+    /// Runs a job now.
+    ///
+    /// Upstream: `jobs.zig:114  pub fn submit` (the null-thread path; the
+    /// threaded path follows with the Disk sharing).
+    ///
+    /// # Errors
+    /// The job's refusal.
+    pub fn submit(
+        &self,
+        disk: &mut Disk<'_>,
+        job: &mut Job<'_>,
+    ) -> Result<(), crate::session_disk::Error> {
+        job.run(disk)
+    }
+
+    /// Waits for a job: an inline one is already done.
+    ///
+    /// Upstream: `jobs.zig:127  pub fn wait`.
+    pub fn wait(&self, _job: &Job<'_>) {}
+
+    /// Stops the tier thread (none inline).
+    ///
+    /// Upstream: `jobs.zig:103  pub fn deinit`.
+    pub fn deinit(self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,4 +298,89 @@ mod tests {
         assert!(k.err().is_none());
         assert_eq!(k.elapsed_ns(), 10);
     }
+    /// The port adds this walk: the inline runner parks an entry and reads it
+    /// back as a restore job.
+    #[test]
+    fn the_inline_runner_parks_and_restores_a_job() {
+        use crate::session_disk::{Blob, Extent, Options};
+        use crate::session_pagestore::{Error as StoreError, PageStore};
+        struct NoStore;
+        impl PageStore for NoStore {
+            fn read(&mut self, _fam: u32, _pages: &[u32], _dst: &mut [u8]) -> Result<(), StoreError> {
+                Ok(())
+            }
+            fn write(&mut self, _fam: u32, _pages: &[u32], _src: &[u8]) -> Result<(), StoreError> {
+                Ok(())
+            }
+            fn copy_page(&mut self, _fam: u32, _src: u32, _dst: u32) -> Result<(), StoreError> {
+                Ok(())
+            }
+            fn fence(&mut self) -> Result<u64, StoreError> {
+                Ok(0)
+            }
+            fn wait_fence(&mut self, _token: u64) -> Result<(), StoreError> {
+                Ok(())
+            }
+            fn publish(&mut self) -> Result<(), StoreError> {
+                Ok(())
+            }
+        }
+        let mut store = NoStore;
+        let root = std::env::temp_dir().join(format!("tf-jobs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let mut d = Disk::open(Options { root: &root_text, world: 1, ..Options::default() }).unwrap();
+        let ids = [1i32, 2];
+        let mut park = Job {
+            kind: Kind::Park,
+            src: Some(WriteSrc {
+                key: [3; 16],
+                base: None,
+                tag: 0,
+                kind: 0,
+                page: 256,
+                pos: 2,
+                first_page: 0,
+                npages: 2,
+                ids: &ids,
+                store: &mut store,
+                fence: 0,
+                families: &[],
+                pages: &[],
+                blobs: &[Blob { name: "taps", bytes: &[9; 4] }],
+                measure: 0,
+            }),
+            ..Job::default()
+        };
+        let r = Runner::init();
+        r.submit(&mut d, &mut park).unwrap();
+        assert!(park.state.done());
+        assert_eq!(park.state.state(), State::Done);
+        assert!(park.size > 0);
+        let mut sink_store = NoStore;
+        let sink = ReadSink {
+            store: &mut sink_store,
+            families: &[],
+            page: 256,
+            world: 1,
+            rank: 0,
+            pages: &[],
+        };
+        let mut back = Job {
+            kind: Kind::Restore,
+            extents: vec![Extent { key: [3; 16], first_page: 0, lo: 0, hi: 2 }],
+            sink: Some(sink),
+            ..Job::default()
+        };
+        r.submit(&mut d, &mut back).unwrap();
+        assert_eq!(
+            back.restored.as_ref().unwrap().blobs.as_slice(),
+            &[OwnedBlob { name: "taps".into(), bytes: vec![9; 4] }][..]
+        );
+        r.wait(&back);
+        r.deinit();
+        drop(d);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
 }
