@@ -50,6 +50,7 @@ pub mod step_section;
 pub(crate) mod step_fixtures;
 pub mod mesh;
 pub mod mesh_contract;
+pub mod mesh_launch;
 pub mod tp;
 pub mod tp_gpu_cli;
 pub mod verbs;
