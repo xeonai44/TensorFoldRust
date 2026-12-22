@@ -8894,3 +8894,9 @@ Gate: core 1095 / 0, workspace 3441 / 0, strict all-target clippy clean, check c
 `sessions/store.zig`'s index fields and `store_miss.zig`'s functions → `crates/core/src/session_store.rs`: **`Store`** over its pool, prefix index, policy, clock, bounded total, RAM LRU ends and count, digest scratch, stats, removed ring and last miss -- with **`new`**, **`digests`** (the chained page digests), **`entry`**, **`note`** (a removal recorded, the same entry renamed), the private **`gone_match`** (the deepest remembered removal still prefixing the prompt, its key recomputed) and **`miss_of`** (the resumed position, the shared depth, and the reason: a removal's, ends-inside, cold, prompt-changed, between-marks or none). The prefix index's `X: Clone` bound is dropped (nothing in it clones). A port-added walk covers a cold prompt, a parted stored path, an inside entry, a hit with a mark between, a named removal, its rename and a non-matching key.
 
 Gate: core 1098 / 0; the workspace run passed 3299 of 3300 before the known-flaky fabric `link_fake` walk failed (it passes in isolation); strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-sixtieth tranche of the synced census -- the store's tier wiring)
+
+`sessions/store.zig`'s disk and runner fields → `crates/core/src/session_store.rs`: the Store's optional **`Disk`** and inline **`Runner`**, wired by **`with_tier`** (ADR-070: the store owns the disk and jobs run inline until a caller needs the tier thread). The existing walks stay green; the `find`/`keep`/`park`/`restore` flow follows.
+
+Gate: core 1098 / 0, workspace 3444 / 0, strict all-target clippy clean, check clean, doc clean.
