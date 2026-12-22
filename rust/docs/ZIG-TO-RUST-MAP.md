@@ -8798,3 +8798,9 @@ Gate: core 1078 / 0, workspace 3424 / 0, strict all-target clippy clean, check c
 `sessions/pool.zig`'s first half → `crates/core/src/session_pool.rs`: a cache **`Family`** (its rows a page and bytes a page) and a pool's **`Layout`** (families and page size, a rank's bytes a token and a page with the split families at 1/W), **`pages_for`**, the residue **`span`**, the **`MAX_WORLD`** ceiling and a file's **`Origin`** record. The slot page tables and the pool book follow. A port-added walk pins the residue counts and the layout arithmetic.
 
 Gate: core 1079 / 0, workspace 3425 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-forty-third tranche of the synced census -- the pool book)
+
+`sessions/pool.zig`'s second half → `crates/core/src/session_pool.rs`: a slot's page table (**`Slot`** with its mapped pages, tokens, dirty upload range, device-table lookups, reserved span, and ensure/adopt/push/truncate/reserve/release-all over a **`Book`**) and the pool's book (**`Book`**: free sets by residue, holders and slot holders a page, entry-only pages, per-residue reservations, lowest-free takes, share/drop, available and free counts, the page arithmetic and the split family's local page/tensor geometry) with **`Pool`** owning its layout, book and slots (upstream's `Slot.pool` pointer becomes the book argument: one borrow, no pointer topology) and **`Error`**. Both upstream walks are mirrored (residues, holders, quotas and the device tables; admission without a capacity).
+
+Gate: core 1081 / 0, workspace 3427 / 0, strict all-target clippy clean, check clean, doc clean.
