@@ -8930,3 +8930,9 @@ Gate: core 1102 / 0, workspace 3448 / 0, strict all-target clippy clean, check c
 `sessions/store.zig`'s `pages` field → `crates/core/src/session_store.rs`: the Store's page store, optional until a caller hands one over with **`with_pages`** (the family tensors a RAM entry shares, which `restore_ram` reads). The `store_ram` save/restore block follows.
 
 Gate: core 1102 / 0, workspace 3448 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-sixty-sixth tranche of the synced census -- restoring a RAM entry)
+
+`sessions/store_ram.zig`'s restore → `crates/core/src/session_store.rs`: **`restore_ram`** -- a RAM entry into an empty slot: its full pages adopted by the slot, the partial last page taken, copied family by family (a split rank only where it owns the source) and pushed, its origin capped at the whole pages, its bounded state handed over, the entry touched and the RAM hit counted; the error set **`RestoreError`** (not in RAM, no bounded state, no page bytes, the pool's or the page store's refusal). Upstream's slot pointer becomes the slot's id, since the slots live in the store's own pool. A port-added walk covers the adoption, the copy, the capped origin and the refusal.
+
+Gate: core 1103 / 0, workspace 3449 / 0, strict all-target clippy clean, check clean, doc clean.

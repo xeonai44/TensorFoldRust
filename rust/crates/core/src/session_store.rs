@@ -163,6 +163,49 @@ impl std::fmt::Display for HistoryError {
 
 impl std::error::Error for HistoryError {}
 
+/// Why a RAM entry did not restore.
+///
+/// Upstream: `store_ram.zig:69  restoreRam`'s error set.
+#[derive(Debug)]
+pub enum RestoreError {
+    /// The entry is not in RAM.
+    NotInRam,
+    /// Its bounded state is gone.
+    MissingBounded,
+    /// The store has no page bytes.
+    NoPages,
+    /// The pool refused.
+    Pool(crate::session_pool::Error),
+    /// The page store refused.
+    Pages(crate::session_pagestore::Error),
+}
+
+impl std::fmt::Display for RestoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RestoreError::NotInRam => f.write_str("NotInRam"),
+            RestoreError::MissingBounded => f.write_str("MissingBounded"),
+            RestoreError::NoPages => f.write_str("NoPages"),
+            RestoreError::Pool(e) => write!(f, "{e}"),
+            RestoreError::Pages(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for RestoreError {}
+
+impl From<crate::session_pool::Error> for RestoreError {
+    fn from(e: crate::session_pool::Error) -> Self {
+        RestoreError::Pool(e)
+    }
+}
+
+impl From<crate::session_pagestore::Error> for RestoreError {
+    fn from(e: crate::session_pagestore::Error) -> Self {
+        RestoreError::Pages(e)
+    }
+}
+
 /// The prompt-session store: RAM entries and their NVMe park.
 ///
 /// Upstream: `store.zig:94  pub const Store` (the disk, runner and pending
@@ -377,6 +420,58 @@ impl<'a> Store<'a> {
             }
         }
         Ok(())
+    }
+
+    /// A RAM entry into an empty slot: full pages shared, the partial last
+    /// page copied; returns its bounded state.
+    ///
+    /// Upstream: `store_ram.zig:69  pub fn restoreRam` (its slot pointer is
+    /// the slot's id here, since the slots live in the store's own pool).
+    ///
+    /// # Errors
+    /// [`RestoreError`].
+    pub fn restore_ram(&mut self, id: u32, slot: u32) -> Result<Box<dyn Bounded>, RestoreError> {
+        let (pos, ram_pages, origin) = {
+            let e = self.index.entry(id);
+            if !e.ram {
+                return Err(RestoreError::NotInRam);
+            }
+            (e.pos, e.extra.pages.clone(), e.extra.origin)
+        };
+        let page = self.pool.book.page;
+        let full = (pos / u64::from(page)) as usize;
+        {
+            let pool = &mut self.pool;
+            let pages = self.pages.as_mut().ok_or(RestoreError::NoPages)?;
+            pool.slots[slot as usize].adopt(&mut pool.book, &ram_pages[..full])?;
+            if pos % u64::from(page) != 0 {
+                let src = ram_pages[full];
+                let dst = pool.book.take_at(full as u32)?;
+                for (fi, f) in pool.layout.families.iter().enumerate() {
+                    if f.split && !pool.book.owns(src) {
+                        continue;
+                    }
+                    pages.copy_page(
+                        fi as u32,
+                        pool.book.family_page(*f, src),
+                        pool.book.family_page(*f, dst),
+                    )?;
+                }
+                pool.slots[slot as usize].push(&mut pool.book, dst)?;
+            }
+            if let Some(o) = origin {
+                pool.slots[slot as usize].origin =
+                    Some(crate::session_pool::Origin { key: o.key, pages: o.pages.min(full as u32) });
+            }
+        }
+        let bounded = self.index.entries[id as usize]
+            .extra
+            .bounded
+            .take()
+            .ok_or(RestoreError::MissingBounded)?;
+        self.touch(id);
+        self.stats.hits_ram += 1;
+        Ok(bounded)
     }
 
     /// A restored entry's ids (pos long): RAM from the index, else `given`,
@@ -822,6 +917,59 @@ mod tests {
         assert!(s.disk.as_mut().unwrap().by_key.is_empty());
         drop(s);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk: a RAM entry's pages adopt into the slot, the
+    /// partial page is copied and pushed, its origin is capped and its
+    /// bounded state handed over.
+    #[test]
+    fn restoring_a_ram_entry_fills_a_slot() {
+        use crate::session_pagestore::Error as StoreError;
+        use crate::session_pool::{Layout, Pool};
+        struct NoStore;
+        impl PageStore for NoStore {
+            fn read(&mut self, _: u32, _: &[u32], _: &mut [u8]) -> Result<(), StoreError> { Ok(()) }
+            fn write(&mut self, _: u32, _: &[u32], _: &[u8]) -> Result<(), StoreError> { Ok(()) }
+            fn copy_page(&mut self, _: u32, _: u32, _: u32) -> Result<(), StoreError> { Ok(()) }
+            fn fence(&mut self) -> Result<u64, StoreError> { Ok(0) }
+            fn wait_fence(&mut self, _: u64) -> Result<(), StoreError> { Ok(()) }
+            fn publish(&mut self) -> Result<(), StoreError> { Ok(()) }
+        }
+        struct Fake;
+        impl Bounded for Fake {
+            fn nbytes(&self) -> u64 { 4 }
+            fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> { Ok(Vec::new()) }
+            fn release(&mut self) {}
+        }
+        let fams = [crate::session_pool::Family { name: "comp", ratio: 1, row_bytes: 8, split: false }];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let mut s = Store::new(pool, Policy::default()).with_pages(Box::new(NoStore));
+        let slot = s.pool.new_slot(64).unwrap();
+        let a = s.pool.book.take_at(0).unwrap();
+        let b = s.pool.book.take_at(1).unwrap();
+        let prompt = [1i32, 2, 3, 4, 5];
+        let d = s.digests(0, &prompt).to_vec();
+        let id = s.index.insert(0, &prompt, &d, true, Extra::default()).id;
+        {
+            let e = &mut s.index.entries[id as usize];
+            e.pos = 5;
+            e.extra.pages = vec![a, b];
+            e.extra.origin = Some(crate::session_pool::Origin { key: [7; 16], pages: 4 });
+            e.extra.bounded = Some(Box::new(Fake));
+        }
+        s.ram_count = 1;
+        s.link(id);
+        let bounded = s.restore_ram(id, slot).unwrap();
+        assert_eq!(bounded.nbytes(), 4);
+        assert_eq!(s.stats.hits_ram, 1);
+        let sl = &s.pool.slots[slot as usize];
+        assert_eq!(sl.len, 2);
+        assert_eq!(sl.mapped()[0], a);
+        assert_eq!(sl.origin, Some(crate::session_pool::Origin { key: [7; 16], pages: 1 }));
+        assert!(s.index.entries[id as usize].extra.bounded.is_none());
+        // a non-RAM entry refuses
+        s.index.entries[id as usize].ram = false;
+        assert!(matches!(s.restore_ram(id, slot), Err(RestoreError::NotInRam)));
     }
 
 }
