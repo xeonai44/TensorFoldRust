@@ -11,6 +11,7 @@ use crate::learned_dirs;
 use crate::prompt_learn::note;
 use crate::prompt_imprint::Imprint;
 use std::any::Any;
+use tensorfold_core::prompt_rules::Warm;
 
 /// A family's copy of one state. Upstream: `Saved` (prompt_cache.zig:6) —
 /// an opaque pointer the family owns; here an owned box the family's
@@ -146,43 +147,10 @@ fn state_file(dir: &str, key: u64) -> String {
     format!("{dir}/{key:016x}.bin")
 }
 
-/// What a family's states depend on beyond their position. Upstream:
-/// `Rules` (prompt_cache.zig:59).
-#[derive(Clone, Copy, Debug)]
-pub struct Rules {
-    /// Tokens past the position a state read (Flash Next's MTP head keys
-    /// row at-1 with token at: 1).
-    pub lookahead: u32,
-    /// Prompt kernels that change arithmetic with a chunk's rows: resume and
-    /// keep only at the request's chunk starts.
-    pub planned: bool,
-    /// A planned family's own zero-anchored chunk rows, its starts when a
-    /// request names none (0: none).
-    pub grid: u32,
-    /// A mark other than the history's is kept only this far from every
-    /// other mark and the resume point.
-    pub min_gap: u32,
-    /// Shorter prompts keep nothing: below it a mark's extra prompt call
-    /// costs more than a later turn's reuse saves.
-    pub min_prompt: u32,
-    /// Replies are prefilled in background passes kept at their end: a pass
-    /// resumed near its history keeps no mark.
-    pub warm: bool,
-}
-
-impl Default for Rules {
-    /// The upstream defaults (prompt_cache.zig:59-72).
-    fn default() -> Rules {
-        Rules {
-            lookahead: 0,
-            planned: false,
-            grid: 0,
-            min_gap: 256,
-            min_prompt: 4096,
-            warm: false,
-        }
-    }
-}
+/// What a family's states depend on beyond their position: the synced
+/// `prompt_rules.zig`, already ported in core. Upstream: `Rules`
+/// (prompt_cache.zig:59 re-exports `prompt_rules.zig`).
+pub use tensorfold_core::prompt_rules::Rules;
 
 /// One kept state. Upstream: `Entry` (prompt_cache.zig:77).
 pub struct Entry {
@@ -519,7 +487,7 @@ impl<F: Snapshots> Store<F> {
         };
         let endpoint_bytes = if endpoint > 0
             && (endpoint < prompt.len() as u32
-                || (self.rules.warm && endpoint == prompt.len() as u32))
+                || (self.rules.warm != Warm::Off && endpoint == prompt.len() as u32))
             && endpoint + self.rules.lookahead <= prompt.len() as u32
         {
             self.family.bytes(endpoint)
@@ -822,7 +790,7 @@ impl<F: Snapshots> Store<F> {
             let is_rewind = rewind > 0 && k == 1 && at == rewind;
             if !is_rewind
                 && at.saturating_sub(from) < self.rules.min_gap
-                && (k > 0 || (from > 0 && self.rules.warm))
+                && (k > 0 || (from > 0 && self.rules.warm == Warm::On))
             {
                 continue;
             }
@@ -1336,7 +1304,7 @@ mod tests {
         assert_eq!(s.marks(&prompt, 0, 10, &[9], &[], &[]), [10]);
         // Resumed next to the history: kept
         assert_eq!(s.marks(&prompt, 9, 10, &[], &[], &[]), [10]);
-        s.rules_mut().warm = true; // replies prefilled in the background: the resumed state serves the next turn
+        s.rules_mut().warm = Warm::On; // replies prefilled in the background: the resumed state serves the next turn
         assert_eq!(s.marks(&prompt, 9, 10, &[], &[], &[]), Vec::<u32>::new());
         // From the start the history's mark stays
         assert_eq!(s.marks(&prompt, 0, 1, &[], &[], &[]), [1]);
@@ -1459,7 +1427,7 @@ mod tests {
     /// (prompt_cache_rewind_test.zig:60).
     #[test]
     fn warm_endpoint_retains_the_rewind_when_two_states_fit() {
-        let (mut f, mut s) = store(Rules { warm: true, min_prompt: 0, ..Default::default() }, 214);
+        let (mut f, mut s) = store(Rules { warm: Warm::On, min_prompt: 0, ..Default::default() }, 214);
         let warm: Vec<u32> = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
         let p = s.begin_rewind(&warm, warm.len() as u32, 4, &[], &[], std::ptr::null_mut(), &[]);
         assert_eq!(p.marks, [4]);
@@ -1553,7 +1521,7 @@ mod tests {
     #[test]
     fn a_rewind_under_min_gap_keeps_no_copy() {
         let (mut f, mut s) = store(
-            Rules { warm: true, min_prompt: 0, min_gap: 4, ..Default::default() },
+            Rules { warm: Warm::On, min_prompt: 0, min_gap: 4, ..Default::default() },
             222,
         );
         let before: Vec<u32> = vec![1, 2, 3, 4, 5, 6, 7, 8];
@@ -1581,7 +1549,7 @@ mod tests {
     #[test]
     fn the_warm_pass_keeps_that_turns_rewind_state() {
         let (mut f, mut s) = store(
-            Rules { warm: true, min_prompt: 0, min_gap: 4, ..Default::default() },
+            Rules { warm: Warm::On, min_prompt: 0, min_gap: 4, ..Default::default() },
             230,
         );
         let before: Vec<u32> = vec![1, 2, 3, 4, 5, 6, 7, 8];
