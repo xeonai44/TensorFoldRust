@@ -8918,3 +8918,9 @@ Gate: core 1100 / 0, workspace 3446 / 0, strict all-target clippy clean, check c
 `sessions/store.zig`'s `leaveRam` → `crates/core/src/session_store.rs`: a RAM entry lets go of its pages and bounded state -- the pool pages dropped (still theirs on refusal), the bounded state released and its bytes uncounted, the entry unlinked from the RAM LRU and unflagged in the index, and (when no file holds it) removed with an evicted miss note. A port-added walk covers the unfiled removal and a filed entry that stays.
 
 Gate: core 1101 / 0, workspace 3447 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-sixty-fourth tranche of the synced census -- dropping and disk trimming)
+
+`sessions/store.zig`'s `drop` and `trimDisk` → `crates/core/src/session_store.rs`: **`drop`** (a RAM entry released without a write, its drop counted) and **`trim_disk`** (the NVMe budget's evictions: each deleted key's index entry loses its file flag, a RAM one stays for a rewrite while a non-RAM one is removed with an evicted miss note). A port-added walk parks a file, registers it, trims at a zero budget and checks the index, the note and the unlinked file.
+
+Gate: core 1102 / 0, workspace 3448 / 0, strict all-target clippy clean, check clean, doc clean.
