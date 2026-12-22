@@ -19,6 +19,7 @@ pub mod fake_net;
 pub mod loader;
 pub mod launch;
 pub mod membership;
+pub mod mesh_shard;
 #[cfg(target_os = "macos")]
 pub mod metal_sink;
 pub mod model;
