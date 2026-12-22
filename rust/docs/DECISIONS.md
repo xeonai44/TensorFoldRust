@@ -1021,3 +1021,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** `mesh_shard` is a module of `tensorfold-cluster`, beside `canon`, importing `tensorfold_fabric::mesh::Group`. The map records the destination, and the module's header says why.
 
 **Consequences:** The workspace graph stays acyclic and shard reuses the exact `canon` arithmetic it is defined over; the cost is that one upstream `fabric/mesh` file lives in another crate, which the map names explicitly.
+
+## ADR-070: The session Disk belongs to the Store; the Runner's tier thread waits
+
+**Context:** `sessions/jobs.zig` shares one `Disk` between the store thread and the tier thread's `*Job` queue by raw pointers, and `Store` holds both `disk: ?*Disk` and `runner: ?*jobs.Runner`. In Rust the Disk is an owning value (`File`, `Arc<Staging>`, `Arc<Lanes>`), so two holders need `Arc<Mutex<Disk>>` (touching every Disk call) or a split where the Runner never holds it. The port's default policy is `async_io: false`, and upstream's own `submit` runs a job inline when no thread is started.
+
+**Decision:** The `Store` owns its `Disk` (by value, when it has one), and `Runner::submit` runs a job inline on the caller's thread, which is the complete path for the default policy. The tier thread is not ported until a caller needs it; when one does, the Disk becomes `Arc<Mutex<Disk>>` shared by the Store and Runner -- upstream's raw pointer made an explicit lock -- and that tranche will carry the change through every Disk call.
+
+**Consequences:** Park and restore work synchronously today with no new unsafe and no lock around the Disk; the async path is honestly absent (documented in the map), and its later port is a contained refactor rather than a half-shared pointer now.
