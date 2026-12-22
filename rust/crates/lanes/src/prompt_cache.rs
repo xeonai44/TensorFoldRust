@@ -18,7 +18,7 @@ use std::any::Any;
 pub type Saved = Box<dyn Any + Send>;
 
 /// Why a copy failed. Upstream: the error set of the vtable's functions.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StoreError {
     /// The live state is not at the mark.
     NotAtMark,

@@ -8558,3 +8558,9 @@ Gate: workspace 3320 / 0, strict all-target clippy clean, check clean, doc clean
 `server/native_reply.zig` → `crates/server/src/native_reply.rs`: the common result of a family's token-aware full-reply parser -- content and reasoning, the optional OpenAI-format calls, reasoning tokens, the rejection flags, the kept envelopes, the bare / cut-calls / open-think markers and the recovered last call -- with `tool_parse::Parsed` gaining `Clone`/`Debug` for it. A port-added walk pins the defaults (upstream has none).
 
 Gate: workspace 3321 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-third tranche of the synced census -- the restore report)
+
+`core/prompt_cache_restore.zig` → `crates/lanes/src/prompt_cache_restore.rs`: one counted restore failure -- its **`Details`** (kept tokens, prompt length, expiry, the store error), the **`Log`** sink with its plain and optional detailed writers, and **`report`** (the sink when given, else the cache's log line naming the reason and the error). `StoreError` gains the standard derives for it. One walk pins the detailed and plain sink paths and the no-sink line.
+
+Gate: workspace 3322 / 0, strict all-target clippy clean, check clean, doc clean.
