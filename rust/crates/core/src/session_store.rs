@@ -1,11 +1,12 @@
 //! The prompt-session store: RAM entries and their NVMe park.
 //!
 //! Port of `zig/src/sessions/store.zig` (579 lines) and the miss account of
-//! `store_miss.zig`: this is the types slice; the `Store` and its walks follow.
+//! `store_miss.zig`: this is the index side; the disk, runner and pending jobs
+//! follow.
 
 use crate::session_disk::{OwnedBlob, NONE};
 use crate::session_pool::Origin;
-use crate::session_prefix::Digest;
+use crate::session_prefix::{self as prefix, Digest, Index, Look};
 
 
 /// A slot's bounded state (rings, carries, lookback, taps) as the family
@@ -135,6 +136,145 @@ pub struct Miss {
 /// Upstream: `store.zig`'s `removed: [64]Gone`.
 pub const REMOVED: usize = 64;
 
+
+/// The prompt-session store: RAM entries and their NVMe park.
+///
+/// Upstream: `store.zig:94  pub const Store` (the disk, runner and pending
+/// jobs follow; this is the index side).
+pub struct Store<'a> {
+    pub pool: crate::session_pool::Pool<'a>,
+    pub index: Index<Extra>,
+    pub policy: Policy,
+    pub clock: u64,
+    pub bounded_total: u64,
+    /// RAM entries, least recently used first.
+    pub oldest: u32,
+    pub newest: u32,
+    pub ram_count: u32,
+    /// Reused digest blocks.
+    pub scratch: Vec<Digest>,
+    pub stats: Stats,
+    /// Entries removed lately, oldest overwritten: a later `find` names them
+    /// instead of `prompt_changed`.
+    pub removed: [Gone; REMOVED],
+    pub removed_next: u8,
+    /// The last `find`'s miss account; a request attaches it to its reply.
+    pub last: Miss,
+}
+
+impl<'a> Store<'a> {
+    /// An empty store over `pool`.
+    ///
+    /// Upstream: `store.zig:119  pub fn init`.
+    pub fn new(pool: crate::session_pool::Pool<'a>, policy: Policy) -> Store<'a> {
+        let page = pool.book.page;
+        Store {
+            pool,
+            index: Index::new(page),
+            policy,
+            clock: 0,
+            bounded_total: 0,
+            oldest: NONE,
+            newest: NONE,
+            ram_count: 0,
+            scratch: Vec::new(),
+            stats: Stats::default(),
+            removed: [Gone::default(); REMOVED],
+            removed_next: 0,
+            last: Miss::default(),
+        }
+    }
+
+    /// The chained page digests of `ids`.
+    ///
+    /// Upstream: `store.zig:151  pub fn digests`.
+    pub fn digests(&mut self, tag: u32, ids: &[i32]) -> &[Digest] {
+        let page = self.pool.book.page;
+        let n = ids.len() / page as usize;
+        self.scratch.resize(n, [0; 16]);
+        prefix::chain(tag, ids, page, &mut self.scratch);
+        &self.scratch
+    }
+
+    /// The entry `id`.
+    ///
+    /// Upstream: `store.zig:158  pub fn entry`.
+    pub fn entry(&self, id: u32) -> &prefix::Entry<Extra> {
+        self.index.entry(id)
+    }
+
+    /// An entry's removal on record, keyed so a later prompt can recompute it;
+    /// the same entry renames.
+    ///
+    /// Upstream: `store_miss.zig:32  pub fn note`.
+    pub fn note(&mut self, pos: u64, key: Digest, reason: Reason) {
+        for g in &mut self.removed {
+            if g.pos == pos && g.key == key {
+                g.reason = reason;
+                return;
+            }
+        }
+        self.removed[self.removed_next as usize] = Gone { pos, key, reason };
+        self.removed_next = ((self.removed_next as usize + 1) % self.removed.len()) as u8;
+    }
+
+    /// The deepest recorded removal that still prefixes `prompt` past
+    /// `shared` (its key recomputed over it).
+    ///
+    /// Upstream: `store_miss.zig:44  fn goneMatch`.
+    fn gone_match(&self, tag: u32, prompt: &[i32], d: &[Digest], shared: u32) -> Option<Gone> {
+        let page = self.pool.book.page as usize;
+        let mut best: Option<Gone> = None;
+        for g in self.removed {
+            if g.pos == 0
+                || g.pos > prompt.len() as u64
+                || g.pos <= u64::from(shared)
+                || best.is_some_and(|b| g.pos <= b.pos)
+            {
+                continue;
+            }
+            let full = (g.pos / page as u64) as usize;
+            let node = if full == 0 { prefix::root(tag) } else { d[full - 1] };
+            let key = prefix::entry_key(&node, g.pos, &prompt[full * page..g.pos as usize]);
+            if key == g.key {
+                best = Some(g);
+            }
+        }
+        best
+    }
+
+    /// `find`'s account of the lookup: a removal past `shared` names it, else
+    /// the path's shape does.
+    ///
+    /// Upstream: `store_miss.zig:54  pub fn missOf`.
+    pub fn miss_of(&self, tag: u32, prompt: &[i32], d: &[Digest], l: Look) -> Miss {
+        let resumed: u32 = match l.best {
+            Some(id) => self.index.entry(id).pos as u32,
+            None => 0,
+        };
+        let mut shared = l.shared.max(resumed);
+        if l.inside {
+            shared = prompt.len() as u32;
+        }
+        let g = self.gone_match(tag, prompt, d, shared);
+        if let Some(r) = g {
+            shared = shared.max(r.pos as u32);
+        }
+        let reason = if let Some(r) = g {
+            r.reason
+        } else if l.inside {
+            Reason::EndsInside
+        } else if l.best.is_none() {
+            if l.shared == 0 { Reason::Cold } else { Reason::PromptChanged }
+        } else if shared > resumed {
+            Reason::BetweenMarks
+        } else {
+            Reason::None
+        };
+        Miss { reason, shared, resumed }
+    }
+}
+
 /// What the RAM tier and the park policy keep.
 ///
 /// Upstream: `store.zig:34  pub const Policy`.
@@ -263,6 +403,51 @@ mod tests {
         assert_eq!(g.pos, 512);
         assert_eq!(g.reason, Reason::Expired);
         assert_ne!(Reason::Cold, Reason::Evicted);
+    }
+
+    /// The port adds this walk: a removal past the shared depth is named by
+    /// its reason, a prompt that parts from a stored path reads prompt
+    /// changed, and an inside entry ends the resume.
+    #[test]
+    fn a_removal_names_the_miss_and_the_path_shape_fills_the_rest() {
+        use crate::session_pool::{Layout, Pool};
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let mut s = Store::new(pool, Policy::default());
+        let prompt: [i32; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+        let d = s.digests(1, &prompt).to_vec();
+        let look = |best, shared, inside| Look { best, shared, inside };
+        // nothing recorded: a cold prompt
+        assert_eq!(s.miss_of(1, &prompt, &d, look(None, 0, false)), Miss { reason: Reason::Cold, shared: 0, resumed: 0 });
+        // a stored path shares four tokens, then parts
+        assert_eq!(s.miss_of(1, &prompt, &d, look(None, 4, false)).reason, Reason::PromptChanged);
+        // the whole prompt is kept
+        assert_eq!(s.miss_of(1, &prompt, &d, look(None, 0, true)).reason, Reason::EndsInside);
+        // a hit at 2 with a mark between
+        s.index.entries.push(prefix::Entry { key: [0; 16], tag: 0, pos: 2, node: 0, tail: Vec::new(), ram: false, next_at: u32::MAX, prev_at: u32::MAX, live: true, extra: Extra::default() });
+        let hit = s.miss_of(1, &prompt, &d, look(Some(0), 4, false));
+        assert_eq!((hit.reason, hit.resumed), (Reason::BetweenMarks, 2));
+        // the same hit, a removal past it: the removal's reason wins
+        let key = prefix::entry_key(&d[0], 6, &prompt[4..6]);
+        s.note(6, key, Reason::Expired);
+        let m = s.miss_of(1, &prompt, &d, look(Some(0), 4, false));
+        assert_eq!((m.reason, m.shared), (Reason::Expired, 6));
+        // the same entry renames, it does not take a second slot
+        s.note(6, key, Reason::Evicted);
+        let m = s.miss_of(1, &prompt, &d, look(Some(0), 4, false));
+        assert_eq!(m.reason, Reason::Evicted);
+        assert_eq!(s.removed.iter().filter(|g| g.pos == 6).count(), 1);
+        // a second record at the same position with another key does not
+        // displace the matching one
+        s.note(6, [9; 16], Reason::Evicted);
+        let m = s.miss_of(1, &prompt, &d, look(Some(0), 4, false));
+        assert_eq!(m.reason, Reason::Evicted);
+        // a record whose key no prompt can match is not named at all:
+        // the ring wraps and the stale ones fall out
+        let mut t = Store::new(Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap(), Policy::default());
+        t.note(6, [9; 16], Reason::Evicted);
+        let td = t.digests(1, &prompt).to_vec();
+        assert_eq!(t.miss_of(1, &prompt, &td, look(None, 0, false)).reason, Reason::Cold);
     }
 
 }
