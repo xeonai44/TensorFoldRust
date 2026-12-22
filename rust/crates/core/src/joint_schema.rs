@@ -8,6 +8,7 @@
 pub use config::{Config, Problem};
 
 pub mod config;
+pub mod device;
 pub mod load;
 pub mod plan;
 pub mod tensors;

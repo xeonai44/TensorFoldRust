@@ -8750,3 +8750,9 @@ Gate: core 1062 / 0, workspace 3397 / 0, strict all-target clippy clean, check c
 `core/joint_schema/plan.zig` → `crates/core/src/joint_schema/plan.rs`: the head's device layout by 256-aligned region -- **`BLOCK`** (query rows an attention block scores at once), **`Bounds`** (prompt rows, questions, options, a piece), **`Lane::of`** (a stream's memory rows, FP32 span sums, last row, spans, ids, option owners and question starts) and **`Scratch::of`** (every shared region in order, the piece's rows included in the total) with **`bytes`** for `streams` lanes and one scratch. Both upstream walks are mirrored (Clef-Flash's 49 MiB a lane and sub-400 MiB scratch; a short window still holding the fields' self-attention keys).
 
 Gate: core 1064 / 0, workspace 3399 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-thirty-fifth tranche of the synced census -- the joint head's upload)
+
+`core/joint_schema/device.zig` → `crates/core/src/joint_schema/device.rs`: the head as a device backend uploads it -- **`Scalars`** and **`scalars`** (the BF16 scalar tensors read, `exp(clamp(p, ln 100))` and the gate's sigmoid, each rounded by the ported **`r16`** nearest-even rule), **`bytes`** (the one 256-aligned buffer, sized through a **`Sizer`** source), the **`Tensors`** trait for staging, **`MissingTensor`**, and **`stage`** (each named tensor copied into the staging bytes and handed back as a device address from `base`). Upstream's scalars walk is mirrored (Clef-Flash's 9.9375 scales and 0.119140625 gate), plus a port-added walk of the aligned size, the staging addresses and the missing-tensor refusal.
+
+Gate: core 1066 / 0, workspace 3401 / 0, strict all-target clippy clean, check clean, doc clean.
