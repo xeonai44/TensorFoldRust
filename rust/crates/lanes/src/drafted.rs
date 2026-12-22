@@ -575,6 +575,15 @@ impl<'a> Backend for Drafted<'a> {
         self.target.first(s, position)
     }
 
+    fn first_masked(
+        &mut self,
+        s: *mut Stream<'_>,
+        position: u64,
+        mask: &[u32],
+    ) -> Result<u64, Error> {
+        self.target.first_masked(s, position, mask)
+    }
+
     fn first_row(&mut self, s: *mut Stream<'_>) -> Result<LogprobRow, Error> {
         self.target.first_row(s)
     }
