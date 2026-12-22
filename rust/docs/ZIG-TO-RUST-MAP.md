@@ -8792,3 +8792,9 @@ Gate: workspace 3418 / 0, strict all-target clippy clean, check clean, doc clean
 `sessions/format.zig` → `crates/core/src/session_format.rs`: a session file (format 3) -- **`MAGIC`**/**`VERSION`**, the open **`SegKind`**, the **`Head`** record (read and written field by field little-endian, its base test) and the **`Seg`** record with **`name_of`** and **`chunk_at`**, **`seg_name`**, the flat **`Error`**, and **`Layout`** with **`build`** (chunk counts and strides, digest slots, segment offsets, the total), **`encode`** (the padded header and the checksum over it), **`decode`** (magic and version, the exact header extent, the checksum, duplicate blob names, every segment's chunking and bounds against the total, checked so a wrapped size refuses) and **`find`**. All six upstream walks are mirrored: the encode/decode round trip and a damaged checksum, the reader-buffer bound, the two wrapped-arithmetic refusals (direct tests where upstream forks a child), the duplicate names and the version/magic.
 
 Gate: core 1078 / 0, workspace 3424 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-forty-second tranche of the synced census -- the pool's families and layout)
+
+`sessions/pool.zig`'s first half → `crates/core/src/session_pool.rs`: a cache **`Family`** (its rows a page and bytes a page) and a pool's **`Layout`** (families and page size, a rank's bytes a token and a page with the split families at 1/W), **`pages_for`**, the residue **`span`**, the **`MAX_WORLD`** ceiling and a file's **`Origin`** record. The slot page tables and the pool book follow. A port-added walk pins the residue counts and the layout arithmetic.
+
+Gate: core 1079 / 0, workspace 3425 / 0, strict all-target clippy clean, check clean, doc clean.
