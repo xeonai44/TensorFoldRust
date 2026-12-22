@@ -6,6 +6,7 @@
 
 use crate::session_disk::{OwnedBlob, NONE};
 use crate::session_pool::Origin;
+use crate::session_pagestore::PageStore;
 use crate::session_prefix::{self as prefix, Digest, Index, Look};
 
 
@@ -172,6 +173,8 @@ pub struct Store<'a> {
     pub disk: Option<crate::session_disk::Disk<'a>>,
     /// The tier runner (inline under ADR-070).
     pub runner: Option<crate::session_jobs::Runner>,
+    /// The family tensors' bytes, when the store holds pages.
+    pub pages: Option<Box<dyn PageStore>>,
     pub index: Index<Extra>,
     pub policy: Policy,
     pub clock: u64,
@@ -201,6 +204,7 @@ impl<'a> Store<'a> {
             pool,
             disk: None,
             runner: None,
+            pages: None,
             index: Index::new(page),
             policy,
             clock: 0,
@@ -222,6 +226,13 @@ impl<'a> Store<'a> {
     pub fn with_tier(mut self, disk: crate::session_disk::Disk<'a>) -> Store<'a> {
         self.disk = Some(disk);
         self.runner = Some(crate::session_jobs::Runner::init());
+        self
+    }
+
+    /// The store's page bytes (the family tensors a RAM entry shares).
+    #[must_use]
+    pub fn with_pages(mut self, pages: Box<dyn PageStore>) -> Store<'a> {
+        self.pages = Some(pages);
         self
     }
 
