@@ -145,14 +145,35 @@ impl<'a> Engine<'a> {
             self,
             &[f("ev", Value::Str("add")), f("stream", Value::Str(stream.id))],
         )?;
-        match self.backend.prefill(s) {
-            Ok(()) => {}
-            Err(Error::Cancelled) => {
-                // The host finishes a cancelled stream without the core.
-                self.backend.release(s);
-                return Err(Error::Cancelled);
+        // A stepped prompt pass fills in chunks; a backend without one fills
+        // the prompt whole.
+        let mut stepped = false;
+        loop {
+            match self.backend.prefill_step(s, 0) {
+                Ok(Some(true)) => stepped = true,
+                Ok(Some(false)) => {
+                    stepped = true;
+                    break;
+                }
+                Ok(None) => break,
+                Err(Error::Cancelled) => {
+                    // The host finishes a cancelled stream without the core.
+                    self.backend.release(s);
+                    return Err(Error::Cancelled);
+                }
+                Err(e) => return Err(e),
             }
-            Err(e) => return Err(e),
+        }
+        if !stepped {
+            match self.backend.prefill(s) {
+                Ok(()) => {}
+                Err(Error::Cancelled) => {
+                    // The host finishes a cancelled stream without the core.
+                    self.backend.release(s);
+                    return Err(Error::Cancelled);
+                }
+                Err(e) => return Err(e),
+            }
         }
         if stream.is_cancelled() {
             // Cancelled in its last chunk: no first token.

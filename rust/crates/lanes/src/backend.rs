@@ -239,11 +239,13 @@ pub trait Backend {
     fn release(&mut self, s: *mut Stream<'_>);
 
     /// One prompt-pass chunk of at most `max_rows` rows when capped (0:
-    /// uncapped); false when the pass runs whole instead.
+    /// uncapped). `Some(true)` while more rows remain, `Some(false)` when the
+    /// stepped pass is done, `None` when the backend runs the pass whole
+    /// instead.
     ///
     /// Upstream: `backend.zig  prefill_step`.
-    fn prefill_step(&mut self, _s: *mut Stream<'_>, _max_rows: u32) -> Result<bool, Error> {
-        Ok(false)
+    fn prefill_step(&mut self, _s: *mut Stream<'_>, _max_rows: u32) -> Result<Option<bool>, Error> {
+        Ok(None)
     }
 
     /// Keep a cancelled partial prompt before release, between
@@ -397,5 +399,19 @@ impl Clock for FixedClock {
     fn elapsed_ms(&mut self, _mark: Mark) -> f64 {
         self.calls += 1;
         6.0 + (self.calls % 7) as f64 * 0.5
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A backend without a stepped pass says so, and the engine fills the
+    /// prompt whole.
+    #[test]
+    fn the_default_prefill_step_runs_the_pass_whole() {
+        let mut f = crate::fake::Fake::new();
+        let mut s = Stream::init(crate::Spec::new("s", &[1], 4));
+        assert_eq!(f.prefill_step(&mut s, 0), Ok(None));
     }
 }
