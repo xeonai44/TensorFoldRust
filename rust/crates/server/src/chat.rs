@@ -57,6 +57,8 @@ impl EventSink for StreamMailbox {
             Event::Logprobs(rows) => {
                 inner.rows.extend_from_slice(rows);
             }
+            // no SSE field carries a prompt progress report yet
+            Event::Progress { .. } => {}
             Event::Tokens(tokens) => {
                 inner.completion_tokens += tokens.len();
                 // The stream gets the batch — the Incremental decode's contract
@@ -168,6 +170,8 @@ impl EventSink for Mailbox {
         match event {
             Event::Prefilled(cached) => inner.cached = Some(cached),
             Event::Logprobs(rows) => inner.rows.extend_from_slice(rows),
+            // no SSE field carries a prompt progress report yet
+            Event::Progress { .. } => {}
             Event::Tokens(tokens) => inner.tokens.extend_from_slice(tokens),
             Event::Finished(f) => {
                 inner.finished = true;
@@ -1789,6 +1793,7 @@ fn finish_prepare(
         && body.get("draft").and_then(Value::as_bool) != Some(false);
     let request: Box<Request<'static>> = Box::new(Request {
         prompt: Box::leak(ids.into_boxed_slice()),
+        return_progress: false,
         max_tokens,
         sampling,
         eos: Box::leak(
