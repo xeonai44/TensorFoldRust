@@ -152,6 +152,29 @@ fn state_file(dir: &str, key: u64) -> String {
 /// (prompt_cache.zig:59 re-exports `prompt_rules.zig`).
 pub use tensorfold_core::prompt_rules::Rules;
 
+/// What a paged store asks of the backend's pages: who holds each, and how
+/// many are free.
+///
+/// Upstream: `prompt_cache.zig:64  pub const Pages` (its vtable as a trait;
+/// the one-page size is the struct's `bytes` field).
+pub trait Pages {
+    /// Bytes of one page, over every layer.
+    fn bytes(&self) -> u64;
+    /// One more name of the page.
+    fn retain(&mut self, id: u32);
+    /// One name fewer.
+    fn release(&mut self, id: u32);
+    /// How many hold the page: the store counts as one.
+    fn holders(&self, id: u32) -> u32;
+    /// Pages free and not promised to a stream.
+    fn available(&self) -> usize;
+    /// `out.len` free pages the store holds itself, reclaiming first (a
+    /// checkpoint's copies); false: none.
+    fn hold(&mut self, _out: &mut [u32]) -> bool {
+        false
+    }
+}
+
 /// One kept state. Upstream: `Entry` (prompt_cache.zig:77).
 pub struct Entry {
     /// The entry's identity: stable across evictions, the pointer upstream's
