@@ -249,20 +249,28 @@ fn expert_ranges(meta: &[u8], hidden: usize, inter: usize, index: usize) -> Opti
 }
 
 /// First record whose own or an earlier record's ranges partly overlap.
-pub fn shared_expert(meta: &[u8], experts: usize, hidden: usize, inter: usize) -> Option<usize> {
-    for i in 0..experts {
-        let Some(a) = expert_ranges(meta, hidden, inter, i) else {
+///
+/// Upstream: `tfq_ranges.zig:15  pub fn firstShared` (the port's range reader
+/// can refuse, so `ranges_of` returns an Option and a record it cannot read
+/// counts as shared).
+pub fn first_shared<C, const K: usize>(
+    n: usize,
+    ctx: &C,
+    ranges_of: impl Fn(&C, usize) -> Option<[Range; K]>,
+) -> Option<usize> {
+    for i in 0..n {
+        let Some(a) = ranges_of(ctx, i) else {
             return Some(i);
         };
-        for x in 0..6 {
-            for y in x + 1..6 {
+        for x in 0..K {
+            for y in x + 1..K {
                 if partly_shared(a[x], a[y]) {
                     return Some(i);
                 }
             }
         }
         for j in 0..i {
-            let Some(b) = expert_ranges(meta, hidden, inter, j) else {
+            let Some(b) = ranges_of(ctx, j) else {
                 return Some(i);
             };
             for ra in a {
@@ -275,6 +283,17 @@ pub fn shared_expert(meta: &[u8], experts: usize, hidden: usize, inter: usize) -
         }
     }
     None
+}
+
+/// First record whose own or an earlier record's ranges partly overlap.
+pub fn shared_expert(meta: &[u8], experts: usize, hidden: usize, inter: usize) -> Option<usize> {
+    struct Ctx<'a> {
+        meta: &'a [u8],
+        hidden: usize,
+        inter: usize,
+    }
+    let ctx = Ctx { meta, hidden, inter };
+    first_shared(experts, &ctx, |c, i| expert_ranges(c.meta, c.hidden, c.inter, i))
 }
 
 #[cfg(test)]
@@ -449,5 +468,32 @@ mod tests {
                 len: 8
             }
         ));
+    }
+
+    /// The port adds this walk (upstream has none): the first record sharing
+    /// with itself or an earlier one, and a refused read counted as shared.
+    #[test]
+    fn first_shared_names_the_first_overlapping_record() {
+        let r = |section, off, len| Range { section, off, len };
+        let records: [[Range; 2]; 4] = [
+            [r(0, 0, 8), r(1, 0, 8)],
+            // a neighbour of record 0's second range: fine
+            [r(0, 16, 8), r(0, 8, 8)],
+            // overlaps record 1
+            [r(0, 12, 8), r(0, 40, 8)],
+            [r(0, 48, 8), r(0, 56, 8)],
+        ];
+        assert_eq!(first_shared(4, &records, |x, i| Some(x[i])), Some(2));
+        // a record overlapping itself
+        let own: [[Range; 2]; 1] = [[r(0, 4, 8), r(0, 0, 8)]];
+        assert_eq!(first_shared(1, &own, |x, i| Some(x[i])), Some(0));
+        // a refused read counts as shared
+        assert_eq!(
+            first_shared(4, &records, |x, i| if i == 1 { None } else { Some(x[i]) }),
+            Some(1)
+        );
+        // an exact copy is a dedup, not sharing
+        let copy: [[Range; 2]; 2] = [[r(0, 0, 8), r(1, 0, 8)], [r(0, 0, 8), r(1, 0, 8)]];
+        assert_eq!(first_shared(2, &copy, |x, i| Some(x[i])), None);
     }
 }
