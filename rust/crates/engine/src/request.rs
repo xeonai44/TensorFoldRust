@@ -118,6 +118,9 @@ pub struct Request<'a> {
     /// Logprob rows for each reply token with this many best tokens (0..20), when
     /// `Info.logprobs`; None: none.
     pub logprobs: Option<u8>,
+    /// Send a progress event after each prompt call that leaves the pass open
+    /// (engine_api's `return_progress`).
+    pub return_progress: bool,
 }
 
 impl<'a> Default for Request<'a> {
@@ -144,6 +147,7 @@ impl<'a> Default for Request<'a> {
             structure: None,
             loop_guard: false,
             logprobs: None,
+            return_progress: false,
         }
     }
 }

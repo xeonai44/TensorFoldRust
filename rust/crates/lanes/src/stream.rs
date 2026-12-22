@@ -300,6 +300,9 @@ pub struct Stream<'a> {
     /// The last routed proposal request's depth (None: legacy; zero until
     /// it succeeds) (stream.zig:258).
     pub proposal_depth: Option<u32>,
+    /// Prompt rows the backend has filled, for progress reports
+    /// (stream.zig's `fill_at`).
+    pub fill_at: std::sync::atomic::AtomicU32,
     pub depth: Option<State>,
     pub mode: Option<Mode>,
     pub next: Option<Held>,
@@ -389,6 +392,7 @@ impl<'a> Stream<'a> {
             grammar: spec.grammar,
             problem: "",
             proposal_depth: None,
+            fill_at: std::sync::atomic::AtomicU32::new(0),
         };
         // under a grammar a forced close ends at the think end: the grammar
         // takes the reply from the next token (stream.zig:306)
@@ -742,6 +746,31 @@ mod tests {
         assert!(!s.finished && s.force.is_empty());
         s.commit(&[8], &[]).unwrap();
         assert!(!s.finished && s.loop_period == Some(1));
+    }
+
+    /// The fill counter starts empty and is the backend's to advance
+    /// (stream.zig's `fill_at`), and a progress event carries its counts.
+    #[test]
+    fn the_fill_counter_starts_empty_and_progress_carries_its_counts() {
+        use std::sync::atomic::Ordering;
+        let s = Stream::init(Spec::new("f", &[1], 4));
+        assert_eq!(s.fill_at.load(Ordering::Relaxed), 0);
+        s.fill_at.store(3, Ordering::Relaxed);
+        assert_eq!(s.fill_at.load(Ordering::Relaxed), 3);
+        let event = tensorfold_engine::Event::Progress {
+            done: 3,
+            total: 8,
+            cached: 1,
+        };
+        match event {
+            tensorfold_engine::Event::Progress {
+                done,
+                total,
+                cached,
+            } => assert_eq!((done, total, cached), (3, 8, 1)),
+            _ => panic!("a progress event"),
+        }
+        assert!(!tensorfold_engine::Request::default().return_progress);
     }
 
     /// The proposal plumbing's defaults: a request is unrouted, a backend

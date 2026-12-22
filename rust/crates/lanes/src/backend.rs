@@ -188,6 +188,12 @@ pub trait Backend {
     /// `clear_proposals`.
     fn clear_proposals(&mut self, _s: *mut Stream<'_>) {}
 
+    /// Whether the backend reports prefill fill counts, so progress can be
+    /// honest (optional). Upstream: the vtable's `reports_fill`.
+    fn reports_fill(&self) -> bool {
+        false
+    }
+
     /// Undo an early speculation whose round was cut (the drafts come from a late
     /// request instead). Upstream: optional `unspeculate`.
     fn unspeculate(&mut self, _s: *mut Stream<'_>) -> Result<(), Error> {

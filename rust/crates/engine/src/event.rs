@@ -63,6 +63,9 @@ pub enum Event<'a> {
     Logprobs(&'a [LogprobRow]),
     /// Tokens committed for this request, in order; valid only during the call.
     Tokens(&'a [u32]),
+    /// Prompt progress of a `return_progress` request: rows done of the total,
+    /// and how many came from the cache.
+    Progress { done: u32, total: u32, cached: u32 },
     /// The reply ended; nothing follows.
     Finished(Finished),
 }

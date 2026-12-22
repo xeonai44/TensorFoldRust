@@ -102,6 +102,7 @@ fn start(
     let request: Box<tensorfold_engine::Request<'static>> =
         Box::new(tensorfold_engine::Request {
             prompt: Box::leak(prompt.to_vec().into_boxed_slice()),
+            return_progress: false,
             max_tokens: 0,
             sampling: None,
             eos: Box::leak(Vec::new().into_boxed_slice()),
