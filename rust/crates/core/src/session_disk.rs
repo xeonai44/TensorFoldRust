@@ -9,6 +9,7 @@ use crate::session_format::{self as format, Head, Layout, Seg};
 use crate::session_lanes::{pread_all, pwrite_all, up, DigestSlot, Job, Kind, Lanes, Op, Staging};
 use crate::session_pagestore::PageStore;
 use crate::session_pool::Family;
+use crate::session_disk_pages::{logical_of, owned_in, ReadSink};
 use crate::session_prefix::Digest;
 
 /// No page or record.
@@ -721,6 +722,189 @@ fn blob_of<'b>(src: &'b WriteSrc<'_>, s: &Seg) -> Blob<'b> {
         .expect("a blob segment names a blob")
 }
 
+
+impl Disk<'_> {
+    /// Reads pages [lo, hi) of one restore file into the sink, each chunk
+    /// checked first; blobs too when `want_blobs`.
+    ///
+    /// Upstream: `disk.zig:294  pub fn readFile`.
+    ///
+    /// # Errors
+    /// A file or header refusal, a lane job's, or the sink's write.
+    #[allow(clippy::too_many_lines)]
+    pub fn read_file(
+        &mut self,
+        ext: Extent,
+        sink: &mut ReadSink<'_>,
+        want_blobs: bool,
+    ) -> Result<Option<Restored>, Error> {
+        use std::os::fd::AsRawFd;
+        use std::sync::Arc;
+        let name = Disk::file_name(ext.key, "tfs");
+        let opened = self.open_file(&name, false)?;
+        let fd = opened.file.as_raw_fd();
+        let mut lay = self.read_head(&opened.file)?;
+        if lay.head.key != ext.key
+            || lay.head.first_page != ext.first_page
+            || lay.head.page != sink.page
+        {
+            return Err(Error::BadHeader);
+        }
+        let size = opened.file.metadata().map_err(Error::Io)?.len();
+        if size < lay.head.total {
+            return Err(Error::Truncated);
+        }
+        let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+        let op = Arc::new(Op::init(Arc::clone(&self.staging)));
+        // (segment, chunk, blob output)
+        let mut jobs: Vec<(usize, u32, usize)> = Vec::new();
+        for (si, s) in lay.segs.iter().enumerate() {
+            if s.kind == format::SegKind::POOL {
+                if s.family as usize >= sink.families.len() {
+                    return Err(Error::BadHeader);
+                }
+                let fam = sink.families[s.family as usize];
+                let pb = fam.page_bytes(sink.page);
+                if u64::from(s.chunk) % pb != 0 || s.name_of() != fam.name.as_bytes() {
+                    return Err(Error::BadHeader);
+                }
+                let need = owned_in(fam, sink, ext.first_page, ext.hi)
+                    - owned_in(fam, sink, ext.first_page, ext.lo);
+                let skip = owned_in(fam, sink, ext.first_page, ext.lo);
+                if s.nbytes < (u64::from(skip) + u64::from(need)) * pb {
+                    return Err(Error::BadHeader);
+                }
+                let kpp = s.chunk / pb as u32;
+                let c0 = skip / kpp;
+                let c1 = if need == 0 { c0 } else { (skip + need).div_ceil(kpp) };
+                for c in c0..c1 {
+                    jobs.push((si, c, 0));
+                }
+            } else if s.kind == format::SegKind::BLOB && want_blobs {
+                let output = out.len();
+                out.push((
+                    String::from_utf8_lossy(s.name_of()).into_owned(),
+                    vec![0u8; s.nbytes as usize],
+                ));
+                for c in 0..s.nchunks {
+                    jobs.push((si, c, output));
+                }
+            }
+        }
+        // the pump keeps at most staging - 1 in flight (one buffer for the
+        // header path)
+        let window = (self.staging.count() - 1) as usize;
+        let mut sent: usize = 0;
+        let mut seen: usize = 0;
+        let mut bytes: u64 = 0;
+        let mut result = Ok(());
+        while seen < jobs.len() {
+            while sent < jobs.len() && sent - seen < window && op.failed().is_none() {
+                let (si, chunk, _) = jobs[sent];
+                let s = &lay.segs[si];
+                let c = s.chunk_at(chunk);
+                let sb = self.staging.get();
+                self.lanes.submit(Job {
+                    kind: Kind::Read,
+                    fd,
+                    staging: sb,
+                    data: c.data,
+                    span: c.span,
+                    off: c.off,
+                    digest: DigestSlot(&raw mut lay.digests[(s.first_digest + chunk) as usize]),
+                    op: Arc::clone(&op),
+                    tag: sent as u32,
+                });
+                bytes += u64::from(c.span);
+                sent += 1;
+            }
+            let Some(j) = op.next() else {
+                break;
+            };
+            seen += 1;
+            if op.failed().is_some() {
+                self.staging.put(j.staging);
+                continue;
+            }
+            let (si, chunk, output) = jobs[j.tag as usize];
+            let s = &lay.segs[si];
+            let data = self.staging.buf(j.staging)[..j.data as usize].to_vec();
+            if s.kind == format::SegKind::BLOB {
+                out[output].1[chunk as usize * s.chunk as usize..][..data.len()]
+                    .copy_from_slice(&data);
+                self.staging.put(j.staging);
+                continue;
+            }
+            let drained = drain(s, chunk, &data, ext, sink);
+            self.staging.put(j.staging);
+            if let Err(e) = drained {
+                result = Err(e);
+                break;
+            }
+        }
+        let waited = op.wait().map_err(Error::Lane);
+        // a failed restore still owns the finished reads' staging: give each
+        // back, or the next pump waits for it forever
+        while let Some(j) = op.next() {
+            self.staging.put(j.staging);
+        }
+        result?;
+        waited?;
+        self.stats.bytes_read += bytes;
+        if !want_blobs {
+            return Ok(None);
+        }
+        Ok(Some(Restored {
+            blobs: out
+                .into_iter()
+                .map(|(name, bytes)| OwnedBlob { name, bytes })
+                .collect(),
+        }))
+    }
+}
+
+/// A checked pool chunk's pages that fall in [lo, hi) into the sink's pages.
+///
+/// Upstream: `disk.zig:381  fn drain`.
+fn drain(
+    s: &Seg,
+    chunk: u32,
+    data: &[u8],
+    ext: Extent,
+    sink: &mut ReadSink<'_>,
+) -> Result<(), Error> {
+    let fam = sink.families[s.family as usize];
+    let pb = fam.page_bytes(sink.page) as u32;
+    let kpp = s.chunk / pb;
+    let skip = owned_in(fam, sink, ext.first_page, ext.lo);
+    let end = owned_in(fam, sink, ext.first_page, ext.hi);
+    let a = (chunk * kpp).max(skip);
+    let b = (chunk * kpp + data.len() as u32 / pb).min(end);
+    if a >= b {
+        return Ok(());
+    }
+    let mut list = [0u32; 512];
+    let mut n = 0usize;
+    let mut j = a;
+    while j < b {
+        list[n] = sink.pages[s.family as usize][logical_of(fam, sink, ext.first_page, j) as usize];
+        n += 1;
+        if n == list.len() || j + 1 == b {
+            let first = j + 1 - n as u32;
+            sink.store
+                .write(
+                    s.family,
+                    &list[..n],
+                    &data[((first - chunk * kpp) * pb) as usize..][..n * pb as usize],
+                )
+                .map_err(|e| Error::Io(std::io::Error::other(e)))?;
+            n = 0;
+        }
+        j += 1;
+    }
+    Ok(())
+}
+
 impl Drop for Disk<'_> {
     fn drop(&mut self) {
         self.lanes.shutdown();
@@ -903,6 +1087,57 @@ mod index_tests {
         let mut b = vec![0u8; blob.nbytes as usize];
         pread_all(fd, &mut b, blob.offset).unwrap();
         assert_eq!(b, [9; 4]);
+        drop(d);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A parked entry restores its blob through the read pump, and a key the
+    /// file does not carry is refused.
+    #[test]
+    fn a_parked_entry_restores_its_blob() {
+        let mut store = NoStore;
+        let root = std::env::temp_dir().join(format!("tf-disk-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let mut d = Disk::open(Options { root: &root_text, world: 1, ..Options::default() }).unwrap();
+        let ids = [1i32, 2, 3];
+        let mut src = WriteSrc {
+            key: [5; 16],
+            base: None,
+            tag: 1,
+            kind: 0,
+            page: 256,
+            pos: 512,
+            first_page: 0,
+            npages: 2,
+            ids: &ids,
+            store: &mut store,
+            fence: 0,
+            families: &[],
+            pages: &[],
+            blobs: &[Blob { name: "taps", bytes: &[9; 4] }],
+            measure: 0,
+        };
+        d.write_file(&mut src).unwrap();
+        let ext = Extent { key: [5; 16], first_page: 0, lo: 0, hi: 2 };
+        let mut sink_store = NoStore;
+        let mut sink = ReadSink {
+            store: &mut sink_store,
+            families: &[],
+            page: 256,
+            world: 1,
+            rank: 0,
+            pages: &[],
+        };
+        let restored = d.read_file(ext, &mut sink, true).unwrap().unwrap();
+        assert_eq!(
+            restored.blobs,
+            [OwnedBlob { name: "taps".into(), bytes: vec![9; 4] }]
+        );
+        assert!(d.read_file(ext, &mut sink, false).unwrap().is_none());
+        assert!(d
+            .read_file(Extent { key: [6; 16], ..ext }, &mut sink, true)
+            .is_err());
         drop(d);
         std::fs::remove_dir_all(&root).unwrap();
     }

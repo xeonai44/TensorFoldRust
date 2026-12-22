@@ -134,9 +134,14 @@ impl Staging {
     /// operations.
     ///
     /// Upstream: `lanes.zig:70  pub fn release`.
-    /// The bytes of one staging buffer (upstreams size field).
+    /// The bytes of one staging buffer (upstream's size field).
     pub fn size(&self) -> usize {
         self.size
+    }
+
+    /// The buffers the pool holds.
+    pub fn count(&self) -> u32 {
+        self.count
     }
 
     pub fn release(&self) {
