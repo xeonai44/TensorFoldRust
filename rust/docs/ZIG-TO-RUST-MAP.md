@@ -8660,3 +8660,9 @@ Gate: core 1041 / 0, workspace 3342 / 0, strict all-target clippy clean, check c
 `core/prompt_cache.zig`'s `Pages` and `core/prompt_radix_parts.zig` → `crates/lanes/src/{prompt_cache,prompt_radix_parts}.rs`: the page pool vtable as the port's **`Pages`** trait (bytes, retain, release, holders, available, the optional hold), and the manifest -- **`Kind`**/**`Make`**/**`PartSpec`**, **`Groups`** (prefix rows, parts, legacy, tails; its prefix count and page-only check), **`Part`**/**`Retained`**/**`Copy`**, **`PartHooks`** as a trait (bytes and the four device copies), and **`Holds`** (one pool reference a page however many name it, adopt a held page, the last drop releases; a bad drop panics with upstream's words). The three upstream walks are mirrored (the twice-named page, the adopted hold, the groups' defaults).
 
 Gate: lanes 250 / 0, workspace 3345 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-twentieth tranche of the synced census -- the DeepSeek response envelope)
+
+`server/deepseek_schema.zig` → `crates/server/src/deepseek_schema.rs`: **`schemaFor`** (the native DeepSeek renderer's `## Response Format` envelope -- `json_object` as `{"type": "object"}`, `json_schema` reading `schema` or the older `json_schema` key, a string schema parsed as JSON and refused when malformed, any other shape null, independent of tokenizer loading). Upstream has no walk; the port adds one over both formats, the parsed string, and the non-envelope shapes.
+
+Gate: workspace 3346 / 0, strict all-target clippy clean, check clean, doc clean.

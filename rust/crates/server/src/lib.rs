@@ -48,6 +48,7 @@ pub mod slide_panel;
 pub mod slide_prompts;
 pub mod completions;
 pub mod compact_mem;
+pub mod deepseek_schema;
 pub mod errors;
 pub mod fields;
 pub mod grammar;
