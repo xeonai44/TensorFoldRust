@@ -9,5 +9,6 @@ pub use config::{Config, Problem};
 
 pub mod config;
 pub mod load;
+pub mod plan;
 pub mod tensors;
 pub mod tiny;
