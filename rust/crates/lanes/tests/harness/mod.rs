@@ -308,6 +308,15 @@ impl DrafterBackend for Strict {
         self.inner.first(s, position)
     }
 
+    fn first_masked(
+        &mut self,
+        s: *mut Stream<'_>,
+        position: u64,
+        mask: &[u32],
+    ) -> Result<u64, Error> {
+        self.inner.first_masked(s, position, mask)
+    }
+
     fn queue(&mut self, s: *mut Stream<'_>, feed: Feed, position: u64) -> Result<u64, Error> {
         self.snap(s).valid = 0;
         self.inner.queue(s, feed, position)
