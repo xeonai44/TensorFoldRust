@@ -8720,3 +8720,9 @@ Gate: cluster 76 / 0, workspace 3381 / 0, strict all-target clippy clean, check 
 `fabric/mesh/launch.zig` → `crates/fabric/src/mesh_launch.rs`: one launch description per rank -- **`Family`** and **`names`** (GLM, MiniMax and Nemotron's legacy world/rank variables), **`Flags`**, **`Source`**, **`Launch`** with its mesh, the flat **`Error`**, **`DEFAULT_PORT`**/**`MAX_RANKS`**, **`Lookup`** as the port's trait for upstream's duck-typed environment, and **`resolve`** (the alias pair read together and parsed, the flag ranges, pipeline above one refused, flags and aliases merged field by field with disagreement refused, GLM's no-default refusal, rank below tensor where a flag gave a value). All eight upstream walks are mirrored (the places, family-scoped aliases, the partial/malformed pair, the parseInt text rules, alias-only pass-through, the field merge, the flag bounds, the launch's mesh).
 
 Gate: fabric 145 / 0, workspace 3389 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-thirtieth tranche of the synced census -- the salted key)
+
+`core/cache_salt_key.zig` → `crates/core/src/cache_salt_key.rs`: the prompt-cache key's salt mask -- **`WORDS`** (the first masked word carries the disk-exclusion marker, the other three keep all bits), the flat **`Error`** (the allocator's failure has no Rust counterpart), **`salted`** (a high-bit first word refused, then the XOR mask that preserves image words and the key's length), and **`mask`** over the ported `wyhash`. Both upstream walks are mirrored (every token at every position distinct under one salt, two salts differing in every masked word; bit 31 meaningful on later words or refused on the first). The disk half (`cache_salt_disk_test.zig`) is not ported.
+
+Gate: core 1056 / 0, workspace 3391 / 0, strict all-target clippy clean, check clean, doc clean.
