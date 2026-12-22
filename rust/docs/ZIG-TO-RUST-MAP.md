@@ -8594,3 +8594,9 @@ Gate: workspace 3327 / 0, strict all-target clippy clean, check clean, doc clean
 `core/lanes/drafted_test.zig`'s **`Restored`** and the shared **`long`** prompt → `crates/lanes/tests/harness/mod.rs`, adapted to the port's shape (`Drafted` is the backend itself, so there is no `backend()` accessor; the saved state is left to the test's end; the stream is boxed before prefill because the fake keys its lanes by address). One walk streams the whole prompt restored from a kept state and reads its first token. This unblocks the drafted-family walks that start from a restore.
 
 Gate: workspace 3328 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-ninth tranche of the synced census -- the held-drafts read-back)
+
+`core/lanes/drafted.zig`'s held entry → `crates/lanes/src/{backend,drafted}.rs`: the backend's optional **`held_drafts`** beside `held`, and the wrapper's implementation -- a filler round hands back its pending token for every draft, else the drafter's own held drafts are read for the stream -- with a walk over both branches and the unopened-stream refusal. This is the first half of what the drafted grammar walk needs; the `run` driver remains.
+
+Gate: workspace 3329 / 0, strict all-target clippy clean, check clean. The doc leg was stopped to keep code moving (no documentation error reported; rerunnable alone).

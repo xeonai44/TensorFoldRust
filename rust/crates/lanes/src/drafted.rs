@@ -503,6 +503,30 @@ impl<'a> Backend for Drafted<'a> {
         self.target.read(handle)
     }
 
+    /// The drafts a stream holds: a filler round fills with its pending
+    /// token, else the drafter's held drafts (drafted.zig:325).
+    ///
+    /// # Errors
+    /// [`Error::NotDrafting`] for an unopened stream, [`Error::NoFirstToken`]
+    /// for a filler round without one, or the drafter's refusal.
+    fn held_drafts(&mut self, s: *mut Stream<'_>, out: &mut [&mut [u32]]) -> Result<bool, Error> {
+        let Some(want) = out.first_mut() else {
+            return Ok(true);
+        };
+        // SAFETY: the caller's stream is live under the crate's invariants.
+        let stream = unsafe { &mut *s };
+        let Some(lane) = self.lanes.get(&(s as usize)) else {
+            return Err(Error::NotDrafting);
+        };
+        if lane.filler > 0 {
+            let pending = stream.pending.ok_or(Error::NoFirstToken)?;
+            want.fill(pending);
+            return Ok(true);
+        }
+        self.drafter.held(&[s], out)?;
+        Ok(true)
+    }
+
     /// Held drafts reach the target as host tokens, all streams read back in
     /// one call (fillers: the pending token).
     ///
@@ -787,6 +811,34 @@ mod tests {
             Ok(())
         }
         fn release(&mut self, _s: *mut Stream<'_>) {}
+    }
+
+    /// A filler round hands its pending token back, and without one the
+    /// drafter's held drafts stand (drafted.zig:325).
+    #[test]
+    fn a_filler_round_hands_its_pending_token_back() {
+        let counts = Counts::default();
+        let mut x = Drafted::init(
+            Box::new(MockTarget(counts.clone())),
+            Box::new(MockDrafter(counts)),
+        )
+        .unwrap();
+        let mut s = Stream::init(crate::stream::Spec::new("h", &[10, 20], 4));
+        x.prefill(&mut s).unwrap();
+        let key = &s as *const Stream as usize;
+        x.lanes.get_mut(&key).unwrap().filler = 2;
+        s.pending = Some(7);
+        let mut out = [0u32; 3];
+        let mut slices: [&mut [u32]; 1] = [&mut out];
+        assert!(x.held_drafts(&mut s, &mut slices).unwrap());
+        assert_eq!(out, [7, 7, 7]);
+        // no filler: the drafter's held drafts stand (the mock leaves them)
+        x.lanes.get_mut(&key).unwrap().filler = 0;
+        let mut out = [9u32; 3];
+        let mut slices: [&mut [u32]; 1] = [&mut out];
+        assert!(x.held_drafts(&mut s, &mut slices).unwrap());
+        assert_eq!(out, [9, 9, 9]);
+        x.release(&mut s);
     }
 
     /// A prompt absorbs its rows but the last at prefill, and a draft absorbs
