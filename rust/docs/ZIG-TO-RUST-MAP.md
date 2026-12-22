@@ -8814,3 +8814,7 @@ Gate: core 1082 / 0, workspace 3428 / 0, strict all-target clippy clean, check c
 ## Ported (Phase 3, two-thousand-and-forty-fifth tranche of the synced census -- the restore sink)
 
 `sessions/disk_pages.zig` → `crates/core/src/session_disk_pages.rs`: where a restore puts rows -- **`ReadSink`** (the page store, the families, the page size, the world and rank, and per family the family-tensor page of each logical page) and the page arithmetic -- **`ownedIn`** (this rank's logical pages of [first, k) for a split family, every page otherwise) and **`logicalOf`** (the first owned logical page at or after first, then every world). A port-added walk pins the split and single-rank cases.
+
+## Ported (Phase 3, two-thousand-and-forty-sixth tranche of the synced census -- the staging pool)
+
+`sessions/lanes.zig`'s first half → `crates/core/src/session_lanes.rs`: the NVMe tier's staging and positional I/O -- **`BLOCK`** and **`up`**, **`Staging`** (bounded block-aligned buffers, mapped lazily on first use, handed out by index and returned, unmapped together while idle; the mutex and condition guard the free list, the accessor's unsafe slice rests on the one-owner contract), the flat **`StagingError`**, and **`pwriteAll`**/**`preadAll`** over the descriptor (every byte at its offset, EINTR retried, a short read named). Two port-added walks cover the pool's lazy mapping and release, and a positional round trip with a short read. The lane threads and their queue follow.
