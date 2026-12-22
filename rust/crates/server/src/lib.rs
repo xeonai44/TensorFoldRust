@@ -54,6 +54,7 @@ pub mod errors;
 pub mod fields;
 pub mod grammar;
 pub mod handover;
+pub mod hf_text_parse;
 pub mod launch_cli;
 pub mod live;
 pub mod process_memory;

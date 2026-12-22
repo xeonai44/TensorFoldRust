@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 tensorfold-engine = { path = "../engine" }
+tensorfold-uocr = { path = "../uocr" }
 axum.workspace = true
 tokio.workspace = true
 serde.workspace = true

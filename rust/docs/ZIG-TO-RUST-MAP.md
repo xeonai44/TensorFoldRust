@@ -8672,3 +8672,9 @@ Gate: workspace 3346 / 0, strict all-target clippy clean, check clean, doc clean
 `server/stale_temps.zig` → `crates/server/src/stale_temps.rs`: **`discard`** clears the staged temporaries a crash left beside the compact memory's notes (every stale one in the folder) and the Sliding Weights graph (only that file's, in its directory), through `atomic_file::discard_stale`; `AppState::new` runs it at open, as `Server.init` does (server.zig:143). Upstream has no walk; the port adds one over both paths and an unrelated temporary that stays.
 
 Gate: workspace 3347 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-twenty-second tranche of the synced census -- the built-in templates)
+
+`families/uocr/chat.zig` → `crates/uocr/src/chat.rs` (the model type and the embedded chat template, copied byte-identically from `chat_template.jinja`) and `server/hf_text_parse.zig` → `crates/server/src/hf_text_parse.rs`: **`builtIn`** -- Nemotron Parse's template replaces the checkpoint's, Unlimited-OCR-2's fills in only when the checkpoint ships none, everything else keeps its own. `hf_text_parse.zig`'s eight-case walk is mirrored (the two templates embedded byte-identically from upstream's fixture files).
+
+Gate: workspace 3348 / 0, strict all-target clippy clean, check clean, doc clean.
