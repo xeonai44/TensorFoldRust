@@ -8804,3 +8804,9 @@ Gate: core 1079 / 0, workspace 3425 / 0, strict all-target clippy clean, check c
 `sessions/pool.zig`'s second half → `crates/core/src/session_pool.rs`: a slot's page table (**`Slot`** with its mapped pages, tokens, dirty upload range, device-table lookups, reserved span, and ensure/adopt/push/truncate/reserve/release-all over a **`Book`**) and the pool's book (**`Book`**: free sets by residue, holders and slot holders a page, entry-only pages, per-residue reservations, lowest-free takes, share/drop, available and free counts, the page arithmetic and the split family's local page/tensor geometry) with **`Pool`** owning its layout, book and slots (upstream's `Slot.pool` pointer becomes the book argument: one borrow, no pointer topology) and **`Error`**. Both upstream walks are mirrored (residues, holders, quotas and the device tables; admission without a capacity).
 
 Gate: core 1081 / 0, workspace 3427 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-forty-fourth tranche of the synced census -- the page store)
+
+`sessions/pagestore.zig` → `crates/core/src/session_pagestore.rs`: the bytes behind the pool's pages -- **`PageStore`** as the port's trait (a page run read/written, a page copied, the round fence and its wait, the publish; upstream's pointer-and-vtable), the flat **`Error`**, and **`HostPool`** (every family's tensor zeroed in host memory, a page viewed by index) implementing it, with the fence a no-op on the host. Upstream's walk is mirrored (pages written and read back, a page copied, the null page zero, a wrong buffer length refused).
+
+Gate: core 1082 / 0, workspace 3428 / 0, strict all-target clippy clean, check clean, doc clean.
