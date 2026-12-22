@@ -205,6 +205,7 @@ fn a_grammars_read_of_fillers_leaves_them_for_the_verify() {
     let w = [Window {
         stream: stream as *mut Stream<'_>,
         pending: t,
+        masks: &[],
         held: 3,
         tokens: &[],
         parents: None,

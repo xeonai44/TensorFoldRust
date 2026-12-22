@@ -596,6 +596,7 @@ mod tests {
         // last, drawn at position prompt.len() + 1
         let at = prompt.len() as u64 + 1;
         let win = Window {
+            masks: &[],
             stream: s,
             pending: first,
             held: 0,
