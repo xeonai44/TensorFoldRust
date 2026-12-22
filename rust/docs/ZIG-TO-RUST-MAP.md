@@ -8850,3 +8850,9 @@ Gate: core 1088 / 0, workspace 3434 / 0, strict all-target clippy clean, check c
 `sessions/disk.zig`'s write pump → `crates/core/src/session_disk.rs`: **`write_file`** (the plan, the `.tmp` file, the streamed sections, the synced header and the rename, a failed write's temporary removed) and its private stream -- the page store's fence waited, the ids' bytes and each blob's or family's page run copied into a staging buffer, one write job a chunk submitted to the lanes with its digest slot, every job drained before the header is encoded and written. A port-added walk parks an entry with ids and a blob, reads the indexed header back and checks the ids and blob bytes in place.
 
 Gate: core 1090 / 0; the workspace run passed 3435 of 3436, the one failure the known-flaky cli pull walk (`a_rangeless_hub_restarts`, a connection reset), which passes in isolation; strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-fifty-second tranche of the synced census -- the restore pump)
+
+`sessions/disk.zig`'s read pump → `crates/core/src/session_disk.rs`: **`read_file`** (one restore file opened and its header checked against the extent and the sink, the file's size against the header, a job a pool chunk in the owned range or a blob's chunk, the pump keeping staging-1 reads in flight with a digest slot a job, finished reads copied into the restored blobs or drained into the sink's pages, a failed restore's staging given back) and **`drain`** (a checked chunk's owned pages, in batches, written into the sink's family pages). A port-added walk parks an entry and restores its blob, asks without blobs, and refuses a wrong key.
+
+Gate: core 1091 / 0, workspace 3437 / 0, strict all-target clippy clean, check clean, doc clean.
