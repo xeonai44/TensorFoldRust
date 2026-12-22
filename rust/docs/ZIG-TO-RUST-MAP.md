@@ -8942,3 +8942,9 @@ Gate: core 1103 / 0, workspace 3449 / 0, strict all-target clippy clean, check c
 `sessions/store_ram.zig`'s save → `crates/core/src/session_store.dart`... precisely `crates/core/src/session_store.rs`: **`save`** -- a slot's mapped pages published as a RAM index entry (the ids made RAM, the pool pages shared, the bounded state taken with its bytes counted, the origin capped, the LRU linked, the counters), a duplicate instead releasing the handed-over bounded state; the private **`publish`** and the explicit **`rollback_save`** (an entry restored to its earlier fields, an overwritten file entry expired and removed), and the **`SaveError`** set. A port-added walk covers the publication and the duplicate; the rollback has no walk that can trigger it. The RAM trim and chat enforcement that follow a save are still to come.
 
 Gate: core 1104 / 0, workspace 3450 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-sixty-eighth tranche of the synced census -- the idle chats)
+
+`sessions/store.zig`'s chat residency → `crates/core/src/session_store.rs`: the private **`idle_leaf`** (a chat with no job whose entry is a leaf and whose first page no slot maps) and **`resident`** (idle chats in LRU order, and the pool bytes held by entries alone), which **`enforce`** reads. A port-added walk covers a leaf going live when a slot maps its page.
+
+Gate: core 1105 / 0, workspace 3451 / 0, strict all-target clippy clean, check clean, doc clean.
