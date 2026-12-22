@@ -58,6 +58,7 @@ struct Envelope {
 /// What `parse` returns: the content without the calls' markup, and the
 /// OpenAI-format calls (None when the reply makes none). Upstream:
 /// `Parsed` (tool_parse.zig:21).
+#[derive(Clone, Debug)]
 pub struct Parsed {
     pub content: String,
     pub calls: Option<Vec<Value>>,

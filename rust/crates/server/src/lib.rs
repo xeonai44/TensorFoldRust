@@ -63,6 +63,7 @@ pub mod json_parse;
 pub mod log;
 pub mod json_write;
 pub mod loop_stop;
+pub mod native_reply;
 pub mod logprobs;
 pub mod pyrepr;
 pub mod responses;
