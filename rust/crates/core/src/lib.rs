@@ -212,6 +212,7 @@ pub mod segments;
 #[cfg(target_os = "macos")]
 pub mod simd_qmm;
 pub mod session_format;
+pub mod session_pool;
 pub mod session_prefix;
 pub mod speech_guard;
 pub mod stagger;
