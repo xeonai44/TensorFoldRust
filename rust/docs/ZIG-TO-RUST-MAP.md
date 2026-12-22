@@ -8874,3 +8874,9 @@ Gate: core 1093 / 0, workspace 3439 / 0, strict all-target clippy clean, check c
 `sessions/store.zig`'s `Bounded` and `Extra` → `crates/core/src/session_store.rs`: **`Bounded`** as the port's trait (a bounded state's byte count, its park blobs owned by the caller, its release, and the optional logical bytes for split-rank parking), **`BoundedError`**, and **`Extra`** (a RAM entry's pool pages, bounded state, file flag, used bytes, origin, covered flag, kind, unsettled job id, and chain ends), defaulting its chain ends to none. A port-added walk covers a fake bounded state through the trait and the entry's defaults.
 
 Gate: core 1094 / 0, workspace 3440 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-fifty-sixth tranche of the synced census -- the job's state)
+
+`sessions/jobs.zig`'s shared state → `crates/core/src/session_jobs.rs`: **`Kind`** (park/restore), **`State`** (queued, running, done, failed), and **`JobState`** -- the life, first error (kept as its text, where upstream keeps an `anyerror`), start time, elapsed time and park size a store thread and the tier thread share through atomics and one mutex. A port-added walk pins the transitions, the kept first error and the timings. The job payload and the `Runner` follow.
+
+Gate: core 1095 / 0, workspace 3441 / 0, strict all-target clippy clean, check clean, doc clean.
