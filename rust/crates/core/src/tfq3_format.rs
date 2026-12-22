@@ -25,7 +25,7 @@ fn u64_at(bytes: &[u8], off: usize) -> Option<u64> {
     ))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LayerHeader {
     pub magic: u32,
     pub version: u32,
@@ -77,7 +77,7 @@ impl LayerHeader {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ExpertMeta {
     pub b_bits: u32,
     pub heat_rank: u32,
@@ -115,7 +115,7 @@ impl ExpertMeta {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NonMoeHeader {
     pub magic: u32,
     pub version: u32,
