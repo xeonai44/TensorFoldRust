@@ -8726,3 +8726,9 @@ Gate: fabric 145 / 0, workspace 3389 / 0, strict all-target clippy clean, check 
 `core/cache_salt_key.zig` → `crates/core/src/cache_salt_key.rs`: the prompt-cache key's salt mask -- **`WORDS`** (the first masked word carries the disk-exclusion marker, the other three keep all bits), the flat **`Error`** (the allocator's failure has no Rust counterpart), **`salted`** (a high-bit first word refused, then the XOR mask that preserves image words and the key's length), and **`mask`** over the ported `wyhash`. Both upstream walks are mirrored (every token at every position distinct under one salt, two salts differing in every masked word; bit 31 meaningful on later words or refused on the first). The disk half (`cache_salt_disk_test.zig`) is not ported.
 
 Gate: core 1056 / 0, workspace 3391 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-thirty-first tranche of the synced census -- the joint schema's config)
+
+`core/joint_schema/config.zig` → `crates/core/src/joint_schema/config.rs` over the new `joint_schema.rs` umbrella: Clef's joint-head geometry -- **`Config`** with the release shape (**`CLEF_FLASH`**), **`head_dim`** and **`eql`**, the refusal **`Problem`** text, and **`parse`** (every field an integer from 1 to 2^20 and read, an unknown field refused by name, `dropout` admitted as a probability, heads dividing width). Upstream's walk is mirrored (the release shape, a tiny head, and nine refusals each naming its field).
+
+Gate: core 1057 / 0, workspace 3392 / 0, strict all-target clippy clean, check clean, doc clean.
