@@ -8880,3 +8880,7 @@ Gate: core 1094 / 0, workspace 3440 / 0, strict all-target clippy clean, check c
 `sessions/jobs.zig`'s shared state → `crates/core/src/session_jobs.rs`: **`Kind`** (park/restore), **`State`** (queued, running, done, failed), and **`JobState`** -- the life, first error (kept as its text, where upstream keeps an `anyerror`), start time, elapsed time and park size a store thread and the tier thread share through atomics and one mutex. A port-added walk pins the transitions, the kept first error and the timings. The job payload and the `Runner` follow.
 
 Gate: core 1095 / 0, workspace 3441 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-fifty-seventh tranche of the synced census -- the job and the inline runner)
+
+`sessions/jobs.zig`'s payload and runner (the inline path) → `crates/core/src/session_jobs.rs`: **`Job`** (its shared state, kind, entry, the park's source and written size, the restore's extents, sink and restored state, slot, held pages and owned buffers), **`run`** (a park streamed through the Disk, a restore reading every extent into the sink, keeping the last one's blobs and publishing), the private **`restore`**, and **`Runner`** -- `init`, `submit` running the job now (upstream's null-thread path, the default `async_io` off), `wait` (already done), `deinit`. A port-added walk parks an entry and restores its blob through the runner. The optional tier thread follows, with the Disk-sharing ownership decision it needs.
