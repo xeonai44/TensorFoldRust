@@ -4,7 +4,7 @@
 //! `store_miss.zig`: this is the index side; the disk, runner and pending jobs
 //! follow.
 
-use crate::session_disk::{OwnedBlob, NONE};
+use crate::session_disk::{Blob, OwnedBlob, WriteSrc, NONE};
 use crate::session_pool::Origin;
 use crate::session_pagestore::PageStore;
 use crate::session_prefix::{self as prefix, Digest, Index, Look};
@@ -130,6 +130,11 @@ pub struct Miss {
     pub reason: Reason,
     pub shared: u32,
     pub resumed: u32,
+}
+
+/// A pool refusal as the disk's error type (the store's shared one).
+fn pool_error(e: crate::session_pool::Error) -> crate::session_disk::Error {
+    crate::session_disk::Error::Io(std::io::Error::other(e))
 }
 
 /// How many removed entries a store remembers.
@@ -656,6 +661,162 @@ impl<'a> Store<'a> {
             id = self.index.entry(id).extra.newer;
         }
         (n, self.pool.book.entry_only_bytes(&self.pool.layout))
+    }
+
+    /// Per family: family-tensor pages of logical [first, len(pages))
+    /// (`owned_only`: this rank's of split families).
+    ///
+    /// Upstream: `store.zig:239  fn familyLists`.
+    fn family_lists(&self, pages: &[u32], first: u32, owned_only: bool) -> Vec<Vec<u32>> {
+        let mut out = Vec::with_capacity(self.pool.layout.families.len());
+        for f in self.pool.layout.families {
+            let w = self.pool.book.world;
+            let sharded = f.split && w > 1 && owned_only;
+            let mut l = Vec::new();
+            let mut k = first;
+            if sharded {
+                k = first + (self.pool.book.rank + w - first % w) % w;
+            }
+            while k < pages.len() as u32 {
+                l.push(self.pool.book.family_page(*f, pages[k as usize]));
+                k += if sharded { w } else { 1 };
+            }
+            out.push(l);
+        }
+        out
+    }
+
+    /// Lets go of a RAM entry: dropped when covered, parked if the tier takes
+    /// it, else dropped.
+    ///
+    /// Upstream: `store.zig:424  pub fn evict`.
+    ///
+    /// # Errors
+    /// The pool's or the disk's refusal.
+    pub fn evict(&mut self, id: u32) -> Result<(), crate::session_disk::Error> {
+        let (pos, key, busy, covered) = {
+            let e = self.index.entry(id);
+            (
+                e.pos,
+                e.key,
+                e.extra.job.is_some(),
+                e.extra.covered_by || self.index.covered(id, crate::session_prefix::Tier::Any),
+            )
+        };
+        if busy {
+            return Ok(());
+        }
+        if self.policy.skip_covered && covered {
+            self.drop(id).map_err(pool_error)?;
+            self.note(pos, key, Reason::NotKept);
+            self.stats.covered_drops += 1;
+            return Ok(());
+        }
+        if let Some(d) = &self.disk
+            && d.accepts(pos)
+        {
+            self.park(id)?;
+            return Ok(());
+        }
+        self.drop(id).map_err(pool_error)
+    }
+
+    /// Writes a RAM entry to the tier and settles it in the index. The
+    /// delta-base search over the entry's origin follows; a whole entry is
+    /// written for now.
+    ///
+    /// Upstream: `store.zig:271  pub fn beginPark` and `store.zig:315  pub fn settle`.
+    ///
+    /// # Errors
+    /// The disk's refusal.
+    fn park(&mut self, id: u32) -> Result<(), crate::session_disk::Error> {
+        let page = self.pool.book.page;
+        let (pos, key, tag, kind, origin) = {
+            let e = self.index.entry(id);
+            (e.pos, e.key, e.tag, e.extra.kind, e.extra.origin)
+        };
+        let mut ids = vec![0i32; pos as usize];
+        self.index
+            .ids_of(id, &mut ids)
+            .map_err(|_| crate::session_disk::Error::BadHeader)?;
+        let npages = crate::session_pool::pages_for(pos, page);
+        let lists = {
+            let pages = self.index.entries[id as usize].extra.pages.clone();
+            self.family_lists(&pages, 0, true)
+        };
+        let blobs = match self.index.entries[id as usize].extra.bounded.as_mut() {
+            Some(b) => b
+                .blobs()
+                .map_err(|e| crate::session_disk::Error::Io(std::io::Error::other(e.to_string())))?,
+            None => Vec::new(),
+        };
+        let measure = match self.index.entries[id as usize].extra.bounded.as_ref() {
+            Some(b) => b.logical_bytes().unwrap_or_else(|| b.nbytes()),
+            None => 0,
+        };
+        let page_refs: Vec<&[u32]> = lists.iter().map(Vec::as_slice).collect();
+        let blob_refs: Vec<Blob<'_>> = blobs
+            .iter()
+            .map(|b| Blob { name: &b.name, bytes: &b.bytes })
+            .collect();
+        {
+            let Store { pool, pages, disk, .. } = self;
+            let pages = pages
+                .as_mut()
+                .ok_or_else(|| {
+                    crate::session_disk::Error::Io(std::io::Error::other("no page store"))
+                })?;
+            let disk = disk
+                .as_mut()
+                .ok_or_else(|| {
+                    crate::session_disk::Error::Io(std::io::Error::other("no disk"))
+                })?;
+            let fence = pages
+                .fence()
+                .map_err(|e| crate::session_disk::Error::Io(std::io::Error::other(e)))?;
+            let mut src = WriteSrc {
+                key,
+                base: None,
+                tag,
+                kind,
+                page,
+                pos,
+                first_page: 0,
+                npages,
+                ids: &ids,
+                store: pages.as_mut(),
+                fence,
+                families: pool.layout.families,
+                pages: &page_refs,
+                blobs: &blob_refs,
+                measure,
+            };
+            let size = disk.write_file(&mut src)?;
+            disk.register(&src, size)?;
+        };
+        let _ = origin;
+        self.index.entries[id as usize].extra.file = true;
+        self.stats.parks += 1;
+        self.leave_ram(id).map_err(pool_error)?;
+        self.trim_disk()
+    }
+
+    /// Evicts least recently used RAM entries past the bounded-state budget.
+    ///
+    /// Upstream: `store.zig:445  pub fn trimRam`.
+    ///
+    /// # Errors
+    /// The pool's or the disk's refusal.
+    pub fn trim_ram(&mut self, keep: u32) -> Result<(), crate::session_disk::Error> {
+        let mut id = self.oldest;
+        while self.bounded_total > self.policy.ram_bytes && self.ram_count > 1 && id != NONE {
+            let next = self.index.entry(id).extra.newer;
+            if id != keep && self.index.entry(id).extra.job.is_none() {
+                self.evict(id)?;
+            }
+            id = next;
+        }
+        Ok(())
     }
 
     /// RAM entries to let go of (coldest first, never `keep`) so `need` pages
@@ -1288,6 +1449,64 @@ mod tests {
         out.clear();
         assert!(s.plan_spill(1, &[], &mut out));
         assert!(out.is_empty());
+    }
+
+    /// The port adds this walk: an entry parks to the tier (its file indexed)
+    /// and leaves RAM, and the RAM trim parks the LRU entries past the budget.
+    #[test]
+    fn an_entry_parks_to_the_tier_and_the_ram_trim_parks_the_rest() {
+        use crate::session_disk::{Disk, Options};
+        use crate::session_pool::{Layout, Pool};
+        struct NoStore;
+        impl PageStore for NoStore {
+            fn read(&mut self, _: u32, _: &[u32], _: &mut [u8]) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+            fn write(&mut self, _: u32, _: &[u32], _: &[u8]) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+            fn copy_page(&mut self, _: u32, _: u32, _: u32) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+            fn fence(&mut self) -> Result<u64, crate::session_pagestore::Error> { Ok(0) }
+            fn wait_fence(&mut self, _: u64) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+            fn publish(&mut self) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+        }
+        struct Fake;
+        impl Bounded for Fake {
+            fn nbytes(&self) -> u64 { 8 }
+            fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> { Ok(Vec::new()) }
+            fn release(&mut self) {}
+        }
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-park-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = Disk::open(Options { root: &root_text, world: 1, min_tokens: 0, ..Options::default() }).unwrap();
+        let mut s = Store::new(pool, Policy::default())
+            .with_tier(disk)
+            .with_pages(Box::new(NoStore));
+        let slot = s.pool.new_slot(16).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let ids = [1i32, 2, 3, 4];
+        let id = s.save(slot, Box::new(Fake), &ids, 0, 0).unwrap().unwrap();
+        let key = s.index.entry(id).key;
+        assert_eq!(s.ram_count, 1);
+        s.evict(id).unwrap();
+        assert_eq!(s.stats.parks, 1);
+        assert_eq!(s.ram_count, 0);
+        assert!(!s.index.entry(id).ram && s.index.entry(id).extra.file);
+        assert!(s.disk.as_ref().unwrap().by_key.contains_key(&key));
+        // entries past a zero RAM budget are parked by the trim, which
+        // keeps at least one
+        s.pool.ensure(slot, 12).unwrap();
+        let more = [5i32, 6, 7, 8];
+        let a = s.save(slot, Box::new(Fake), &more, 0, 0).unwrap().unwrap();
+        let other = [9i32, 10, 11, 12];
+        let b = s.save(slot, Box::new(Fake), &other, 0, 0).unwrap().unwrap();
+        assert_eq!(s.ram_count, 2);
+        s.policy.ram_bytes = 0;
+        s.trim_ram(b).unwrap();
+        assert_eq!(s.ram_count, 1);
+        assert_eq!(s.stats.parks, 2);
+        let _ = (a, b);
+        drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
 }

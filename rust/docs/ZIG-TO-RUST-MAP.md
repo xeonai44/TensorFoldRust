@@ -8954,3 +8954,7 @@ Gate: core 1105 / 0, workspace 3451 / 0, strict all-target clippy clean, check c
 `sessions/store.zig`'s `planSpill` → `crates/core/src/session_store.rs`: **`plan_spill`** -- the coldest RAM entries to let go of (never a kept one or one with a job in flight) so `need` pages are free, counting each page only at its last other holder and returning whether enough would free. A port-added walk covers the last-holder count, a kept entry, an in-flight job and the already-available case.
 
 Gate: core 1106 / 0, workspace 3452 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-seventieth tranche of the synced census -- the park block)
+
+`sessions/store.zig`'s eviction and park → `crates/core/src/session_store.rs` and `crates/core/src/session_disk.rs`: **`evict`** (a covered RAM entry dropped as not-kept, else the tier parking it when it accepts the position, else dropped), **`park`** (the entry's ids read back, its family page lists, its bounded blobs and measure, a `WriteSrc` built inside the call from destructured Store fields -- the port's inline path under ADR-070 -- the file written and registered, the entry marked filed and settled out of RAM, the disk trimmed), **`family_lists`** (this rank's pages of split families), **`trim_ram`** (LRU eviction past the bounded budget, one kept) and the Disk's **`accepts`**. A port-added walk covers a park and a trim. The delta-base search over the entry's origin chain is the remaining subset of the park (a whole entry is written for now).
