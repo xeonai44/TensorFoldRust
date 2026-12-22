@@ -73,6 +73,7 @@ pub mod learned_disk;
 pub mod learned_plan;
 pub mod prompt_cache;
 pub mod prompt_cache_lookup_log;
+pub mod prompt_cache_restore;
 pub mod prompt_cuts;
 pub mod prompt_imprint;
 #[cfg(test)]
