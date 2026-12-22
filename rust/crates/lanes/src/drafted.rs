@@ -753,6 +753,7 @@ impl<'a> Backend for Drafted<'a> {
             local.push(Window {
                 stream: w.stream as *mut Stream<'_>,
                 pending: w.pending,
+                masks: w.masks,
                 held: if swapped.contains_key(&i) { 0 } else { w.held },
                 tokens: tokens_here,
                 parents: parent_ranges[&i].map(|(a, b)| &parent_buf[a..b]),

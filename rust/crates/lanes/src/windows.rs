@@ -536,6 +536,7 @@ pub fn build<'e, 's>(e: &mut Engine<'e>, p: &Plan<'s>, early: bool) -> Result<Wi
         stream,
         pending,
         held: p.held,
+        masks: &[],
         tokens: p.tokens,
         parents: if p.parents.is_some() { Some(parents) } else { None },
         positions,

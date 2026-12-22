@@ -38,6 +38,9 @@ pub struct Window<'a> {
     pub positions: &'a [u64],
     /// Also draft each row's first head draft behind the verify (speculate_early).
     pub early: bool,
+    /// Each row's allowed-token bits (rows x words, `grammar.zig`); empty:
+    /// none (backend.zig:20).
+    pub masks: &'a [u32],
 }
 
 impl Window<'_> {
