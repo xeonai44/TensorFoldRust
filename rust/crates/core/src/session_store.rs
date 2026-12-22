@@ -163,6 +163,43 @@ impl std::fmt::Display for HistoryError {
 
 impl std::error::Error for HistoryError {}
 
+/// Why a RAM entry was not saved.
+///
+/// Upstream: `store_ram.zig:10  save`'s error set.
+#[derive(Debug)]
+pub enum SaveError {
+    /// No ids.
+    EmptyEntry,
+    /// The slot maps fewer pages than the ids need.
+    SlotTooShort,
+    /// The index refused the publication.
+    Index(crate::session_prefix::Error),
+}
+
+impl std::fmt::Display for SaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SaveError::EmptyEntry => f.write_str("EmptyEntry"),
+            SaveError::SlotTooShort => f.write_str("SlotTooShort"),
+            SaveError::Index(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for SaveError {}
+
+/// What a publication may have to put back.
+#[derive(Clone, Copy)]
+struct Prev {
+    file: bool,
+    used: u64,
+    origin: Option<crate::session_pool::Origin>,
+    covered_by: bool,
+    kind: u32,
+    older: u32,
+    newer: u32,
+}
+
 /// Why a RAM entry did not restore.
 ///
 /// Upstream: `store_ram.zig:69  restoreRam`'s error set.
@@ -420,6 +457,127 @@ impl<'a> Store<'a> {
             }
         }
         Ok(())
+    }
+
+    /// A RAM entry published from a slot: the index entry made RAM with the
+    /// slot's pages, the bounded state taken, the LRU and counters updated; a
+    /// duplicate releases the bounded state instead. This slice stops before
+    /// the RAM trim and the chat enforcement.
+    ///
+    /// Upstream: `store_ram.zig:10  pub fn save`.
+    ///
+    /// # Errors
+    /// [`SaveError`].
+    pub fn save(
+        &mut self,
+        slot: u32,
+        mut bounded: Box<dyn Bounded>,
+        ids: &[i32],
+        tag: u32,
+        kind: u32,
+    ) -> Result<Option<u32>, SaveError> {
+        if ids.is_empty() {
+            return Err(SaveError::EmptyEntry);
+        }
+        let need = crate::session_pool::pages_for(ids.len() as u64, self.pool.book.page);
+        if self.pool.slots[slot as usize].len < need {
+            return Err(SaveError::SlotTooShort);
+        }
+        let d = self.digests(tag, ids).to_vec();
+        let ins = self.index.insert(tag, ids, &d, false, Extra { kind, ..Extra::default() });
+        let id = ins.id;
+        let nbytes = bounded.nbytes();
+        if self.index.entry(id).ram {
+            bounded.release();
+            self.touch(id);
+            self.stats.dups += 1;
+            return Ok(None);
+        }
+        let prev = {
+            let x = &self.index.entries[id as usize].extra;
+            Prev { file: x.file, used: x.used, origin: x.origin, covered_by: x.covered_by, kind: x.kind, older: x.older, newer: x.newer }
+        };
+        match self.publish(id, slot, bounded, ids, kind, need, nbytes) {
+            Ok(()) => Ok(Some(id)),
+            Err(e) => {
+                self.rollback_save(id, ins.new, prev, nbytes);
+                Err(e)
+            }
+        }
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "mirrors the publication's inputs")]
+    fn publish(
+        &mut self,
+        id: u32,
+        slot: u32,
+        bounded: Box<dyn Bounded>,
+        ids: &[i32],
+        kind: u32,
+        need: u32,
+        nbytes: u64,
+    ) -> Result<(), SaveError> {
+        let page = self.pool.book.page;
+        let pages: Vec<u32> = self.pool.slots[slot as usize].mapped()[..need as usize].to_vec();
+        self.index.set_ram(id, true, Some(ids)).map_err(SaveError::Index)?;
+        self.pool.book.share(&pages);
+        let origin = self.pool.slots[slot as usize]
+            .origin
+            .map(|o| crate::session_pool::Origin { key: o.key, pages: o.pages.min((ids.len() / page as usize) as u32) });
+        {
+            let e = &mut self.index.entries[id as usize].extra;
+            e.pages = pages;
+            e.bounded = Some(bounded);
+            e.kind = kind;
+            if let Some(o) = origin {
+                e.origin = Some(o);
+            }
+        }
+        self.bounded_total += nbytes;
+        self.ram_count += 1;
+        self.link(id);
+        self.touch(id);
+        self.stats.saves += 1;
+        Ok(())
+    }
+
+    /// Undoes a publication that failed after it began.
+    fn rollback_save(&mut self, id: u32, new: bool, prev: Prev, nbytes: u64) {
+        let key = self.index.entry(id).key;
+        {
+            let e = &mut self.index.entries[id as usize].extra;
+            e.bounded = None;
+            if !new {
+                e.file = true;
+            }
+        }
+        self.bounded_total -= nbytes;
+        let _ = self.leave_ram(id);
+        if !new {
+            let filed = match &self.disk {
+                Some(d) => d.by_key.contains_key(&key),
+                None => prev.file,
+            };
+            {
+                let e = &mut self.index.entries[id as usize].extra;
+                e.file = filed;
+                e.used = prev.used;
+                e.origin = prev.origin;
+                e.covered_by = prev.covered_by;
+                e.kind = prev.kind;
+                e.older = prev.older;
+                e.newer = prev.newer;
+            }
+            if prev.file && !filed {
+                let (pos, key) = {
+                    let e = self.index.entry(id);
+                    (e.pos, e.key)
+                };
+                self.note(pos, key, Reason::Expired);
+                self.index.remove(id);
+            }
+        }
+        self.stats.saves -= 1;
     }
 
     /// A RAM entry into an empty slot: full pages shared, the partial last
@@ -970,6 +1128,45 @@ mod tests {
         // a non-RAM entry refuses
         s.index.entries[id as usize].ram = false;
         assert!(matches!(s.restore_ram(id, slot), Err(RestoreError::NotInRam)));
+    }
+
+    /// The port adds this walk: a slot's pages publish as a RAM entry, and a
+    /// second save of the same prompt releases its bounded state as a dup.
+    #[test]
+    fn a_slot_publishes_a_ram_entry_and_a_duplicate_releases() {
+        use crate::session_pool::{Layout, Pool};
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct Fake {
+            released: Rc<Cell<u32>>,
+        }
+        impl Bounded for Fake {
+            fn nbytes(&self) -> u64 { 4 }
+            fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> { Ok(Vec::new()) }
+            fn release(&mut self) { self.released.set(self.released.get() + 1); }
+        }
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let mut s = Store::new(pool, Policy::default());
+        let slot = s.pool.new_slot(64).unwrap();
+        s.pool.ensure(slot, 8).unwrap(); // two pages for two ids
+        let ids = [1i32, 2];
+        let released = Rc::new(Cell::new(0));
+        let id = s.save(slot, Box::new(Fake { released: Rc::clone(&released) }), &ids, 0, 1).unwrap().unwrap();
+        assert_eq!((s.ram_count, s.bounded_total, s.stats.saves), (1, 4, 1));
+        assert_eq!((s.oldest, s.newest), (id, id));
+        {
+            let e = s.index.entry(id);
+            assert!(e.ram);
+            assert_eq!(e.extra.pages, s.pool.slots[slot as usize].mapped()[..1]);
+            assert_eq!(e.extra.kind, 1);
+        }
+        // the same prompt again: the bounded state is released, not published
+        let again = s.save(slot, Box::new(Fake { released: Rc::clone(&released) }), &ids, 0, 1).unwrap();
+        assert_eq!(again, None);
+        assert_eq!(released.get(), 1);
+        assert_eq!(s.stats.dups, 1);
+        assert_eq!(s.ram_count, 1);
     }
 
 }
