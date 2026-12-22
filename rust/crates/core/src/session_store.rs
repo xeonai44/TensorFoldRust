@@ -658,6 +658,40 @@ impl<'a> Store<'a> {
         (n, self.pool.book.entry_only_bytes(&self.pool.layout))
     }
 
+    /// RAM entries to let go of (coldest first, never `keep`) so `need` pages
+    /// are free: true when they are or would be.
+    ///
+    /// Upstream: `store.zig:521  pub fn planSpill`.
+    pub fn plan_spill(&self, need: u32, keep: &[u32], out: &mut Vec<u32>) -> bool {
+        out.clear();
+        let mut avail = self.pool.book.available();
+        if avail >= need {
+            return true;
+        }
+        // the holders left a page after the planned releases
+        let mut left: std::collections::HashMap<u32, u16> = std::collections::HashMap::new();
+        let mut id = self.oldest;
+        while id != NONE && avail < need {
+            let e = self.index.entry(id);
+            if !keep.contains(&id) && e.extra.job.is_none() {
+                out.push(id);
+                for pg in &e.extra.pages {
+                    let holders = left
+                        .entry(*pg)
+                        .or_insert_with(|| self.pool.book.refs[*pg as usize]);
+                    *holders -= 1;
+                    if *holders == 0 {
+                        // split: a page of the scarcer residue may count for
+                        // less; the final check decides
+                        avail += 1;
+                    }
+                }
+            }
+            id = e.extra.newer;
+        }
+        avail >= need
+    }
+
     /// A restored entry's ids (pos long): RAM from the index, else `given`,
     /// the prompt's prefix, checked.
     ///
@@ -1212,6 +1246,48 @@ mod tests {
         assert_eq!(s.resident().0, 1);
         s.pool.book.slot_refs[pg as usize] = 1;
         assert_eq!(s.resident().0, 0);
+    }
+
+    /// The port adds this walk: a kept entry or one with a job is never
+    /// planned, and a page frees only when its last other holder goes.
+    #[test]
+    fn the_spill_plan_counts_a_page_only_at_its_last_holder() {
+        use crate::session_pool::{Layout, Pool};
+        let fams: [crate::session_pool::Family; 0] = [];
+        let mut pool = Pool::init(Layout { families: &fams, page: 4 }, 64, 1, 0).unwrap(); // 16 pages
+        for k in 0..14 {
+            pool.book.take_at(k).unwrap();
+        }
+        let mut s = Store::new(pool, Policy::default());
+        let prompt = [1i32, 2, 3, 4];
+        let d = s.digests(0, &prompt).to_vec();
+        let id = s.index.insert(0, &prompt, &d, true, Extra::default()).id;
+        let pg = s.pool.book.take_at(14).unwrap();
+        s.index.entries[id as usize].extra.pages = vec![pg];
+        s.link(id);
+        s.pool.book.refs[pg as usize] = 2;
+        assert_eq!(s.pool.book.available(), 1);
+        let mut out = Vec::new();
+        // two pages short, the entry's page still held by another
+        assert!(!s.plan_spill(2, &[], &mut out));
+        assert_eq!(out, [id]);
+        // kept: never planned
+        out.clear();
+        assert!(!s.plan_spill(2, &[id], &mut out));
+        assert!(out.is_empty());
+        // the last other holder gone: the page counts
+        s.pool.book.refs[pg as usize] = 1;
+        assert!(s.plan_spill(2, &[], &mut out));
+        assert_eq!(out, [id]);
+        // a job in flight protects it too
+        s.index.entries[id as usize].extra.job = Some(1);
+        out.clear();
+        assert!(!s.plan_spill(2, &[], &mut out));
+        assert!(out.is_empty());
+        // nothing needed: no plan
+        out.clear();
+        assert!(s.plan_spill(1, &[], &mut out));
+        assert!(out.is_empty());
     }
 
 }

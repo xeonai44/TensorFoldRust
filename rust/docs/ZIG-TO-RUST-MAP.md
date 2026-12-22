@@ -8948,3 +8948,9 @@ Gate: core 1104 / 0, workspace 3450 / 0, strict all-target clippy clean, check c
 `sessions/store.zig`'s chat residency → `crates/core/src/session_store.rs`: the private **`idle_leaf`** (a chat with no job whose entry is a leaf and whose first page no slot maps) and **`resident`** (idle chats in LRU order, and the pool bytes held by entries alone), which **`enforce`** reads. A port-added walk covers a leaf going live when a slot maps its page.
 
 Gate: core 1105 / 0, workspace 3451 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-sixty-ninth tranche of the synced census -- the spill plan)
+
+`sessions/store.zig`'s `planSpill` → `crates/core/src/session_store.rs`: **`plan_spill`** -- the coldest RAM entries to let go of (never a kept one or one with a job in flight) so `need` pages are free, counting each page only at its last other holder and returning whether enough would free. A port-added walk covers the last-holder count, a kept entry, an in-flight job and the already-available case.
+
+Gate: core 1106 / 0, workspace 3452 / 0, strict all-target clippy clean, check clean, doc clean.
