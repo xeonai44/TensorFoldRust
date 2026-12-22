@@ -8862,3 +8862,9 @@ Gate: core 1091 / 0, workspace 3437 / 0, strict all-target clippy clean, check c
 `sessions/disk.zig`'s file-side index → `crates/core/src/session_disk.rs` (with `disk_refuse.zig`'s policy): **`remove`** (a file without dependents unlinked, its base's refs given back, its record freed), budget **`trim`** (the LRU evicted while over the budget, restarting from the oldest when a base frees), restart **`scan`** (`.tmp` dropped, each `.tfs` indexed or refused by name -- another format kept, damage deleted -- the found files sorted by modification time and first page, a delta without its base or an unreadable charge dropped) and **`found`** (the header, the name's key, the compatibility set and rank, the file's size, the ids segment's extent against the position, each chunk read and digested). `Found` joins the records. The `Disk` is now whole; a port-added walk restarts over two parked files, removes one and trims the other at a zero budget.
 
 Gate: core 1092 / 0, workspace 3438 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-fifty-fourth tranche of the synced census -- the store's plain types)
+
+`sessions/store.zig`'s plain types → `crates/core/src/session_store.rs`: **`Policy`** with upstream's defaults (the RAM tier's bytes, the optional chat and resident caps, prefix parking, covered-entry skipping, delta parks, async I/O), **`Hit`** (an entry's id, RAM residency and position) and **`Stats`** (the saves, duplicates, RAM and disk hits, parks and deltas, drops, chat evictions and times). A port-added walk pins the defaults. **`Bounded`**, **`Extra`** and the **`Store`** follow.
+
+Gate: core 1093 / 0, workspace 3439 / 0, strict all-target clippy clean, check clean, doc clean.
