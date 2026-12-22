@@ -134,6 +134,11 @@ impl Staging {
     /// operations.
     ///
     /// Upstream: `lanes.zig:70  pub fn release`.
+    /// The bytes of one staging buffer (upstreams size field).
+    pub fn size(&self) -> usize {
+        self.size
+    }
+
     pub fn release(&self) {
         let mut inner = self.inner.lock().expect("staging lock");
         assert_eq!(inner.free.len(), self.count as usize, "every buffer is free");

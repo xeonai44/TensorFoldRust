@@ -1,9 +1,12 @@
-//! The NVMe tier's records: what a park writes, what a restore reads, and the
-//! index bookkeeping (the `Disk` itself follows with its file I/O).
+//! The NVMe tier: its records (what a park writes, what a restore reads), its
+//! index bookkeeping, and the file layer's opening half over the locked rank
+//! directory; the pump and the restart scan follow.
 //!
-//! Port of `zig/src/sessions/disk.zig`'s type declarations (598 lines: this is
-//! the first slice, with `disk_charge`).
+//! Port of `zig/src/sessions/disk.zig` (598 lines).
 
+use crate::disk_namespace::{self, Namespace};
+use crate::session_format::{self as format, Head, Layout, Seg};
+use crate::session_lanes::{pread_all, up, Lanes, Staging};
 use crate::session_pagestore::PageStore;
 use crate::session_pool::Family;
 use crate::session_prefix::Digest;
@@ -184,20 +187,44 @@ pub struct Stats {
 /// Why an index operation refused.
 ///
 /// Upstream: the `Disk`'s error set.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Error {
     /// A delta names a base the index does not hold.
     NoBase,
     /// A key the index does not hold.
     FileNotFound,
+    /// The namespace would not open or clean.
+    Namespace(disk_namespace::Error),
+    /// A file operation failed.
+    Io(std::io::Error),
+    /// The staging pool refused.
+    BadStaging,
+    /// A family page is larger than one staging buffer.
+    PageTooLarge,
+    /// The file header is short or malformed.
+    BadHeader,
+    /// The header is larger than one staging buffer.
+    HeaderTooLarge,
+    /// A file is shorter than its header says.
+    Truncated,
+    /// A file has dependents and cannot be removed.
+    HasDependents,
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Error::NoBase => "NoBase",
-            Error::FileNotFound => "FileNotFound",
-        })
+        match self {
+            Error::NoBase => f.write_str("NoBase"),
+            Error::FileNotFound => f.write_str("FileNotFound"),
+            Error::Namespace(e) => write!(f, "{e}"),
+            Error::Io(e) => write!(f, "{e}"),
+            Error::BadStaging => f.write_str("BadStaging"),
+            Error::PageTooLarge => f.write_str("PageTooLarge"),
+            Error::BadHeader => f.write_str("BadHeader"),
+            Error::HeaderTooLarge => f.write_str("HeaderTooLarge"),
+            Error::Truncated => f.write_str("Truncated"),
+            Error::HasDependents => f.write_str("HasDependents"),
+        }
     }
 }
 
@@ -210,6 +237,12 @@ impl std::error::Error for Error {}
 /// Upstream: `disk.zig:129  pub const Disk`.
 pub struct Disk<'a> {
     pub opts: Options<'a>,
+    /// The locked owner-only rank directory.
+    pub dir: Namespace,
+    /// The bounded staging buffers the lanes and the pump share.
+    pub staging: std::sync::Arc<Staging>,
+    /// The lane threads hashing and writing chunks.
+    pub lanes: std::sync::Arc<Lanes>,
     pub recs: Vec<Rec>,
     pub free_recs: Vec<u32>,
     pub by_key: std::collections::HashMap<Digest, u32>,
@@ -221,12 +254,32 @@ pub struct Disk<'a> {
 }
 
 impl<'a> Disk<'a> {
-    /// An empty index under `opts`.
+    /// Opens the rank directory under `opts` and starts its lanes.
     ///
-    /// Upstream: the fields `Disk.open` installs (disk.zig:145).
-    pub fn new(opts: Options<'a>) -> Disk<'a> {
-        Disk {
+    /// Upstream: `disk.zig:145  pub fn open` (the platform's directory is
+    /// `std::fs`; the tier's Linux-only file calls arrive with the pump).
+    ///
+    /// # Errors
+    /// The namespace's refusal, a staging refusal or an I/O failure.
+    pub fn open(opts: Options<'a>) -> Result<Disk<'a>, Error> {
+        let sub = format!(
+            "{}/rank{}",
+            opts.compat[..8].iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            opts.rank
+        );
+        let path = std::path::Path::new(opts.root).join(sub);
+        std::fs::create_dir_all(&path).map_err(Error::Io)?;
+        let dir = Namespace::prepare(&path, opts.fresh_start).map_err(Error::Namespace)?;
+        let staging = std::sync::Arc::new(
+            Staging::init(opts.staging.max(2), up(u64::from(opts.chunk)) as usize)
+                .map_err(|_| Error::BadStaging)?,
+        );
+        let lanes = Lanes::start(std::sync::Arc::clone(&staging), opts.lanes.max(1));
+        Ok(Disk {
             opts,
+            dir,
+            staging,
+            lanes,
             recs: Vec::new(),
             free_recs: Vec::new(),
             by_key: std::collections::HashMap::new(),
@@ -234,7 +287,7 @@ impl<'a> Disk<'a> {
             newest: NONE,
             used: 0,
             stats: Stats::default(),
-        }
+        })
     }
 
     /// The record of `key`, if held.
@@ -387,6 +440,170 @@ impl<'a> Disk<'a> {
     }
 }
 
+/// One opened file: the handle and whether the platform took O_DIRECT.
+///
+/// Upstream: `openFile`'s anonymous record.
+pub struct Opened {
+    pub file: std::fs::File,
+    pub direct: bool,
+}
+
+impl Disk<'_> {
+    /// Stops the lanes (dropping the disk releases the directory and staging).
+    ///
+    /// Upstream: `disk.zig:162  pub fn close`.
+    pub fn close(self) {}
+
+    /// `key`'s file name with `ext`: 32 hex digits, a dot, the extension.
+    ///
+    /// Upstream: `disk.zig:182  fn fileName`.
+    pub fn file_name(key: Digest, ext: &str) -> String {
+        format!(
+            "{}.{ext}",
+            key.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        )
+    }
+
+    /// The file `name` opened for reading or writing (direct when the
+    /// filesystem takes it), never through a link.
+    ///
+    /// Upstream: `disk.zig:188  fn openFile`.
+    ///
+    /// # Errors
+    /// [`Error::Io`] with the OS refusal.
+    pub fn open_file(&self, name: &str, write: bool) -> Result<Opened, Error> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = self.dir.path().join(name);
+        let options = || {
+            let mut o = std::fs::OpenOptions::new();
+            if write {
+                o.write(true).create(true).truncate(true);
+            } else {
+                o.read(true);
+            }
+            o
+        };
+        #[cfg(target_os = "linux")]
+        if self.opts.direct {
+            let direct = options()
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECT)
+                .open(&path);
+            if let Ok(file) = direct {
+                return Ok(Opened { file, direct: true });
+            }
+        }
+        let file = options()
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+            .map_err(Error::Io)?;
+        Ok(Opened { file, direct: false })
+    }
+
+    /// The layout a `WriteSrc` gets: segments, chunk sizes (whole pages a chunk
+    /// for pool segments).
+    ///
+    /// Upstream: `disk.zig:206  pub fn plan`.
+    ///
+    /// # Errors
+    /// [`Error::PageTooLarge`], [`Error::BadStaging`] or [`Error::BadHeader`]
+    /// from the layout.
+    pub fn plan(&self, src: &WriteSrc<'_>) -> Result<Layout, Error> {
+        let cap = self.opts.chunk;
+        let mut segs: Vec<Seg> = Vec::with_capacity(1 + src.families.len() + src.blobs.len());
+        segs.push(Seg {
+            name: format::seg_name(b"ids"),
+            kind: format::SegKind::IDS,
+            family: 0,
+            nbytes: src.ids.len() as u64 * 4,
+            chunk: cap,
+            ..Seg::default()
+        });
+        for (i, f) in src.families.iter().enumerate() {
+            let pb = f.page_bytes(src.page) as u32;
+            let k = (cap / pb).max(1);
+            if u64::from(k) * u64::from(pb) > self.staging.size() as u64 {
+                return Err(Error::PageTooLarge);
+            }
+            segs.push(Seg {
+                name: format::seg_name(f.name.as_bytes()),
+                kind: format::SegKind::POOL,
+                family: i as u32,
+                nbytes: src.pages[i].len() as u64 * u64::from(pb),
+                chunk: k * pb,
+                ..Seg::default()
+            });
+        }
+        for b in src.blobs {
+            segs.push(Seg {
+                name: format::seg_name(b.name.as_bytes()),
+                kind: format::SegKind::BLOB,
+                family: 0,
+                nbytes: b.bytes.len() as u64,
+                chunk: cap,
+                ..Seg::default()
+            });
+        }
+        let head = Head {
+            key: src.key,
+            base: src.base.unwrap_or([0; 16]),
+            compat: self.opts.compat,
+            tag: src.tag,
+            kind: src.kind,
+            page: src.page,
+            world: self.opts.world,
+            rank: self.opts.rank,
+            first_page: src.first_page,
+            npages: src.npages,
+            pos: src.pos,
+            ..Head::default()
+        };
+        let mut lay = Layout::build(head, &segs).map_err(|e| match e {
+            format::Error::BadSegment => Error::BadStaging,
+            _ => Error::BadHeader,
+        })?;
+        lay.head.charge = crate::session_disk_charge::charge(src, self.opts.world, lay.head.total);
+        Ok(lay)
+    }
+
+    /// A file's header, checked.
+    ///
+    /// Upstream: `disk.zig:281  pub fn readHead`.
+    ///
+    /// # Errors
+    /// A positional read's failure, [`Error::BadHeader`] for a short or
+    /// malformed header, or the layout's refusal.
+    pub fn read_head(&self, file: &std::fs::File) -> Result<Layout, Error> {
+        use std::os::fd::AsRawFd;
+        let fd = file.as_raw_fd();
+        let hb = self.staging.get();
+        let buf = self.staging.buf(hb);
+        let result = (|| {
+            pread_all(fd, &mut buf[..4096], 0)
+                .map_err(|e| Error::Io(std::io::Error::other(e)))?;
+            let hn = u32::from_le_bytes(buf[12..16].try_into().expect("4 bytes"));
+            let whole = up(u64::from(hn)) as usize;
+            if whole > buf.len() {
+                return Err(Error::BadHeader);
+            }
+            if hn > 4096 {
+                pread_all(fd, &mut buf[4096..whole], 4096)
+                    .map_err(|e| Error::Io(std::io::Error::other(e)))?;
+            }
+            Layout::decode(&buf[..whole], self.staging.size() as u64).map_err(|_| Error::BadHeader)
+        })();
+        self.staging.put(hb);
+        result
+    }
+}
+
+impl Drop for Disk<'_> {
+    fn drop(&mut self) {
+        self.lanes.shutdown();
+    }
+}
+
 #[cfg(test)]
 mod index_tests {
     use super::*;
@@ -447,7 +664,10 @@ mod index_tests {
     #[test]
     fn records_chain_and_lru_order_follow_registration_and_touch() {
         let mut store = NoStore;
-        let mut d = Disk::new(Options { world: 1, ..Options::default() });
+        let root = std::env::temp_dir().join(format!("tf-disk-index-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let mut d = Disk::open(Options { root: &root_text, world: 1, ..Options::default() }).unwrap();
         let a = d.register(&src(1, None, 0, 2, &mut store), 100).unwrap();
         let b = d.register(&src(2, Some(1), 2, 4, &mut store), 50).unwrap();
         assert_eq!((a, b), (0, 1));
@@ -468,8 +688,48 @@ mod index_tests {
                 Extent { key: [2; 16], first_page: 2, lo: 2, hi: 4 }
             ]
         );
-        assert_eq!(d.extents([9; 16]).err(), Some(Error::FileNotFound));
+        assert!(matches!(d.extents([9; 16]).err(), Some(Error::FileNotFound)));
         // a delta whose base the index does not hold refuses
-        assert_eq!(d.register(&src(3, Some(9), 0, 2, &mut store), 10).err(), Some(Error::NoBase));
+        assert!(matches!(d.register(&src(3, Some(9), 0, 2, &mut store), 10).err(), Some(Error::NoBase)));
+        drop(d);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk too: a planned park encodes its header into staging and reads it back.
+    #[test]
+    fn a_planned_header_round_trips_through_the_file() {
+        let mut store = NoStore;
+        let root = std::env::temp_dir().join(format!("tf-disk-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let d = Disk::open(Options { root: &root_text, world: 1, ..Options::default() }).unwrap();
+        let fams = [crate::session_pool::Family { name: "comp", ratio: 2, row_bytes: 8, split: false }];
+        let pages = [&[1u32, 2, 3][..]];
+        let mut src = src(7, None, 0, 4, &mut store);
+        src.ids = &[1, 2, 3, 4, 5];
+        src.families = &fams;
+        src.pages = &pages;
+        src.blobs = &[Blob { name: "taps", bytes: &[9; 4] }];
+        let mut lay = d.plan(&src).unwrap();
+        assert_eq!(lay.segs.len(), 3);
+        assert_eq!(lay.segs[0].kind, format::SegKind::IDS);
+        assert_eq!(lay.segs[0].nbytes, 20);
+        assert_eq!(lay.segs[1].family, 0);
+        assert_eq!(lay.segs[1].nbytes, 3 * 1024);
+        assert_eq!(lay.segs[2].kind, format::SegKind::BLOB);
+        let opened = d.open_file("head.tfs", true).unwrap();
+        let hb = d.staging.get();
+        lay.encode(d.staging.buf(hb));
+        let span = lay.head_span as usize;
+        crate::session_lanes::pwrite_all(std::os::fd::AsRawFd::as_raw_fd(&opened.file), &d.staging.buf(hb)[..span], 0).unwrap();
+        d.staging.put(hb);
+        let reader = d.open_file("head.tfs", false).unwrap();
+        let back = d.read_head(&reader.file).unwrap();
+        assert_eq!(back.head.key, [7; 16]);
+        assert_eq!(back.head.total, lay.head.total);
+        assert_eq!(back.head.charge, lay.head.charge);
+        drop(d);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
+
