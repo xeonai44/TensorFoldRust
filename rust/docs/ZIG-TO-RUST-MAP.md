@@ -8768,3 +8768,9 @@ Gate: core 1069 / 0, workspace 3404 / 0, strict all-target clippy clean, check c
 `core/tfq3_row_signs.zig`'s second half → `crates/core/src/tfq3_row_signs.rs`: **`describe`** (the named re-encoding remedy), **`check_glm_non_moe`** (an oversized GLM nonmoe tensor without an ABSOLUTE declaration refused; the height rule is GLM's alone), **`DirectoryError`**, **`read_directory`** (the PWV3 table's declaration, a missing table unmarked) and **`glm_non_moe_directory`** (the nonmoe shard's header, record bounds and each record's rows against the declaration, a malformed shard refused). The upstream GLM-policy walk is mirrored plus a port-added directory walk (no shard, an ambiguous record, an ABSOLUTE table, a record past the file).
 
 Gate: core 1071 / 0, workspace 3406 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-thirty-eighth tranche of the synced census -- the shared-range walk)
+
+`core/tfq_ranges.zig`'s `firstShared` → `crates/core/src/tfq3_format.rs`: **`first_shared`** -- the first record whose own ranges or an earlier record's partly overlap (an exact copy is a dedup, not sharing), generic over the context and range count, a refused read counted as shared as the port's expert reader needs. **`shared_expert`** now calls it, as upstream's `tfq3_format.zig:117` does, instead of inlining the loop. A port-added walk pins the first overlap, a self-overlap, a refused read and an exact copy.
+
+Gate: core 1072 / 0, workspace 3407 / 0, strict all-target clippy clean, check clean, doc clean.
