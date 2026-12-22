@@ -8624,3 +8624,9 @@ Gate: workspace 3331 / 0, strict all-target clippy clean, check clean, doc clean
 `core/lanes/backend.zig`'s `first_masked` and its use in `crates/lanes/src/{backend,fake,engine}.rs`: the optional masked first-token draw (the default the plain draw), the fake's mask-honouring version (its own draw when the mask allows it, else the lowest allowed token), and the engine's first draw consulting the stream's grammar mask; the harness's strict target forwards it. With this the structured-output grammar walk runs real rounds; it stays ignored because the wrapped run's tokens then diverge from the plain run, the next unit.
 
 Gate: workspace 3331 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-fourteenth tranche of the synced census -- the masked verify)
+
+`core/lanes/grammar_window.zig`'s constrain walk at the verify seam → `crates/lanes/src/engine.rs` and `crates/lanes/src/fake.rs`: **constrain_window** (the held drafts read back as host tokens, the grammar's window over the window's rows with the plan's forced flag and a lone drafting stream's family-width room, each kept row's words copied onto its backend row; a dropped row stays unconstrained, sound because a kept parent's mask excludes a dropped child's token, and tokens past the stop row are cut by `Stream::commit`), called from `family_round` and `round_streams`; the fake's **allowed** rotation (upstream's first allowed from the target's own, `fake.zig:404`) shared by `first_masked` and the verify row draw, with `Window.masks` honoured per row (`fake.zig:478`). Two upstream conditions restored: a grammar stream takes the verify window (`engine.zig:157`) and never queues a draw ahead (`open.zig:121`). `drafted_harness.rs`'s structured-output walk is un-ignored (greedy and sampled).
+
+Gate: lanes 244 / 0 (the structured-output walk included), workspace 3332 / 0, strict all-target clippy clean, check clean, doc clean.
