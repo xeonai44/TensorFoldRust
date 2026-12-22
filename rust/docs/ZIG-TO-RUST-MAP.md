@@ -8834,3 +8834,9 @@ Gate: core 1086 / 0, workspace 3432 / 0, strict all-target clippy clean, check c
 `sessions/disk.zig`'s type declarations and `sessions/disk_charge.zig` → `crates/core/src/{session_disk,session_disk_charge}.rs`: the tier's records -- **`Options`** with upstream's defaults, **`Blob`**, **`WriteSrc`** (the entry key and base, tokens, page store, fence, families, per-family pages, blobs and measure), **`Extent`**, **`Restored`**/`OwnedBlob`, **`Rec`** (the index record, its chain and LRU links), **`Stats`** and **`NONE`** -- and the charge -- **`charge`** (ids, measure and each family's pages, split families a rank's share) and **`charge_head`** (a reconciled file's recorded charge, the physical size without a split, a missing one refused). A port-added walk pins the split share and the head's record. The `Disk` itself -- its file I/O, pump and index -- follows.
 
 Gate: core 1087 / 0, workspace 3433 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-forty-ninth tranche of the synced census -- the NVMe index)
+
+`sessions/disk.zig`'s index → `crates/core/src/session_disk.rs`: the tier's book -- **`Disk`** over its options, records, free list, key map, LRU ends, used bytes and stats -- with **`new`**, **`get`**, **`register`** (a written file charged), the private **`add`** (a delta finds its base, deepens the chain, gains a dependent), the LRU **`link`**/**`unlink`**, **`reorder`**, **`touch`** (the chain newest-first, so trims reach dependents first) and **`extents`** (a restore's files, base first), and the flat **`Error`**. A port-added walk pins the chain and LRU order, the extents and a missing base. The file layer (`open`/`close`, `plan`, `writeFile`, `readFile`, `scan`, `remove`, `trim`) follows over the completed lanes stack.
+
+Gate: core 1088 / 0, workspace 3434 / 0, strict all-target clippy clean, check clean, doc clean.
