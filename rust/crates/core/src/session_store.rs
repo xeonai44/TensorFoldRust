@@ -143,6 +143,10 @@ pub const REMOVED: usize = 64;
 /// jobs follow; this is the index side).
 pub struct Store<'a> {
     pub pool: crate::session_pool::Pool<'a>,
+    /// The NVMe tier, when the store parks.
+    pub disk: Option<crate::session_disk::Disk<'a>>,
+    /// The tier runner (inline under ADR-070).
+    pub runner: Option<crate::session_jobs::Runner>,
     pub index: Index<Extra>,
     pub policy: Policy,
     pub clock: u64,
@@ -170,6 +174,8 @@ impl<'a> Store<'a> {
         let page = pool.book.page;
         Store {
             pool,
+            disk: None,
+            runner: None,
             index: Index::new(page),
             policy,
             clock: 0,
@@ -183,6 +189,15 @@ impl<'a> Store<'a> {
             removed_next: 0,
             last: Miss::default(),
         }
+    }
+
+    /// The store over `disk`, parking there through the inline runner
+    /// (ADR-070).
+    #[must_use]
+    pub fn with_tier(mut self, disk: crate::session_disk::Disk<'a>) -> Store<'a> {
+        self.disk = Some(disk);
+        self.runner = Some(crate::session_jobs::Runner::init());
+        self
     }
 
     /// The chained page digests of `ids`.
