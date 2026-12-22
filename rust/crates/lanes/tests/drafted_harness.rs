@@ -225,7 +225,7 @@ fn a_grammars_read_of_fillers_leaves_them_for_the_verify() {
 /// the wrapper: the grammar walks the drafter's held drafts, and drafted ==
 /// plain"`.
 #[test]
-#[ignore = "the pending row is not absorbed before the hold on the warmed path: needs a focused look"]
+#[ignore = "the wrapped run matches plain but the depth rule asks for no drafts under this grammar"]
 fn structured_output_through_the_wrapper_drafted_equals_plain() {
     let sampled = tensorfold_engine::Sampling {
         seed: 5,
