@@ -326,6 +326,48 @@ impl<'a> Store<'a> {
         Ok(())
     }
 
+    /// Drops an entry from RAM without writing it.
+    ///
+    /// Upstream: `store.zig:418  pub fn drop`.
+    ///
+    /// # Errors
+    /// The pool's refusal.
+    pub fn drop(&mut self, id: u32) -> Result<(), crate::session_pool::Error> {
+        self.leave_ram(id)?;
+        self.stats.drops += 1;
+        Ok(())
+    }
+
+    /// Files the NVMe budget deleted leave the index (a RAM entry with that
+    /// key stays, unwritten again).
+    ///
+    /// Upstream: `store.zig:455  fn trimDisk`.
+    ///
+    /// # Errors
+    /// The disk's refusal.
+    pub fn trim_disk(&mut self) -> Result<(), crate::session_disk::Error> {
+        let Some(d) = self.disk.as_mut() else {
+            return Ok(());
+        };
+        let mut gone: Vec<Digest> = Vec::new();
+        d.trim(&mut gone)?;
+        for k in gone {
+            let Some(id) = self.index.lookup(&k) else {
+                continue;
+            };
+            let (pos, key) = {
+                let e = self.index.entry(id);
+                (e.pos, e.key)
+            };
+            self.index.entries[id as usize].extra.file = false;
+            if !self.index.entries[id as usize].ram {
+                self.note(pos, key, Reason::Evicted);
+                self.index.remove(id);
+            }
+        }
+        Ok(())
+    }
+
     /// A restored entry's ids (pos long): RAM from the index, else `given`,
     /// the prompt's prefix, checked.
     ///
@@ -729,6 +771,46 @@ mod tests {
         assert!(s.index.entries[id as usize].live);
         assert!(!s.index.entries[id as usize].ram);
         assert!(s.index.entries[id as usize].extra.pages.is_empty());
+    }
+
+    /// The port adds this walk: an NVMe entry the budget evicts leaves the
+    /// store's index with an evicted note, and its file is unlinked.
+    #[test]
+    fn the_budgets_evictions_leave_the_index() {
+        use crate::session_disk::{Disk, Options, WriteSrc};
+        use crate::session_pool::{Layout, Pool};
+        struct NoStore;
+        impl crate::session_pagestore::PageStore for NoStore {
+            fn read(&mut self, _: u32, _: &[u32], _: &mut [u8]) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+            fn write(&mut self, _: u32, _: &[u32], _: &[u8]) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+            fn copy_page(&mut self, _: u32, _: u32, _: u32) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+            fn fence(&mut self) -> Result<u64, crate::session_pagestore::Error> { Ok(0) }
+            fn wait_fence(&mut self, _: u64) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+            fn publish(&mut self) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+        }
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-trim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = Disk::open(Options { root: &root_text, world: 1, ..Options::default() }).unwrap();
+        let mut s = Store::new(pool, Policy::default()).with_tier(disk);
+        let prompt = [1i32, 2];
+        let d = s.digests(0, &prompt).to_vec();
+        let id = s.index.insert(0, &prompt, &d, false, Extra { file: true, ..Extra::default() }).id;
+        let key = s.index.entry(id).key;
+        let mut store = NoStore;
+        let ids = [1i32, 2];
+        let mut src = WriteSrc { key, base: None, tag: 0, kind: 0, page: 4, pos: 2, first_page: 0, npages: 1, ids: &ids, store: &mut store, fence: 0, families: &[], pages: &[], blobs: &[], measure: 0 };
+        let size = s.disk.as_mut().unwrap().write_file(&mut src).unwrap();
+        s.disk.as_mut().unwrap().register(&src, size).unwrap();
+        s.disk.as_mut().unwrap().opts.budget = 0;
+        s.trim_disk().unwrap();
+        assert!(!s.index.entries[id as usize].live);
+        assert!(s.removed.iter().any(|g| g.reason == Reason::Evicted));
+        assert!(s.disk.as_mut().unwrap().by_key.is_empty());
+        drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
 }
