@@ -9,7 +9,9 @@ use std::collections::HashMap;
 
 use tensorfold_engine::Sampling;
 use tensorfold_lanes::Error;
-use tensorfold_lanes::backend::{Dtype, Space};
+use tensorfold_lanes::backend::{
+    Backend as DrafterBackend, DraftRequest, Dtype, Feed, Features, Space, Verified, Window,
+};
 use tensorfold_lanes::drafter::{Absorb, Drafter, Facts, Hold};
 use tensorfold_lanes::fake::{self, next};
 use tensorfold_lanes::stream::Stream;
@@ -235,5 +237,153 @@ impl Drafter for FakeDrafter {
     fn release(&mut self, s: *mut Stream<'_>) {
         self.releases += 1;
         self.lanes.remove(&(s as usize));
+    }
+}
+
+/// The fake target holding features as `Features` promises (a keep overwrites
+/// what it drops), refusing anything else (drafted_test.zig:144 Strict).
+pub struct Strict {
+    inner: tensorfold_lanes::fake::Fake,
+    snaps: HashMap<usize, Snap>,
+    /// Feature reads outside the valid rows.
+    pub refused: u32,
+    taps: [u32; 8],
+    tap_count: usize,
+}
+
+/// One stream's held rows: where they start, the rows, and how many are valid.
+#[derive(Default)]
+struct Snap {
+    start: u64,
+    rows: Vec<u32>,
+    valid: usize,
+}
+
+/// A row a keep dropped.
+const POISON: u32 = 0xdead;
+
+impl Default for Strict {
+    fn default() -> Self {
+        Strict {
+            inner: tensorfold_lanes::fake::Fake::new(),
+            snaps: HashMap::new(),
+            refused: 0,
+            taps: [0; 8],
+            tap_count: 0,
+        }
+    }
+}
+
+impl Strict {
+    /// A strict target over a fresh fake.
+    #[must_use]
+    pub fn new() -> Strict {
+        Strict::default()
+    }
+
+    fn snap(&mut self, s: *mut Stream<'_>) -> &mut Snap {
+        self.snaps.entry(s as usize).or_default()
+    }
+}
+
+impl DrafterBackend for Strict {
+    fn prefill(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        self.inner.prefill(s)?;
+        // SAFETY: the caller passes a live stream.
+        let stream = unsafe { &*s };
+        let sn = self.snap(s);
+        sn.start = u64::from(stream.cached);
+        sn.rows.clear();
+        sn.rows
+            .extend_from_slice(&stream.prompt()[stream.cached as usize..]);
+        sn.valid = sn.rows.len();
+        Ok(())
+    }
+
+    fn first(&mut self, s: *mut Stream<'_>, position: u64) -> Result<u64, Error> {
+        self.inner.first(s, position)
+    }
+
+    fn queue(&mut self, s: *mut Stream<'_>, feed: Feed, position: u64) -> Result<u64, Error> {
+        self.snap(s).valid = 0;
+        self.inner.queue(s, feed, position)
+    }
+
+    fn read(&mut self, handle: u64) -> Result<u32, Error> {
+        self.inner.read(handle)
+    }
+
+    fn verify(&mut self, windows: &[Window<'_>], out: &mut [Verified<'_>]) -> Result<(), Error> {
+        self.inner.verify(windows, out)?;
+        for w in windows {
+            // Drafted hands host tokens, never held drafts.
+            if w.held != 0 {
+                return Err(injected("HeldReachedTarget"));
+            }
+            let sn = self.snap(w.stream);
+            sn.start = w.positions[0] - 1;
+            sn.rows.clear();
+            sn.rows.push(w.pending);
+            sn.rows.extend_from_slice(w.tokens);
+            sn.valid = sn.rows.len();
+        }
+        Ok(())
+    }
+
+    fn keep(&mut self, windows: &[Window<'_>], paths: &[&[u32]]) -> Result<(), Error> {
+        self.inner.keep(windows, paths)?;
+        for (w, path) in windows.iter().zip(paths) {
+            let sn = self.snap(w.stream);
+            sn.valid = sn.valid.min(path.len());
+            sn.rows[sn.valid..].fill(POISON);
+        }
+        Ok(())
+    }
+
+    fn draft(&mut self, _requests: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+        Err(injected("TargetDraftCalled"))
+    }
+
+    fn prepare_features(&mut self, taps: &[u32]) -> Result<(), Error> {
+        if !self.snaps.is_empty() {
+            return Err(injected("PreparedAfterForward"));
+        }
+        self.taps[..taps.len()].copy_from_slice(taps);
+        self.tap_count = taps.len();
+        Ok(())
+    }
+
+    fn features(
+        &mut self,
+        s: *mut Stream<'_>,
+        taps: &[u32],
+        start: u64,
+        count: u32,
+    ) -> Result<Features, Error> {
+        if taps != &self.taps[..self.tap_count] {
+            return Err(injected("TapsNotPrepared"));
+        }
+        let Some(sn) = self.snaps.get(&(s as usize)) else {
+            return Err(injected("UnknownStream"));
+        };
+        if start < sn.start || start + u64::from(count) > sn.start + sn.valid as u64 {
+            self.refused += 1;
+            return Err(injected("RowsNotHeld"));
+        }
+        Ok(Features {
+            buffer: sn.rows.as_ptr() as u64,
+            offset: (start - sn.start) * 4,
+            rows: count,
+            row_bytes: 4,
+            space: Space::Host,
+            dtype: Dtype::U32,
+            device: 0,
+            ready: None,
+        })
+    }
+
+    fn release(&mut self, s: *mut Stream<'_>) {
+        self.inner.release(s);
+        self.snaps.remove(&(s as usize));
     }
 }
