@@ -8939,7 +8939,7 @@ Gate: core 1103 / 0, workspace 3449 / 0, strict all-target clippy clean, check c
 
 ## Ported (Phase 3, two-thousand-and-sixty-seventh tranche of the synced census -- publishing a RAM entry)
 
-`sessions/store_ram.zig`'s save → `crates/core/src/session_store.dart`... precisely `crates/core/src/session_store.rs`: **`save`** -- a slot's mapped pages published as a RAM index entry (the ids made RAM, the pool pages shared, the bounded state taken with its bytes counted, the origin capped, the LRU linked, the counters), a duplicate instead releasing the handed-over bounded state; the private **`publish`** and the explicit **`rollback_save`** (an entry restored to its earlier fields, an overwritten file entry expired and removed), and the **`SaveError`** set. A port-added walk covers the publication and the duplicate; the rollback has no walk that can trigger it. The RAM trim and chat enforcement that follow a save are still to come.
+`sessions/store_ram.zig`'s save → `crates/core/src/session_store.rs`: **`save`** -- a slot's mapped pages published as a RAM index entry (the ids made RAM, the pool pages shared, the bounded state taken with its bytes counted, the origin capped, the LRU linked, the counters), a duplicate instead releasing the handed-over bounded state; the private **`publish`** and the explicit **`rollback_save`** (an entry restored to its earlier fields, an overwritten file entry expired and removed), and the **`SaveError`** set. A port-added walk covers the publication and the duplicate; the rollback has no walk that can trigger it. The RAM trim and chat enforcement that follow a save are still to come.
 
 Gate: core 1104 / 0, workspace 3450 / 0, strict all-target clippy clean, check clean, doc clean.
 
