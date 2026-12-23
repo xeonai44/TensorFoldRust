@@ -248,6 +248,15 @@ impl From<crate::session_pagestore::Error> for RestoreError {
     }
 }
 
+/// What the paged tree may hold: pages and snapshots.
+///
+/// Upstream: `prompt_radix.zig:32  pub const Limits`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Limits {
+    pub pages: usize,
+    pub snaps: usize,
+}
+
 /// The prompt-session store: RAM entries and their NVMe park.
 ///
 /// Upstream: `store.zig:94  pub const Store` (the disk, runner and pending
@@ -277,6 +286,15 @@ pub struct Store<'a> {
     pub removed_next: u8,
     /// The last `find`'s miss account; a request attaches it to its reply.
     pub last: Miss,
+    /// The cache rules the paged tree obeys.
+    pub rules: crate::prompt_rules::Rules,
+    /// What the tree may hold.
+    pub limits: Limits,
+    /// No checkpoint at all (pure full attention): any matched page edge
+    /// resumes.
+    pub page_only: bool,
+    /// Checkpoints inside a page (C4).
+    pub tails: bool,
 }
 
 impl<'a> Store<'a> {
@@ -302,6 +320,10 @@ impl<'a> Store<'a> {
             removed: [Gone::default(); REMOVED],
             removed_next: 0,
             last: Miss::default(),
+            rules: crate::prompt_rules::Rules::default(),
+            limits: Limits::default(),
+            page_only: false,
+            tails: false,
         }
     }
 
@@ -312,6 +334,14 @@ impl<'a> Store<'a> {
         self.disk = Some(disk);
         self.runner = Some(crate::session_jobs::Runner::init());
         self
+    }
+
+    /// Whether anything can be kept: page room and (unless page-only)
+    /// snapshot room.
+    ///
+    /// Upstream: `prompt_radix.zig:224  pub fn on`.
+    pub fn on(&self) -> bool {
+        self.limits.pages > 0 && (self.page_only || self.limits.snaps > 0)
     }
 
     /// The store's page bytes (the family tensors a RAM entry shares).
@@ -1770,3 +1800,23 @@ mod tests {
     }
 
 }
+    /// The port adds this walk: a store keeps nothing without page room, and
+    /// a page-only store needs no snapshot room.
+    #[test]
+    fn on_needs_page_room_and_snapshot_room_unless_page_only() {
+        use crate::session_pool::{Layout, Pool};
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let mut s = Store::new(pool, Policy::default());
+        assert!(!s.on());
+        s.limits.pages = 1;
+        assert!(!s.on());
+        s.limits.snaps = 1;
+        assert!(s.on());
+        s.limits.snaps = 0;
+        s.page_only = true;
+        assert!(s.on());
+        s.limits.pages = 0;
+        assert!(!s.on());
+    }
+

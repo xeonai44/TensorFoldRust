@@ -9052,3 +9052,9 @@ Gate: lanes 213 / 0, workspace 3468 / 0, strict all-target clippy clean, check c
 `core/prompt_radix_tree.zig`'s `hand`/`holds` → `crates/lanes/src/prompt_radix_tree.rs`: a node's pages retained once more for the caller into its list, and the node marked used -- the helper `take` walks by. A port-added walk covers the retained count, the unchanged page table and the touched clock. `put` and the Store-coupled `refused`/`diagnose` follow.
 
 Gate: lanes 214 / 0, workspace 3469 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-eighty-ninth tranche of the synced census -- keeping anything at all)
+
+`sessions/store.zig`'s rules and limits → `crates/core/src/session_store.rs`: the Store's **`Limits`** (pages and snapshots, upstream prompt_radix.zig:32), the cache **`rules`**, **`page_only`** and **`tails`** flags, and **`on`** (whether anything can be kept: page room and, unless page-only, snapshot room). A port-added walk covers the room combinations. The `tree` field and `keep` follow.
+
+Gate: core 1113 / 0, workspace 3470 / 0, strict all-target clippy clean, check clean, doc clean.
