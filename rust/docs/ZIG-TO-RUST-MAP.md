@@ -8998,3 +8998,9 @@ Gate: lanes 204 / 0; the workspace run had one failure, the known-flaky fabric `
 `core/prompt_radix_tree.zig`'s key types → `crates/lanes/src/prompt_radix_tree.rs`: **`Ns`** (what rows depend on beyond key and images), **`Key`** (the prompt's words, its image identities and Ns), and the span arithmetic **`overlapping`** (the images whose rows touch [lo, hi)) and **`same_images`** (exact agreement inside the span). A port-added walk covers the span edges and the agreement. The node and tree over the page store follow.
 
 Gate: lanes 205 / 0, workspace 3460 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-eightieth tranche of the synced census -- the tree's records)
+
+`core/prompt_radix_tree.zig`'s records and `core/prompt_radix_tail.zig`'s tail → `crates/lanes/src/prompt_radix_tree.rs`: **`Entry`** (the family snapshot, checkpoint parts, bytes, birth and use clock, last prompt, shared/hit/branched flags and optional tail), **`Node`** (parent and kids as arena indices under ADR-072, its end and page words, images, Ns, entry, tails, use and pins), both with upstream's defaults, and **`Tail`** (the checkpoint's rows past a page edge, its words, images, Ns and held page copies) with **`matches`** (the words past the edge, the images inside the span and the Ns). A port-added walk covers the tail match. The `Tree` itself follows.
+
+Gate: lanes 206 / 0, workspace 3461 / 0, strict all-target clippy clean, check clean, doc clean.
