@@ -1077,3 +1077,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** The trait is object-safe and uses only core types: plain slices and scalars for what crosses (`&[u32]` prompt words, image spans as (at, tokens, gh, gw, hash) tuples, u32 node and page ids, counters and bools), with methods grouped by action (held prefix, insert, touch, held pages, snapshot count, counts, evict a part victim or a leaf, drop parts, take a tail). `tensorfold-lanes` implements it for its `Tree`, converting to its own records internally.
 
 **Consequences:** `Box<dyn Radix>` stays possible without generics or associated-type gymnastics, and core stays free of lanes' types; the conversion cost is a few slice views at each call, on paths that already walk the tree.
+
+## ADR-076: The status snapshot is one short mutex, not a seqlock
+
+**Context:** `lane_host_status.zig` publishes a plain `Snapshot` between sequence-counter stores and readers copy it between matching loads (`lane_host_status.zig:18-45`, `:128-160`). That is a data race; Zig accepts it as a documented seqlock, but Rust defines a concurrent non-atomic read and write of the same memory as undefined behaviour, and the project's unsafe policy only admits what upstream forces and what a safety invariant can justify.
+
+**Decision:** The port keeps the published counts in one `Mutex` (`crates/lanes/src/lane_host_status.rs`): the decoded marks, the live streams' tokens, the generated count and the prompt rate. A reader takes only that short lock, never the host's lock; the seqlock's two slots and reader registration are gone. The engine thread's identity and its counted round waits stay.
+
+**Consequences:** The observable behaviour is upstream's -- a reader copies a consistent snapshot without touching the host's lock -- at the cost of a mutex acquisition instead of two atomic loads. If a profile ever shows it on a hot path, an `UnsafeCell` seqlock with its own invariant can replace it behind the same methods.
