@@ -9184,3 +9184,9 @@ Gate: workspace 3524 / 0, strict all-target clippy clean, check clean, doc clean
 `core/lane_host_recall.zig` → `crates/lanes/src/lane_host.rs`: **`RecallSlot`** (a job's reader and whether it reads), **`attachRecall`**, **`recallReader`** (a drafted request's reader over the record's shared state), **`recallWrites`** (not a background, untaught, salted or scoped request; embedding and readout requests are not ported), **`recallPrompted`** (the prompt from its resume point), **`recallFinished`** (the reply after the prompt's tail, the reader's telemetry into the stats) and **`recallRelease`** (at the finished event). The reader starts with a lone pass, the prompt is written when the pass reports, and a finished pass carries its counters. A port-added walk covers a prompted pass and the telemetry.
 
 Gate: lanes 260 / 0, core 1074 / 0, workspace 3525 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-eleventh tranche of the synced census -- the status snapshot)
+
+`core/lane_host_status.zig`'s state and readers → `crates/lanes/src/lane_host_status.rs` and `lane_host.rs`: **`Mark`**, **`WINDOW`**, and **`StatusState`** -- the counts behind one short lock (the decoded marks in the window, the live tokens, the generated count, the prompt rate), the engine thread's identity and its counted round waits, with **`noteDecoded`**, **`noteLive`**, **`notePrefill`**, **`read`** (the streams' tokens into the caller's buffer, the 2 s rates, the generated count) and **`free`**; the host's separate decoded/prefill/live fields become it (ADR-076). Two port-added walks cover the window and the copy, and the engine thread's wait. The cache and disk snapshots wait on their status modules.
+
+Gate: lanes 262 / 0, core 1074 / 0, workspace 3527 / 0, strict all-target clippy clean, check clean, doc clean.

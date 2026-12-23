@@ -13,6 +13,7 @@
 use crate::cache_modes;
 use crate::engine::Engine as Core;
 use crate::proposer::{Params, SuffixLookup};
+use crate::lane_host_status::StatusState;
 use crate::recall;
 use crate::recall_store;
 use crate::stream::{Reason as StreamReason, Reuse, Spec, Stream};
@@ -28,9 +29,6 @@ const ID: &str = "request";
 
 /// Upstream: `min_match` (lane_host.zig:24).
 const MIN_MATCH: i64 = 4;
-
-/// Upstream: lane_host.zig:50  window_ns — the decode rate's window.
-const WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The backend's driver for a lone greedy stream; None: every stream in
 /// the lane core (upstream lane_host.zig:39's `lone` — engine_api.zig:324's
@@ -124,10 +122,8 @@ pub struct LaneHost {
     shared: Arc<(Mutex<Shared>, Condvar)>,
     core: Mutex<Core<'static>>,
     info: Info,
-    /// Tokens a round landed with its time, for the 2s decode rate.
-    decoded_marks: Mutex<Vec<(std::time::Instant, u64)>>,
-    prefill: Mutex<(f64, Option<std::time::Instant>)>,
-    live: Mutex<(Vec<u32>, u64)>,
+    /// The published status counts (the port's mutex, ADR-076).
+    st: StatusState,
     /// Kept prompt states (engine thread only; upstream's `cache` at
     /// lane_host.zig:41 — the port's shared handle for the hook's
     /// re-entry, the lock uncontended on the one thread).
@@ -179,9 +175,7 @@ impl LaneHost {
             )),
             core: Mutex::new(core),
             info: enforced,
-            decoded_marks: Mutex::new(Vec::new()),
-            prefill: Mutex::new((0.0, None)),
-            live: Mutex::new((Vec::new(), 0)),
+            st: StatusState::new(),
             cache: None,
             memory_fn: None,
             keepalive_target: None,
@@ -394,35 +388,19 @@ impl Engine for LaneHost {
 
     /// Upstream: `statusFn` (lane_host.zig:195).
     fn status(&self, stream_tokens: &mut [u32]) -> Status {
-        let shared = self.lock();
-        let now = std::time::Instant::now();
-        let mut tokens: u64 = 0;
-        for (at, n) in self.decoded_marks.lock().unwrap().iter() {
-            if now.duration_since(*at) <= WINDOW {
-                tokens += n;
-            }
-        }
-        let (live_tokens, generated) = self.live.lock().unwrap().clone();
-        let n = stream_tokens.len().min(live_tokens.len());
-        stream_tokens[..n].copy_from_slice(&live_tokens[..n]);
-        let (prefill_rate, prefill_at) = *self.prefill.lock().unwrap();
-        Status {
-            running: shared.admitted.len() as u32,
-            waiting: shared.queued.len() as u32,
-            decode_tokens_per_second: tokens as f64 / 2.0,
-            prefill_tokens_per_second: if prefill_at
-                .map(|at| now.duration_since(at) <= WINDOW)
-                .unwrap_or(false)
-            {
-                prefill_rate
-            } else {
-                0.0
-            },
+        let (running, waiting) = {
+            let shared = self.lock();
+            (shared.admitted.len() as u32, shared.queued.len() as u32)
+        };
+        let mut out = Status {
+            running,
+            waiting,
             preemptions: Some(0),
             warming: false,
-            streams: n,
-            generation_tokens: generated,
-        }
+            ..Status::default()
+        };
+        self.st.read(&mut out, stream_tokens, std::time::Instant::now());
+        out
     }
 
     /// Upstream: `memoryFn` (lane_host.zig:217) — none reported.
@@ -779,15 +757,12 @@ fn lone_prefilled(h: &Arc<LaneHost>, j: &mut Job) {
         let stream = j.stream.as_ref().expect("the lone job's stream");
         (stream.cached, j.request.prompt.len())
     };
+    if let Some(began) = j.began
+        && done > began
     {
-        let mut prefill = h.prefill.lock().unwrap();
-        if let Some(began) = j.began {
-            if done > began {
-                prefill.0 = (prompt_len - usize::try_from(cached).unwrap_or(0)) as f64
-                    / done.duration_since(began).as_secs_f64();
-                prefill.1 = Some(done);
-            }
-        }
+        let rate = (prompt_len - usize::try_from(cached).unwrap_or(0)) as f64
+            / done.duration_since(began).as_secs_f64();
+        h.st.note_prefill(rate, done);
     }
     j.prefilled = Some(done);
     reported(h, j, &**j.stream.as_ref().unwrap() as *const Stream as *mut Stream);
@@ -1067,15 +1042,13 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
             let done = std::time::Instant::now();
             let cached = j.stream.as_ref().map(|s| s.cached).unwrap_or(0) as usize;
             let prompt_len = j.request.prompt.len();
+            if let Some(began) = began
+                && done > began
             {
-                let mut prefill = h.prefill.lock().unwrap();
-                if let Some(began) = began {
-                if done > began {
-                    prefill.0 = (prompt_len - cached) as f64
-                        / done.duration_since(began).as_secs_f64();
-                    prefill.1 = Some(done);
-                }
-            }
+                h.st.note_prefill(
+                    (prompt_len - cached) as f64 / done.duration_since(began).as_secs_f64(),
+                    done,
+                );
             }
             let prefilled = j.stream.as_ref().map(|s| s.cached).unwrap_or(0);
             emit(&mut j, Event::Prefilled(prefilled));
@@ -1264,11 +1237,8 @@ impl Job {
 fn deliver(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
     let mut j = job.lock().unwrap();
     send(&mut j);
-    if let Some(mark) = j.decoded_mark() {
-        let mut marks = h.decoded_marks.lock().unwrap();
-        marks.push(mark);
-        let now = std::time::Instant::now();
-        marks.retain(|(at, _)| now.duration_since(*at) <= WINDOW);
+    if let Some((at, n)) = j.decoded_mark() {
+        h.st.note_decoded(n, at);
     }
     let finished = j.stream.as_ref().map(|s| s.finished).unwrap_or(true);
     if !finished {
@@ -1352,7 +1322,7 @@ fn note_live(h: &Arc<LaneHost>) {
             generated += stream.emitted().len() as u64;
         }
     }
-    *h.live.lock().unwrap() = (tokens, generated);
+    h.st.note_live(tokens, generated);
 }
 
 /// Upstream: `failAll` (lane_host.zig:526) — a failed round ends every stream it
