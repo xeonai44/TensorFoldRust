@@ -21,10 +21,11 @@ struct Fake {
     live: Rc<Cell<u32>>,
     fail_save: Rc<Cell<bool>>,
     fail_restore: Rc<Cell<bool>>,
+    /// The position the last restored state was kept at.
+    restored: Rc<Cell<Option<u32>>>,
 }
 
 struct State {
-    #[allow(dead_code)]
     at: u32,
 }
 
@@ -46,11 +47,12 @@ impl Snapshots for Fake {
     fn restore(
         &mut self,
         _owner: *mut core::ffi::c_void,
-        _saved: &Saved,
+        saved: &Saved,
     ) -> Result<(), StoreError> {
         if self.fail_restore.get() {
             return Err(StoreError::CopyFailed);
         }
+        self.restored.set(saved.downcast_ref::<State>().map(|s| s.at));
         Ok(())
     }
     fn drop_saved(&mut self, _saved: Saved) {
@@ -71,6 +73,11 @@ fn seq(n: usize, from: u32) -> Vec<u32> {
 
 /// A store with its radix tree over a host pool of `pages` pages.
 fn store(page: u32, pages: u64, rules: Rules) -> (Fake, Store<'static>) {
+    store_with(page, pages, 1, rules)
+}
+
+/// The same, a logical page `per` ids wide.
+fn store_with(page: u32, pages: u64, per: usize, rules: Rules) -> (Fake, Store<'static>) {
     let pool = Pool::init(Layout { families: &FAMS, page }, pages * u64::from(page), 1, 0).unwrap();
     let fake = Fake::default();
     let mut s = Store::new(pool, Policy::default());
@@ -80,7 +87,7 @@ fn store(page: u32, pages: u64, rules: Rules) -> (Fake, Store<'static>) {
         Decl::default(),
         page as usize,
         rules.lookahead as usize,
-        1,
+        per,
         true,
     );
     s = s.with_radix(Box::new(tree));
@@ -425,4 +432,108 @@ fn disk_room_evicts_a_snapshot_or_refuses() {
     // a page-only store keeps no entries, so it needs no slot
     s.page_only = true;
     assert!(s.disk_room(&Query::of(&prompt)));
+}
+
+#[test]
+fn two_prefix_groups_a_keep_holds_each_logical_pages_two_ids_and_a_resume_adopts_them_page_major() {
+    let (f, mut s) = store_with(4, 64, 2, Rules { page: 4, lookahead: 0, min_gap: 1, min_prompt: 0, ..Rules::default() });
+    s.limit(Limits { pages: 16, snaps: 4 });
+    let prompt = [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    // page 0: ids 0 (group 0) and 1 (group 1); page 1: 2 and 3
+    let mine: Vec<u32> = (0..4).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 4];
+    let kept = s.keep(&Query::of(&prompt), 8, std::ptr::null_mut(), &mine, &mut path);
+    assert!(kept.held);
+    assert_eq!(kept.shared, 4); // ids, not logical pages
+    assert_eq!(path, mine);
+    assert_eq!(s.tree.as_ref().unwrap().held_pages(), 4);
+    for id in &mine {
+        assert_eq!(s.pool.book.holders(*id), 2); // the stream and the store
+    }
+    for id in &mine {
+        s.pool.book.drop(&[*id]).unwrap(); // the stream ends
+    }
+    let mut adopt = Vec::new();
+    let plan = s.begin(&Query::of(&prompt), 10, &[], std::ptr::null_mut(), &mut adopt).unwrap();
+    assert_eq!(plan.from, 8);
+    assert_eq!(f.restored.get(), Some(8));
+    assert_eq!(adopt, mine);
+}
+
+#[test]
+fn two_prefix_groups_a_longer_prompt_shares_the_first_pages_ids_and_adds_its_own() {
+    let (_f, mut s) = store_with(4, 64, 2, Rules { page: 4, lookahead: 0, min_gap: 1, min_prompt: 0, ..Rules::default() });
+    s.limit(Limits { pages: 16, snaps: 4 });
+    let a = [1u32, 2, 3, 4, 5, 6, 7, 8, 0];
+    let b = [1u32, 2, 3, 4, 9, 9, 9, 9, 0];
+    let mine_a: Vec<u32> = (0..4).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mine_b: Vec<u32> = (4..8).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 4];
+    assert!(s.keep(&Query::of(&a), 8, std::ptr::null_mut(), &mine_a, &mut path).held);
+    let kept = s.keep(&Query::of(&b), 8, std::ptr::null_mut(), &mine_b, &mut path);
+    assert!(kept.held);
+    // the shared first page is a's ids; b's second is its own
+    assert_eq!(path, [0, 1, 6, 7]);
+    assert_eq!(s.tree.as_ref().unwrap().held_pages(), 6);
+}
+
+#[test]
+fn two_prefix_groups_the_page_limit_counts_ids() {
+    let (_f, mut s) = store_with(4, 64, 2, Rules { page: 4, lookahead: 0, min_gap: 1, min_prompt: 0, ..Rules::default() });
+    s.limit(Limits { pages: 4, snaps: 4 }); // two logical pages of two groups
+    let long = [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0];
+    let mine: Vec<u32> = (0..6).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 6];
+    assert!(!s.keep(&Query::of(&long), 12, std::ptr::null_mut(), &mine, &mut path).held); // 6 ids pass the limit of 4
+    assert_eq!(s.tree.as_ref().unwrap().held_pages(), 0);
+    assert!(s.keep(&Query::of(&long), 8, std::ptr::null_mut(), &mine[..4], &mut path[..4]).held); // 4 ids fit
+}
+
+#[test]
+fn a_store_with_no_checkpoint_keeps_pages_with_no_snapshot_slot_and_resumes_at_any_matched_page_edge() {
+    let (f, mut s) = store(4, 64, Rules { page: 4, lookahead: 0, min_gap: 1, min_prompt: 0, ..Rules::default() });
+    s.page_only = true;
+    s.limit(Limits { pages: 16, snaps: 0 }); // no checkpoint: no snapshot slots needed
+    assert!(s.on());
+    let kept_prompt = [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+    let mine: Vec<u32> = (0..3).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 3];
+    assert!(s.keep(&Query::of(&kept_prompt), 12, std::ptr::null_mut(), &mine, &mut path).held);
+    assert_eq!(s.tree.as_ref().unwrap().snaps(), 0);
+    for id in &mine {
+        s.pool.book.drop(&[*id]).unwrap();
+    }
+    // a prompt that diverges inside the kept node's third page resumes after its second, adopting two pages
+    let other = [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 99, 99, 99, 99, 99];
+    let mut adopt = Vec::new();
+    let plan = s.begin(&Query::of(&other), 14, &[], std::ptr::null_mut(), &mut adopt).unwrap();
+    assert_eq!(plan.from, 8);
+    assert_eq!(adopt, [0, 1]);
+    assert_eq!(f.restored.get(), None); // nothing to restore
+    adopt.clear();
+    // a prompt that ends inside it resumes at the last whole page that leaves a token to prefill
+    let short = [1u32, 2, 3, 4, 5, 6, 7];
+    let plan = s.begin(&Query::of(&short), 7, &[], std::ptr::null_mut(), &mut adopt).unwrap();
+    assert_eq!(plan.from, 4);
+    assert_eq!(adopt, [0]);
+}
+
+#[test]
+fn a_store_with_no_checkpoint_frees_an_idle_leaf_to_keep_another_prompts_pages() {
+    let (_f, mut s) = store(4, 8, Rules { page: 4, lookahead: 0, min_gap: 1, min_prompt: 0, ..Rules::default() });
+    s.page_only = true;
+    s.limit(Limits { pages: 3, snaps: 0 });
+    let a = [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0];
+    let mine: Vec<u32> = (0..3).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 3];
+    assert!(s.keep(&Query::of(&a), 12, std::ptr::null_mut(), &mine, &mut path).held);
+    for id in &mine {
+        s.pool.book.drop(&[*id]).unwrap();
+    }
+    let b = [7u32, 7, 7, 7, 7, 7, 7, 7, 0];
+    let theirs: Vec<u32> = (3..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 2];
+    // room: the idle leaf of `a` went
+    assert!(s.keep(&Query::of(&b), 8, std::ptr::null_mut(), &theirs, &mut path).held);
+    assert!(s.tree.as_ref().unwrap().held_pages() <= 3);
 }

@@ -9118,3 +9118,9 @@ Gate: lanes 235 / 0, core 1073 / 0, workspace 3498 / 0, strict all-target clippy
 `core/prompt_radix.zig`'s `diskRoom` and `finish` → `crates/core/src/session_store.rs`: **`diskRoom`** (one saved-state slot made before a checked disk state is imported: entries evicted while the page-only flag is off and the snapshots are at the limit, false when nothing is left to evict) and **`finish`** (a resume's copies done: the part hooks fenced, then each source's hold released). The `Radix` seam gains **`finishCopies`**. Two port-added walks cover the room made or refused, and a finished copy giving its source's hold back.
 
 Gate: lanes 237 / 0, core 1073 / 0, workspace 3500 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousandth tranche of the synced census -- two prefix groups)
+
+`core/prompt_radix_groups_test.zig`'s walks → `crates/lanes/src/prompt_radix_test.rs` over the store and its tree: a logical page two ids wide (`per = 2`), so a keep holds each page's two ids page-major and a resume adopts them in that order; a longer prompt sharing the first page's ids and splitting the second; the page limit counted in ids rather than logical pages; and a page-only store keeping pages with no snapshot slot, resuming at a matched page edge, and freeing an idle leaf for another prompt. The test store helper takes the prefix-group width, and the fake family records the position a restored state was kept at. The `initGroups` rule checks follow.
+
+Gate: lanes 242 / 0, core 1073 / 0, workspace 3505 / 0, strict all-target clippy clean, check clean, doc clean.
