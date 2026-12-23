@@ -9220,3 +9220,9 @@ Gate: lanes 265 / 0, core 1074 / 0, workspace 3530 / 0, strict all-target clippy
 `core/prompt_cache.zig`'s `by_position` and `prompt_cache_index.zig`'s `below`/`add`/`remove` → `crates/lanes/src/prompt_cache.rs`: the entries by position, longest first (equal positions keep insertion order, the ids since the entries are values), maintained when a state is kept or recalled and when one goes. A port-added walk covers the order and the removal. The ring note, the expired flag and the image frame follow.
 
 Gate: lanes 266 / 0, core 1074 / 0, workspace 3531 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-seventeenth tranche of the synced census -- the miss ring's store state)
+
+`core/prompt_cache.zig`'s ring, expired flag and image frame → `crates/lanes/src/prompt_cache.rs`: an entry's **`expired`** and **`removedAs`**, the store's **`ring`** (a removed entry noted with its cause) and **`imageFrame`**. The position walk now checks a removal's identity in the ring. The read-only `derive` and the divergence report follow.
+
+Gate: lanes 266 / 0, core 1074 / 0, workspace 3530 / 0 (the known-flaky fabric `link_fake` walk failed once and passes alone), strict all-target clippy clean, check clean, doc clean.
