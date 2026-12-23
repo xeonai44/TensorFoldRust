@@ -13,6 +13,8 @@
 use crate::cache_modes;
 use crate::engine::Engine as Core;
 use crate::proposer::{Params, SuffixLookup};
+use crate::recall;
+use crate::recall_store;
 use crate::stream::{Reason as StreamReason, Reuse, Spec, Stream};
 use std::sync::{Arc, Condvar, Mutex};
 use tensorfold_engine::{
@@ -67,6 +69,16 @@ pub enum LoneFailure {
     Failed(String),
 }
 
+/// A job's Recall: its reader of the record while reading, and the counters
+/// its reply's telemetry carries.
+///
+/// Upstream: `lane_host_recall.zig:8  pub const Slot`.
+#[derive(Default)]
+struct RecallSlot {
+    reader: Option<recall::Reader>,
+    reading: bool,
+}
+
 /// One admitted or queued request. The job owns the request, the sink, the
 /// stream and the proposer for as long as it lives (upstream's Job holds the
 /// same four).
@@ -96,6 +108,8 @@ pub(crate) struct Job {
     lone_prefill_sent: bool,
     /// Prompt rows already reported, never a count back.
     pub(crate) progress_rows: u32,
+    /// Its reads of Recall's record.
+    recall: RecallSlot,
 }
 
 struct Shared {
@@ -136,6 +150,9 @@ pub struct LaneHost {
     /// learn requests waiting for an idle engine (upstream
     /// lane_host.zig:45's `lessons`).
     lessons: Mutex<Vec<QueuedLesson>>,
+    /// The recall record later requests draft from and add to (upstream's
+    /// `recall`, lane_host.zig:42 -- shared with the server).
+    recall: Mutex<Option<Arc<Mutex<recall_store::Store>>>>,
     /// the open lesson's sink, from its begin through its done (the
     /// adapter stores it upstream; the host owns it here)
     open_sink: Mutex<Option<SinkRef>>,
@@ -171,6 +188,7 @@ impl LaneHost {
             learner: Mutex::new(None),
             lone: Mutex::new(None),
             lessons: Mutex::new(Vec::new()),
+            recall: Mutex::new(None),
             open_sink: Mutex::new(None),
             lesson_open: std::sync::atomic::AtomicBool::new(false),
         }
@@ -349,6 +367,7 @@ impl Engine for LaneHost {
             started: false,
             lone_prefill_sent: false,
             progress_rows: 0,
+            recall: RecallSlot::default(),
         }));
         let background = job.lock().unwrap().request.background;
         let mut shared = self.lock();
@@ -626,6 +645,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
         let mut j = job.lock().unwrap();
         j.delivered = 0;
         j.lone_prefill_sent = false;
+        h.recall_reader(&mut j); // its reads of the record, until its stream is torn down
     }
     // the hooks: tokens landed (the prefilled event once, then the
     // sends); and the hand-over question (arrivals, cancels, closing)
@@ -718,6 +738,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
                 }
                 drop(shared);
                 let stats = stats_with_prefill(stats, &j);
+                let stats = h.recall_finished(&mut j, reason, stats);
                 emit_finished(&mut j, reason, stats, "");
                 true
             } else {
@@ -772,6 +793,7 @@ fn lone_prefilled(h: &Arc<LaneHost>, j: &mut Job) {
     reported(h, j, &**j.stream.as_ref().unwrap() as *const Stream as *mut Stream);
     crate::lane_host_progress::filled(j);
     emit(j, Event::Prefilled(cached));
+    h.recall_prompted(j); // its prompt goes in after the pass reported
 }
 
 /// Upstream: `takeCancels` (lane_host.zig:287) — queued jobs finish at once;
@@ -1147,6 +1169,90 @@ fn send(j: &mut Job) {
     }
 }
 
+impl LaneHost {
+    /// The record later requests draft from and add to, set once before the
+    /// server takes requests.
+    ///
+    /// Upstream: `lane_host_recall.zig:15  pub fn attach`.
+    pub fn attach_recall(&self, store: Arc<Mutex<recall_store::Store>>) {
+        *self.recall.lock().unwrap() = Some(store);
+    }
+
+    fn recall_store(&self) -> Option<Arc<Mutex<recall_store::Store>>> {
+        self.recall.lock().unwrap().clone()
+    }
+
+    /// A drafted request's reader of the record (false: no record, a request
+    /// that drafts nothing, a salted or scoped one).
+    ///
+    /// Upstream: `lane_host_recall.zig:20  pub fn reader`.
+    fn recall_reader(&self, job: &mut Job) -> bool {
+        let Some(store) = self.recall_store() else { return false };
+        if !job.request.drafts || job.request.salted || job.request.scope != 0 {
+            return false;
+        }
+        let shared = store.lock().unwrap().shared.clone();
+        job.recall.reader = Some(recall::Reader::new(shared));
+        job.recall.reading = true;
+        true
+    }
+
+    /// Its prompt and reply go in unless it is a background pass, an untaught,
+    /// prompt-only (no reply) or salted request.
+    ///
+    /// Upstream: `lane_host_recall.zig:25  fn writes`.
+    fn recall_writes(job: &Job) -> bool {
+        // embedding and readout requests are not ported: none is prompt-only here
+        job.request.scope == 0
+            && !job.request.background
+            && !job.request.untaught
+            && !job.request.salted
+    }
+
+    /// The prompt pass ended: what came before its resume point an earlier
+    /// request read already.
+    ///
+    /// Upstream: `lane_host_recall.zig:35  pub fn prompted`.
+    fn recall_prompted(&self, job: &Job) {
+        let Some(store) = self.recall_store() else { return };
+        if Self::recall_writes(job) {
+            let cached = job.stream.as_ref().map_or(0, |s| s.cached);
+            store.lock().unwrap().read_prompt(job.request.prompt, cached);
+        }
+    }
+
+    /// The stream ended: its reply goes in after its prompt's tail; `stats`
+    /// with its reader's counters for the reply.
+    ///
+    /// Upstream: `lane_host_recall.zig:42  pub fn finished`.
+    fn recall_finished(&self, job: &mut Job, reason: Reason, stats: Stats) -> Stats {
+        let mut told = stats;
+        let Some(store) = self.recall_store() else { return told };
+        if reason != Reason::Failed && Self::recall_writes(job) {
+            let prompt = job.request.prompt.to_vec();
+            let reply = job.stream.as_ref().map(|s| s.emitted().to_vec()).unwrap_or_default();
+            store.lock().unwrap().read_reply(&prompt, &reply);
+        }
+        if job.recall.reading
+            && let Some(r) = &job.recall.reader
+        {
+            told.telemetry_json = r.telemetry();
+        }
+        told
+    }
+
+    /// A job whose stream is torn down frees its reader.
+    ///
+    /// Upstream: `lane_host_recall.zig:53  pub fn release`.
+    fn recall_release(job: &mut Job) {
+        if !job.recall.reading {
+            return;
+        }
+        job.recall.reader = None;
+        job.recall.reading = false;
+    }
+}
+
 impl Job {
     fn decoded_mark(&mut self) -> Option<(std::time::Instant, u64)> {
         self.decoded_mark.take().map(|n| (std::time::Instant::now(), n))
@@ -1230,6 +1336,8 @@ fn emit_finished(j: &mut Job, reason: Reason, stats: Stats, message: &str) {
     );
     // The finished event was the last: the request and sink drop now (ADR-016).
     j.sink = None;
+    // Its Recall reader goes with its stream (lane_host_recall.zig:53).
+    LaneHost::recall_release(j);
 }
 
 /// Upstream: `noteLive` (lane_host.zig:469) — the live streams' token counts.
@@ -1755,6 +1863,7 @@ mod engine_tests {
             started: false,
             lone_prefill_sent: false,
             progress_rows: 0,
+            recall: RecallSlot::default(),
         };
         crate::lane_host_progress::chunk(&mut j, 2, 4, 0);
         assert_eq!(j.progress_rows, 2);
@@ -1777,4 +1886,48 @@ mod engine_tests {
         crate::lane_host_progress::chunk(&mut j, 2, 4, 0);
         assert_eq!(j.progress_rows, 0);
     }
+    #[test]
+    fn a_prompted_pass_writes_the_recall_record_and_a_finish_carries_its_telemetry() {
+        let (core, _fake) = core_with(Model::default(), 1, 0, |_| {});
+        let h = LaneHost::new(core, Info::default());
+        let root = std::env::temp_dir().join(format!("tf-lane-recall-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Arc::new(Mutex::new(
+            recall_store::Store::open(
+                recall_store::Identity { digest: [1; 32], vocab: 5000, name: "m".into() },
+                recall_store::Options::new(root.join("recall").to_string_lossy(), 1 << 20),
+            )
+            .unwrap(),
+        ));
+        h.attach_recall(store.clone());
+        let prompt: Vec<u32> = (1..=8).collect();
+        let mut j = Job {
+            id: 1,
+            request: Box::new(Request { prompt: leaked(&prompt), drafts: true, ..Request::default() }),
+            sink: None,
+            stream: Some(Box::new(Stream::init(Spec::new("p", leaked(&prompt), 8)))),
+            delivered: 0,
+            rows_delivered: 0,
+            began: None,
+            prefilled: None,
+            decoded_mark: None,
+            entry: None,
+            marks: Vec::new(),
+            kept0: 0,
+            started: true,
+            lone_prefill_sent: false,
+            progress_rows: 0,
+            recall: RecallSlot::default(),
+        };
+        assert!(h.recall_reader(&mut j));
+        h.recall_prompted(&j);
+        assert!(store.lock().unwrap().shared.lock().record.held() > 0);
+        // a finished pass carries its reader's counters
+        let stats = h.recall_finished(&mut j, Reason::Stop, Stats::default());
+        assert!(stats.telemetry_json.contains("\"recall\""), "{}", stats.telemetry_json);
+        LaneHost::recall_release(&mut j);
+        assert!(!j.recall.reading);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }
