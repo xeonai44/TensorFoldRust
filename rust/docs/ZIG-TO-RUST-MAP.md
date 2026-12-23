@@ -9196,3 +9196,9 @@ Gate: lanes 262 / 0, core 1074 / 0, workspace 3527 / 0, strict all-target clippy
 `core/prompt_cache_status.zig`'s entry record and the store's dashboard fields → `crates/lanes/src/prompt_cache.rs`: **`Seen`** (an entry's name stem, wall-clock created and last-use times and resumes, with **`now`**, **`touch`** and **`hit`**), the entry's **`seen`**, **`branched`** and **`borrowers`**, and the store's **`missCounts`** (one a status reason) and **`hold`** flag; a keep of the same state touches the record and a resume counts its hit. A port-added walk covers the record and the empty fields. The name stem's disk half, the miss counts' producers and the borrowers' lifecycle follow.
 
 Gate: lanes 263 / 0, core 1074 / 0, workspace 3528 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-thirteenth tranche of the synced census -- the borrowers lifecycle)
+
+`core/prompt_cache.zig`'s borrower count → `crates/lanes/src/prompt_cache.rs`: a lookup borrows its entry, and a resume or a **`release`** gives it back; an evicted entry asserts none is borrowed. A port-added walk covers the borrow, the resume, the borrow again and the release. The miss counts' producers and the name stem's disk half follow.
+
+Gate: lanes 264 / 0, core 1074 / 0, workspace 3529 / 0, strict all-target clippy clean, check clean, doc clean.
