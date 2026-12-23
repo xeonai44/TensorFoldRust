@@ -79,7 +79,11 @@ pub mod prompt_cuts;
 pub mod prompt_imprint;
 #[cfg(test)]
 pub(crate) mod prompt_cache_fake;
+#[cfg(test)]
+mod prompt_radix_test;
 pub mod prompt_learn;
+pub mod prompt_radix_evict;
+pub mod prompt_radix_make;
 pub mod prompt_radix_parts;
 pub mod prompt_radix_query;
 pub mod proposal_head;
@@ -95,6 +99,7 @@ pub mod serial_host;
 pub mod solo_chunk;
 pub mod shape;
 pub mod cache_images;
+pub mod prompt_radix_tail;
 pub mod prompt_radix_tree;
 pub mod prompt_radix_why;
 pub mod shared_price;

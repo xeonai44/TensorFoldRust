@@ -85,23 +85,21 @@ impl Groups<'_> {
 /// One checkpoint group's pages in one entry; page `i` sits at logical index
 /// `base + i` in the group's table.
 ///
-/// Upstream: `prompt_radix_parts.zig:38  pub const Part`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Part<'a> {
+/// Upstream: `prompt_radix_parts.zig:38  pub const Part` (its `ids` are the
+/// entry's own, freed with it: the port's `Vec`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
     pub base: u32,
-    pub ids: &'a [u32],
+    pub ids: Vec<u32>,
     pub bytes: u64,
 }
 
 /// A keep's input for one retained group: its pages from logical index
 /// `base`, the last partial if rows fall short.
 ///
-/// Upstream: `prompt_radix_parts.zig:41  pub const Retained`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Retained<'a> {
-    pub base: u32,
-    pub ids: &'a [u32],
-}
+/// Upstream: `prompt_radix_parts.zig:41  pub const Retained` (in core's radix
+/// contract, since the session store names it too, ADR-074).
+pub use tensorfold_core::prompt_radix::Retained;
 
 /// A held page's rows [0, rows) into the stream's page `index` of `group`
 /// (parts first, then the prefix groups).
@@ -130,7 +128,7 @@ pub trait PartHooks {
         owner: *mut core::ffi::c_void,
         group: u32,
         at: u32,
-        dst: Part<'_>,
+        dst: Part,
     ) -> Result<(), crate::Error>;
     /// The held pages of `src` into the owner's live `group` (the next prompt
     /// chunk starts at its position).
@@ -138,7 +136,7 @@ pub trait PartHooks {
         &mut self,
         owner: *mut core::ffi::c_void,
         group: u32,
-        src: Part<'_>,
+        src: Part,
     ) -> Result<(), crate::Error>;
     /// Rows [0, rows) of every layer of `group` (numbered as in [`Copy`]) from
     /// page `src` into page `dst`.

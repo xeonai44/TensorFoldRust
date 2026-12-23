@@ -2,7 +2,8 @@
 //! history never changes reuse or eviction.
 //!
 //! Port of `zig/src/core/lanes/paged_why.zig` (182 lines): the removal record
-//! and its key digest (the tree-coupled diagnose follows).
+//! and its key digest, and the tree's `pruned`/`removed`/`refused` recordings
+//! (the Store-coupled `diagnose` follows).
 
 use crate::cache_images::Identity;
 use crate::prompt_radix_tree::{Key, Node, Ns, Tree};
@@ -69,7 +70,7 @@ impl Found {
     /// The state's entry.
     ///
     /// Upstream: `prompt_radix_tree.zig:74  pub fn entry`.
-    pub fn entry<'t, 'a>(&self, t: &'t Tree<'a>) -> &'t crate::prompt_radix_tree::Entry<'a> {
+    pub fn entry<'t>(&self, t: &'t Tree) -> &'t crate::prompt_radix_tree::Entry {
         let n = &t.nodes[self.node as usize];
         match self.tail {
             Some(i) => &n.tails[i],
@@ -80,7 +81,7 @@ impl Found {
     /// The tokens below the state.
     ///
     /// Upstream: `prompt_radix_tree.zig:79  pub fn at`.
-    pub fn at(&self, t: &Tree<'_>) -> u32 {
+    pub fn at(&self, t: &Tree) -> u32 {
         let n = &t.nodes[self.node as usize];
         n.end
             + match self.tail {
@@ -103,7 +104,7 @@ impl Hit {
     /// The tokens below the position.
     ///
     /// Upstream: `prompt_radix_tree.zig:90  pub fn at`.
-    pub fn at(&self, t: &Tree<'_>) -> u32 {
+    pub fn at(&self, t: &Tree) -> u32 {
         let n = &t.nodes[self.node as usize];
         n.end - ((t.npages(self.node) - self.pages) * t.page) as u32
     }
@@ -112,7 +113,7 @@ impl Hit {
 /// Folds a node's words (its own and its parents') into the hash, up to `end`.
 ///
 /// Upstream: `paged_why.zig:62  fn words`.
-fn words(h: &mut Hash, nodes: &[Node<'_>], n: u32, end: usize) {
+fn words(h: &mut Hash, nodes: &[Node], n: u32, end: usize) {
     let node = &nodes[n as usize];
     let lo = match node.parent {
         Some(parent) => {
@@ -130,7 +131,7 @@ fn words(h: &mut Hash, nodes: &[Node<'_>], n: u32, end: usize) {
 /// Folds a node's images up to `end` into the hash.
 ///
 /// Upstream: `paged_why.zig:70  fn images`.
-fn images(h: &mut Hash, nodes: &[Node<'_>], n: u32, end: usize) {
+fn images(h: &mut Hash, nodes: &[Node], n: u32, end: usize) {
     let node = &nodes[n as usize];
     if let Some(parent) = node.parent {
         images(h, nodes, parent, end);
@@ -214,7 +215,7 @@ impl Gone {
     }
 }
 
-impl Tree<'_> {
+impl Tree {
     /// Folds a pruned node's rows into the removal history under the tree's
     /// reason.
     ///
@@ -231,7 +232,18 @@ impl Tree<'_> {
 }
 
 
-impl Tree<'_> {
+impl Tree {
+    /// Records a refused cut: the key through `n` words, at `at`.
+    ///
+    /// Upstream: `paged_why.zig:92  pub fn refused` (the Store's rules and
+    /// key check stay with the Store).
+    pub fn refused(&mut self, k: &Key<'_>, n: usize, at: u32) {
+        if at == 0 {
+            return;
+        }
+        self.gone.note(digest(k, n), n, at, Reason::NotKept);
+    }
+
     /// Folds a removed state's rows into the removal history: the node's words
     /// (past its end only through a tail) and the tail's own rows and images.
     ///

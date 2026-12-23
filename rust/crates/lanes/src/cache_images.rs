@@ -10,15 +10,9 @@ use crate::stream::Image;
 
 /// An image's exact identity: its position, rows, patch grid and content hash.
 ///
-/// Upstream: `cache_images.zig:8  pub const Identity`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Identity {
-    pub at: u32,
-    pub tokens: u32,
-    pub gh: u32,
-    pub gw: u32,
-    pub hash: u64,
-}
+/// Upstream: `cache_images.zig:8  pub const Identity` (in core's radix
+/// contract, since the session store names it too, ADR-074).
+pub use tensorfold_core::prompt_radix::Identity;
 
 fn identity(i: &Image<'_>) -> Identity {
     Identity { at: i.at, tokens: i.tokens, gh: i.gh, gw: i.gw, hash: i.hash }
