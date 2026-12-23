@@ -282,10 +282,7 @@ impl Seen {
 
 /// Wall-clock milliseconds since the epoch (upstream `rows_io.zig  wallMs`).
 fn wall_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    tensorfold_core::rows_io::wall_ms()
 }
 
 /// Upstream: `Counts` (prompt_cache.zig:82).
