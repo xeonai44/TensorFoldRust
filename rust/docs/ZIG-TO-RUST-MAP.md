@@ -9034,3 +9034,9 @@ Gate: lanes 210 / 0, workspace 3465 / 0, strict all-target clippy clean, check c
 `core/prompt_radix_tree.zig`'s `insert` and `split` → `crates/lanes/src/prompt_radix_tree.rs`: **`insert`** walks the matching child, splits where the key diverges (or takes the child whole), and otherwise makes a leaf that owns its tokens, page ids and images, reserves its holds before linking, shares each page into them and returns it with the caller's path filled; **`split`** interposes a head node over the tail, cutting tokens, pages and images over each side's rows and re-parenting the tail. A port-added walk covers a whole insert and a parting key's split. The tree-coupled removal recordings follow.
 
 Gate: lanes 210 / 0, workspace 3466 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-eighty-sixth tranche of the synced census -- the tree's recordings)
+
+`core/prompt_radix_tree.zig`'s `Found`/`Hit` and `core/lanes/paged_why.zig`'s node recording → `crates/lanes/src/{prompt_radix_tree,prompt_radix_why}.rs`: **`Found`** (a node's entry or one of its tails, read at its position) and **`Hit`** (a matched page position), and **`pruned`** over the `Tree` -- a node's whole row span folded from its parents' words and its in-range images into the removal history under the tree's reason (`words`/`images`). A port-added walk covers a pruned node matched by its rebuilt key and a shorter key that does not match. The entry-side `removed`/`refused` recordings follow.
+
+Gate: lanes 212 / 0, workspace 3467 / 0, strict all-target clippy clean, check clean, doc clean.
