@@ -9286,3 +9286,9 @@ Gate: lanes 270 / 0, core 1079 / 0, workspace 3540 / 0, strict all-target clippy
 `core/rows_file.zig`'s reader side → `crates/core/src/rows_file.rs`: the trailer's bytes read back, **`Opened`**, **`open`** (the trailer at the file's end checked against its magic, version, kind, the two sizes summing to the file, and the wanted name), **`payload`** (into a staging buffer, hash-checked), **`meta`** (owned, hash-checked), **`readUnaligned`** (the plain read: O_DIRECT's bounce buffer is not the port's, ADR-077), **`stage`** and **`ReadError`**. A port-added walk writes, reads back, and refuses another name, a flipped byte and a cut tail.
 
 Gate: lanes 270 / 0, core 1080 / 0, workspace 3541 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-twenty-eighth tranche of the synced census -- rows_io's file record)
+
+`core/rows_io.zig`'s file record and promised set → `crates/core/src/rows_io.rs`: **`File`** (trailer, payload, metadata pieces, an optional writer, bytes and charge, the ready flag) with its empty start, and **`Promised`** (the stems of block jobs in flight). A port-added walk covers the empty file and the set. The job and worker follow.
+
+Gate: lanes 270 / 0, core 1081 / 0, workspace 3542 / 0, strict all-target clippy clean, check clean, doc clean.
