@@ -386,6 +386,20 @@ impl<'a> Store<'a> {
         }
     }
 
+    /// The longest stored entry (RAM or NVMe) whose ids strictly prefix the
+    /// prompt, with the same tag; the miss account is kept either way.
+    ///
+    /// Upstream: `store.zig:163  pub fn find`.
+    pub fn find(&mut self, tag: u32, prompt: &[i32]) -> Option<Hit> {
+        let d = self.digests(tag, prompt).to_vec();
+        let l = self.index.look(tag, prompt, &d, crate::session_prefix::Tier::Any);
+        let m = self.miss_of(tag, prompt, &d, l);
+        self.last = m;
+        let id = l.best?;
+        let e = self.index.entry(id);
+        Some(Hit { id, ram: e.ram, pos: e.pos })
+    }
+
     /// A RAM entry lets go of its pages and bounded state; it stays indexed
     /// if a file holds it.
     ///
@@ -1728,6 +1742,31 @@ mod tests {
         assert_eq!(s.clock, 2);
         drop(s);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk: a stored prompt is found with its position,
+    /// and a miss keeps its account.
+    #[test]
+    fn a_stored_prompt_is_found_and_a_miss_is_accounted() {
+        use crate::session_pool::{Layout, Pool};
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let mut s = Store::new(pool, Policy::default());
+        let prompt = [1i32, 2, 3, 4, 5, 6, 7, 8];
+        let stored = [1i32, 2, 3, 4];
+        let d = s.digests(0, &stored).to_vec();
+        let id = s.index.insert(0, &stored, &d, false, Extra::default()).id;
+        let hit = s.find(0, &prompt).unwrap();
+        assert_eq!((hit.id, hit.ram, hit.pos), (id, false, 4));
+        assert_eq!(s.last.reason, Reason::None);
+        // the whole prompt is kept: a resume must leave a row to compute
+        assert!(s.find(0, &stored).is_none());
+        assert_eq!(s.last.reason, Reason::EndsInside);
+        let other = [9i32, 9, 9, 9];
+        assert!(s.find(0, &other).is_none());
+        assert_eq!((s.last.reason, s.last.shared), (Reason::Cold, 0));
+        // another tag never matches
+        assert!(s.find(1, &prompt).is_none());
     }
 
 }
