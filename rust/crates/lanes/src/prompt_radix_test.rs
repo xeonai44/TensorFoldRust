@@ -537,3 +537,34 @@ fn a_store_with_no_checkpoint_frees_an_idle_leaf_to_keep_another_prompts_pages()
     assert!(s.keep(&Query::of(&b), 8, std::ptr::null_mut(), &theirs, &mut path).held);
     assert!(s.tree.as_ref().unwrap().held_pages() <= 3);
 }
+
+#[test]
+fn the_stores_tree_can_drive_a_familys_kv_pool() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use tensorfold_core::kv_pool::{Lease, Pool as KvPool};
+    use tensorfold_core::prompt_radix::SharedPool;
+    let kv = Rc::new(RefCell::new(KvPool::init(16, 4)));
+    let (fake, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s = s.with_radix_pages(Box::new(SharedPool::new(kv.clone())));
+    s.limit(Limits { pages: 40, snaps: 8 });
+    // the family's stream takes two pages from its pool
+    let mut l = Lease::default();
+    kv.borrow_mut().promise(&mut l, 2).unwrap();
+    kv.borrow_mut().cover(&mut l, 2, None).unwrap();
+    let mine = l.ids.clone();
+    let mut path = vec![0u32; 2];
+    let kept = s.keep(&Query::of(&seq(12, 0)), 8, std::ptr::null_mut(), &mine, &mut path);
+    assert!(kept.held);
+    assert_eq!(path, mine);
+    // the tree's holds are on the KV pool, not the session book
+    for id in &mine {
+        assert_eq!(kv.borrow().holders(*id), 2);
+    }
+    assert!(s.pool.book.refs.iter().all(|r| *r == 0));
+    s.deinit();
+    assert_eq!(fake.live.get(), 0);
+    for id in &mine {
+        assert_eq!(kv.borrow().holders(*id), 1); // the stream's alone
+    }
+}

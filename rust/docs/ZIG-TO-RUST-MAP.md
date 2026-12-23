@@ -9130,3 +9130,9 @@ Gate: lanes 242 / 0, core 1073 / 0, workspace 3505 / 0, strict all-target clippy
 `core/prompt_radix.zig`'s `initGroups` checks → `crates/lanes/src/prompt_radix_tree.rs`: **`RadixTree::groups`** opens a tree over a family's groups under its rules -- a page and a planned grid that is its multiple, every prefix group a page wide, parts with hooks and holdable pages, retained groups with rows, tails with hooks and holdable pages -- and keeps the groups' legacy, tail and page-only flags; **`GroupsError`** is its flat refusal. A port-added walk covers each refusal and a two-group page-only open.
 
 Gate: lanes 243 / 0, core 1073 / 0, workspace 3506 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-second tranche of the synced census -- the page owner by argument)
+
+`core/prompt_radix.zig`'s page owner in ADR-073's direction → `crates/core/src/{session_store,prompt_radix}.rs`: the Store's **`radixPages`** owner (a family's KV pool when installed, its own pool book otherwise), **`SharedPool`** (a KV pool shared between a family's streams and the tree by `Rc<RefCell<_>>` -- upstream's raw pointer made safe) and **`withRadixPages`**; every radix-side call resolves its pages in one place. A port-added walk keeps a state through a shared KV pool and checks the holds land there while the session book stays untouched.
+
+Gate: lanes 244 / 0, core 1074 / 0, workspace 3508 / 0, strict all-target clippy clean, check clean, doc clean.
