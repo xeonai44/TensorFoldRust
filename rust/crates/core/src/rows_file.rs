@@ -3,6 +3,81 @@
 //! Port of `zig/src/core/rows_file.zig` (440 lines): the latency history
 //! first; the file records and the writer follow.
 
+/// The file's magic: "TFRB".
+pub const MAGIC: u32 = 0x4252_4654;
+/// The file format's version.
+pub const VERSION: u32 = 1;
+/// Offsets, lengths and buffers of uncached reads align to this (a Mac's VM
+/// page; Linux O_DIRECT needs 4 KiB of it).
+pub const ALIGNMENT: usize = 16384;
+
+/// What a file holds: a row block, or a state's tokens.
+///
+/// Upstream: `rows_file.zig:15  pub const Kind`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Block,
+    State,
+}
+
+impl Kind {
+    /// Its wire value (block 1, state 2).
+    pub fn code(self) -> u32 {
+        match self {
+            Kind::Block => 1,
+            Kind::State => 2,
+        }
+    }
+
+    /// The kind of a wire value (anything else: a block).
+    pub fn of(code: u32) -> Kind {
+        if code == 2 { Kind::State } else { Kind::Block }
+    }
+}
+
+/// Every file's last 96 bytes: what it is, its sizes and hashes, its name and
+/// (a state) its position.
+///
+/// Upstream: `rows_file.zig:17  pub const Trailer`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct Trailer {
+    pub magic: u32,
+    pub version: u32,
+    pub kind: u32,
+    pub flags: u32,
+    pub payload: u64,
+    pub payload_hash: u64,
+    pub meta: u64,
+    pub meta_hash: u64,
+    pub name: crate::rows_chain::Name,
+    pub at: u32,
+    pub block: u32,
+    pub reserved: u64,
+}
+
+impl Default for Trailer {
+    fn default() -> Trailer {
+        Trailer {
+            magic: MAGIC,
+            version: VERSION,
+            kind: 0,
+            flags: 0,
+            payload: 0,
+            payload_hash: 0,
+            meta: 0,
+            meta_hash: 0,
+            name: [0; 32],
+            at: 0,
+            block: 0,
+            reserved: 0,
+        }
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<Trailer>() == 96);
+
 /// The bucket edges, in milliseconds.
 pub const LATENCY_EDGES: [f64; 12] =
     [1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0];
@@ -56,6 +131,17 @@ impl Latency {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The trailer is the format's 96 bytes with its magic and version.
+    #[test]
+    fn the_trailer_is_its_ninety_six_bytes() {
+        let t = Trailer::default();
+        assert_eq!((t.magic, t.version), (MAGIC, VERSION));
+        assert_eq!(std::mem::size_of::<Trailer>(), 96);
+        assert_eq!((Kind::Block.code(), Kind::State.code()), (1, 2));
+        assert_eq!(Kind::of(2), Kind::State);
+        assert_eq!(Kind::of(9), Kind::Block);
+    }
 
     /// An observation lands in its edge's bucket, a percentile reports that
     /// edge, and no observations reads zero.
