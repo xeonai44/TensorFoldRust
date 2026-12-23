@@ -6,6 +6,7 @@
 
 use crate::kv_pool;
 use crate::profile::{self, Switch};
+use crate::session_store::Store;
 use crate::prompt_radix::{Identity, Query};
 use crate::why::Why;
 
@@ -139,6 +140,44 @@ pub fn keep_pages(
         pool.share(l, i, *id);
     }
     Ok(shared == n)
+}
+
+/// The paged session store as a family's [`Prompts`] (TF_KV_SHARE): its begin,
+/// keep and report; the plan's marks are the lane's own, so free does nothing.
+///
+/// Upstream: `cuda_prompt_pages.zig:37  pub const Adapter` (the store half;
+/// the family's attach and the pool's reclaim join with the family).
+pub struct StorePrompts<'a>(pub Store<'a>);
+
+impl Prompts for StorePrompts<'_> {
+    fn begin(
+        &mut self,
+        q: &Query<'_>,
+        history_len: u32,
+        shared: &[u32],
+        owner: *mut core::ffi::c_void,
+        adopt: &mut Vec<u32>,
+    ) -> Result<Plan, Error> {
+        let p = self.0.begin(q, history_len, shared, owner, adopt).map_err(Error::Radix)?;
+        Ok(Plan { from: p.from, marks: p.marks, why: p.why })
+    }
+
+    fn keep(
+        &mut self,
+        q: &Query<'_>,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        mine: &[u32],
+        path: &mut [u32],
+    ) -> usize {
+        self.0.keep(q, at, owner, mine, path).shared
+    }
+
+    fn report(&mut self, prompt: usize, from: u32, kept: u64) {
+        self.0.report(prompt, from, kept);
+    }
+
+    fn free(&mut self, _marks: &[u32]) {}
 }
 
 /// Why a blob's pages were not free.

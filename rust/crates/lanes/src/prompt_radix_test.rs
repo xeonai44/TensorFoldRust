@@ -568,3 +568,35 @@ fn the_stores_tree_can_drive_a_familys_kv_pool() {
         assert_eq!(kv.borrow().holders(*id), 1); // the stream's alone
     }
 }
+
+#[test]
+fn the_store_serves_the_family_prompts_contract_end_to_end() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use tensorfold_core::kv_pool::{Lease, Pool as KvPool};
+    use tensorfold_core::kv_prompts::{plan, Prompts, StorePrompts};
+    use tensorfold_core::prompt_radix::SharedPool;
+
+    let kv = Rc::new(RefCell::new(KvPool::init(8, 4)));
+    let (fake, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s = s.with_radix_pages(Box::new(SharedPool::new(kv.clone())));
+    s.limit(Limits { pages: 8, snaps: 4 });
+    let mut prompts = StorePrompts(s);
+
+    let prompt = seq(10, 0);
+    let mut l = Lease::default();
+    kv.borrow_mut().promise(&mut l, 2).unwrap();
+    kv.borrow_mut().cover(&mut l, 2, None).unwrap();
+    let mine = l.ids.clone();
+    let mut path = vec![0u32; 2];
+    // the family keeps its stream's pages at the mark
+    assert_eq!(prompts.keep(&Query::of(&prompt), 8, std::ptr::null_mut(), &mine, &mut path), 2);
+    assert_eq!(path, mine);
+
+    // the next pass resumes the kept state and adopts its pages
+    let mut adopt = Vec::new();
+    let got = plan(&mut prompts, &Query::of(&prompt), 10, &[], std::ptr::null_mut(), &mut adopt).unwrap();
+    assert_eq!(got.from, 8);
+    assert_eq!(adopt, mine);
+    assert_eq!(fake.restored.get(), Some(8));
+}

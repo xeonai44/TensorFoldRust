@@ -9136,3 +9136,9 @@ Gate: lanes 243 / 0, core 1073 / 0, workspace 3506 / 0, strict all-target clippy
 `core/prompt_radix.zig`'s page owner in ADR-073's direction → `crates/core/src/{session_store,prompt_radix}.rs`: the Store's **`radixPages`** owner (a family's KV pool when installed, its own pool book otherwise), **`SharedPool`** (a KV pool shared between a family's streams and the tree by `Rc<RefCell<_>>` -- upstream's raw pointer made safe) and **`withRadixPages`**; every radix-side call resolves its pages in one place. A port-added walk keeps a state through a shared KV pool and checks the holds land there while the session book stays untouched.
 
 Gate: lanes 244 / 0, core 1074 / 0, workspace 3508 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-third tranche of the synced census -- the family prompts adapter)
+
+`native/cuda_prompt_pages.zig`'s store half → `crates/core/src/kv_prompts.rs` and `crates/lanes/src/prompt_radix_test.rs`: **`StorePrompts`** wraps the paged session Store as a family's **`Prompts`** -- begin (the store's plan as the family's), keep (the shared id count), report, and a no-op free (the plan's marks are the lane's own). A port-added walk keeps a state through a shared KV pool and resumes it through **`plan`**, the adapter's own flow. The family attach, the pool's reclaim join and the disk owner wait with the family integration.
+
+Gate: lanes 245 / 0, core 1074 / 0, workspace 3509 / 0, strict all-target clippy clean, check clean, doc clean.
