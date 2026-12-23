@@ -1,10 +1,108 @@
 //! The paged prompt cache's tree: nodes are runs of whole pages keyed by
 //! tokens, each may end in a family snapshot.
 //!
-//! Port of `zig/src/core/prompt_radix_tree.zig` (517 lines): this is the key
-//! layer (the node and the tree over the page store follow).
+//! Port of `zig/src/core/prompt_radix_tree.zig` (517 lines) and
+//! `prompt_radix_tail.zig`: the key layer, the tail and the node/entry
+//! records over the arena (ADR-072); the tree's walks follow.
 
 use crate::cache_images::Identity;
+
+/// A checkpoint's rows past its page edge: what it matches, and its partial
+/// page as one held copy a prefix group.
+///
+/// Upstream: `prompt_radix_tail.zig:12  pub const Tail` (its make/free/handOut
+/// waits on the tree).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tail {
+    /// Rows past the edge (1 to a page less one).
+    pub r: u32,
+    /// The words past the edge: its `r` rows and the tree's `ahead` more.
+    pub key: Vec<u32>,
+    /// The images overlapping them, at prompt positions.
+    pub images: Vec<Identity>,
+    /// The Ns its rows were computed under.
+    pub ns: Ns,
+    /// Page-major like a node's: one held copy a prefix group, its first `r`
+    /// rows valid; never written again.
+    pub ids: Vec<u32>,
+}
+
+impl Tail {
+    /// Whether `k` repeats this tail past `edge`: its words, the `ahead` more,
+    /// its images and its Ns.
+    ///
+    /// Upstream: `prompt_radix_tail.zig:25  pub fn matches`.
+    pub fn matches(&self, edge: usize, k: &Key<'_>) -> bool {
+        if self.ns != k.ns || k.tokens.len() < edge + self.key.len() {
+            return false;
+        }
+        if self.key != k.tokens[edge..][..self.key.len()] {
+            return false;
+        }
+        same_images(&self.images, k.images, edge, edge + self.key.len())
+    }
+}
+
+/// The state kept at a node's end.
+///
+/// Upstream: `prompt_radix_tree.zig:47  pub const Entry`.
+#[derive(Default)]
+pub struct Entry<'a> {
+    /// The family's legacy snapshot; None when it declares none (its state is
+    /// in `parts`).
+    pub saved: Option<crate::prompt_cache::Saved>,
+    /// The checkpoint groups' pages (C3), each id named in the tree's `holds`.
+    pub parts: Vec<crate::prompt_radix_parts::Part<'a>>,
+    pub bytes: u64,
+    /// The length of the prompt that kept it: a later turn's is longer.
+    pub born: u32,
+    /// The store's clock at its last keep or resume.
+    pub used: u64,
+    /// The last prompt that kept or resumed it.
+    pub last: Vec<u32>,
+    /// Kept at a shared system block's cut: other conversations resume it, so
+    /// its own never supersedes it.
+    pub shared: bool,
+    /// A later prompt resumed from it: it outlives the entries nobody has
+    /// asked for.
+    pub hit: bool,
+    /// Resumed again after a later prompt kept a state below it: a turn
+    /// several continuations share, never superseded.
+    pub branched: bool,
+    /// Its rows past its node's end (C4); None at the node's end.
+    pub tail: Option<Tail>,
+}
+
+
+
+/// One run of whole pages, keyed by tokens, ending in an optional state.
+///
+/// Upstream: `prompt_radix_tree.zig:95  pub const Node` (its `*Node` links are
+/// arena indices, ADR-072).
+#[derive(Default)]
+pub struct Node<'a> {
+    pub parent: Option<u32>,
+    /// Tokens up to the end of this node.
+    pub end: u32,
+    /// The tokens of this node's pages, a page's worth each, and the tree's
+    /// `ahead` more past its last page.
+    pub tokens: Vec<u32>,
+    pub pages: Vec<u32>,
+    /// The images overlapping its rows and `ahead` words, at prompt positions;
+    /// empty for text.
+    pub images: Vec<Identity>,
+    /// The Ns its rows were computed under.
+    pub ns: Ns,
+    pub kids: Vec<u32>,
+    pub entry: Option<Entry<'a>>,
+    /// Entries past its end inside the next page (C4), each with its tail.
+    pub tails: Vec<Entry<'a>>,
+    pub used: u64,
+    /// A keep or a restore in progress here: no eviction or prune takes this
+    /// node, its entry or its path.
+    pub pins: u32,
+}
+
 
 /// What rows depend on beyond their key and images: a tree never shares a page
 /// between two of these.
@@ -83,4 +181,36 @@ mod tests {
         assert!(!same_images(&ids, &changed, 0, 38));
         assert!(same_images(&ids, &changed, 0, 4)); // the changed image is not in the span
     }
+    /// The port adds this walk for the tail: it matches a key repeating its
+    /// words and images past the edge, and refuses a shorter key or another Ns.
+    #[test]
+    fn a_tail_matches_its_words_and_images_past_the_edge() {
+        let tl = Tail {
+            r: 2,
+            key: vec![5, 6, 7],
+            images: vec![image(5, 2, 1)],
+            ns: Ns { namespace: 1, frame: 0, salt: None },
+            ids: vec![9],
+        };
+        let k = Key {
+            tokens: &[1, 2, 3, 4, 5, 6, 7, 8],
+            images: &[image(5, 2, 1)],
+            ns: tl.ns,
+        };
+        assert!(tl.matches(4, &k));
+        // the words past the edge differ
+        let mut other = k;
+        other.tokens = &[1, 2, 3, 4, 5, 6, 9, 8];
+        assert!(!tl.matches(4, &other));
+        // a key too short for the edge and the tail
+        let short = Key { tokens: &[1, 2, 3], images: &[], ns: tl.ns };
+        assert!(!tl.matches(4, &short));
+        // another Ns never matches
+        let ns = Key { ns: Ns { salt: Some(2), ..tl.ns }, ..k };
+        assert!(!tl.matches(4, &ns));
+        // another image identity in the span never matches
+        let img = Key { images: &[image(5, 2, 2)], ..k };
+        assert!(!tl.matches(4, &img));
+    }
+
 }
