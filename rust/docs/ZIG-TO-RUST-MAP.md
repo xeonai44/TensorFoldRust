@@ -9256,3 +9256,9 @@ Gate: lanes 270 / 0, core 1074 / 0, workspace 3535 / 0, strict all-target clippy
 `core/rows_io.zig`'s clocks → `crates/core/src/rows_io.rs`: **`nap`** (a millisecond), **`nowNs`** (monotonic nanoseconds, `clock_gettime` on Unix) and **`wallMs`** (ms since the epoch), which the prompt cache's dashboard record now uses. A port-added walk reads both clocks and advances across the nap. The file IO and its latency history follow.
 
 Gate: lanes 270 / 0, core 1075 / 0, workspace 3536 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-twenty-third tranche of the synced census -- the latency history)
+
+`core/rows_file.zig`'s `Latency` → `crates/core/src/rows_file.rs`: a fixed-bucket histogram in milliseconds (the twelve edges and the top bucket), **`observe`** and **`percentile`** (the bucket's edge, zero before any observation, the top edge past it). A port-added walk covers the buckets, two percentiles and the top bucket. The file records and writer follow.
+
+Gate: lanes 270 / 0, core 1076 / 0, workspace 3537 / 0, strict all-target clippy clean, check clean, doc clean.
