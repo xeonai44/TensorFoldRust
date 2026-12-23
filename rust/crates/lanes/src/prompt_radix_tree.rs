@@ -296,6 +296,38 @@ impl<'a> Tree<'a> {
         pi
     }
 
+
+    /// Marks `n` used now.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:193  pub fn touch`.
+    pub fn touch(&mut self, n: u32) {
+        self.clock += 1;
+        self.nodes[n as usize].used = self.clock;
+    }
+
+    /// The pages of the path to `n`, each held once more for the caller; the
+    /// nodes marked used.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:325  pub fn take`.
+    pub fn take(&mut self, n: u32, adopt: &mut Vec<u32>) {
+        let mut path: Vec<u32> = Vec::new();
+        let mut w = Some(n);
+        while let Some(x) = w {
+            if self.nodes[x as usize].parent.is_some() {
+                path.push(x);
+            }
+            w = self.nodes[x as usize].parent;
+        }
+        adopt.reserve(n as usize / self.page * self.per);
+        while let Some(x) = path.pop() {
+            for id in &self.nodes[x as usize].pages {
+                self.pages.retain(*id);
+                adopt.push(*id);
+            }
+            self.touch(x);
+        }
+    }
+
     /// Pages of `k` (whole pages, then `ahead` words) the tree holds from the
     /// start.
     ///
@@ -444,6 +476,50 @@ mod tests {
         let last: Option<u32> = None;
         assert_eq!(t.have(&k3), 0);
         assert_eq!(last, None);
+    }
+
+    /// The port adds this walk for `take`: only the path's non-root pages are
+    /// retained into the caller's list, in root-to-leaf order, and the nodes
+    /// are touched.
+    #[test]
+    fn take_retains_the_paths_pages_from_the_root_down() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct NoFamily;
+        impl crate::prompt_cache::Snapshots for NoFamily {
+            fn bytes(&self, _at: u32) -> u64 { unreachable!() }
+            fn save(&mut self, _owner: *mut core::ffi::c_void, _at: u32) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> { unreachable!() }
+            fn restore(&mut self, _owner: *mut core::ffi::c_void, _saved: &crate::prompt_cache::Saved) -> Result<(), crate::prompt_cache::StoreError> { unreachable!() }
+            fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
+            fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
+        }
+        #[derive(Clone, Default)]
+        struct CountingPages {
+            retained: Rc<Cell<u32>>,
+        }
+        impl crate::prompt_cache::Pages for CountingPages {
+            fn bytes(&self) -> u64 { 0 }
+            fn retain(&mut self, _id: u32) { self.retained.set(self.retained.get() + 1); }
+            fn release(&mut self, _id: u32) {}
+            fn holders(&self, _id: u32) -> u32 { 0 }
+            fn available(&self) -> usize { 0 }
+        }
+        let mut fam = NoFamily;
+        let mut pages = CountingPages::default();
+        let count = Rc::clone(&pages.retained);
+        let mut t = Tree::init(&mut fam, &mut pages, 4, 0, 1);
+        t.nodes[0].pages = vec![1, 2, 3, 4];
+        t.nodes.push(Node { parent: Some(0), end: 4, pages: vec![5, 6], ..Node::default() });
+        t.nodes[0].kids.push(1);
+        let mut adopt = Vec::new();
+        t.take(1, &mut adopt);
+        assert_eq!(adopt, [5, 6]); // the path's non-root pages only
+        assert_eq!(count.get(), 2);
+        assert_eq!(t.nodes[1].used, 1);
+        // the root itself is excluded, and its pages are still retained
+        adopt.clear();
+        t.take(0, &mut adopt);
+        assert!(adopt.is_empty());
     }
 
 }

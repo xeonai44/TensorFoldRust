@@ -9022,3 +9022,9 @@ Gate: lanes 208 / 0, workspace 3463 / 0, strict all-target clippy clean, check c
 `core/prompt_radix_tree.zig`'s match helpers → `crates/lanes/src/prompt_radix_tree.rs`: **`child`** (the kid whose first page repeats the key from a position, words and `ahead` more, images and Ns), **`common`** (how many whole pages it repeats, bounded), **`held_prefix`** (the longest held page prefix, ids into an optional path, the deepest node reported) and **`have`** (the held pages of a key). A port-added walk covers a whole match with its path ids, a parting key, and another Ns. `take`/`insert`/`split` follow.
 
 Gate: lanes 209 / 0, workspace 3464 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-eighty-fourth tranche of the synced census -- taking a path)
+
+`core/prompt_radix_tree.zig`'s `touch` and `take` → `crates/lanes/src/prompt_radix_tree.rs`: a node marked used now (the tree's clock), and the path from the root to a node walked leaf-first with each non-root node's pages retained once more for the caller into its list. A port-added walk covers the root-to-leaf order of the adopted ids, the retained count and the root's exclusion. `insert` and `split` follow.
+
+Gate: lanes 210 / 0, workspace 3465 / 0, strict all-target clippy clean, check clean, doc clean.
