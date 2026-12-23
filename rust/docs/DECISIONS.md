@@ -1085,3 +1085,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** The port keeps the published counts in one `Mutex` (`crates/lanes/src/lane_host_status.rs`): the decoded marks, the live streams' tokens, the generated count and the prompt rate. A reader takes only that short lock, never the host's lock; the seqlock's two slots and reader registration are gone. The engine thread's identity and its counted round waits stay.
 
 **Consequences:** The observable behaviour is upstream's -- a reader copies a consistent snapshot without touching the host's lock -- at the cost of a mutex acquisition instead of two atomic loads. If a profile ever shows it on a hot path, an `UnsafeCell` seqlock with its own invariant can replace it behind the same methods.
+
+## ADR-077: The rows file IO is std::fs with a counter record
+
+**Context:** `rows_file.zig`'s `IO` is a record of latency counters plus `write`/`sync` function pointers over a raw `ctx` for fault injection. A literal Rust port (fn pointers + `*mut anyopaque`) would make the record non-`Send`, reintroduce raw-pointer aliasing, and still need a design for who owns `ctx`.
+
+**Decision:** The `IO` record keeps its counters and histograms; reads and writes go through `std::fs` (`File::write_all`, `FileExt::read_at` on Unix). Faults are injected through the filesystem in tests (missing files, read-only directories), as the session tests already do. The page-cache advice (`F_NOCACHE`, `fadvise`) is not the port's.
+
+**Consequences:** No unsafe and a `Send`-friendly record; the cost is that a test cannot stub a single in-process write failure -- it must provoke one from the filesystem. The writer's behaviour (private `.part`, hashed payload and metadata, trailer, optional sync, rename last, abort) is unchanged.
