@@ -30,6 +30,44 @@ pub struct Queued {
     pub waited: bool,
 }
 
+/// A kept state being written: the blocks the disk lacks, then its own file
+/// a piece at a time.
+///
+/// Upstream: `rows_write_sync.zig:27  pub const Job` (its `*pc.Entry` is the
+/// entry's id here).
+#[derive(Default)]
+pub struct Job {
+    pub entry: u64,
+    pub starts: Vec<u32>,
+    pub name: crate::rows_chain::Name,
+    pub parts: Vec<crate::rows_image::Part>,
+    pub wants: Vec<Want>,
+    /// The next want to look at.
+    pub next: usize,
+    pub own: Vec<crate::rows_image::Range>,
+    pub own_i: usize,
+    pub own_off: u64,
+    pub writer: Option<crate::rows_file::Writer>,
+    /// New bytes this job writes, reserved under the free-disk floor.
+    pub bytes: u64,
+    pub reserved: bool,
+    /// Blocks it wrote.
+    pub blocks: u32,
+    pub began: i128,
+}
+
+/// Outcome of attempting to queue a kept entry: queued for write, held by
+/// cadence, or refused/deduplicated.
+///
+/// Upstream: `rows_write_sync.zig:44  pub const Queue`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Queue {
+    #[default]
+    Queued,
+    Held,
+    Refused,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,5 +87,16 @@ mod tests {
         let q = Queued { entry: 3, starts: vec![64, 128], waited: true };
         assert_eq!((q.entry, q.starts.clone(), q.waited), (3, vec![64, 128], true));
         assert_eq!(Queued::default(), Queued { entry: 0, starts: Vec::new(), waited: false });
+    }
+
+    /// A job starts with nothing written and no want looked at.
+    #[test]
+    fn a_job_starts_empty() {
+        let mut j = Job::default();
+        assert_eq!((j.entry, j.next, j.bytes, j.blocks), (0, 0, 0, 0));
+        assert!(j.wants.is_empty() && j.own.is_empty() && j.writer.is_none());
+        j.wants.push(Want { window: 8, k: 1, bytes: 16, ..Want::default() });
+        assert_eq!(j.wants.len(), 1);
+        assert_eq!(Queue::default(), Queue::Queued);
     }
 }

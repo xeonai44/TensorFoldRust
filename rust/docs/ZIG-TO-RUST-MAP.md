@@ -9304,3 +9304,9 @@ Gate: lanes 270 / 0, core 1082 / 0, workspace 3543 / 0, strict all-target clippy
 `core/rows_write_sync.zig`'s `Queued` → `crates/core/src/rows_write_sync.rs`: a kept entry waiting to be written -- its id, the chunk starts below it and whether the jobs in flight left it no room. A port-added walk covers the record. The job and worker follow.
 
 Gate: lanes 270 / 0, core 1083 / 0, workspace 3544 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-thirty-first tranche of the synced census -- the write job)
+
+`core/rows_write_sync.zig`'s `Job` and `Queue` → `crates/core/src/rows_write_sync.rs`: a kept state being written -- the entry id, its starts, the block name, the image parts, the wants, where it is in them, its own ranges and offset, an optional writer, the bytes reserved, the blocks written and when it began -- and the queue's outcome (queued, held, refused). A port-added walk covers the empty job. The queue and worker follow.
+
+Gate: lanes 270 / 0, core 1084 / 0, workspace 3545 / 0, strict all-target clippy clean, check clean, doc clean.
