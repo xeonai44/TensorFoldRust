@@ -9292,3 +9292,9 @@ Gate: lanes 270 / 0, core 1080 / 0, workspace 3541 / 0, strict all-target clippy
 `core/rows_io.zig`'s file record and promised set → `crates/core/src/rows_io.rs`: **`File`** (trailer, payload, metadata pieces, an optional writer, bytes and charge, the ready flag) with its empty start, and **`Promised`** (the stems of block jobs in flight). A port-added walk covers the empty file and the set. The job and worker follow.
 
 Gate: lanes 270 / 0, core 1081 / 0, workspace 3542 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-twenty-ninth tranche of the synced census -- what a save wants)
+
+`core/rows_write_sync.zig`'s `Want` → `crates/core/src/rows_write_sync.rs`: one block a save wants written -- its name, the window it covers, its index and bytes. A port-added walk covers the record. The queued entry, job and worker follow.
+
+Gate: lanes 270 / 0, core 1082 / 0, workspace 3543 / 0, strict all-target clippy clean, check clean, doc clean.
