@@ -9214,3 +9214,9 @@ Gate: lanes 264 / 0, core 1074 / 0, workspace 3529 / 0, strict all-target clippy
 `core/prompt_cache_miss.zig`'s records and ring → `crates/lanes/src/prompt_cache_miss.rs`: **`Reason`** (the lookup's 17 causes), **`Miss`** (N, resumed, lost, the message index, the diverging token and both sides), **`Record`** and **`Ring`** (a fixed 64-slot ring of removed states, **`keyOf`** over the shared Wyhash, **`note`**, and **`held`** -- the longest matching record, the newer of equals). A port-added walk covers the held prefix, the longest and newest rules, and the wrap. The read-only `derive` follows once the store keeps the position index, the ring and its image frame.
 
 Gate: lanes 265 / 0, core 1074 / 0, workspace 3530 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-sixteenth tranche of the synced census -- the position index)
+
+`core/prompt_cache.zig`'s `by_position` and `prompt_cache_index.zig`'s `below`/`add`/`remove` → `crates/lanes/src/prompt_cache.rs`: the entries by position, longest first (equal positions keep insertion order, the ids since the entries are values), maintained when a state is kept or recalled and when one goes. A port-added walk covers the order and the removal. The ring note, the expired flag and the image frame follow.
+
+Gate: lanes 266 / 0, core 1074 / 0, workspace 3531 / 0, strict all-target clippy clean, check clean, doc clean.

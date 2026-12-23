@@ -327,6 +327,9 @@ pub struct Store<F: Snapshots> {
     /// The tokens of recently planned shared cuts, hashed (at most
     /// SHARED_KEYS).
     shared_keys: Vec<u64>,
+    /// The entries by position, longest first; equal positions keep
+    /// insertion order (ids, since the entries are values).
+    pub by_position: Vec<u64>,
     /// Each miss reason's count, in the status record's order.
     pub miss_counts: [u64; tensorfold_core::engine_status::MISS_REASON_NAMES.len()],
     /// Memory pressure: lookups plan no marks and keeps refuse, so no new
@@ -355,6 +358,7 @@ impl<F: Snapshots> Store<F> {
             counts: Counts::default(),
             lookup_failing: 0,
             shared_keys: Vec::new(),
+            by_position: Vec::new(),
             miss_counts: [0; tensorfold_core::engine_status::MISS_REASON_NAMES.len()],
             hold: false,
             active_rewind_at: 0,
@@ -422,8 +426,39 @@ impl<F: Snapshots> Store<F> {
         &mut self.rules
     }
 
+    /// The first position in `by_position` whose state is shorter than `at`
+    /// (the list runs longest first).
+    ///
+    /// Upstream: `prompt_cache_index.zig:36  fn below`.
+    fn below(&self, at: u32) -> usize {
+        let mut lo = 0;
+        let mut hi = self.by_position.len();
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.entry(self.by_position[mid]).at >= at {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// The entry `id` in the position index, after every state as long.
+    ///
+    /// Upstream: `prompt_cache_index.zig:20  fn add`.
+    fn index_add(&mut self, id: u64) {
+        let at = self.entry(id).at;
+        let i = self.below(at);
+        self.by_position.insert(i, id);
+    }
+
     fn remove(&mut self, i: usize) {
         debug_assert_eq!(self.entries[i].borrowers, 0, "an evicted entry is not borrowed");
+        let id = self.entries[i].id;
+        if let Some(at) = self.by_position.iter().position(|x| *x == id) {
+            self.by_position.remove(at);
+        }
         let e = self.entries.remove(i);
         self.held = self.held.saturating_sub(e.bytes);
         self.family.drop_saved(e.saved);
@@ -1020,6 +1055,7 @@ impl<F: Snapshots> Store<F> {
             borrowers: 0,
         });
         self.held += state_bytes;
+        self.index_add(id);
         note(format!("read {} learned tokens from disk", at));
         Some(id)
     }
@@ -1119,6 +1155,7 @@ impl<F: Snapshots> Store<F> {
         self.held += charged;
         self.counts.kept += 1;
         self.entries.push(entry);
+        self.index_add(id);
         if shared {
             self.learn(id, starts);
         }
@@ -1859,6 +1896,28 @@ mod tests {
         assert_eq!(s.entry(id).borrowers, 1);
         s.release(id);
         assert_eq!(s.entry(id).borrowers, 0);
+    }
+
+    /// The port adds this walk: the position index is the entries longest
+    /// first (insertion order for equals), and a removal keeps them equal.
+    #[test]
+    fn the_position_index_follows_the_entries() {
+        let (mut f, mut s) =
+            store(Rules { lookahead: 1, min_prompt: 0, ..Default::default() }, 1 << 20);
+        let t1: Vec<u32> = vec![1, 2, 3, 4, 5, 9, 9];
+        let p = s.begin(&t1, 5, &[], &[], std::ptr::null_mut(), &[]);
+        f.pass(&mut s, &t1, &p);
+        let t2: Vec<u32> = vec![1, 2, 3, 4, 5, 6, 7, 8];
+        let p = s.begin(&t2, 6, &[], &[], std::ptr::null_mut(), &[]);
+        f.pass(&mut s, &t2, &p);
+        assert_eq!(s.by_position.len(), s.entries.len());
+        let mut want: Vec<u64> = s.entries.iter().map(|e| e.id).collect();
+        want.sort_by_key(|id| std::cmp::Reverse(s.entry(*id).at));
+        assert_eq!(s.by_position, want);
+        // removing an entry keeps the index and the entries equal
+        s.remove(0);
+        assert_eq!(s.by_position.len(), s.entries.len());
+        assert!(s.by_position.iter().all(|id| s.entries.iter().any(|e| e.id == *id)));
     }
 
 }
