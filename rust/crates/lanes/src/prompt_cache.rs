@@ -233,6 +233,27 @@ impl Seen {
         Seen { created_ms: t, last_ms: t, ..Seen::default() }
     }
 
+    /// A new entry's times, and its disk-tier name (no tier: an empty
+    /// identity); hashed only for the dashboard.
+    ///
+    /// Upstream: `prompt_cache_status.zig:23  pub fn of` (the tier's own
+    /// keying waits on the disk module).
+    pub fn of(tokens: &[u32], spans: &[Span], at: u32, named: bool) -> Seen {
+        let mut out = Seen::now();
+        if !named {
+            return out;
+        }
+        use tensorfold_core::rows_chain::{self, Keying};
+        out.id = rows_chain::stem(rows_chain::state(
+            Keying { identity: 0, block: 0, ..Keying::default() },
+            tokens,
+            spans,
+            &[],
+            at,
+        ));
+        out
+    }
+
     /// A keep of the same state again: its last use moves, the store's clock
     /// passes through.
     ///
@@ -1811,6 +1832,10 @@ mod tests {
         assert_eq!(seen.hits, 0);
         assert_eq!(seen.touch(7), 7);
         assert_eq!((seen.hit(8), seen.hits), (8, 1));
+        // the dashboard's name stem: hashed when named, empty otherwise
+        let named = Seen::of(&[1, 2, 3, 4], &[], 4, true);
+        assert_ne!(named.id, [0; 16]);
+        assert_eq!(Seen::of(&[1, 2, 3, 4], &[], 4, false).id, [0; 16]);
         let (_f, s) = store(Rules::default(), 1 << 20);
         assert_eq!(s.miss_counts, [0; tensorfold_core::engine_status::MISS_REASON_NAMES.len()]);
         assert!(!s.hold);
