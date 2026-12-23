@@ -907,6 +907,10 @@ pub struct RadixTree {
     pub decl: crate::prompt_radix_make::Decl,
     /// A legacy snapshot beside the parts (the groups' flag).
     pub legacy: bool,
+    /// Checkpoints inside a page (the groups' flag).
+    pub tails: bool,
+    /// No checkpoint at all (the groups' flag).
+    pub page_only: bool,
 }
 
 impl RadixTree {
@@ -919,9 +923,101 @@ impl RadixTree {
         per: usize,
         legacy: bool,
     ) -> RadixTree {
-        RadixTree { tree: Tree::init(page, ahead, per), family, decl, legacy }
+        RadixTree { tree: Tree::init(page, ahead, per), family, decl, legacy, tails: false, page_only: false }
+    }
+
+    /// A tree opened over a family's groups under `rules`, checked as upstream
+    /// opens it; `can_hold` is whether the pages take a store hold.
+    ///
+    /// Upstream: `prompt_radix.zig:143  pub fn initGroups`.
+    ///
+    /// # Errors
+    /// [`GroupsError`] for rules a store cannot keep, unequal prefix rows, or
+    /// parts and tails without hooks or holdable pages.
+    pub fn groups(
+        family: Box<dyn Snapshots>,
+        hooks: Option<Box<dyn crate::prompt_radix_parts::PartHooks>>,
+        page: usize,
+        ahead: usize,
+        groups: &crate::prompt_radix_parts::Groups<'_>,
+        rules: Rules,
+        can_hold: bool,
+    ) -> Result<RadixTree, GroupsError> {
+        use crate::prompt_radix_parts::Make;
+        if rules.page == 0 || (rules.planned && (rules.grid == 0 || rules.grid % rules.page != 0)) {
+            return Err(GroupsError::BadPromptRadixRules);
+        }
+        // one key a page for all prefix groups
+        for rows in groups.prefix_rows {
+            if *rows != rules.page {
+                return Err(GroupsError::UnequalPrefixRows);
+            }
+        }
+        if !groups.parts.is_empty() && hooks.is_none() {
+            return Err(GroupsError::PartsNeedHooks);
+        }
+        if !groups.parts.is_empty() && !can_hold {
+            return Err(GroupsError::PartsNeedHold); // copies the store holds
+        }
+        for spec in groups.parts {
+            if spec.make == Make::Retained && spec.rows == 0 {
+                return Err(GroupsError::RetainedRows);
+            }
+        }
+        if groups.tails && hooks.is_none() {
+            return Err(GroupsError::TailsNeedHooks); // copy_rows
+        }
+        if groups.tails && !can_hold {
+            return Err(GroupsError::TailsNeedHold);
+        }
+        let decl = crate::prompt_radix_make::Decl { specs: groups.parts.to_vec(), hooks };
+        Ok(RadixTree {
+            tree: Tree::init(page, ahead, groups.prefix_count()),
+            family,
+            decl,
+            legacy: groups.legacy,
+            tails: groups.tails,
+            page_only: groups.none(),
+        })
     }
 }
+
+/// Why a store cannot open over its groups.
+///
+/// Upstream: `prompt_radix.zig:144-151  initGroups`'s error set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupsError {
+    /// No page, or a planned grid that is no multiple of the page.
+    BadPromptRadixRules,
+    /// A prefix group of rows other than a page.
+    UnequalPrefixRows,
+    /// Checkpoint groups need the family's hooks.
+    PartsNeedHooks,
+    /// Checkpoint groups need pages the store can hold itself.
+    PartsNeedHold,
+    /// A retained group of zero rows.
+    RetainedRows,
+    /// Tails need the family's hooks.
+    TailsNeedHooks,
+    /// Tails need pages the store can hold itself.
+    TailsNeedHold,
+}
+
+impl std::fmt::Display for GroupsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            GroupsError::BadPromptRadixRules => "BadPromptRadixRules",
+            GroupsError::UnequalPrefixRows => "UnequalPrefixRows",
+            GroupsError::PartsNeedHooks => "PartsNeedHooks",
+            GroupsError::PartsNeedHold => "PartsNeedHold",
+            GroupsError::RetainedRows => "RetainedRows",
+            GroupsError::TailsNeedHooks => "TailsNeedHooks",
+            GroupsError::TailsNeedHold => "TailsNeedHold",
+        })
+    }
+}
+
+impl std::error::Error for GroupsError {}
 
 /// The core page contract as the tree's page trait.
 struct PagesAdapter<'a>(&'a mut dyn tensorfold_core::prompt_radix::Pages);
@@ -1829,6 +1925,95 @@ mod tests {
         for id in mine {
             assert_eq!(pages.refs[id as usize], 0); // the tree's hold given back
         }
+    }
+
+    /// A hooks implementation that copies nothing.
+    struct NoHooks;
+
+    impl crate::prompt_radix_parts::PartHooks for NoHooks {
+        fn bytes(&self, _group: u32, _at: u32) -> u64 {
+            0
+        }
+        fn copy(
+            &mut self,
+            _owner: *mut core::ffi::c_void,
+            _group: u32,
+            _at: u32,
+            _dst: crate::prompt_radix_parts::Part,
+        ) -> Result<(), crate::Error> {
+            Ok(())
+        }
+        fn restore(
+            &mut self,
+            _owner: *mut core::ffi::c_void,
+            _group: u32,
+            _src: crate::prompt_radix_parts::Part,
+        ) -> Result<(), crate::Error> {
+            Ok(())
+        }
+        fn copy_rows(
+            &mut self,
+            _owner: *mut core::ffi::c_void,
+            _group: u32,
+            _src: u32,
+            _dst: u32,
+            _rows: u32,
+        ) -> Result<(), crate::Error> {
+            Ok(())
+        }
+        fn fence(&mut self, _owner: *mut core::ffi::c_void) {}
+    }
+
+    /// The store opens only groups its rules can keep.
+    #[test]
+    fn opening_groups_checks_the_rules_parts_and_tails() {
+        use crate::prompt_radix_parts::{Groups, Kind, Make, PartHooks, PartSpec};
+        let rules = Rules { page: 4, ..Rules::default() };
+        let plain = Groups::default();
+        let open = |g: &Groups<'_>, hooks: Option<Box<dyn PartHooks>>, hold: bool, r: Rules| {
+            RadixTree::groups(Box::new(Fam::default()), hooks, 4, 0, g, r, hold)
+                .map(|t| (t.tree.per, t.page_only, t.tails))
+        };
+        assert_eq!(open(&plain, None, true, rules), Ok((1, false, false)));
+        assert_eq!(open(&plain, None, true, Rules { page: 0, ..rules }).unwrap_err(), GroupsError::BadPromptRadixRules);
+        assert_eq!(
+            open(&plain, None, true, Rules { planned: true, grid: 0, ..rules }).unwrap_err(),
+            GroupsError::BadPromptRadixRules
+        );
+        assert_eq!(
+            open(&plain, None, true, Rules { planned: true, grid: 6, ..rules }).unwrap_err(),
+            GroupsError::BadPromptRadixRules
+        );
+        assert!(open(&plain, None, true, Rules { planned: true, grid: 8, ..rules }).is_ok());
+        // a prefix group of another width
+        let rows = Groups { prefix_rows: &[4, 8], ..Groups::default() };
+        assert_eq!(open(&rows, None, true, rules).unwrap_err(), GroupsError::UnequalPrefixRows);
+        // parts need hooks and holdable pages
+        let parts = [PartSpec { kind: Kind::State, make: Make::Copied, rows: 0 }];
+        let with_parts = Groups { parts: &parts, legacy: false, ..Groups::default() };
+        assert_eq!(open(&with_parts, None, true, rules).unwrap_err(), GroupsError::PartsNeedHooks);
+        assert_eq!(
+            open(&with_parts, Some(Box::new(NoHooks)), false, rules).unwrap_err(),
+            GroupsError::PartsNeedHold
+        );
+        // a retained group of no rows
+        let retained = [PartSpec { kind: Kind::Full, make: Make::Retained, rows: 0 }];
+        let bad = Groups { parts: &retained, legacy: false, ..Groups::default() };
+        assert_eq!(
+            open(&bad, Some(Box::new(NoHooks)), true, rules).unwrap_err(),
+            GroupsError::RetainedRows
+        );
+        // tails need hooks and holdable pages
+        let tails = Groups { tails: true, ..Groups::default() };
+        assert_eq!(open(&tails, None, true, rules).unwrap_err(), GroupsError::TailsNeedHooks);
+        assert_eq!(
+            open(&tails, Some(Box::new(NoHooks)), false, rules).unwrap_err(),
+            GroupsError::TailsNeedHold
+        );
+        assert_eq!(open(&tails, Some(Box::new(NoHooks)), true, rules), Ok((1, false, true)));
+        // no checkpoint at all: page-only, two prefix groups
+        let page_only = Groups { prefix_rows: &[4, 4], legacy: false, ..Groups::default() };
+        assert_eq!(open(&page_only, None, true, rules), Ok((2, true, false)));
     }
 
     /// A finished copy gives its source's hold back after the fence.
