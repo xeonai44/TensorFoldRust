@@ -9046,3 +9046,9 @@ Gate: lanes 212 / 0, workspace 3467 / 0, strict all-target clippy clean, check c
 `core/lanes/paged_why.zig`'s `removed` → `crates/lanes/src/prompt_radix_why.rs`: a removed state's rows folded into the removal history -- the node's words (past its end only through a tail), the tail's own words, and the in-range images of both -- with the reason. A port-added walk covers a tail state matched by its rebuilt key and a key without the tail that does not match. `refused` (which reads the Store) and `diagnose` follow.
 
 Gate: lanes 213 / 0, workspace 3468 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-eighty-eighth tranche of the synced census -- holding a node)
+
+`core/prompt_radix_tree.zig`'s `hand`/`holds` → `crates/lanes/src/prompt_radix_tree.rs`: a node's pages retained once more for the caller into its list, and the node marked used -- the helper `take` walks by. A port-added walk covers the retained count, the unchanged page table and the touched clock. `put` and the Store-coupled `refused`/`diagnose` follow.
+
+Gate: lanes 214 / 0, workspace 3469 / 0, strict all-target clippy clean, check clean, doc clean.
