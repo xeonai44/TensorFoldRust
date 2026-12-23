@@ -648,6 +648,69 @@ impl<'a> Store<'a> {
                 || self.pool.book.slot_refs[e.extra.pages[0] as usize] == 0)
     }
 
+    /// Evicts LRU idle chats past the residency budget (the leaf parked,
+    /// unshared older turns dropped); returns how many.
+    ///
+    /// Upstream: `store.zig:482  pub fn enforce`.
+    ///
+    /// # Errors
+    /// The pool's or the disk's refusal.
+    pub fn enforce(&mut self) -> Result<u32, crate::session_disk::Error> {
+        let pol = self.policy;
+        if pol.chats.is_none() && pol.resident_bytes.is_none() {
+            return Ok(0);
+        }
+        let mut chats: Vec<(u32, u64)> = Vec::new();
+        let mut members: Vec<u32> = Vec::new();
+        let mut id = self.oldest;
+        while id != NONE {
+            if self.idle_leaf(id) {
+                members.clear();
+                let recency = self.index.members(id, &mut members, |x| x.used);
+                chats.push((id, recency));
+            }
+            id = self.index.entry(id).extra.newer;
+        }
+        chats.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+        let mut idle: u32 = chats.len() as u32;
+        let mut gone: u32 = 0;
+        for (leaf, _) in chats {
+            let over_n = pol.chats.is_some_and(|limit| idle > limit);
+            let over_b = pol
+                .resident_bytes
+                .is_some_and(|limit| self.pool.book.entry_only_bytes(&self.pool.layout) > limit);
+            if !over_n && !over_b {
+                break;
+            }
+            if !self.index.entry(leaf).ram || !self.idle_leaf(leaf) {
+                continue;
+            }
+            members.clear();
+            let _ = self.index.members(leaf, &mut members, |x| x.used);
+            self.evict(leaf)?;
+            // deepest first: a member more RAM entries extend than this chat's
+            // leaf is a branch point, as is all above
+            let own: u32 = u32::from(self.index.entry(leaf).ram);
+            for m in &members {
+                if self.index.entry(*m).extra.job.is_some() {
+                    continue;
+                }
+                if self.index.extensions(*m) > own {
+                    break;
+                }
+                if pol.park_prefixes {
+                    self.evict(*m)?;
+                } else {
+                    self.drop(*m).map_err(pool_error)?;
+                }
+            }
+            idle -= 1;
+            gone += 1;
+            self.stats.chat_evictions += 1;
+        }
+        Ok(gone)
+    }
+
     /// Idle resident chats and the pool bytes held by entries alone.
     ///
     /// Upstream: `store.zig:570  pub fn resident`.
@@ -1548,6 +1611,28 @@ mod tests {
         let _ = (a, b);
         drop(s);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk: a zero residency budget evicts one idle chat,
+    /// and no budget set does nothing.
+    #[test]
+    fn a_zero_residency_budget_evicts_an_idle_chat() {
+        use crate::session_pool::{Layout, Pool};
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let mut s = Store::new(pool, Policy::default());
+        let prompt = [1i32, 2, 3, 4];
+        let d = s.digests(0, &prompt).to_vec();
+        let id = s.index.insert(0, &prompt, &d, true, Extra::default()).id;
+        let pg = s.pool.book.take_at(0).unwrap();
+        s.index.entries[id as usize].extra.pages = vec![pg];
+        s.link(id);
+        s.ram_count = 1;
+        assert_eq!(s.enforce().unwrap(), 0); // no budget: nothing
+        s.policy.chats = Some(0);
+        assert_eq!(s.enforce().unwrap(), 1);
+        assert_eq!(s.stats.chat_evictions, 1);
+        assert_eq!(s.ram_count, 0);
     }
 
 }
