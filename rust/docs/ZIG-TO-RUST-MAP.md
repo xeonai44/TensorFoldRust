@@ -9004,3 +9004,9 @@ Gate: lanes 205 / 0, workspace 3460 / 0, strict all-target clippy clean, check c
 `core/prompt_radix_tree.zig`'s records and `core/prompt_radix_tail.zig`'s tail → `crates/lanes/src/prompt_radix_tree.rs`: **`Entry`** (the family snapshot, checkpoint parts, bytes, birth and use clock, last prompt, shared/hit/branched flags and optional tail), **`Node`** (parent and kids as arena indices under ADR-072, its end and page words, images, Ns, entry, tails, use and pins), both with upstream's defaults, and **`Tail`** (the checkpoint's rows past a page edge, its words, images, Ns and held page copies) with **`matches`** (the words past the edge, the images inside the span and the Ns). A port-added walk covers the tail match. The `Tree` itself follows.
 
 Gate: lanes 206 / 0, workspace 3461 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-eighty-first tranche of the synced census -- the removal record)
+
+`core/lanes/paged_why.zig`'s history → `crates/lanes/src/prompt_radix_why.rs`: the fixed removal history -- **`Rec`** (a key digest, its word count, position and reason), **`Gone`** with **`note`** (a zero position or count ignored, the same removal renamed, else the ring overwritten) and **`match_key`** (the deepest remembered removal past a position whose recomputed digest still prefixes the key) -- over the ported `Key`/`Ns`/`Identity`/`Reason` and the shared Wyhash. A port-added walk covers the rename, the deepest match, a shorter key and the ring wrap. The tree-coupled `removed`/`pruned`/`refused`/`diagnose` follow with the `Tree`.
+
+Gate: lanes 207 / 0, workspace 3462 / 0, strict all-target clippy clean, check clean, doc clean.
