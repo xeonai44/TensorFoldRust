@@ -9,6 +9,8 @@
 pub struct Proposal {
     pub tokens: Vec<u32>,
     pub weight: f64,
+    /// Whether Recall's record gave it.
+    pub recalled: bool,
 }
 
 /// Host drafts appended after a window's held drafts: each draft's token and its
@@ -49,6 +51,7 @@ pub fn suffix_candidates(
             out.push(Proposal {
                 tokens: next.to_vec(),
                 weight: n as f64,
+                recalled: false,
             });
         }
         if n == 0 {
@@ -153,9 +156,9 @@ mod tests {
     #[test]
     fn graft_without_trunk_keeps_prefixes_once() {
         let ps = [
-            Proposal { tokens: vec![5, 6, 7], weight: 3.0 },
-            Proposal { tokens: vec![5, 6, 9], weight: 2.0 },
-            Proposal { tokens: vec![4], weight: 1.0 },
+            Proposal { tokens: vec![5, 6, 7], weight: 3.0, recalled: false },
+            Proposal { tokens: vec![5, 6, 9], weight: 2.0, recalled: false },
+            Proposal { tokens: vec![4], weight: 1.0, recalled: false },
         ];
         let b = graft(Trunk::default(), &ps, 8);
         assert_eq!(b.tokens, [5, 6, 7, 9, 4]);
@@ -173,10 +176,10 @@ mod tests {
             others: &[[9, 10, 11], [12, 13, 14]],
         };
         let ps = [
-            Proposal { tokens: vec![5, 6, 7, 8], weight: 4.0 },   // agrees then extends
-            Proposal { tokens: vec![5, 12, 3], weight: 3.0 },    // leaves at level 1
-            Proposal { tokens: vec![9, 4], weight: 2.0 },        // leaves at level 0
-            Proposal { tokens: vec![7, 1], weight: 1.0 },        // unranked: dropped
+            Proposal { tokens: vec![5, 6, 7, 8], weight: 4.0, recalled: false },   // agrees then extends
+            Proposal { tokens: vec![5, 12, 3], weight: 3.0, recalled: false },    // leaves at level 1
+            Proposal { tokens: vec![9, 4], weight: 2.0, recalled: false },        // leaves at level 0
+            Proposal { tokens: vec![7, 1], weight: 1.0, recalled: false },        // unranked: dropped
         ];
         let b = graft(trunk, &ps, 16);
         assert_eq!(b.tokens, [7, 8, 12, 3, 9, 4]);
