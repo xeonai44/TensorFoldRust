@@ -1053,3 +1053,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** The `Tree` keeps only its arena, manifest, holds, counters and removal history. Every walk that needs page ids or the family takes them as parameters (`&mut dyn Pages`, `&mut dyn Snapshots`); the `Store` passes its own at each call. The tree's walks keep upstream's loop-for-loop shape with the extra parameters.
 
 **Consequences:** No self-reference, no `Rc<RefCell<_>>` and no unsafe in the tree; the cost is longer signatures at each call site, which the Store's methods absorb. The `Tree` can then be a plain field of the `Store` beside the page store it borrows at call time.
+
+## ADR-074: The Store holds its radix tree through a core trait seam
+
+**Context:** `sessions/store.zig` owns a `prompt_radix.Tree` directly, but the port's tree lives in `tensorfold-lanes` (it reads lanes' `stream::Image` and `prompt_cache` types, ADR-071) while the Store lives in `tensorfold-core`, and core cannot depend on lanes. Three shapes were possible: move the tree (and an image record) back to core, move the Store to lanes, or put a seam between them.
+
+**Decision:** The Store stays in core, as upstream, and core declares a `Radix` trait with exactly what the Store calls of its tree (match/keep/drop and the page/hold accessors it drives); `tensorfold-lanes` implements it for its `Tree`. The Store holds `Option<Box<dyn Radix>>`. This is the port's established direction -- core owns the contract (`Backend`, `PageStore`, `Snapshots`) and the family or lane crate implements it.
+
+**Consequences:** The crate graph stays acyclic and the tree keeps its exact lanes types; the cost is one vtable hop on the Store's tree calls and a trait that must mirror the tree's used surface. Moving the Store or the tree later is a contained change behind the seam.
