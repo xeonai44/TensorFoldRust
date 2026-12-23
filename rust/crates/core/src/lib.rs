@@ -209,6 +209,7 @@ pub mod row_projection;
 pub mod rows_chain;
 pub mod rows_file;
 pub mod rows_io;
+pub mod rows_write_sync;
 pub mod rows_over;
 pub mod rows_starts;
 pub mod runtime_lora_target;
