@@ -207,6 +207,10 @@ pub struct Entry {
     /// Outstanding lookups: released by resumed or release, never evicted
     /// while borrowed.
     pub borrowers: u32,
+    /// Dropped (a failed restore, a peer's refusal): a later lookup says so.
+    pub expired: bool,
+    /// Why it left the cache, for the miss ring.
+    pub removed_as: crate::prompt_cache_miss::Reason,
 }
 
 /// An entry's wall-clock times and resumes: shown on the dashboard, never read
@@ -330,6 +334,11 @@ pub struct Store<F: Snapshots> {
     /// The entries by position, longest first; equal positions keep
     /// insertion order (ids, since the entries are values).
     pub by_position: Vec<u64>,
+    /// Recently removed states: a later miss says "evicted" not "cold".
+    pub ring: crate::prompt_cache_miss::Ring,
+    /// The family's image frame: it can affect text rows before the first
+    /// image.
+    pub image_frame: u32,
     /// Each miss reason's count, in the status record's order.
     pub miss_counts: [u64; tensorfold_core::engine_status::MISS_REASON_NAMES.len()],
     /// Memory pressure: lookups plan no marks and keeps refuse, so no new
@@ -359,6 +368,8 @@ impl<F: Snapshots> Store<F> {
             lookup_failing: 0,
             shared_keys: Vec::new(),
             by_position: Vec::new(),
+            ring: crate::prompt_cache_miss::Ring::default(),
+            image_frame: 0,
             miss_counts: [0; tensorfold_core::engine_status::MISS_REASON_NAMES.len()],
             hold: false,
             active_rewind_at: 0,
@@ -459,6 +470,7 @@ impl<F: Snapshots> Store<F> {
         if let Some(at) = self.by_position.iter().position(|x| *x == id) {
             self.by_position.remove(at);
         }
+        self.ring.note(&self.entries[i].tokens, self.entries[i].at, self.entries[i].removed_as);
         let e = self.entries.remove(i);
         self.held = self.held.saturating_sub(e.bytes);
         self.family.drop_saved(e.saved);
@@ -1053,6 +1065,8 @@ impl<F: Snapshots> Store<F> {
             seen: Seen::now(),
             branched: false,
             borrowers: 0,
+            expired: false,
+            removed_as: crate::prompt_cache_miss::Reason::None,
         });
         self.held += state_bytes;
         self.index_add(id);
@@ -1151,6 +1165,8 @@ impl<F: Snapshots> Store<F> {
             seen: Seen::now(),
             branched: false,
             borrowers: 0,
+            expired: false,
+            removed_as: crate::prompt_cache_miss::Reason::None,
         };
         self.held += charged;
         self.counts.kept += 1;
@@ -1915,9 +1931,14 @@ mod tests {
         want.sort_by_key(|id| std::cmp::Reverse(s.entry(*id).at));
         assert_eq!(s.by_position, want);
         // removing an entry keeps the index and the entries equal
+        let gone = s.entries[0].tokens.clone();
+        s.entries[0].removed_as = crate::prompt_cache_miss::Reason::Evicted;
         s.remove(0);
         assert_eq!(s.by_position.len(), s.entries.len());
         assert!(s.by_position.iter().all(|id| s.entries.iter().any(|e| e.id == *id)));
+        // and its identity goes to the miss ring
+        let rec = s.ring.held(&gone).unwrap();
+        assert_eq!(rec.cause, crate::prompt_cache_miss::Reason::Evicted);
     }
 
 }
