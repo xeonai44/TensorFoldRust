@@ -2036,6 +2036,7 @@ version = "0.1.0-phase0"
 dependencies = [
  "bumpalo",
  "criterion",
+ "libc",
  "sha2",
  "tensorfold-core",
  "tensorfold-engine",

@@ -49,6 +49,7 @@ pub mod pocket_usage;
 pub mod prefill_widths;
 pub mod readout;
 pub mod recall;
+pub mod recall_store;
 pub mod recall_record;
 pub mod round_receipt;
 pub mod row_cost;
