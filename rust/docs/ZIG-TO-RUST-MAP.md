@@ -9274,3 +9274,9 @@ Gate: lanes 270 / 0, core 1077 / 0, workspace 3538 / 0, strict all-target clippy
 `core/rows_file.zig`'s `path` → `crates/core/src/rows_file.rs`: a file's `dir/stem.ext`, `.part` while it is written (the caller's buffer is an owned string). A port-added walk covers both. The writer and the file IO follow.
 
 Gate: lanes 270 / 0, core 1078 / 0, workspace 3539 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-twenty-sixth tranche of the synced census -- the rows writer)
+
+`core/rows_file.zig`'s IO record and writer → `crates/core/src/rows_file.rs`: the **`IO`** counters (last and smoothed read/write milliseconds, their histograms, the last times; its write/sync callbacks are `std::fs`, ADR-077), **`put`**/**`get`**, the trailer's wire bytes, and the **`Writer`** -- **`open`** and **`openUnique`** (a private 0600 `.part`), **`append`** (hashed payload), **`seal`** (the metadata pieces hashed apart, the trailer written, the optional sync, the file closed), **`finish`** (then the rename), **`publish`** and **`abort`**. A port-added walk writes, seals, publishes and aborts. The reader side (`Opened`, payload and meta) follows.
+
+Gate: lanes 270 / 0, core 1079 / 0, workspace 3540 / 0, strict all-target clippy clean, check clean, doc clean.

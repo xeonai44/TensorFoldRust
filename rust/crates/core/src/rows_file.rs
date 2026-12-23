@@ -86,6 +86,211 @@ pub fn path(dir: &str, stem: &str, ext: &str, part: bool) -> String {
     format!("{dir}/{stem}{ext}{}", if part { ".part" } else { "" })
 }
 
+impl Trailer {
+    /// The trailer's 96 wire bytes: native-endian fields in declaration order
+    /// (upstream writes the `extern struct`'s memory).
+    ///
+    /// Upstream: `rows_file.zig:171  put(w.io, w.fd, std.mem.asBytes(&trailer))`.
+    pub fn to_bytes(&self) -> [u8; 96] {
+        let mut out = [0u8; 96];
+        let mut at = 0;
+        for part in [
+            &self.magic.to_ne_bytes()[..],
+            &self.version.to_ne_bytes(),
+            &self.kind.to_ne_bytes(),
+            &self.flags.to_ne_bytes(),
+            &self.payload.to_ne_bytes(),
+            &self.payload_hash.to_ne_bytes(),
+            &self.meta.to_ne_bytes(),
+            &self.meta_hash.to_ne_bytes(),
+            &self.name,
+            &self.at.to_ne_bytes(),
+            &self.block.to_ne_bytes(),
+            &self.reserved.to_ne_bytes(),
+        ] {
+            out[at..at + part.len()].copy_from_slice(part);
+            at += part.len();
+        }
+        out
+    }
+}
+
+/// The file IO's counters: last and smoothed read/write milliseconds, their
+/// histograms, and the wall-clock time of the last of each.
+///
+/// Upstream: `rows_file.zig:72  pub const IO` (its write/sync function
+/// pointers are `std::fs` here, ADR-077).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IO {
+    pub read_ms_last: f64,
+    pub read_ms_ema: f64,
+    pub write_ms_last: f64,
+    pub write_ms_ema: f64,
+    pub read_lat: Latency,
+    pub write_lat: Latency,
+    /// Wall-clock ms since the epoch of the last read/write (0: none).
+    pub last_read_ms: i64,
+    pub last_write_ms: i64,
+}
+
+/// `bytes` written whole.
+///
+/// Upstream: `rows_file.zig:189  fn put`.
+pub fn put(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    file.write_all(bytes)
+}
+
+/// `dest` read whole at `at`.
+///
+/// Upstream: `rows_file.zig:198  fn get`.
+pub fn get(file: &std::fs::File, dest: &mut [u8], at: u64) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        let mut done = 0;
+        while done < dest.len() {
+            match file.read_at(&mut dest[done..], at + done as u64) {
+                Ok(0) => return false,
+                Ok(n) => done += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return false,
+            }
+        }
+        true
+    }
+    #[cfg(not(unix))]
+    {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = file.try_clone().unwrap();
+        if f.seek(SeekFrom::Start(at)).is_err() {
+            return false;
+        }
+        f.read_exact(dest).is_ok()
+    }
+}
+
+/// One file written front to back through a `.part` name (0600), renamed into
+/// place last.
+///
+/// Upstream: `rows_file.zig:100  pub const Writer` (the page-cache advice is
+/// not the port's; `std::fs` has no F_NOCACHE, ADR-077).
+pub struct Writer {
+    file: Option<std::fs::File>,
+    tmp: String,
+    dest: String,
+    hash: crate::wyhash::Wyhash,
+    payload: u64,
+    pub io: IO,
+    pub drop_cache: bool,
+}
+
+impl Writer {
+    /// A writer for `dir/stem.ext`, its private `.part` open (created or
+    /// truncated).
+    ///
+    /// Upstream: `rows_file.zig:111  pub fn open`.
+    pub fn open(dir: &str, stem: &str, ext: &str) -> std::io::Result<Writer> {
+        let tmp = path(dir, stem, ext, true);
+        let dest = path(dir, stem, ext, false);
+        let file = open_private(&tmp, false)?;
+        Ok(Writer { file: Some(file), tmp, dest, hash: crate::wyhash::Wyhash::init(0), payload: 0, io: IO::default(), drop_cache: true })
+    }
+
+    /// A private temporary name remains safe if a timed-out writer outlives
+    /// its store.
+    ///
+    /// Upstream: `rows_file.zig:123  pub fn openUnique`.
+    pub fn open_unique(dir: &str, stem: &str, ext: &str, nonce: u64) -> std::io::Result<Writer> {
+        let dest = path(dir, stem, ext, false);
+        let tmp = format!("{dest}.{nonce:x}.part");
+        let file = open_private(&tmp, true)?;
+        Ok(Writer { file: Some(file), tmp, dest, hash: crate::wyhash::Wyhash::init(0), payload: 0, io: IO::default(), drop_cache: true })
+    }
+
+    /// The `.part` path.
+    pub fn tmp_path(&self) -> &str {
+        &self.tmp
+    }
+
+    /// Payload bytes, appended.
+    ///
+    /// Upstream: `rows_file.zig:140  pub fn append`.
+    pub fn append(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.hash.update(bytes);
+        put(self.file.as_mut().expect("an open writer"), bytes)?;
+        self.payload += bytes.len() as u64;
+        Ok(())
+    }
+
+    /// The metadata pieces and the trailer, then (a state) fsync, then the
+    /// rename that makes it a file of the store.
+    ///
+    /// Upstream: `rows_file.zig:147  pub fn finish`.
+    pub fn finish(&mut self, t: Trailer, pieces: &[&[u8]], sync: bool) -> std::io::Result<u64> {
+        let bytes = self.seal(t, pieces, sync)?;
+        self.publish()?;
+        Ok(bytes)
+    }
+
+    /// The complete file is closed after its requested sync, still under its
+    /// private temporary name.
+    ///
+    /// Upstream: `rows_file.zig:154  pub fn seal`.
+    pub fn seal(&mut self, t: Trailer, pieces: &[&[u8]], sync: bool) -> std::io::Result<u64> {
+        let mut trailer = t;
+        trailer.payload = self.payload;
+        trailer.payload_hash = self.hash.final_();
+        let mut mh = crate::wyhash::Wyhash::init(1);
+        for m in pieces {
+            mh.update(m);
+            put(self.file.as_mut().expect("an open writer"), m)?;
+            trailer.meta += m.len() as u64;
+        }
+        trailer.meta_hash = mh.final_();
+        put(self.file.as_mut().expect("an open writer"), &trailer.to_bytes())?;
+        let file = self.file.take().expect("an open writer");
+        if sync {
+            file.sync_all()?;
+        }
+        drop(file);
+        Ok(trailer.payload + trailer.meta + 96)
+    }
+
+    /// A sealed file made visible; the owner must check its generation first.
+    ///
+    /// Upstream: `rows_file.zig:177  pub fn publish`.
+    pub fn publish(&mut self) -> std::io::Result<()> {
+        std::fs::rename(&self.tmp, &self.dest)
+    }
+
+    /// A write given up: the `.part` file goes.
+    ///
+    /// Upstream: `rows_file.zig:182  pub fn abort`.
+    pub fn abort(&mut self) {
+        self.file = None;
+        let _ = std::fs::remove_file(&self.tmp);
+    }
+}
+
+/// A new or truncated private file (0600), no link followed.
+fn open_private(path: &str, unique: bool) -> std::io::Result<std::fs::File> {
+    use std::fs::OpenOptions;
+    let mut o = OpenOptions::new();
+    o.write(true).create(true);
+    if unique {
+        o.create_new(true);
+    } else {
+        o.truncate(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    o.open(path)
+}
+
 /// The bucket edges, in milliseconds.
 pub const LATENCY_EDGES: [f64; 12] =
     [1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0];
@@ -139,6 +344,30 @@ impl Latency {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A finished write is its payload, metadata and trailer, renamed into
+    /// place; an aborted one leaves nothing.
+    #[test]
+    fn a_writer_seals_and_publishes_or_aborts() {
+        let dir = std::env::temp_dir().join(format!("tf-rows-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy();
+        let mut w = Writer::open(&d, "0123", ".st").unwrap();
+        w.append(&[1, 2, 3]).unwrap();
+        let t = Trailer { kind: Kind::State.code(), at: 7, ..Trailer::default() };
+        let bytes = w.finish(t, &[&[9, 9]], false).unwrap();
+        assert_eq!(bytes, 3 + 2 + 96);
+        let got = std::fs::read(dir.join("0123.st")).unwrap();
+        assert_eq!(&got[..5], &[1, 2, 3, 9, 9]);
+        assert_eq!(&got[5..8], &t.to_bytes()[..3]); // the trailer's magic
+        assert!(!dir.join("0123.st.part").exists());
+        let mut w = Writer::open(&d, "0456", ".st").unwrap();
+        w.append(&[1]).unwrap();
+        w.abort();
+        assert!(!dir.join("0456.st").exists() && !dir.join("0456.st.part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// The path joins the directory, stem and extension, `.part` while a
     /// file is written.
