@@ -9142,3 +9142,9 @@ Gate: lanes 244 / 0, core 1074 / 0, workspace 3508 / 0, strict all-target clippy
 `native/cuda_prompt_pages.zig`'s store half → `crates/core/src/kv_prompts.rs` and `crates/lanes/src/prompt_radix_test.rs`: **`StorePrompts`** wraps the paged session Store as a family's **`Prompts`** -- begin (the store's plan as the family's), keep (the shared id count), report, and a no-op free (the plan's marks are the lane's own). A port-added walk keeps a state through a shared KV pool and resumes it through **`plan`**, the adapter's own flow. The family attach, the pool's reclaim join and the disk owner wait with the family integration.
 
 Gate: lanes 245 / 0, core 1074 / 0, workspace 3509 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-fourth tranche of the synced census -- a family's snap rules)
+
+`native/snap_rules.zig` → `crates/lanes/src/snap_rules.rs`: **`SnapFamily`** as the family's `snap_*` declarations (Zig's `@hasDecl` checks become defaults: lookahead 1, the warm flags, fork, a tail profile setting, an intermediate ladder, a planned grid; the four required copies and the optional charged/spare/trim/reuses), **`cache_rules`** filling `prompt_rules::Rules` from them, and **`Snaps`** implementing the tree's `Snapshots` source over the family. Two fake-family walks cover the rules (including the tail switch read from the profile) and every copy forwarded or defaulted.
+
+Gate: lanes 247 / 0, core 1074 / 0, workspace 3511 / 0, strict all-target clippy clean, check clean, doc clean.
