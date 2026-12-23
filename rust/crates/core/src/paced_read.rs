@@ -10,6 +10,73 @@
 /// Upstream: `paced_read.zig:5  alignment`.
 pub const ALIGNMENT: usize = 16384;
 
+/// Bytes as the paced reads count them: free pages, and pages the kernel
+/// drops unwritten (file cache, purgeable).
+///
+/// Upstream: `paced_read.zig:20  pub const Memory`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Memory {
+    pub free: u64,
+    pub reclaimable: u64,
+}
+
+impl Memory {
+    /// Room for the next read: with the page cache full, free pages sit near
+    /// the kernel's target, far under the floor.
+    ///
+    /// Upstream: `paced_read.zig:25  pub fn room`.
+    pub fn room(&self) -> u64 {
+        self.free.saturating_add(self.reclaimable)
+    }
+}
+
+/// A counter of 4 or 8 bytes (macOS 27 keeps `vm.page_purgeable_count` in 8,
+/// the page counts in 4).
+///
+/// Upstream: `paced_read.zig:60  fn sysctl`.
+fn sysctl_value(name: &str) -> Option<u64> {
+    let c = std::ffi::CString::new(name).ok()?;
+    let mut v: u64 = 0;
+    let mut len = std::mem::size_of::<u64>();
+    // Safety: sysctlbyname writes at most `len` bytes into `v`.
+    let ok = unsafe {
+        libc::sysctlbyname(
+            c.as_ptr(),
+            &mut v as *mut u64 as *mut libc::c_void,
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if ok != 0 {
+        return None;
+    }
+    match len {
+        8 => Some(v),
+        4 => Some(u64::from(v as u32)),
+        _ => None,
+    }
+}
+
+fn page_bytes() -> u64 {
+    sysctl_value("hw.pagesize").unwrap_or(ALIGNMENT as u64)
+}
+
+/// This Mac's counters now; None where they can't be read (the reads then go
+/// on unpaced).
+///
+/// Upstream: `paced_read.zig:47  pub fn memory`.
+pub fn memory() -> Option<Memory> {
+    let page = page_bytes();
+    let free = sysctl_value("vm.page_free_count")?;
+    let file = sysctl_value("vm.page_pageable_external_count")?;
+    let purgeable = sysctl_value("vm.page_purgeable_count").unwrap_or(0);
+    Some(Memory {
+        free: free.saturating_mul(page),
+        reclaimable: file.saturating_add(purgeable).saturating_mul(page),
+    })
+}
+
 /// A reading thread's aligned staging buffer.
 ///
 /// Upstream: `paced_read.zig:8  Stage` — an aligned slice. The port wraps
