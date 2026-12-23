@@ -9208,3 +9208,9 @@ Gate: lanes 264 / 0, core 1074 / 0, workspace 3529 / 0, strict all-target clippy
 `core/prompt_cache_status.zig`'s `Seen.of` → `crates/lanes/src/prompt_cache.rs`: a new entry's dashboard identity, hashed from the state's tokens, spans and position through the rows chain when the dashboard names states (empty otherwise); the disk tier's own keying waits on the disk module. The dashboard walk now covers the stem.
 
 Gate: lanes 264 / 0, core 1074 / 0, workspace 3529 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-fifteenth tranche of the synced census -- the miss ring)
+
+`core/prompt_cache_miss.zig`'s records and ring → `crates/lanes/src/prompt_cache_miss.rs`: **`Reason`** (the lookup's 17 causes), **`Miss`** (N, resumed, lost, the message index, the diverging token and both sides), **`Record`** and **`Ring`** (a fixed 64-slot ring of removed states, **`keyOf`** over the shared Wyhash, **`note`**, and **`held`** -- the longest matching record, the newer of equals). A port-added walk covers the held prefix, the longest and newest rules, and the wrap. The read-only `derive` follows once the store keeps the position index, the ring and its image frame.
+
+Gate: lanes 265 / 0, core 1074 / 0, workspace 3530 / 0, strict all-target clippy clean, check clean, doc clean.
