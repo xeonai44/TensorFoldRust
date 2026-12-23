@@ -1069,3 +1069,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** The plain value types the seam names -- `Identity`, `Ns`, `Key`, `Query`, `Retained`, `Kept` -- live in `tensorfold-core`'s `prompt_radix` module, and lanes re-exports them from the modules that had them (`cache_images`, `prompt_radix_tree`, `prompt_radix_parts`). The tree's owning types stay in lanes (`Part`, `Tail`, `Entry`, `Decl`, `Saved`). The `Radix` trait exposes the tree's used surface, including one `keep_state` call that publishes a whole state: it pins the node, makes the tail, the checkpoint parts and the family snapshot, gives each back if a later step fails, and installs the entry. The store keeps the checks, the match, the room and the eviction around it.
 
 **Consequences:** The crate graph stays acyclic and each cleanup lives beside the resources it frees; the cost is a wide trait (the vtable hop ADR-074 already accepted) and one struct of keep inputs. The shared-cut hash and the schedule arithmetic were ported into core too, since the store's keep calls them; the lanes query module keeps its generic copy for the lane host.
+
+## ADR-075: The Radix seam speaks core types only
+
+**Context:** ADR-074 puts the `Radix` trait in `tensorfold-core` with the lanes `Tree` implementing it, but `keep`'s tree calls take lanes-side records (`Key`, `Found`, `Tail`, `PartHooks`, `Retained`) that core cannot name.
+
+**Decision:** The trait is object-safe and uses only core types: plain slices and scalars for what crosses (`&[u32]` prompt words, image spans as (at, tokens, gh, gw, hash) tuples, u32 node and page ids, counters and bools), with methods grouped by action (held prefix, insert, touch, held pages, snapshot count, counts, evict a part victim or a leaf, drop parts, take a tail). `tensorfold-lanes` implements it for its `Tree`, converting to its own records internally.
+
+**Consequences:** `Box<dyn Radix>` stays possible without generics or associated-type gymnastics, and core stays free of lanes' types; the conversion cost is a few slice views at each call, on paths that already walk the tree.
