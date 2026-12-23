@@ -315,7 +315,7 @@ mod tests {
     /// the recorded removal matches the key rebuilt over those rows.
     #[test]
     fn a_pruned_node_records_and_matches() {
-        use crate::prompt_cache::{Pages, Snapshots};
+        use crate::prompt_cache::Snapshots;
         struct NoFamily;
         impl Snapshots for NoFamily {
             fn bytes(&self, _at: u32) -> u64 { unreachable!() }
@@ -324,17 +324,8 @@ mod tests {
             fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
             fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
         }
-        struct NoPages;
-        impl Pages for NoPages {
-            fn bytes(&self) -> u64 { 0 }
-            fn retain(&mut self, _id: u32) {}
-            fn release(&mut self, _id: u32) {}
-            fn holders(&self, _id: u32) -> u32 { 0 }
-            fn available(&self) -> usize { 0 }
-        }
         let mut fam = NoFamily;
-        let mut pages = NoPages;
-        let mut t = Tree::init(&mut fam, &mut pages, 4, 0, 1);
+        let mut t = Tree::init(&mut fam, 4, 0, 1);
         t.nodes.push(Node { parent: Some(0), end: 8, tokens: vec![1, 2, 3, 4, 5, 6, 7, 8], pages: vec![10, 11], ..Node::default() });
         t.nodes[0].kids.push(1);
         t.removal_reason = Reason::Evicted;
@@ -352,7 +343,7 @@ mod tests {
     /// words plus the tail's, and the key rebuilt over both matches.
     #[test]
     fn a_removed_tail_state_records_and_matches() {
-        use crate::prompt_cache::{Pages, Snapshots};
+        use crate::prompt_cache::Snapshots;
         use crate::prompt_radix_tree::{Entry, Tail};
         struct NoFamily;
         impl Snapshots for NoFamily {
@@ -362,17 +353,8 @@ mod tests {
             fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
             fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
         }
-        struct NoPages;
-        impl Pages for NoPages {
-            fn bytes(&self) -> u64 { 0 }
-            fn retain(&mut self, _id: u32) {}
-            fn release(&mut self, _id: u32) {}
-            fn holders(&self, _id: u32) -> u32 { 0 }
-            fn available(&self) -> usize { 0 }
-        }
         let mut fam = NoFamily;
-        let mut pages = NoPages;
-        let mut t = Tree::init(&mut fam, &mut pages, 4, 0, 1);
+        let mut t = Tree::init(&mut fam, 4, 0, 1);
         t.nodes.push(Node { parent: Some(0), end: 4, tokens: vec![1, 2, 3, 4], ..Node::default() });
         t.nodes[0].kids.push(1);
         t.nodes[1].tails.push(Entry {
