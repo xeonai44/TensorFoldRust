@@ -1,11 +1,12 @@
 //! Multi-rank NVMe restart reconcile: keep only conversations whose shards
 //! every rank holds.
 //!
-//! Port of `zig/src/sessions/reconcile_split.zig` (287 lines): this is the
-//! consensus half; `reconcile` over the Store follows.
+//! Port of `zig/src/sessions/reconcile_split.zig` (287 lines): the consensus
+//! and the `reconcile` over the Store (the threaded test hub follows).
 
 use crate::session_disk::Found;
 use crate::session_prefix::Digest;
+use crate::session_store::{Extra, Store};
 use std::collections::{HashMap, HashSet};
 
 /// A collective transport's refusal.
@@ -154,6 +155,120 @@ pub fn agree_candidates(
     Ok(agreed)
 }
 
+/// Why a split reconcile refused.
+#[derive(Debug)]
+pub enum Error {
+    /// The tier's own refusal.
+    Disk(crate::session_disk::Error),
+    /// The transport's.
+    Transport(TransportError),
+    /// A split tier with no peer transport.
+    SplitReconcileRequiresPeer,
+    /// The transport's rank or world differs from the tier's.
+    InvalidRank,
+    /// An agreed delta's base is not in the index.
+    NoBase,
+    /// An agreed delta's base has no anchor node at its first page.
+    BadChain,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Disk(e) => write!(f, "{e}"),
+            Error::Transport(e) => write!(f, "{e}"),
+            Error::SplitReconcileRequiresPeer => f.write_str("SplitReconcileRequiresPeer"),
+            Error::InvalidRank => f.write_str("InvalidRank"),
+            Error::NoBase => f.write_str("NoBase"),
+            Error::BadChain => f.write_str("BadChain"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Rebuilds NVMe entries on restart for single-rank or split tiers; split
+/// ranks agree and drop unshared shards.
+///
+/// Upstream: `reconcile_split.zig:97  pub fn reconcile`.
+///
+/// # Errors
+/// [`Error`].
+pub fn reconcile(s: &mut Store<'_>, peer: Option<&mut dyn Peer>) -> Result<u32, Error> {
+    let Some(d) = s.disk.as_ref() else {
+        return Ok(0);
+    };
+    let (world, rank) = (d.opts.world, d.opts.rank);
+    if world <= 1 {
+        return s.reconcile().map_err(Error::Disk);
+    }
+    let peer = peer.ok_or(Error::SplitReconcileRequiresPeer)?;
+    if peer.world() != world || peer.rank() != rank {
+        return Err(Error::InvalidRank);
+    }
+    let mut found: Vec<Found> = Vec::new();
+    s.disk
+        .as_mut()
+        .expect("checked above")
+        .scan(&mut found)
+        .map_err(Error::Disk)?;
+    let local: Vec<Candidate> = found
+        .iter()
+        .map(|f| {
+            let rec_charge = s
+                .disk
+                .as_ref()
+                .and_then(|d| d.get(f.head.key))
+                .map(|r| r.charge)
+                .unwrap_or(f.head.charge);
+            Candidate::from_found(f, rec_charge)
+        })
+        .collect();
+    let mut by_key: HashMap<Digest, usize> = HashMap::new();
+    for (i, f) in found.iter().enumerate() {
+        by_key.insert(f.head.key, i);
+    }
+
+    let agreed = agree_candidates(&local, peer).map_err(Error::Transport)?;
+    let kept_set: HashSet<Digest> = agreed.iter().map(|c| c.key).collect();
+
+    // Drop unagreed shards deltas-first (reverse scan order) so bases have
+    // zero dependents when removed.
+    for f in found.iter().rev() {
+        if !kept_set.contains(&f.head.key) {
+            s.disk
+                .as_mut()
+                .expect("checked above")
+                .remove(f.head.key)
+                .map_err(Error::Disk)?;
+        }
+    }
+
+    // Insert agreed shards in rank 0's canonical order so index ids and LRU
+    // order match on every rank.
+    for c in &agreed {
+        let f = &found[by_key[&c.key]];
+        let mut anchor: u32 = crate::session_disk::NONE;
+        if f.head.has_base() {
+            let b = s.index.lookup(&f.head.base).ok_or(Error::NoBase)?;
+            anchor = s.index.node_at(b, f.head.first_page).ok_or(Error::BadChain)?;
+        }
+        let r = s.index.insert_from(
+            f.head.tag,
+            anchor,
+            &f.ids,
+            Extra { file: true, kind: f.head.kind, ..Extra::default() },
+        );
+        s.clock += 1;
+        s.index.entries[r.id as usize].extra.used = s.clock;
+        s.disk
+            .as_mut()
+            .expect("checked above")
+            .reorder(f.head.key);
+    }
+    Ok(agreed.len() as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,4 +334,60 @@ mod tests {
         let agreed = agree_candidates(&local, &mut peer).unwrap();
         assert_eq!(agreed, [cand(1, 0)]);
     }
+    /// The port adds this walk (upstream's uses its threaded hub): a two-rank
+    /// tier's parked files reconcile back on rank 0 in agreement, and a peer
+    /// of another world refuses.
+    #[test]
+    fn a_split_restart_reconciles_the_agreed_files() {
+        use crate::session_disk::{Disk, Options};
+        use crate::session_pagestore::{Error as StoreError, PageStore};
+        use crate::session_pool::{Family, Layout, Pool};
+        use crate::session_disk::OwnedBlob;
+        use crate::session_store::{Bounded, BoundedError, Policy};
+        struct NoStore;
+        impl PageStore for NoStore {
+            fn read(&mut self, _: u32, _: &[u32], _: &mut [u8]) -> Result<(), StoreError> { Ok(()) }
+            fn write(&mut self, _: u32, _: &[u32], _: &[u8]) -> Result<(), StoreError> { Ok(()) }
+            fn copy_page(&mut self, _: u32, _: u32, _: u32) -> Result<(), StoreError> { Ok(()) }
+            fn fence(&mut self) -> Result<u64, StoreError> { Ok(0) }
+            fn wait_fence(&mut self, _: u64) -> Result<(), StoreError> { Ok(()) }
+            fn publish(&mut self) -> Result<(), StoreError> { Ok(()) }
+        }
+        struct FakeState;
+        impl Bounded for FakeState {
+            fn nbytes(&self) -> u64 { 8 }
+            fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> { Ok(Vec::new()) }
+            fn release(&mut self) {}
+        }
+        let root = std::env::temp_dir().join(format!("tf-split-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let compat = [3u8; 16];
+        {
+            let fams: [Family; 0] = [];
+            let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+            let disk = Disk::open(Options { root: &root_text, compat, world: 2, rank: 0, min_tokens: 0, ..Options::default() }).unwrap();
+            let mut s = Store::new(pool, Policy::default()).with_tier(disk).with_pages(Box::new(NoStore));
+            let slot = s.pool.new_slot(16).unwrap();
+            s.pool.ensure(slot, 4).unwrap();
+            let id = s.save(slot, Box::new(FakeState), &[1, 2, 3, 4], 0, 0).unwrap().unwrap();
+            s.evict(id).unwrap();
+            s.pool.ensure(slot, 8).unwrap();
+            let id = s.save(slot, Box::new(FakeState), &[1, 2, 3, 4, 5, 6, 7, 8], 0, 0).unwrap().unwrap();
+            s.evict(id).unwrap();
+        }
+        let fams: [Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let disk = Disk::open(Options { root: &root_text, compat, world: 2, rank: 0, min_tokens: 0, ..Options::default() }).unwrap();
+        let mut s = Store::new(pool, Policy::default()).with_tier(disk).with_pages(Box::new(NoStore));
+        let mut peer = Fake { rank: 0, world: 2, votes: Vec::new(), shared: Vec::new() };
+        assert_eq!(reconcile(&mut s, Some(&mut peer)).unwrap(), 2);
+        assert_eq!(s.index.entries.len(), 2);
+        assert!(s.index.entries.iter().all(|e| e.extra.file));
+        let mut other = Fake { rank: 0, world: 4, votes: Vec::new(), shared: Vec::new() };
+        assert!(matches!(reconcile(&mut s, Some(&mut other)), Err(Error::InvalidRank)));
+        drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
 }
