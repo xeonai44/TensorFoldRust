@@ -402,6 +402,7 @@ impl<F: Snapshots> Store<F> {
     }
 
     fn remove(&mut self, i: usize) {
+        debug_assert_eq!(self.entries[i].borrowers, 0, "an evicted entry is not borrowed");
         let e = self.entries.remove(i);
         self.held = self.held.saturating_sub(e.bytes);
         self.family.drop_saved(e.saved);
@@ -657,10 +658,29 @@ impl<F: Snapshots> Store<F> {
             }
         }
         self.reserve(prompt, e, &marks_, spans);
+        if let Some(id) = e {
+            self.entry_mut(id).borrowers += 1; // an outstanding lookup, released by resumed or release
+        }
         Lookup {
             entry: e,
             marks: marks_,
         }
+    }
+
+    /// One entry by its id, to change.
+    fn entry_mut(&mut self, id: u64) -> &mut Entry {
+        self.entries
+            .iter_mut()
+            .find(|e| e.id == id)
+            .expect("the looked-up entry")
+    }
+
+    /// A lookup's entry let go without a resume (the caller declined it).
+    ///
+    /// Upstream: `prompt_cache.zig:232  release`.
+    pub fn release(&mut self, id: u64) {
+        let e = self.entry_mut(id);
+        e.borrowers = e.borrowers.saturating_sub(1);
     }
 
     /// Room for every state the pass keeps, made before it. Upstream:
@@ -805,6 +825,7 @@ impl<F: Snapshots> Store<F> {
         let Some(i) = self.entries.iter().position(|e| e.id == id) else {
             return;
         };
+        self.entries[i].borrowers = self.entries[i].borrowers.saturating_sub(1);
         if !ok {
             self.counts.failed += 1;
             self.remove(i);
@@ -1793,6 +1814,26 @@ mod tests {
         let (_f, s) = store(Rules::default(), 1 << 20);
         assert_eq!(s.miss_counts, [0; tensorfold_core::engine_status::MISS_REASON_NAMES.len()]);
         assert!(!s.hold);
+    }
+
+    /// The port adds this walk: a lookup borrows its entry, and a resume or a
+    /// release gives it back.
+    #[test]
+    fn a_lookup_borrows_its_entry_until_resumed_or_released() {
+        let (mut f, mut s) = store(Rules { lookahead: 1, min_prompt: 0, ..Default::default() }, 1 << 20);
+        let t1: Vec<u32> = vec![1, 2, 3, 4, 5, 9, 9];
+        let p = s.begin(&t1, 5, &[], &[], std::ptr::null_mut(), &[]);
+        f.pass(&mut s, &t1, &p);
+        let l = s.lookup_rewind(&t1, 5, 0, &[], &[], &[]);
+        let id = l.entry.unwrap();
+        assert_eq!(s.entry(id).borrowers, 1);
+        s.resumed(id, &t1, true);
+        assert_eq!(s.entry(id).borrowers, 0);
+        let l = s.lookup_rewind(&t1, 5, 0, &[], &[], &[]);
+        let id = l.entry.unwrap();
+        assert_eq!(s.entry(id).borrowers, 1);
+        s.release(id);
+        assert_eq!(s.entry(id).borrowers, 0);
     }
 
 }
