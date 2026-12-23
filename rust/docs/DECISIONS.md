@@ -1037,3 +1037,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** `cache_images` is a module of `tensorfold-lanes`, beside `stream`. The pure identity half (Identity, prefix, equal, disk-safe) lands first; the store-coupled lookup and keep wrappers follow.
 
 **Consequences:** The dependency graph stays acyclic and the module reads the exact image type it is defined over; the cost is one upstream core file living in the lanes crate, which the map and the module header name explicitly (the same shape as ADR-069).
+
+## ADR-072: The paged radix tree is an index arena
+
+**Context:** `prompt_radix_tree.zig` links nodes with raw pointers: `Node.parent: ?*Node`, `kids: []*Node`, entries' tails back-reference their node, and `Found`/`Hit` hand `*Node` around. Rust cannot own that graph with references, and `Rc<RefCell<Node>>` would add runtime checks to every page-table walk of a hot cache path.
+
+**Decision:** The tree keeps its nodes and entries in arenas (`Vec<Node>`, `Vec<Entry>`) addressed by `u32` indices, exactly as the already-ported prefix index does (`session_prefix::Index`), with a free list for reuse. `parent`/`kids`/`Found.node`/`Hit.node` become indices; the page-table and manifest walks stay loop-for-loop upstream's. The page store stays the `PageStore` trait and the manifest stays `prompt_radix_parts`' records.
+
+**Consequences:** No unsafe and no pointer topology enters the tree; the cost is that an index is only valid while its arena lives, which the tree's ownership (one tree owns its arenas) makes a local invariant. The port follows upstream's field names with `u32` in place of the pointer.
