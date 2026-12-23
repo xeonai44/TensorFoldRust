@@ -8966,3 +8966,7 @@ Gate: core 1106 / 0, workspace 3452 / 0, strict all-target clippy clean, check c
 ## Ported (Phase 3, two-thousand-and-seventy-second tranche of the synced census -- the chat enforcement)
 
 `sessions/store.zig`'s `enforce` → `crates/core/src/session_store.rs`: idle leaf chats gathered in LRU order with their recency, then while past the chat or entry-only residency budget, each chat's leaf evicted and its members walked deepest first -- dropped, or parked under `park_prefixes` -- until the branch point, counting the chats evicted. A port-added walk covers a zero chat budget evicting one idle chat and no budget doing nothing.
+
+## Ported (Phase 3, two-thousand-and-seventy-third tranche of the synced census -- the restart reconcile)
+
+`sessions/store.zig`'s `reconcile` → `crates/core/src/session_store.rs`: the NVMe tier scanned on restart, each found file inserted from its base's anchor node (a delta without its base or a gone anchor refused) with its file flag and kind, and the store's clock advanced for each. A port-added walk parks two files, reopens the tier and reconciles both into a fresh store's index. `reconcileSplit` waits on the peer type.
