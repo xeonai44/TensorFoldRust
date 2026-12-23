@@ -104,14 +104,9 @@ pub use tensorfold_core::prompt_radix::Retained;
 /// A held page's rows [0, rows) into the stream's page `index` of `group`
 /// (parts first, then the prefix groups).
 ///
-/// Upstream: `prompt_radix_parts.zig:44  pub const Copy`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Copy {
-    pub group: u32,
-    pub index: u32,
-    pub src: u32,
-    pub rows: u32,
-}
+/// Upstream: `prompt_radix_parts.zig:44  pub const Copy` (in core's radix
+/// contract, since the store's plan names it too, ADR-074).
+pub use tensorfold_core::prompt_radix::Copy;
 
 /// What the store asks a family that declares parts: the bytes, and the device
 /// copies (each on the owner's stream).

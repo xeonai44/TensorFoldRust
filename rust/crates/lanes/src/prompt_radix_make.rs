@@ -8,6 +8,7 @@
 use crate::prompt_cache::Pages;
 use crate::prompt_radix_parts::{Make, Part, PartHooks, PartSpec, Retained};
 use crate::prompt_radix_tree::Tree;
+use tensorfold_core::prompt_radix::HeldPart;
 
 /// Why a keep's checkpoint state could not be made.
 #[derive(Debug)]
@@ -199,6 +200,80 @@ impl Decl {
         }
         self.hooks.as_mut().expect("parts need hooks").fence(owner);
         Ok(out)
+    }
+
+    /// The copied parts of `ps` into the owner's live state, fenced; the
+    /// store keeps their pages.
+    ///
+    /// Upstream: `prompt_radix_make.zig:123  pub fn restore`.
+    pub fn restore(&mut self, owner: *mut core::ffi::c_void, ps: &[Part]) -> Result<(), crate::Error> {
+        if self.specs.is_empty() {
+            return Ok(());
+        }
+        let h = self.hooks.as_mut().expect("parts need hooks");
+        let out = (|| {
+            for (g, (spec, part)) in self.specs.iter().zip(ps).enumerate() {
+                if spec.make == Make::Copied {
+                    h.restore(owner, g as u32, part.clone())?;
+                }
+            }
+            Ok(())
+        })();
+        // the copies out of the store's pages are done, failed or not
+        h.fence(owner);
+        out
+    }
+
+    /// The retained parts a resume at `at` maps: whole pages held for the
+    /// stream, partial ones and `extra` as copies.
+    ///
+    /// Upstream: `prompt_radix_make.zig:131  pub fn handOut`.
+    pub fn hand_out(
+        &mut self,
+        at: u32,
+        ps: &[Part],
+        extra: usize,
+        pages: &mut dyn Pages,
+    ) -> Result<(Vec<HeldPart>, Vec<crate::prompt_radix_parts::Copy>), MakeError> {
+        let mut nr: usize = 0;
+        let mut nc: usize = 0;
+        for spec in &self.specs {
+            if spec.make == Make::Retained {
+                nr += 1;
+                nc += usize::from(at % spec.rows != 0);
+            }
+        }
+        let mut out: Vec<HeldPart> = Vec::with_capacity(nr);
+        let mut copies: Vec<crate::prompt_radix_parts::Copy> = Vec::with_capacity(nc + extra);
+        // the plan's own copy: eviction frees part.ids
+        for (spec, part) in self.specs.iter().zip(ps) {
+            if spec.make != Make::Retained {
+                continue;
+            }
+            let whole = part.ids.len() - usize::from(at % spec.rows != 0);
+            out.push(HeldPart { base: part.base, ids: part.ids[..whole].to_vec() });
+        }
+        // the stream's hold on each, until it adopts or finishes
+        for (g, (spec, part)) in self.specs.iter().zip(ps).enumerate() {
+            if spec.make != Make::Retained {
+                continue;
+            }
+            let rows_left = at % spec.rows;
+            let whole = part.ids.len() - usize::from(rows_left != 0);
+            for id in &part.ids {
+                pages.retain(*id);
+            }
+            if rows_left == 0 {
+                continue;
+            }
+            copies.push(crate::prompt_radix_parts::Copy {
+                group: g as u32,
+                index: at / spec.rows,
+                src: part.ids[whole],
+                rows: rows_left,
+            });
+        }
+        Ok((out, copies))
     }
 
     /// A failed make: the queued copies fenced, then what it took given back.
