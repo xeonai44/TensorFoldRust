@@ -9106,3 +9106,9 @@ Gate: lanes 232 / 0, core 1073 / 0, workspace 3495 / 0, strict all-target clippy
 `core/prompt_radix_flush.zig` → `crates/core/src/session_store.rs` and `crates/core/src/prompt_radix.rs`: **`flush`** (the states and bytes before, the newest `count` states kept, the shared-cut keys cleared, what it dropped), **`clear`** (a zero flush), **`canFlush`** (a page-only store keeps no entries), **`retain`** (the oldest state evicted until `count` remains, then empty nodes pruned), **`Cleared`** and **`UnsupportedRetain`**. The `Radix` seam gains **`evictAtState`**, **`clear`**, **`heldBytes`**, **`oldestState`** and **`pruneEmpty`**, with **`BookPagesRef`** for the read-only counts. Two port-added walks cover a flush keeping the newest state and a clear dropping all, and a page-only store's refusal.
 
 Gate: lanes 234 / 0, core 1073 / 0, workspace 3497 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-ninety-eighth tranche of the synced census -- the report)
+
+`core/prompt_radix_bookkeeping.zig`'s `report` → `crates/core/src/session_store.rs` and `crates/core/src/prompt_radix.rs`: **`report`** -- one log line after a prompt pass with where it resumed, how many states it kept, the tree's states, pages and MiB against its limits, and the hit/miss/evict/refuse/fail counters (the disk's counts line waits on the disk's `Counts`). The seam gains **`counts`** returning **`RadixCounts`**. A port-added walk pins the counters after one hit and one miss and the report leaving them unchanged.
+
+Gate: lanes 235 / 0, core 1073 / 0, workspace 3498 / 0, strict all-target clippy clean, check clean, doc clean.

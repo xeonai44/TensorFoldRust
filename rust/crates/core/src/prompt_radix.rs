@@ -227,6 +227,19 @@ pub struct Handed {
     pub copies: Vec<Copy>,
 }
 
+/// The tree's counters as a report reads them.
+///
+/// Upstream: `prompt_cache.zig:82  pub const Counts`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RadixCounts {
+    pub hits: u64,
+    pub misses: u64,
+    pub kept: u64,
+    pub evicted: u64,
+    pub refused: u64,
+    pub failed: u64,
+}
+
 /// What a `clear` dropped: the states and the bytes of their pages and
 /// snapshots.
 ///
@@ -481,6 +494,8 @@ pub trait Radix {
     fn held_bytes(&self, pages: &dyn Pages) -> u64;
     /// The state with the smallest use clock, entry or tail.
     fn oldest_state(&self) -> Option<State>;
+    /// The tree's counters.
+    fn counts(&self) -> RadixCounts;
     /// Nodes below the root that hold no state and have no kids, pruned.
     fn prune_empty(&mut self, pages: &mut dyn Pages);
     /// The account of a lookup that resumed at `from`: the longest shared

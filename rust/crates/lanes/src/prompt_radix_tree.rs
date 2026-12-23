@@ -12,7 +12,7 @@ use crate::prompt_cache::{Counts, Pages, Snapshots};
 use crate::prompt_radix_parts::Holds;
 use crate::prompt_radix_why::{Found, Gone, Hit};
 use crate::why::Reason;
-use tensorfold_core::prompt_radix::{Handed, KeepState, PageHit, Query, Radix, RadixError, Retained, State};
+use tensorfold_core::prompt_radix::{Handed, KeepState, PageHit, Query, Radix, RadixCounts, RadixError, Retained, State};
 use tensorfold_core::prompt_rules::Rules;
 
 /// A checkpoint's rows past its page edge: what it matches, and its partial
@@ -1225,6 +1225,18 @@ impl Radix for RadixTree {
 
     fn oldest_state(&self) -> Option<State> {
         oldest(&self.tree, self.tree.root).map(|(_, state)| state)
+    }
+
+    fn counts(&self) -> RadixCounts {
+        let c = self.tree.counts;
+        RadixCounts {
+            hits: c.hits,
+            misses: c.misses,
+            kept: c.kept,
+            evicted: c.evicted,
+            refused: c.refused,
+            failed: c.failed,
+        }
     }
 
     fn prune_empty(&mut self, pages: &mut dyn tensorfold_core::prompt_radix::Pages) {
