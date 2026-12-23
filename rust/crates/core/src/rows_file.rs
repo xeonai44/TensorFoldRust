@@ -14,7 +14,7 @@ pub const ALIGNMENT: usize = 16384;
 /// What a file holds: a row block, or a state's tokens.
 ///
 /// Upstream: `rows_file.zig:15  pub const Kind`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Kind {
     #[default]
     Block,

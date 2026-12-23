@@ -9316,3 +9316,9 @@ Gate: lanes 270 / 0, core 1084 / 0, workspace 3545 / 0, strict all-target clippy
 `core/rows_second_sight.zig` → `crates/core/src/rows_second_sight.rs`: **`SecondSight`** -- the bounded 256-name ledger of first sights, its lazy `TENSORFOLD_ROWS_SECOND_SIGHT` reading (`enabled_now`) and **`admit`** (first sight stays in RAM, the second and later sights admit, the oldest key bounded out). Both upstream walks are mirrored (the RAM-only first keep and bounded ledger, the full page name isolating checkpoint, arithmetic, salt and starts).
 
 Gate: lanes 270 / 0, core 1086 / 0, workspace 3547 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-thirty-third tranche of the synced census -- the RAM read cache)
+
+`core/rows_read_cache.zig` → `crates/core/src/rows_read_cache.rs`: **`Cache`** -- the opt-in RAM copies of checked SSD payloads keyed by full name and kind, **`get`** and **`remember`** (the floor read once from `TENSORFOLD_ROWS_RAM_CACHE_FLOOR_MIB`, each lookup/copy checked against the host's free memory with the Windows caveat upstream keeps), **`invalidate`**, **`invalidate_stem`** (every block name sharing a removed stem), **`enforce`**, **`clear`** and **`deinit`**. `paced_read` gains upstream's **`Memory`** with its saturating **`room`** and **`memory`** reading (the macOS gauge), and `rows_file::Kind` derives `Hash` for the key. The upstream walk is mirrored (owned exact bytes, key isolation, the floor eviction and invalidation).
+
+Gate: lanes 270 / 0, core 1087 / 0, workspace 3548 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -213,6 +213,7 @@ pub mod rows_write_sync;
 pub mod rows_over;
 pub mod rows_starts;
 pub mod rows_second_sight;
+pub mod rows_read_cache;
 pub mod runtime_lora_target;
 #[cfg(target_os = "macos")]
 pub mod segments;
