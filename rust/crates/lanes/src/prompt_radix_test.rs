@@ -1,0 +1,204 @@
+//! The paged store's keep walks over host memory, mirroring
+//! `zig/src/core/prompt_radix_test.zig`: a keep holds the pages it matched,
+//! takes no second copy of the same state, refuses past the limits, and a
+//! failed copy keeps nothing.
+
+use crate::prompt_cache::{Rules, Saved, Snapshots, StoreError};
+use crate::prompt_radix_make::Decl;
+use crate::prompt_radix_tree::RadixTree;
+use std::cell::Cell;
+use std::rc::Rc;
+use tensorfold_core::prompt_radix::Query;
+use tensorfold_core::session_pool::{Family, Layout, Pool};
+use tensorfold_core::session_store::{Limits, Policy, Store};
+
+const FAMS: [Family<'static>; 0] = [];
+
+/// A family as the tests see it: a state is the position it was kept at.
+#[derive(Clone, Default)]
+struct Fake {
+    live: Rc<Cell<u32>>,
+    fail_save: Rc<Cell<bool>>,
+}
+
+struct State {
+    #[allow(dead_code)]
+    at: u32,
+}
+
+impl Snapshots for Fake {
+    fn bytes(&self, _at: u32) -> u64 {
+        100
+    }
+    fn save(
+        &mut self,
+        _owner: *mut core::ffi::c_void,
+        at: u32,
+    ) -> Result<Saved, StoreError> {
+        if self.fail_save.get() {
+            return Err(StoreError::CopyFailed);
+        }
+        self.live.set(self.live.get() + 1);
+        Ok(Box::new(State { at }))
+    }
+    fn restore(
+        &mut self,
+        _owner: *mut core::ffi::c_void,
+        _saved: &Saved,
+    ) -> Result<(), StoreError> {
+        Ok(())
+    }
+    fn drop_saved(&mut self, _saved: Saved) {
+        self.live.set(self.live.get() - 1);
+    }
+    fn saved_ptr(saved: &Saved) -> *mut core::ffi::c_void
+    where
+        Self: Sized,
+    {
+        saved.downcast_ref::<State>().unwrap() as *const State as *mut State
+            as *mut core::ffi::c_void
+    }
+}
+
+fn seq(n: usize, from: u32) -> Vec<u32> {
+    (0..n as u32).map(|i| from + i).collect()
+}
+
+/// A store with its radix tree over a host pool of `pages` pages.
+fn store(page: u32, pages: u64, rules: Rules) -> (Fake, Store<'static>) {
+    let pool = Pool::init(Layout { families: &FAMS, page }, pages * u64::from(page), 1, 0).unwrap();
+    let fake = Fake::default();
+    let mut s = Store::new(pool, Policy::default());
+    s.rules = rules;
+    let tree = RadixTree::new(
+        Box::new(fake.clone()),
+        Decl::default(),
+        page as usize,
+        rules.lookahead as usize,
+        1,
+        true,
+    );
+    s = s.with_radix(Box::new(tree));
+    (fake, s)
+}
+
+fn counts(s: &Store<'_>) -> (usize, usize) {
+    let t = s.tree.as_ref().unwrap();
+    (t.snaps(), t.held_pages())
+}
+
+#[test]
+fn a_keep_at_a_page_edge_holds_its_pages_and_the_same_mark_takes_no_second_copy() {
+    let (f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 40, snaps: 8 });
+    let prompt = seq(24, 0);
+    let q = Query::of(&prompt);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    let kept = s.keep(&q, 20, std::ptr::null_mut(), &mine, &mut path);
+    assert!(kept.held);
+    assert_eq!(kept.shared, 5);
+    assert_eq!(path, mine);
+    assert_eq!(f.live.get(), 1);
+    assert_eq!(counts(&s), (1, 5));
+    // the same state again: no second copy
+    let mut path2 = vec![0u32; 5];
+    let again = s.keep(&q, 20, std::ptr::null_mut(), &mine, &mut path2);
+    assert!(again.held);
+    assert_eq!(f.live.get(), 1);
+    assert_eq!(path2, mine);
+    // the holds are the tree's: one reference each
+    for id in &mine {
+        assert_eq!(s.pool.book.holders(*id), 2);
+    }
+    s.deinit();
+    assert_eq!(f.live.get(), 0);
+    for id in &mine {
+        assert_eq!(s.pool.book.holders(*id), 1); // the stream's alone
+    }
+}
+
+#[test]
+fn planned_a_keep_off_the_grid_is_refused_one_on_it_kept() {
+    let (_f, mut s) = store(
+        4,
+        64,
+        Rules { page: 4, min_prompt: 0, min_gap: 8, planned: true, grid: 8, ..Rules::default() },
+    );
+    s.limit(Limits { pages: 40, snaps: 8 });
+    let prompt = seq(24, 0);
+    let q = Query::of(&prompt);
+    let own: Vec<u32> = (0..4).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 4];
+    assert!(!s.keep(&q, 12, std::ptr::null_mut(), &own[..3], &mut path[..3]).held);
+    assert_eq!(counts(&s).0, 0);
+    assert!(s.keep(&q, 16, std::ptr::null_mut(), &own, &mut path).held);
+    assert_eq!(counts(&s).0, 1);
+}
+
+#[test]
+fn a_keep_past_the_limits_is_refused() {
+    let (_f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 2, snaps: 2 });
+    let prompt = seq(24, 0);
+    let q = Query::of(&prompt);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    let kept = s.keep(&q, 20, std::ptr::null_mut(), &mine, &mut path);
+    assert!(!kept.held);
+    assert_eq!(counts(&s).0, 0);
+}
+
+#[test]
+fn a_failed_save_keeps_no_state() {
+    let (f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 40, snaps: 2 });
+    f.fail_save.set(true);
+    let prompt = seq(24, 0);
+    let q = Query::of(&prompt);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    assert!(!s.keep(&q, 20, std::ptr::null_mut(), &mine, &mut path).held);
+    assert_eq!(counts(&s).0, 0);
+    assert_eq!(f.live.get(), 0);
+    f.fail_save.set(false);
+    assert!(s.keep(&q, 20, std::ptr::null_mut(), &mine, &mut path).held);
+    assert_eq!(counts(&s).0, 1);
+    s.deinit();
+    assert_eq!(f.live.get(), 0);
+}
+
+#[test]
+fn a_keep_with_snapshot_room_full_evicts_the_worst_state() {
+    let (f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 40, snaps: 1 });
+    let first = seq(24, 0);
+    let q1 = Query::of(&first);
+    let mine1: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path1 = vec![0u32; 5];
+    assert!(s.keep(&q1, 20, std::ptr::null_mut(), &mine1, &mut path1).held);
+    assert_eq!(f.live.get(), 1);
+    let second = seq(24, 100);
+    let q2 = Query::of(&second);
+    let mine2: Vec<u32> = (5..10).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path2 = vec![0u32; 5];
+    assert!(s.keep(&q2, 20, std::ptr::null_mut(), &mine2, &mut path2).held);
+    // the first state went for the second
+    assert_eq!(f.live.get(), 1);
+    assert_eq!(counts(&s).0, 1);
+}
+
+#[test]
+fn a_keep_with_a_short_page_list_or_path_is_refused() {
+    let (_f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 40, snaps: 8 });
+    let prompt = seq(24, 0);
+    let q = Query::of(&prompt);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    // four pages for five needed
+    assert!(!s.keep(&q, 20, std::ptr::null_mut(), &mine[..4], &mut path).held);
+    // a path of four for five whole ids
+    assert!(!s.keep(&q, 20, std::ptr::null_mut(), &mine, &mut path[..4]).held);
+    assert_eq!(counts(&s).0, 0);
+}

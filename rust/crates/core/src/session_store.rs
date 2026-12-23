@@ -4,6 +4,7 @@
 //! `store_miss.zig`: this is the index side; the disk, runner and pending jobs
 //! follow.
 
+use crate::prompt_radix::{self, Key, KeepState, Kept, Query, Radix, Retained};
 use crate::session_disk::{Blob, OwnedBlob, WriteSrc, NONE};
 use crate::session_pool::Origin;
 use crate::session_pagestore::PageStore;
@@ -295,6 +296,11 @@ pub struct Store<'a> {
     pub page_only: bool,
     /// Checkpoints inside a page (C4).
     pub tails: bool,
+    /// The paged radix tree, when the store keeps prompt states (ADR-074).
+    pub tree: Option<Box<dyn Radix>>,
+    /// The tokens of recently planned shared cuts, hashed (at most
+    /// `SHARED_KEYS`).
+    pub shared_keys: Vec<u64>,
 }
 
 impl<'a> Store<'a> {
@@ -324,6 +330,28 @@ impl<'a> Store<'a> {
             limits: Limits::default(),
             page_only: false,
             tails: false,
+            tree: None,
+            shared_keys: Vec::new(),
+        }
+    }
+
+    /// The store drives `tree`'s states (ADR-074).
+    #[must_use]
+    pub fn with_radix(mut self, tree: Box<dyn Radix>) -> Store<'a> {
+        self.tree = Some(tree);
+        self
+    }
+
+    /// The disk closed and the tree's states and pages given back.
+    ///
+    /// Upstream: `prompt_radix.zig:206  pub fn deinit`.
+    pub fn deinit(&mut self) {
+        if let Some(mut t) = self.tree.take() {
+            let mut pages = book_pages(&mut self.pool);
+            t.deinit(&mut pages);
+        }
+        if let Some(d) = self.disk.take() {
+            d.close();
         }
     }
 
@@ -1073,6 +1101,280 @@ impl<'a> Store<'a> {
         Ok(())
     }
 
+    /// Whether a keep at `at` adds a tail: off a page edge, where the store
+    /// keeps entries.
+    ///
+    /// Upstream: `prompt_radix.zig:170  fn addsTail`.
+    fn adds_tail(&self, at: u32) -> bool {
+        at % self.rules.page != 0 && (!self.page_only || self.limits.snaps > 0)
+    }
+
+    /// The rules a cut obeys: a page edge, or with tails any row, on the
+    /// request's chunk schedule.
+    ///
+    /// Upstream: `prompt_radix.zig:163  fn cuts`.
+    fn cuts(&self) -> crate::prompt_rules::Rules {
+        let mut r = self.rules;
+        if self.tails {
+            r.page = 1;
+        }
+        r
+    }
+
+    /// Ids a tail at `at` adds: one held copy a prefix group.
+    ///
+    /// Upstream: `prompt_radix.zig:175  fn tailIds`.
+    fn tail_ids(&self, at: u32) -> usize {
+        if self.adds_tail(at) { self.per() } else { 0 }
+    }
+
+    /// Page ids a logical page: one per prefix group.
+    ///
+    /// Upstream: `prompt_radix.zig:185  fn per`.
+    fn per(&self) -> usize {
+        self.tree.as_ref().map_or(1, |t| t.per())
+    }
+
+    /// The least valuable state to free, never at `skip`; false when none.
+    ///
+    /// Upstream: `prompt_radix.zig:232  evict_mod.victim` and `evictAt`.
+    fn evict_victim(&mut self, key: Key<'_>, skip: Option<u32>) -> bool {
+        let mut pages = book_pages(&mut self.pool);
+        match self.tree.as_mut() {
+            Some(t) => t.evict_victim(key, skip, &mut pages),
+            None => false,
+        }
+    }
+
+    /// The least valuable thing to free: an entry, or for a store without
+    /// entries an idle leaf; false when none.
+    ///
+    /// Upstream: `prompt_radix.zig:230  fn evictOne`.
+    fn evict_one(&mut self, key: Key<'_>, skip: Option<u32>) -> bool {
+        if self.page_only && self.evict_leaf() {
+            return true;
+        }
+        self.evict_victim(key, skip)
+    }
+
+    /// One idle leaf evicted; false when none.
+    ///
+    /// Upstream: `prompt_radix.zig:221  fn limit` (its leaf loop).
+    fn evict_leaf(&mut self) -> bool {
+        let mut pages = book_pages(&mut self.pool);
+        match self.tree.as_mut() {
+            Some(t) => t.evict_leaf(&mut pages),
+            None => false,
+        }
+    }
+
+    /// The tree may hold `limits` from now on: what passes them goes first.
+    ///
+    /// Upstream: `prompt_radix.zig:218  pub fn limit`.
+    pub fn limit(&mut self, limits: Limits) {
+        self.limits = limits;
+        while self.tree.as_ref().is_some_and(|t| t.snaps() > limits.snaps) {
+            if !self.evict_victim(Key::default(), None) {
+                break;
+            }
+        }
+        while self.tree.as_ref().is_some_and(|t| t.held_pages() > limits.pages) {
+            if !self.evict_leaf() {
+                break;
+            }
+        }
+    }
+
+    /// At `at` the tree takes the ids of `mine` (page-major, `per` a page) it
+    /// lacks, and the snapshot; `path` its ids.
+    ///
+    /// Upstream: `prompt_radix.zig:469  pub fn keep`.
+    pub fn keep(
+        &mut self,
+        q: &Query<'_>,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        mine: &[u32],
+        path: &mut [u32],
+    ) -> Kept {
+        self.keep_parts(q, at, owner, mine, &[], path)
+    }
+
+    /// `keep` with retained groups' pages through `at` (one entry a part); at
+    /// a tail `mine` ends with its partial page.
+    ///
+    /// Upstream: `prompt_radix.zig:474  pub fn keepParts`.
+    pub fn keep_parts(
+        &mut self,
+        q: &Query<'_>,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        mine: &[u32],
+        retained: &[Retained<'_>],
+        path: &mut [u32],
+    ) -> Kept {
+        let kept = self.keep_parts_inner(q, at, owner, mine, retained, path);
+        if !kept.held {
+            self.refused(q, at);
+        }
+        kept
+    }
+
+    /// A refused cut recorded in the tree's removal history.
+    ///
+    /// Upstream: `paged_why.zig:92  pub fn refused`.
+    fn refused(&mut self, q: &Query<'_>, at: u32) {
+        let n = at as usize + self.rules.lookahead as usize;
+        if at > 0 && n <= q.key.len() {
+            let k = q.key_of(n);
+            if let Some(t) = self.tree.as_mut() {
+                t.record_refused(k, n, at);
+            }
+        }
+    }
+
+    /// `keep`'s body: the checks, the match, room, then the state.
+    ///
+    /// Upstream: `prompt_radix.zig:479  fn keepPartsInner`.
+    fn keep_parts_inner(
+        &mut self,
+        q: &Query<'_>,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        mine: &[u32],
+        retained: &[Retained<'_>],
+        path: &mut [u32],
+    ) -> Kept {
+        let prompt = q.key;
+        let page = self.rules.page as usize;
+        let np = at as usize / page; // whole logical pages below `at`
+        let r = at % self.rules.page; // rows past them: a tail's
+        let Some(per) = self.tree.as_ref().map(|t| t.per()) else {
+            return Kept::default();
+        };
+        let whole = np * per;
+        if !self.on()
+            || !prompt_radix::keyed(q)
+            || !prompt_radix::usable(self.cuts(), q, at)
+            || at + self.rules.lookahead > prompt.len() as u32
+            || mine.len() != whole + usize::from(r > 0) * per
+            || path.len() != whole
+        {
+            return Kept::default();
+        }
+        // only prefilled rows: decoded ones need decode spans
+        if at + self.rules.lookahead > q.prefilled.unwrap_or(q.prompt_len) {
+            crate::prompt_cache_note::note(format_args!(
+                "kept nothing at {at} tokens: past the {} rows this pass prefills",
+                q.prefilled.unwrap_or(q.prompt_len)
+            ));
+            return Kept::default();
+        }
+        if !self.tree.as_ref().unwrap().fits(at, retained) {
+            return Kept::default();
+        }
+        let clock = self.tree.as_mut().unwrap().tick();
+        let tailed = self.adds_tail(at);
+        let entry_kept = !self.page_only || tailed; // a page-only store keeps only a tail's entry
+        // a page past which the lookahead differs is another page
+        let tokens = &prompt[..np * page + self.rules.lookahead as usize];
+        let full = q.key_of(at as usize + self.rules.lookahead as usize);
+        let flagged = self.shared_keys.contains(&prompt_radix::shared_key(&full));
+        loop {
+            let mut last: Option<u32> = None;
+            let got = self
+                .tree
+                .as_ref()
+                .unwrap()
+                .held_prefix(q.key_of(tokens.len()), np, Some(path), &mut last);
+            // a page-only store: the path is the tree's already
+            if !entry_kept && got == np {
+                return Kept { held: r == 0, shared: whole };
+            }
+            let edge = if got < np {
+                None
+            } else if np == 0 {
+                Some(self.tree.as_ref().unwrap().root())
+            } else {
+                match last {
+                    Some(l) if self.tree.as_ref().unwrap().node_end(l) == at - r => Some(l),
+                    _ => None,
+                }
+            };
+            if let Some(n) = edge
+                && self.tree.as_mut().unwrap().take_state(n, r, full, flagged)
+            {
+                return Kept { held: true, shared: whole };
+            }
+            // every id the keep adds to the holds
+            let tail_ids = self.tail_ids(at);
+            let ids = {
+                let pages = book_pages(&mut self.pool);
+                let t = self.tree.as_ref().unwrap();
+                (np - got) * per + t.ids(at, retained, &pages) + tail_ids
+            };
+            let room = {
+                let t = self.tree.as_ref().unwrap();
+                t.held_pages() + ids <= self.limits.pages
+                    && (!entry_kept || t.snaps() < self.limits.snaps)
+            };
+            if room {
+                break;
+            }
+            if !self.evict_one(q.key_of(prompt.len()), None) {
+                self.tree.as_mut().unwrap().note_refused();
+                crate::prompt_cache_note::note(format_args!("kept nothing at {at} tokens: no room"));
+                return Kept { held: false, shared: got * per };
+            }
+        }
+        let node = {
+            let mut pages = book_pages(&mut self.pool);
+            self.tree
+                .as_mut()
+                .unwrap()
+                .insert(q.key_of(tokens.len()), &mine[..whole], path, &mut pages)
+        };
+        if !entry_kept {
+            self.tree.as_mut().unwrap().note_kept();
+            return Kept { held: r == 0, shared: whole };
+        }
+        let state = KeepState {
+            node,
+            owner,
+            at,
+            retained,
+            full,
+            r,
+            partial: &mine[whole..],
+            born: prompt.len() as u32,
+            used: clock,
+            last: prompt,
+            shared: flagged,
+            tailed,
+        };
+        let out = {
+            let mut pages = book_pages(&mut self.pool);
+            self.tree.as_mut().unwrap().keep_state(state, &mut pages)
+        };
+        match out {
+            Ok(()) => Kept { held: true, shared: whole },
+            Err(e) => self.fail(at, e, whole),
+        }
+    }
+
+    /// A failed keep: counted and logged; the stream keeps what it had.
+    ///
+    /// Upstream: `prompt_radix.zig:561  fn fail`.
+    fn fail(&mut self, at: u32, err: prompt_radix::RadixError, shared: usize) -> Kept {
+        if let Some(t) = self.tree.as_mut() {
+            t.note_failed();
+        }
+        crate::prompt_cache_note::note(format_args!(
+            "keeping {at} tokens failed ({err}); a later turn prefills them"
+        ));
+        Kept { held: false, shared }
+    }
+
     /// The entry `id`.
     ///
     /// Upstream: `store.zig:158  pub fn entry`.
@@ -1150,6 +1452,14 @@ impl<'a> Store<'a> {
         };
         Miss { reason, shared, resumed }
     }
+}
+
+/// The store's pool as the tree's page contract (a page's bytes from the
+/// layout).
+fn book_pages<'a>(pool: &'a mut crate::session_pool::Pool<'_>) -> prompt_radix::BookPages<'a> {
+    let world = pool.book.world;
+    let page_bytes = pool.layout.page_bytes(world);
+    prompt_radix::BookPages { book: &mut pool.book, page_bytes }
 }
 
 /// What the RAM tier and the park policy keep.

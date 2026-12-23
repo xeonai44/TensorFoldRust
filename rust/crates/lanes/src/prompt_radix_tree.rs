@@ -3,13 +3,16 @@
 //!
 //! Port of `zig/src/core/prompt_radix_tree.zig` (517 lines) and
 //! `prompt_radix_tail.zig`: the key layer, the tail and the node/entry
-//! records over the arena (ADR-072); the tree's walks follow.
+//! records over the arena (ADR-072), its walks, and the arena's removals and
+//! eviction; the `Radix` seam the session store drives it through is here
+//! too (ADR-074, ADR-075).
 
 use crate::cache_images::Identity;
-use crate::prompt_cache::{Counts, Pages};
+use crate::prompt_cache::{Counts, Pages, Snapshots};
 use crate::prompt_radix_parts::Holds;
-use crate::prompt_radix_why::Gone;
+use crate::prompt_radix_why::{Found, Gone, Hit};
 use crate::why::Reason;
+use tensorfold_core::prompt_radix::{KeepState, Radix, RadixError, Retained};
 
 /// A checkpoint's rows past its page edge: what it matches, and its partial
 /// page as one held copy a prefix group.
@@ -51,12 +54,12 @@ impl Tail {
 ///
 /// Upstream: `prompt_radix_tree.zig:47  pub const Entry`.
 #[derive(Default)]
-pub struct Entry<'a> {
+pub struct Entry {
     /// The family's legacy snapshot; None when it declares none (its state is
     /// in `parts`).
     pub saved: Option<crate::prompt_cache::Saved>,
     /// The checkpoint groups' pages (C3), each id named in the tree's `holds`.
-    pub parts: Vec<crate::prompt_radix_parts::Part<'a>>,
+    pub parts: Vec<crate::prompt_radix_parts::Part>,
     pub bytes: u64,
     /// The length of the prompt that kept it: a later turn's is longer.
     pub born: u32,
@@ -84,7 +87,7 @@ pub struct Entry<'a> {
 /// Upstream: `prompt_radix_tree.zig:95  pub const Node` (its `*Node` links are
 /// arena indices, ADR-072).
 #[derive(Default)]
-pub struct Node<'a> {
+pub struct Node {
     pub parent: Option<u32>,
     /// Tokens up to the end of this node.
     pub end: u32,
@@ -98,9 +101,9 @@ pub struct Node<'a> {
     /// The Ns its rows were computed under.
     pub ns: Ns,
     pub kids: Vec<u32>,
-    pub entry: Option<Entry<'a>>,
+    pub entry: Option<Entry>,
     /// Entries past its end inside the next page (C4), each with its tail.
-    pub tails: Vec<Entry<'a>>,
+    pub tails: Vec<Entry>,
     pub used: u64,
     /// A keep or a restore in progress here: no eviction or prune takes this
     /// node, its entry or its path.
@@ -108,27 +111,13 @@ pub struct Node<'a> {
 }
 
 
-/// What rows depend on beyond their key and images: a tree never shares a page
-/// between two of these.
+/// What rows depend on beyond their key and images, and what a walk matches
+/// (the words from the prompt's start, the images over them in prompt order,
+/// and their Ns).
 ///
-/// Upstream: `prompt_radix_tree.zig:19  pub const Ns`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Ns {
-    pub namespace: u64,
-    pub frame: u32,
-    pub salt: Option<u64>,
-}
-
-/// What a walk matches: the words from the prompt's start, the images over
-/// them in prompt order, and their Ns.
-///
-/// Upstream: `prompt_radix_tree.zig:22  pub const Key`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Key<'a> {
-    pub tokens: &'a [u32],
-    pub images: &'a [Identity],
-    pub ns: Ns,
-}
+/// Upstream: `prompt_radix_tree.zig:19  pub const Ns` and `:22  pub const Key`
+/// (in core's radix contract, since the session store names them too, ADR-074).
+pub use tensorfold_core::prompt_radix::{Key, Ns};
 
 /// The images whose rows overlap [lo, hi), of a list in prompt order.
 ///
@@ -161,7 +150,7 @@ pub fn same_images(x: &[Identity], y: &[Identity], lo: usize, hi: usize) -> bool
 /// holds, the counters and the removal history.
 ///
 /// Upstream: `prompt_radix_tree.zig:115  pub const Tree`.
-pub struct Tree<'a> {
+pub struct Tree {
     /// Tokens a page holds.
     pub page: usize,
     /// Prefix groups: page ids a logical page, page-major on each node
@@ -182,15 +171,15 @@ pub struct Tree<'a> {
     pub gone: Gone,
     pub removal_reason: Reason,
     /// The node arena and its free list.
-    pub nodes: Vec<Node<'a>>,
+    pub nodes: Vec<Node>,
     pub free_nodes: Vec<u32>,
 }
 
-impl<'a> Tree<'a> {
+impl Tree {
     /// A tree with its root and nothing else, over `family` and `pages`.
     ///
     /// Upstream: `prompt_radix_tree.zig:135  pub fn init`.
-    pub fn init(page: usize, ahead: usize, per: usize) -> Tree<'a> {
+    pub fn init(page: usize, ahead: usize, per: usize) -> Tree {
         let nodes = vec![Node::default()]; // the root
         Tree {
             page,
@@ -308,12 +297,11 @@ impl<'a> Tree<'a> {
                 let own_pages = mine[pi * self.per..].to_vec();
                 let own_images = overlapping(k.images, pi * self.page, k.tokens.len()).to_vec();
                 let end = (np * self.page) as u32;
-                let leaf = self.nodes.len() as u32;
                 // before the leaf is linked: what follows cannot fail
                 self.holds
                     .reserve(own_pages.len())
                     .expect("the holds reserve before linking");
-                self.nodes.push(Node {
+                let leaf = self.alloc_node(Node {
                     parent: Some(node),
                     end,
                     tokens: own_tokens,
@@ -389,8 +377,7 @@ impl<'a> Tree<'a> {
         )
         .to_vec();
         let (used, ns) = (self.nodes[c as usize].used, self.nodes[c as usize].ns);
-        let up = self.nodes.len() as u32;
-        self.nodes.push(Node {
+        let up = self.alloc_node(Node {
             parent: Some(parent),
             end: cut,
             tokens: head_tokens,
@@ -454,6 +441,708 @@ impl<'a> Tree<'a> {
     pub fn have(&self, k: &Key<'_>) -> usize {
         let mut last: Option<u32> = None;
         self.held_prefix(k, (k.tokens.len().saturating_sub(self.ahead)) / self.page, None, &mut last)
+    }
+
+    /// A node index for `node`: one the arena freed, else the arena's end
+    /// (ADR-072's free list).
+    fn alloc_node(&mut self, node: Node) -> u32 {
+        if let Some(i) = self.free_nodes.pop() {
+            self.nodes[i as usize] = node;
+            i
+        } else {
+            self.nodes.push(node);
+            (self.nodes.len() - 1) as u32
+        }
+    }
+
+    /// Distinct pages the tree holds: what its page limit counts.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:176  pub fn heldPages`.
+    pub fn held_pages(&self) -> usize {
+        self.holds.count()
+    }
+
+    /// Every state and page the tree holds dropped, as on a new tree (between
+    /// passes: nothing pinned).
+    ///
+    /// Upstream: `prompt_radix_tree.zig:146  pub fn deinit` and `:152  pub fn clear`.
+    pub fn deinit(&mut self, pages: &mut dyn Pages, family: &mut dyn Snapshots) {
+        self.clear(pages, family);
+    }
+
+    /// Upstream: `prompt_radix_tree.zig:152  pub fn clear`.
+    pub fn clear(&mut self, pages: &mut dyn Pages, family: &mut dyn Snapshots) {
+        let r = self.root;
+        assert_eq!(self.nodes[r as usize].pins, 0, "nothing pinned between passes");
+        let before = self.removal_reason;
+        self.removal_reason = Reason::Cleared;
+        self.remember_clear(r);
+        self.removal_reason = before;
+        let kids = std::mem::take(&mut self.nodes[r as usize].kids);
+        for k in kids {
+            self.drop_node(k, pages, family);
+        }
+        if let Some(e) = self.nodes[r as usize].entry.take() {
+            self.drop_entry(e, pages, family);
+        }
+        let tails = std::mem::take(&mut self.nodes[r as usize].tails);
+        for e in tails {
+            self.drop_entry(e, pages, family);
+        }
+        self.counts.evicted += self.snaps as u64;
+        self.snaps = 0;
+    }
+
+    /// Each state a clear drops recorded before it goes.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:168  fn rememberClear`.
+    fn remember_clear(&mut self, n: u32) {
+        if self.nodes[n as usize].entry.is_some() {
+            self.removed(&Found { node: n, tail: None }, Reason::Cleared);
+        }
+        for i in 0..self.nodes[n as usize].tails.len() {
+            self.removed(&Found { node: n, tail: Some(i) }, Reason::Cleared);
+        }
+        if self.nodes[n as usize].parent.is_some() {
+            self.pruned(n);
+        }
+        let kids = self.nodes[n as usize].kids.clone();
+        for kid in kids {
+            self.remember_clear(kid);
+        }
+    }
+
+    /// Frees `n` and everything below it.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:180  fn drop`.
+    fn drop_node(&mut self, n: u32, pages: &mut dyn Pages, family: &mut dyn Snapshots) {
+        let kids = std::mem::take(&mut self.nodes[n as usize].kids);
+        for k in kids {
+            self.drop_node(k, pages, family);
+        }
+        if let Some(e) = self.nodes[n as usize].entry.take() {
+            self.drop_entry(e, pages, family);
+        }
+        let tails = std::mem::take(&mut self.nodes[n as usize].tails);
+        for e in tails {
+            self.drop_entry(e, pages, family);
+        }
+        let ids = std::mem::take(&mut self.nodes[n as usize].pages);
+        for id in ids {
+            self.holds.drop(pages, id);
+        }
+        self.nodes[n as usize] = Node::default();
+        self.free_nodes.push(n);
+    }
+
+    /// Whether `k` repeats every word `n` holds, under its Ns and with its
+    /// images (its parent's not checked).
+    ///
+    /// Upstream: `prompt_radix_tree.zig:199  pub fn repeats`.
+    pub fn repeats(&self, n: u32, k: &Key<'_>) -> bool {
+        let node = &self.nodes[n as usize];
+        let start = match node.parent {
+            Some(p) => self.nodes[p as usize].end as usize,
+            None => 0,
+        };
+        if node.ns != k.ns || k.tokens.len() < start + node.tokens.len() {
+            return false;
+        }
+        if node.tokens[..] != k.tokens[start..start + node.tokens.len()] {
+            return false;
+        }
+        same_images(&node.images, k.images, start, start + node.tokens.len())
+    }
+
+    /// The deepest node with a state at a resume point (`ok(end)`) that `k`
+    /// repeats up to `limit_at`.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:229  pub fn deepest`.
+    pub fn deepest(&self, k: &Key<'_>, limit_at: usize, ok: &dyn Fn(u32) -> bool) -> Option<u32> {
+        let mut node = self.root;
+        let mut at = 0usize;
+        let mut best: Option<u32> = None;
+        while at + self.page <= limit_at {
+            let Some(c) = self.child(node, k, at) else { break };
+            let p = self.common(c, k, at, (limit_at - at) / self.page);
+            if p < self.npages(c) {
+                break;
+            }
+            at += p * self.page;
+            node = c;
+            if self.nodes[c as usize].entry.is_some() && ok(self.nodes[c as usize].end) {
+                best = Some(c);
+            }
+        }
+        best
+    }
+
+    /// The deepest tail `k` repeats at a resume point at most `limit` rows in,
+    /// on the root or a node it repeats whole.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:245  pub fn deepestTail`.
+    pub fn deepest_tail(&self, k: &Key<'_>, limit: usize, ok: &dyn Fn(u32) -> bool) -> Option<Found> {
+        let mut node = self.root;
+        let mut at = 0usize;
+        let mut best: Option<Found> = None;
+        loop {
+            let end = self.nodes[node as usize].end;
+            for (i, e) in self.nodes[node as usize].tails.iter().enumerate() {
+                let Some(tl) = &e.tail else { continue };
+                let pos = end + tl.r;
+                if pos as usize > limit || !ok(pos) || !tl.matches(end as usize, k) {
+                    continue;
+                }
+                if best.is_none_or(|b| pos > b.at(self)) {
+                    best = Some(Found { node, tail: Some(i) });
+                }
+            }
+            if at + self.page > limit {
+                break;
+            }
+            let Some(c) = self.child(node, k, at) else { break };
+            if self.common(c, k, at, (limit - at) / self.page) < self.npages(c) {
+                break;
+            }
+            at = self.nodes[c as usize].end as usize;
+            node = c;
+        }
+        best
+    }
+
+    /// The deepest page edge `k` repeats up to `limit_at`, inside a node too:
+    /// where a page-only store resumes.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:265  pub fn deepestPage`.
+    pub fn deepest_page(&self, k: &Key<'_>, limit_at: usize, ok: &dyn Fn(u32) -> bool) -> Option<Hit> {
+        let mut node = self.root;
+        let mut at = 0usize;
+        let mut best: Option<Hit> = None;
+        while at + self.page <= limit_at {
+            let Some(c) = self.child(node, k, at) else { break };
+            let p = self.common(c, k, at, (limit_at - at) / self.page);
+            if p == 0 {
+                break;
+            }
+            let mut e = p; // the deepest of its matched page edges that is a resume point
+            while e > 0 && !ok((at + e * self.page) as u32) {
+                e -= 1;
+            }
+            if e > 0 {
+                best = Some(Hit { node: c, pages: e });
+            }
+            if p < self.npages(c) {
+                break;
+            }
+            at += p * self.page;
+            node = c;
+        }
+        best
+    }
+
+    /// The ids of the path to `h`, each held once more for the caller; the
+    /// nodes marked used.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:284  pub fn takeTo`.
+    pub fn take_to(&mut self, h: &Hit, adopt: &mut Vec<u32>, pages: &mut dyn Pages) {
+        let mut path: Vec<u32> = Vec::new();
+        let mut w = self.nodes[h.node as usize].parent;
+        while let Some(x) = w {
+            if self.nodes[x as usize].parent.is_some() {
+                path.push(x);
+            }
+            w = self.nodes[x as usize].parent;
+        }
+        adopt.reserve(h.at(self) as usize / self.page * self.per);
+        while let Some(x) = path.pop() {
+            let held = std::mem::take(&mut self.nodes[x as usize].pages);
+            self.hand(x, &held, adopt, pages);
+            self.nodes[x as usize].pages = held;
+        }
+        let held = self.nodes[h.node as usize].pages[..h.pages * self.per].to_vec();
+        self.hand(h.node, &held, adopt, pages);
+    }
+
+    /// An entry's snapshot, parts, tail and prompt go.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:408  fn dropEntry`.
+    fn drop_entry(&mut self, e: Entry, pages: &mut dyn Pages, family: &mut dyn Snapshots) {
+        if let Some(saved) = e.saved {
+            family.drop_saved(saved);
+        }
+        self.drop_parts(e.parts, pages);
+        if let Some(tl) = e.tail {
+            self.free_tail(tl, pages);
+        }
+    }
+
+    /// Parts made by a keep go back: each id's name in `holds`, then the
+    /// slices.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:416  pub fn dropParts`.
+    pub fn drop_parts(&mut self, ps: Vec<crate::prompt_radix_parts::Part>, pages: &mut dyn Pages) {
+        self.drop_each(&ps, pages);
+    }
+
+    /// Each part's ids go back; the caller frees the parts themselves.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:422  pub fn dropEach`.
+    pub fn drop_each(&mut self, ps: &[crate::prompt_radix_parts::Part], pages: &mut dyn Pages) {
+        for part in ps {
+            for id in &part.ids {
+                self.holds.drop(pages, *id);
+            }
+        }
+    }
+
+    /// Frees the state at `n`, and the nodes below nothing keeps.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:430  pub fn evict`.
+    pub fn evict(&mut self, n: u32, pages: &mut dyn Pages, family: &mut dyn Snapshots) {
+        if self.nodes[n as usize].entry.is_none() {
+            return;
+        }
+        assert_eq!(self.nodes[n as usize].pins, 0, "a keep or a restore in progress");
+        let reason = self.removal_reason;
+        self.removed(&Found { node: n, tail: None }, reason);
+        let e = self.nodes[n as usize].entry.take().expect("a state to evict");
+        self.drop_entry(e, pages, family);
+        self.snaps -= 1;
+        self.counts.evicted += 1;
+        self.prune(n, pages, family);
+    }
+
+    /// Frees the state `f` names, and the nodes below nothing keeps.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:442  pub fn evictAt`.
+    pub fn evict_at(&mut self, f: &Found, pages: &mut dyn Pages, family: &mut dyn Snapshots) {
+        let Some(i) = f.tail else {
+            return self.evict(f.node, pages, family);
+        };
+        assert_eq!(self.nodes[f.node as usize].pins, 0, "a keep or a restore in progress");
+        self.drop_tail(f.node, i, pages, family);
+        self.prune(f.node, pages, family);
+    }
+
+    /// `evict_at` under `reason` for its recording.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:448  pub fn evictAtReason`.
+    pub fn evict_at_reason(
+        &mut self,
+        f: &Found,
+        reason: Reason,
+        pages: &mut dyn Pages,
+        family: &mut dyn Snapshots,
+    ) {
+        let before = self.removal_reason;
+        self.removal_reason = reason;
+        self.evict_at(f, pages, family);
+        self.removal_reason = before;
+    }
+
+    /// Upstream: `prompt_radix_tree.zig:455  fn dropTail`.
+    fn drop_tail(&mut self, n: u32, i: usize, pages: &mut dyn Pages, family: &mut dyn Snapshots) {
+        let reason = self.removal_reason;
+        self.removed(&Found { node: n, tail: Some(i) }, reason);
+        let e = self.nodes[n as usize].tails.remove(i);
+        self.drop_entry(e, pages, family);
+        self.snaps -= 1;
+        self.counts.evicted += 1;
+    }
+
+    /// Removes `start` and its parents while they hold no state and have
+    /// nothing below them.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:463  pub fn prune`.
+    pub fn prune(&mut self, start: u32, pages: &mut dyn Pages, family: &mut dyn Snapshots) {
+        let mut n = start;
+        while let Some(parent) = self.nodes[n as usize].parent {
+            let node = &self.nodes[n as usize];
+            if !node.kids.is_empty() || node.entry.is_some() || !node.tails.is_empty() || node.pins > 0 {
+                return;
+            }
+            let slot = self.nodes[parent as usize]
+                .kids
+                .iter()
+                .position(|&x| x == n)
+                .expect("the child is linked");
+            self.pruned(n);
+            self.nodes[parent as usize].kids.swap_remove(slot);
+            self.drop_node(n, pages, family);
+            n = parent;
+        }
+    }
+
+    /// Whether nothing but the tree holds the pages of `n`.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:476  fn idle`.
+    fn idle(&self, n: u32, pages: &dyn Pages) -> bool {
+        self.nodes[n as usize]
+            .pages
+            .iter()
+            .all(|id| pages.holders(*id) == 1)
+    }
+
+    /// Whether leaf `a` is less valuable than `b`: never resumed before
+    /// resumed, then the less recently used.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:482  fn lessValuable`.
+    fn less_valuable(a: &Node, b: &Node) -> bool {
+        let hit_a = a.entry.as_ref().is_some_and(|e| e.hit);
+        let hit_b = b.entry.as_ref().is_some_and(|e| e.hit);
+        if hit_a != hit_b {
+            return !hit_a;
+        }
+        a.used < b.used
+    }
+
+    /// Upstream: `prompt_radix_tree.zig:489  fn weakestLeaf`.
+    fn weakest_leaf(&self, n: u32, best: &mut Option<u32>, pages: &dyn Pages) {
+        let node = &self.nodes[n as usize];
+        // the root is a leaf only for its tails
+        if (node.parent.is_some() || !node.tails.is_empty())
+            && node.kids.is_empty()
+            && node.pins == 0
+            && self.idle(n, pages)
+            && (best.is_none() || Self::less_valuable(node, &self.nodes[best.unwrap() as usize]))
+        {
+            *best = Some(n);
+        }
+        for &k in &node.kids {
+            self.weakest_leaf(k, best, pages);
+        }
+    }
+
+    /// Evicts the least valuable leaf nobody holds; false when there is none.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:496  pub fn evictLeaf`.
+    pub fn evict_leaf(&mut self, pages: &mut dyn Pages, family: &mut dyn Snapshots) -> bool {
+        let mut best: Option<u32> = None;
+        self.weakest_leaf(self.root, &mut best, pages);
+        let Some(n) = best else { return false };
+        while !self.nodes[n as usize].tails.is_empty() {
+            let i = self.nodes[n as usize].tails.len() - 1;
+            self.drop_tail(n, i, pages, family);
+        }
+        if self.nodes[n as usize].entry.is_some() {
+            self.evict(n, pages, family);
+        } else {
+            self.prune(n, pages, family);
+        }
+        true
+    }
+
+    /// Bytes the tree holds: its pages and its snapshots.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:506  pub fn held`.
+    pub fn held(&self, pages: &dyn Pages) -> u64 {
+        let mut n: u64 = self.held_pages() as u64 * pages.bytes();
+        sum(&self.nodes, self.root, &mut n);
+        n
+    }
+}
+
+/// Upstream: `prompt_radix_tree.zig:512  fn sum`.
+fn sum(nodes: &[Node], n: u32, out: &mut u64) {
+    let node = &nodes[n as usize];
+    if let Some(e) = &node.entry {
+        *out += e.bytes;
+    }
+    for e in &node.tails {
+        *out += e.bytes;
+    }
+    for &k in &node.kids {
+        sum(nodes, k, out);
+    }
+}
+
+/// The tree as the session store drives it (ADR-074): the tree beside the
+/// family, the part declaration and the legacy flag it takes at each walk.
+pub struct RadixTree {
+    pub tree: Tree,
+    pub family: Box<dyn Snapshots>,
+    pub decl: crate::prompt_radix_make::Decl,
+    /// A legacy snapshot beside the parts (the groups' flag).
+    pub legacy: bool,
+}
+
+impl RadixTree {
+    /// A tree over `family` and `decl`, its root and nothing else.
+    pub fn new(
+        family: Box<dyn Snapshots>,
+        decl: crate::prompt_radix_make::Decl,
+        page: usize,
+        ahead: usize,
+        per: usize,
+        legacy: bool,
+    ) -> RadixTree {
+        RadixTree { tree: Tree::init(page, ahead, per), family, decl, legacy }
+    }
+}
+
+/// The core page contract as the tree's page trait.
+struct PagesAdapter<'a>(&'a mut dyn tensorfold_core::prompt_radix::Pages);
+
+impl Pages for PagesAdapter<'_> {
+    fn bytes(&self) -> u64 {
+        self.0.bytes()
+    }
+    fn retain(&mut self, id: u32) {
+        self.0.retain(id);
+    }
+    fn release(&mut self, id: u32) {
+        self.0.release(id);
+    }
+    fn holders(&self, id: u32) -> u32 {
+        self.0.holders(id)
+    }
+    fn available(&self) -> usize {
+        self.0.available()
+    }
+    fn hold(&mut self, out: &mut [u32]) -> bool {
+        self.0.hold(out)
+    }
+}
+
+impl RadixTree {
+    /// The state-making half of a keep, the node pinned by the caller.
+    ///
+    /// Upstream: `prompt_radix.zig:524-551` (the tail, parts, snapshot, last
+    /// prompt and entry of `keepPartsInner`).
+    fn keep_state_pinned(
+        &mut self,
+        s: &KeepState<'_>,
+        pages: &mut dyn Pages,
+    ) -> Result<(), RadixError> {
+        let node = s.node;
+        let edge = self.tree.nodes[node as usize].end as usize;
+        if s.tailed {
+            self.tree.nodes[node as usize].tails.reserve(1);
+        }
+        let tl = if s.tailed {
+            let first = self.decl.specs.len() as u32;
+            let hooks = self.decl.hooks.as_mut().expect("tails need hooks");
+            match self
+                .tree
+                .make_tail(hooks.as_mut(), s.owner, first, &s.full, edge, s.r, s.partial, pages)
+            {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    return Err(match e {
+                        crate::prompt_radix_tail::TailError::NoCachePages => RadixError::NoCachePages,
+                        crate::prompt_radix_tail::TailError::Hook(e) => RadixError::Hook(e.to_string()),
+                    });
+                }
+            }
+        } else {
+            None
+        };
+        let made = match self.decl.make(&mut self.tree, pages, s.owner, s.at, s.retained) {
+            Ok(m) => m,
+            Err(e) => {
+                if let Some(t) = tl {
+                    self.tree.free_tail(t, pages);
+                }
+                return Err(match e {
+                    crate::prompt_radix_make::MakeError::NoCachePages => RadixError::NoCachePages,
+                    crate::prompt_radix_make::MakeError::Hook(e) => RadixError::Hook(e.to_string()),
+                });
+            }
+        };
+        let saved = if self.legacy {
+            match self.family.save(s.owner, s.at) {
+                Ok(sv) => Some(sv),
+                Err(_) => {
+                    self.tree.drop_parts(made, pages);
+                    if let Some(t) = tl {
+                        self.tree.free_tail(t, pages);
+                    }
+                    return Err(RadixError::Family);
+                }
+            }
+        } else {
+            None
+        };
+        let bytes = if self.legacy { self.family.bytes(s.at) } else { 0 };
+        let e = Entry {
+            saved,
+            parts: made,
+            bytes,
+            born: s.born,
+            used: s.used,
+            last: s.last.to_vec(),
+            shared: s.shared,
+            hit: false,
+            branched: false,
+            tail: tl,
+        };
+        if s.tailed {
+            self.tree.nodes[node as usize].tails.push(e);
+        } else {
+            self.tree.nodes[node as usize].entry = Some(e);
+        }
+        self.tree.snaps += 1;
+        self.tree.counts.kept += 1;
+        Ok(())
+    }
+}
+
+impl Radix for RadixTree {
+    fn page(&self) -> usize {
+        self.tree.page
+    }
+
+    fn per(&self) -> usize {
+        self.tree.per
+    }
+
+    fn root(&self) -> u32 {
+        self.tree.root
+    }
+
+    fn node_end(&self, n: u32) -> u32 {
+        self.tree.nodes[n as usize].end
+    }
+
+    fn held_pages(&self) -> usize {
+        self.tree.held_pages()
+    }
+
+    fn snaps(&self) -> usize {
+        self.tree.snaps
+    }
+
+    fn tick(&mut self) -> u64 {
+        self.tree.clock += 1;
+        self.tree.clock
+    }
+
+    fn note_refused(&mut self) {
+        self.tree.counts.refused += 1;
+    }
+
+    fn note_kept(&mut self) {
+        self.tree.counts.kept += 1;
+    }
+
+    fn note_failed(&mut self) {
+        self.tree.counts.failed += 1;
+    }
+
+    fn held_prefix(
+        &self,
+        k: Key<'_>,
+        np: usize,
+        path: Option<&mut [u32]>,
+        last: &mut Option<u32>,
+    ) -> usize {
+        self.tree.held_prefix(&k, np, path, last)
+    }
+
+    fn take_state(&mut self, node: u32, r: u32, k: Key<'_>, flagged: bool) -> bool {
+        let clock = self.tree.clock;
+        let end = self.tree.nodes[node as usize].end as usize;
+        let found = {
+            let n = &mut self.tree.nodes[node as usize];
+            if r == 0 {
+                n.entry.as_mut()
+            } else {
+                n.tails.iter_mut().find(|e| {
+                    e.tail.as_ref().is_some_and(|tl| tl.r == r && tl.matches(end, &k))
+                })
+            }
+        };
+        let Some(e) = found else { return false };
+        e.used = clock; // the same state again: no copy
+        e.shared = e.shared || flagged;
+        self.tree.touch(node);
+        true
+    }
+
+    fn insert(
+        &mut self,
+        k: Key<'_>,
+        mine: &[u32],
+        path: &mut [u32],
+        pages: &mut dyn tensorfold_core::prompt_radix::Pages,
+    ) -> u32 {
+        self.tree.insert(&k, mine, path, &mut PagesAdapter(pages))
+    }
+
+    fn fits(&self, at: u32, retained: &[Retained<'_>]) -> bool {
+        self.decl.fits(at, retained)
+    }
+
+    fn ids(
+        &self,
+        at: u32,
+        retained: &[Retained<'_>],
+        pages: &dyn tensorfold_core::prompt_radix::Pages,
+    ) -> usize {
+        let adapter = PagesAdapterRef(pages);
+        self.decl.ids(&self.tree, at, retained, &adapter)
+    }
+
+    fn prefix_group(&self) -> u32 {
+        self.decl.specs.len() as u32
+    }
+
+    fn keep_state(
+        &mut self,
+        s: KeepState<'_>,
+        pages: &mut dyn tensorfold_core::prompt_radix::Pages,
+    ) -> Result<(), RadixError> {
+        let node = s.node;
+        self.tree.nodes[node as usize].pins += 1; // the parts' holds may reclaim: not this node, nor its path
+        let mut adapter = PagesAdapter(pages);
+        let out = self.keep_state_pinned(&s, &mut adapter);
+        self.tree.nodes[node as usize].pins -= 1;
+        out
+    }
+
+    fn evict_leaf(&mut self, pages: &mut dyn tensorfold_core::prompt_radix::Pages) -> bool {
+        let mut adapter = PagesAdapter(pages);
+        self.tree.evict_leaf(&mut adapter, self.family.as_mut())
+    }
+
+    fn evict_victim(
+        &mut self,
+        k: Key<'_>,
+        skip: Option<u32>,
+        pages: &mut dyn tensorfold_core::prompt_radix::Pages,
+    ) -> bool {
+        let Some(f) = crate::prompt_radix_evict::victim(&self.tree, &k, skip) else {
+            return false;
+        };
+        let mut adapter = PagesAdapter(pages);
+        self.tree.evict_at(&f, &mut adapter, self.family.as_mut());
+        true
+    }
+
+    fn record_refused(&mut self, k: Key<'_>, n: usize, at: u32) {
+        self.tree.refused(&k, n, at);
+    }
+
+    fn deinit(&mut self, pages: &mut dyn tensorfold_core::prompt_radix::Pages) {
+        let mut adapter = PagesAdapter(pages);
+        self.tree.deinit(&mut adapter, self.family.as_mut());
+    }
+}
+
+/// The read-only core page contract as the tree's page trait.
+struct PagesAdapterRef<'a>(&'a dyn tensorfold_core::prompt_radix::Pages);
+
+impl Pages for PagesAdapterRef<'_> {
+    fn bytes(&self) -> u64 {
+        self.0.bytes()
+    }
+    fn retain(&mut self, _id: u32) {}
+    fn release(&mut self, _id: u32) {}
+    fn holders(&self, id: u32) -> u32 {
+        self.0.holders(id)
+    }
+    fn available(&self) -> usize {
+        self.0.available()
     }
 }
 #[cfg(test)]
@@ -663,4 +1352,212 @@ mod tests {
         assert_eq!(t.nodes[0].used, 1);
     }
 
+    /// Pages with holder counts and a free list, as a pool's are.
+    #[derive(Default)]
+    struct Pool {
+        refs: Vec<u32>,
+        free: Vec<u32>,
+    }
+
+    impl Pool {
+        fn new(n: usize) -> Pool {
+            Pool { refs: vec![0; n], free: (0..n as u32).rev().collect() }
+        }
+        fn take(&mut self) -> u32 {
+            let id = self.free.pop().unwrap();
+            self.refs[id as usize] += 1;
+            id
+        }
+    }
+
+    impl crate::prompt_cache::Pages for Pool {
+        fn bytes(&self) -> u64 {
+            10
+        }
+        fn retain(&mut self, id: u32) {
+            self.refs[id as usize] += 1;
+        }
+        fn release(&mut self, id: u32) {
+            self.refs[id as usize] -= 1;
+        }
+        fn holders(&self, id: u32) -> u32 {
+            self.refs[id as usize]
+        }
+        fn available(&self) -> usize {
+            self.free.len()
+        }
+        fn hold(&mut self, out: &mut [u32]) -> bool {
+            if self.free.len() < out.len() {
+                return false;
+            }
+            for o in out {
+                *o = self.free.pop().unwrap();
+                self.refs[*o as usize] = 1;
+            }
+            true
+        }
+    }
+
+    /// A family counting its live states.
+    #[derive(Default)]
+    struct Fam {
+        live: u32,
+    }
+
+    impl crate::prompt_cache::Snapshots for Fam {
+        fn bytes(&self, _at: u32) -> u64 {
+            1
+        }
+        fn save(
+            &mut self,
+            _owner: *mut core::ffi::c_void,
+            _at: u32,
+        ) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> {
+            self.live += 1;
+            Ok(Box::new(0u8))
+        }
+        fn restore(
+            &mut self,
+            _owner: *mut core::ffi::c_void,
+            _saved: &crate::prompt_cache::Saved,
+        ) -> Result<(), crate::prompt_cache::StoreError> {
+            Ok(())
+        }
+        fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) {
+            self.live -= 1;
+        }
+        fn saved_ptr(
+            _saved: &crate::prompt_cache::Saved,
+        ) -> *mut core::ffi::c_void
+        where
+            Self: Sized,
+        {
+            std::ptr::null_mut()
+        }
+    }
+
+    /// The tree's deepest entry, tail and page edge, each at a point its
+    /// predicate accepts.
+    #[test]
+    fn the_deepest_walks_stop_at_their_predicates() {
+        let mut t = Tree::init(4, 0, 1);
+        let mut pages = Pool::new(16);
+        let tokens: Vec<u32> = (0..24).collect();
+        let k = Key { tokens: &tokens, images: &[], ns: Ns::default() };
+        let mine = [pages.take(), pages.take(), pages.take()];
+        let mut path = [0u32; 3];
+        let leaf = t.insert(&k, &mine, &mut path, &mut pages);
+        t.nodes[leaf as usize].entry = Some(Entry::default());
+        // the state ends at 12: a multiple of 4 resumes, of 8 does not
+        assert_eq!(t.deepest(&k, 20, &|at| at % 4 == 0), Some(leaf));
+        assert_eq!(t.deepest(&k, 20, &|at| at % 8 == 0), None);
+        // a page edge inside the node
+        let hit = t.deepest_page(&k, 12, &|at| at % 8 == 0).unwrap();
+        assert_eq!((hit.node, hit.pages), (leaf, 2));
+        assert_eq!(hit.at(&t), 8);
+        assert!(t.deepest_page(&k, 4, &|at| at % 8 == 0).is_none());
+        // a tail two rows past the root's edge
+        t.nodes[0].tails.push(Entry {
+            tail: Some(Tail { r: 2, key: vec![0, 1], images: Vec::new(), ns: Ns::default(), ids: Vec::new() }),
+            ..Entry::default()
+        });
+        let f = t.deepest_tail(&k, 5, &|at| at % 2 == 0).unwrap();
+        assert_eq!(f.at(&t), 2);
+        assert!(t.deepest_tail(&k, 5, &|at| at % 3 == 0).is_none());
+    }
+
+    /// A leaf's state evicted and the node below nothing pruned back into the
+    /// arena's free list.
+    #[test]
+    fn evicting_a_leaf_frees_its_pages_state_and_node() {
+        let mut t = Tree::init(4, 0, 1);
+        let mut pages = Pool::new(16);
+        let mut fam = Fam::default();
+        let tokens: Vec<u32> = (0..8).collect();
+        let k = Key { tokens: &tokens, images: &[], ns: Ns::default() };
+        let mine = [pages.take(), pages.take()];
+        let mut path = [0u32; 2];
+        let leaf = t.insert(&k, &mine, &mut path, &mut pages);
+        // the stream lets its own holds go: the tree's remain
+        for id in mine {
+            pages.refs[id as usize] -= 1;
+        }
+        t.nodes[leaf as usize].entry = Some(Entry {
+            saved: Some(fam.save(std::ptr::null_mut(), 8).unwrap()),
+            ..Entry::default()
+        });
+        t.snaps = 1;
+        assert_eq!((t.snaps, t.held_pages(), fam.live), (1, 2, 1));
+        assert!(t.evict_leaf(&mut pages, &mut fam));
+        assert_eq!((t.snaps, t.held_pages(), fam.live), (0, 0, 0));
+        assert!(t.nodes[0].kids.is_empty());
+        assert_eq!(t.free_nodes, [leaf]);
+        // nothing left to evict
+        assert!(!t.evict_leaf(&mut pages, &mut fam));
+        for id in mine {
+            assert_eq!(pages.refs[id as usize], 0); // the tree's hold given back
+        }
+    }
+
+    /// A tail's make holds a page a prefix group and copies the partial rows;
+    /// free gives them back.
+    #[test]
+    fn a_tails_make_holds_and_copies_then_free_gives_back() {
+        #[derive(Default)]
+        struct Hooks {
+            copies: u32,
+            fenced: u32,
+        }
+        impl crate::prompt_radix_parts::PartHooks for Hooks {
+            fn bytes(&self, _group: u32, _at: u32) -> u64 {
+                0
+            }
+            fn copy(
+                &mut self,
+                _owner: *mut core::ffi::c_void,
+                _group: u32,
+                _at: u32,
+                _dst: crate::prompt_radix_parts::Part,
+            ) -> Result<(), crate::Error> {
+                Ok(())
+            }
+            fn restore(
+                &mut self,
+                _owner: *mut core::ffi::c_void,
+                _group: u32,
+                _src: crate::prompt_radix_parts::Part,
+            ) -> Result<(), crate::Error> {
+                Ok(())
+            }
+            fn copy_rows(
+                &mut self,
+                _owner: *mut core::ffi::c_void,
+                _group: u32,
+                _src: u32,
+                _dst: u32,
+                _rows: u32,
+            ) -> Result<(), crate::Error> {
+                self.copies += 1;
+                Ok(())
+            }
+            fn fence(&mut self, _owner: *mut core::ffi::c_void) {
+                self.fenced += 1;
+            }
+        }
+        let mut t = Tree::init(4, 0, 1);
+        let mut pages = Pool::new(8);
+        let mut hooks = Hooks::default();
+        let tokens: Vec<u32> = vec![1, 2, 3, 4, 5, 6];
+        let k = Key { tokens: &tokens, images: &[], ns: Ns::default() };
+        let partial = [pages.take()];
+        let tl = t
+            .make_tail(&mut hooks, std::ptr::null_mut(), 0, &k, 4, 2, &partial, &mut pages)
+            .unwrap();
+        assert_eq!((tl.r, tl.key.clone()), (2, vec![5, 6]));
+        assert_eq!(tl.ids.len(), 1);
+        assert_eq!((hooks.copies, hooks.fenced), (1, 1));
+        assert_eq!(t.holds.count(), 1);
+        t.free_tail(tl, &mut pages);
+        assert_eq!(t.holds.count(), 0);
+    }
 }

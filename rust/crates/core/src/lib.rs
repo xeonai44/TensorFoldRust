@@ -187,6 +187,7 @@ pub mod prompt_cache_repeat;
 pub mod prompt_rules;
 pub mod prompt_tail;
 pub mod prompt_cache_note;
+pub mod prompt_radix;
 pub mod qk_ref;
 pub mod qmmw_source;
 pub mod quant;
