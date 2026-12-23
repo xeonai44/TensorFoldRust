@@ -8970,3 +8970,7 @@ Gate: core 1106 / 0, workspace 3452 / 0, strict all-target clippy clean, check c
 ## Ported (Phase 3, two-thousand-and-seventy-third tranche of the synced census -- the restart reconcile)
 
 `sessions/store.zig`'s `reconcile` → `crates/core/src/session_store.rs`: the NVMe tier scanned on restart, each found file inserted from its base's anchor node (a delta without its base or a gone anchor refused) with its file flag and kind, and the store's clock advanced for each. A port-added walk parks two files, reopens the tier and reconciles both into a fresh store's index. `reconcileSplit` waits on the peer type.
+
+## Ported (Phase 3, two-thousand-and-seventy-fourth tranche of the synced census -- the store's find)
+
+`sessions/store.zig`'s `find` → `crates/core/src/session_store.rs`: the prompt's page digests, the index's lookup at any tier, the miss account kept on the store, and the hit (entry, RAM residency, position) -- the whole prompt a kept entry holds reporting ends-inside rather than resuming. A port-added walk covers a stored prefix, the exact prompt, another tag and a cold miss.
