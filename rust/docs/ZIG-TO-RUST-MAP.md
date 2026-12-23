@@ -9112,3 +9112,9 @@ Gate: lanes 234 / 0, core 1073 / 0, workspace 3497 / 0, strict all-target clippy
 `core/prompt_radix_bookkeeping.zig`'s `report` → `crates/core/src/session_store.rs` and `crates/core/src/prompt_radix.rs`: **`report`** -- one log line after a prompt pass with where it resumed, how many states it kept, the tree's states, pages and MiB against its limits, and the hit/miss/evict/refuse/fail counters (the disk's counts line waits on the disk's `Counts`). The seam gains **`counts`** returning **`RadixCounts`**. A port-added walk pins the counters after one hit and one miss and the report leaving them unchanged.
 
 Gate: lanes 235 / 0, core 1073 / 0, workspace 3498 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-ninety-ninth tranche of the synced census -- disk room and finishing copies)
+
+`core/prompt_radix.zig`'s `diskRoom` and `finish` → `crates/core/src/session_store.rs`: **`diskRoom`** (one saved-state slot made before a checked disk state is imported: entries evicted while the page-only flag is off and the snapshots are at the limit, false when nothing is left to evict) and **`finish`** (a resume's copies done: the part hooks fenced, then each source's hold released). The `Radix` seam gains **`finishCopies`**. Two port-added walks cover the room made or refused, and a finished copy giving its source's hold back.
+
+Gate: lanes 237 / 0, core 1073 / 0, workspace 3500 / 0, strict all-target clippy clean, check clean, doc clean.

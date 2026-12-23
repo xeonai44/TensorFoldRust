@@ -407,3 +407,22 @@ fn the_store_counts_its_hits_misses_and_kept_states() {
     s.report(32, 20, 1);
     assert_eq!(s.tree.as_ref().unwrap().counts(), c);
 }
+
+#[test]
+fn disk_room_evicts_a_snapshot_or_refuses() {
+    let (_f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 40, snaps: 1 });
+    let prompt = seq(24, 0);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    assert!(s.keep(&Query::of(&prompt), 20, std::ptr::null_mut(), &mine, &mut path).held);
+    // one state over the limit of one: it goes for the next
+    assert!(s.disk_room(&Query::of(&seq(24, 100))));
+    assert_eq!(counts(&s).0, 0);
+    // no room to make at all: the limit is zero and the tree is empty
+    s.limit(Limits { pages: 40, snaps: 0 });
+    assert!(!s.disk_room(&Query::of(&prompt)));
+    // a page-only store keeps no entries, so it needs no slot
+    s.page_only = true;
+    assert!(s.disk_room(&Query::of(&prompt)));
+}

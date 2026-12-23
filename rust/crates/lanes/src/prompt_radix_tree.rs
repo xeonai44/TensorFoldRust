@@ -1411,6 +1411,22 @@ impl Radix for RadixTree {
         self.tree.counts.hits += 1;
     }
 
+    fn finish_copies(
+        &mut self,
+        owner: *mut core::ffi::c_void,
+        copies: &[tensorfold_core::prompt_radix::Copy],
+        pages: &mut dyn tensorfold_core::prompt_radix::Pages,
+    ) {
+        if copies.is_empty() {
+            return;
+        }
+        let h = self.decl.hooks.as_mut().expect("copies need hooks");
+        h.fence(owner); // the stream's copies out of the sources complete first
+        for c in copies {
+            pages.release(c.src);
+        }
+    }
+
     fn deinit(&mut self, pages: &mut dyn tensorfold_core::prompt_radix::Pages) {
         let mut adapter = PagesAdapter(pages);
         self.tree.deinit(&mut adapter, self.family.as_mut());
@@ -1658,6 +1674,34 @@ mod tests {
         }
     }
 
+    impl tensorfold_core::prompt_radix::Pages for Pool {
+        fn bytes(&self) -> u64 {
+            10
+        }
+        fn retain(&mut self, id: u32) {
+            self.refs[id as usize] += 1;
+        }
+        fn release(&mut self, id: u32) {
+            self.refs[id as usize] -= 1;
+        }
+        fn holders(&self, id: u32) -> u32 {
+            self.refs[id as usize]
+        }
+        fn available(&self) -> usize {
+            self.free.len()
+        }
+        fn hold(&mut self, out: &mut [u32]) -> bool {
+            if self.free.len() < out.len() {
+                return false;
+            }
+            for o in out {
+                *o = self.free.pop().unwrap();
+                self.refs[*o as usize] = 1;
+            }
+            true
+        }
+    }
+
     impl crate::prompt_cache::Pages for Pool {
         fn bytes(&self) -> u64 {
             10
@@ -1785,6 +1829,56 @@ mod tests {
         for id in mine {
             assert_eq!(pages.refs[id as usize], 0); // the tree's hold given back
         }
+    }
+
+    /// A finished copy gives its source's hold back after the fence.
+    #[test]
+    fn finishing_a_copy_gives_its_sources_hold_back() {
+        struct Hooks;
+        impl crate::prompt_radix_parts::PartHooks for Hooks {
+            fn bytes(&self, _group: u32, _at: u32) -> u64 {
+                0
+            }
+            fn copy(
+                &mut self,
+                _owner: *mut core::ffi::c_void,
+                _group: u32,
+                _at: u32,
+                _dst: crate::prompt_radix_parts::Part,
+            ) -> Result<(), crate::Error> {
+                Ok(())
+            }
+            fn restore(
+                &mut self,
+                _owner: *mut core::ffi::c_void,
+                _group: u32,
+                _src: crate::prompt_radix_parts::Part,
+            ) -> Result<(), crate::Error> {
+                Ok(())
+            }
+            fn copy_rows(
+                &mut self,
+                _owner: *mut core::ffi::c_void,
+                _group: u32,
+                _src: u32,
+                _dst: u32,
+                _rows: u32,
+            ) -> Result<(), crate::Error> {
+                Ok(())
+            }
+            fn fence(&mut self, _owner: *mut core::ffi::c_void) {}
+        }
+        let decl = crate::prompt_radix_make::Decl {
+            specs: Vec::new(),
+            hooks: Some(Box::new(Hooks)),
+        };
+        let mut t = RadixTree::new(Box::new(Fam::default()), decl, 4, 0, 1, true);
+        let mut pages = Pool::new(4);
+        let id = pages.take();
+        assert_eq!(pages.refs[id as usize], 1);
+        let copy = tensorfold_core::prompt_radix::Copy { group: 0, index: 0, src: id, rows: 1 };
+        t.finish_copies(std::ptr::null_mut(), &[copy], &mut pages);
+        assert_eq!(pages.refs[id as usize], 0);
     }
 
     /// A tail's make holds a page a prefix group and copies the partial rows;
