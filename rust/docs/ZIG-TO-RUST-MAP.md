@@ -8962,3 +8962,7 @@ Gate: core 1106 / 0, workspace 3452 / 0, strict all-target clippy clean, check c
 ## Ported (Phase 3, two-thousand-and-seventy-first tranche of the synced census -- the delta park)
 
 `sessions/store.zig`'s delta base search inside the park → `crates/core/src/session_store.rs`: the entry's origin file, or its nearest ancestor whose first page starts before the pages the entry leads with, becomes the delta's base under the disk's `max_chain`, with the ids and family lists cut from its first page and the delta parks counted. The park walk now covers it (a later entry leading with an earlier file's page parks as its delta, the record's base set and first page one).
+
+## Ported (Phase 3, two-thousand-and-seventy-second tranche of the synced census -- the chat enforcement)
+
+`sessions/store.zig`'s `enforce` → `crates/core/src/session_store.rs`: idle leaf chats gathered in LRU order with their recency, then while past the chat or entry-only residency budget, each chat's leaf evicted and its members walked deepest first -- dropped, or parked under `park_prefixes` -- until the branch point, counting the chats evicted. A port-added walk covers a zero chat budget evicting one idle chat and no budget doing nothing.
