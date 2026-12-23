@@ -1045,3 +1045,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** The tree keeps its nodes and entries in arenas (`Vec<Node>`, `Vec<Entry>`) addressed by `u32` indices, exactly as the already-ported prefix index does (`session_prefix::Index`), with a free list for reuse. `parent`/`kids`/`Found.node`/`Hit.node` become indices; the page-table and manifest walks stay loop-for-loop upstream's. The page store stays the `PageStore` trait and the manifest stays `prompt_radix_parts`' records.
 
 **Consequences:** No unsafe and no pointer topology enters the tree; the cost is that an index is only valid while its arena lives, which the tree's ownership (one tree owns its arenas) makes a local invariant. The port follows upstream's field names with `u32` in place of the pointer.
+
+## ADR-073: The radix tree takes its page store and family as arguments
+
+**Context:** `prompt_radix_tree.zig` stores `pages: Pages` (a raw pointer and vtable) and `family: Snapshots` inside `Tree`, and `Store` owns both the page store and the tree. In Rust a `Tree` holding `&mut dyn Pages` while the `Store` also owns that page store is self-referential and cannot be expressed. The same knot already appeared in `Slot` (which upstream points at its `Pool`) and was solved by passing the pool's `Book` as an argument.
+
+**Decision:** The `Tree` keeps only its arena, manifest, holds, counters and removal history. Every walk that needs page ids or the family takes them as parameters (`&mut dyn Pages`, `&mut dyn Snapshots`); the `Store` passes its own at each call. The tree's walks keep upstream's loop-for-loop shape with the extra parameters.
+
+**Consequences:** No self-reference, no `Rc<RefCell<_>>` and no unsafe in the tree; the cost is longer signatures at each call site, which the Store's methods absorb. The `Tree` can then be a plain field of the `Store` beside the page store it borrows at call time.
