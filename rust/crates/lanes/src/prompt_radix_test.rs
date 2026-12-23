@@ -320,3 +320,39 @@ fn a_page_only_store_resumes_at_its_deepest_matched_page_edge() {
     assert_eq!(plan.from, 20);
     assert_eq!(adopt, mine);
 }
+
+#[test]
+fn forgetting_a_kept_state_evicts_it_as_expired() {
+    let (f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 40, snaps: 8 });
+    let prompt = seq(24, 0);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    assert!(s.keep(&Query::of(&prompt), 20, std::ptr::null_mut(), &mine, &mut path).held);
+    assert_eq!(f.live.get(), 1);
+    // a state found at another position is not the one
+    s.forget_prompt(&Query::of(&prompt), 16);
+    assert_eq!(f.live.get(), 1);
+    s.forget_prompt(&Query::of(&prompt), 20);
+    assert_eq!(f.live.get(), 0);
+    assert_eq!(counts(&s).0, 0);
+}
+
+#[test]
+fn reclaiming_evicts_idle_leaves_until_pages_are_free() {
+    let (f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 40, snaps: 8 });
+    let prompt = seq(24, 0);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    assert!(s.keep(&Query::of(&prompt), 20, std::ptr::null_mut(), &mine, &mut path).held);
+    // the stream lets go: the tree's holds are all
+    s.pool.book.drop(&mine).unwrap();
+    let available = s.pool.book.available() as usize;
+    assert_eq!(available, 59);
+    assert!(s.reclaim(available + 1));
+    assert_eq!(s.pool.book.available() as usize, 64);
+    assert_eq!(f.live.get(), 0);
+    // nothing left to give
+    assert!(!s.reclaim(65));
+}

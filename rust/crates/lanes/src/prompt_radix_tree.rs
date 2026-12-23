@@ -1159,6 +1159,15 @@ impl Radix for RadixTree {
         self.tree.refused(&k, n, at);
     }
 
+    fn evict_part_victim(&mut self, pages: &mut dyn tensorfold_core::prompt_radix::Pages) -> bool {
+        let mut adapter = PagesAdapter(pages);
+        let Some(f) = crate::prompt_radix_evict::part_victim(&self.tree, &adapter) else {
+            return false;
+        };
+        self.tree.evict_at(&f, &mut adapter, self.family.as_mut());
+        true
+    }
+
     fn diagnose(&self, q: &Query<'_>, from: u32, rules: Rules, tails: bool, on: bool) -> crate::why::Why {
         crate::prompt_radix_why::diagnose(&self.tree, q, from, rules, tails, on)
     }

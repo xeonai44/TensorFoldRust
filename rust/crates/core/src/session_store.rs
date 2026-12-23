@@ -1484,6 +1484,53 @@ impl<'a> Store<'a> {
         })
     }
 
+    /// A kept state a peer could not resume goes, so later prompts do not ask
+    /// for it again.
+    ///
+    /// Upstream: `prompt_radix.zig:401  pub fn forget`.
+    pub fn forget_prompt(&mut self, q: &Query<'_>, at: u32) {
+        let n = q.key.len().min(at as usize + self.past() as usize);
+        let cut = Query { key: &q.key[..n], prompt_len: n as u32, ..*q };
+        let Some(f) = self.find_prompt(&cut) else { return };
+        if f.at != at {
+            return;
+        }
+        let mut pages = book_pages(&mut self.pool);
+        if let Some(t) = self.tree.as_mut() {
+            // a failed state: counted, then evicted as expired
+            t.resume(f, cut.key, false, &mut pages);
+        }
+    }
+
+    /// Evicts until `want` pool pages are free and not promised; false when
+    /// the tree cannot give that many.
+    ///
+    /// Upstream: `prompt_radix.zig:568  pub fn reclaim`.
+    pub fn reclaim(&mut self, want: usize) -> bool {
+        // the tier's pressure waits on prompt_page_disk.zig
+        let parts = self.tree.as_ref().is_some_and(|t| t.prefix_group() > 0) || self.tails;
+        if parts {
+            loop {
+                if self.pool.book.available() as usize >= want {
+                    break;
+                }
+                let mut pages = book_pages(&mut self.pool);
+                let Some(t) = self.tree.as_mut() else { break };
+                if !t.evict_part_victim(&mut pages) {
+                    break;
+                }
+            }
+        }
+        loop {
+            if self.pool.book.available() as usize >= want {
+                return true;
+            }
+            if !self.evict_leaf() {
+                return false;
+            }
+        }
+    }
+
     /// Whether a keep at `at` adds a tail: off a page edge, where the store
     /// keeps entries.
     ///
