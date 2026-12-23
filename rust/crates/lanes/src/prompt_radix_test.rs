@@ -20,6 +20,7 @@ const FAMS: [Family<'static>; 0] = [];
 struct Fake {
     live: Rc<Cell<u32>>,
     fail_save: Rc<Cell<bool>>,
+    fail_restore: Rc<Cell<bool>>,
 }
 
 struct State {
@@ -47,6 +48,9 @@ impl Snapshots for Fake {
         _owner: *mut core::ffi::c_void,
         _saved: &Saved,
     ) -> Result<(), StoreError> {
+        if self.fail_restore.get() {
+            return Err(StoreError::CopyFailed);
+        }
         Ok(())
     }
     fn drop_saved(&mut self, _saved: Saved) {
@@ -226,4 +230,93 @@ fn a_lookup_is_diagnosed_from_the_shared_prefix_and_the_removal_history() {
     assert!(s.keep(&Query::of(&other), 20, std::ptr::null_mut(), &other_mine, &mut other_path).held);
     let d = s.diagnose(&Query::of(&longer), 0);
     assert_eq!((d.reason, d.shared), (Reason::Evicted, 20));
+}
+
+#[test]
+fn a_stored_prompt_is_found_only_with_a_token_past_its_state() {
+    let (_f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 40, snaps: 8 });
+    let prompt = seq(24, 0);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    assert!(s.keep(&Query::of(&prompt), 20, std::ptr::null_mut(), &mine, &mut path).held);
+    // its lookahead, the one token to prefill
+    assert_eq!(s.find_prompt(&Query::of(&seq(21, 0))).unwrap().at, 20);
+    // no token past the state: nothing to resume
+    assert!(s.find_prompt(&Query::of(&seq(20, 0))).is_none());
+    // a prompt parting below it matches no state
+    let mut edited = seq(21, 0);
+    edited[9] = 999;
+    assert!(s.find_prompt(&Query::of(&edited)).is_none());
+}
+
+#[test]
+fn marks_are_the_history_stable_prefix_blocks_and_last_page() {
+    let (_f, s) = store(4, 64, Rules { page: 4, min_gap: 8, min_prompt: 0, tail: true, ..Rules::default() });
+    let prompt = seq(48, 0);
+    let mut prev = seq(30, 0);
+    prev[28] = 77;
+    // history 41 floors to 40, the prefix shared with the last prompt ends at 28, a block at 12, the last page at 44
+    assert_eq!(s.marks(&Query::of(&prompt), 0, 41, &[12], &prev), [12, 28, 40]);
+    assert_eq!(s.marks(&Query::of(&prompt), 28, 41, &[12], &prev), [40]);
+    assert_eq!(s.marks(&Query::of(&prompt), 0, 0, &[], &[]), [44]); // no history: the last page
+    assert_eq!(s.marks(&Query::of(&prompt), 0, 41, &[36], &[]), [40]); // a block next to the history
+}
+
+#[test]
+fn a_begin_resumes_a_kept_state_and_hands_out_its_pages() {
+    let (_f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 40, snaps: 8 });
+    let prompt = seq(24, 0);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    assert!(s.keep(&Query::of(&prompt), 20, std::ptr::null_mut(), &mine, &mut path).held);
+    // a longer prompt resumes the state and adopts its pages
+    let longer = seq(32, 0);
+    let mut adopt = Vec::new();
+    let plan = s.begin(&Query::of(&longer), 28, &[], std::ptr::null_mut(), &mut adopt).unwrap();
+    assert_eq!(plan.from, 20);
+    assert_eq!(adopt, mine);
+    assert_eq!(plan.marks, [28]);
+    // a cold prompt resumes nothing
+    let mut adopt = Vec::new();
+    let plan = s.begin(&Query::of(&seq(32, 500)), 28, &[], std::ptr::null_mut(), &mut adopt).unwrap();
+    assert_eq!(plan.from, 0);
+    assert!(adopt.is_empty());
+    // the store's counters name the hit and the miss
+    assert_eq!(counts(&s).0, 1);
+}
+
+#[test]
+fn a_failed_restore_drops_the_state_and_prefills_from_the_start() {
+    let (f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 40, snaps: 8 });
+    let prompt = seq(24, 0);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    assert!(s.keep(&Query::of(&prompt), 20, std::ptr::null_mut(), &mine, &mut path).held);
+    f.fail_restore.set(true);
+    let mut adopt = Vec::new();
+    let plan = s.begin(&Query::of(&seq(30, 0)), 24, &[], std::ptr::null_mut(), &mut adopt).unwrap();
+    assert_eq!(plan.from, 0);
+    assert_eq!(counts(&s).0, 0); // the entry went
+    assert_eq!(f.live.get(), 0);
+}
+
+#[test]
+fn a_page_only_store_resumes_at_its_deepest_matched_page_edge() {
+    let (_f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.page_only = true;
+    s.limit(Limits { pages: 40, snaps: 8 });
+    let prompt = seq(24, 0);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    // a page-only store keeps no entry, only the path
+    let kept = s.keep(&Query::of(&prompt), 20, std::ptr::null_mut(), &mine, &mut path);
+    assert!(kept.held);
+    assert_eq!(counts(&s).0, 0);
+    let mut adopt = Vec::new();
+    let plan = s.begin(&Query::of(&seq(32, 0)), 28, &[], std::ptr::null_mut(), &mut adopt).unwrap();
+    assert_eq!(plan.from, 20);
+    assert_eq!(adopt, mine);
 }

@@ -158,6 +158,75 @@ pub struct Retained<'a> {
     pub ids: &'a [u32],
 }
 
+/// A matched state: a node's entry at its end, or one of its tails, and the
+/// tokens below it.
+///
+/// Upstream: `prompt_radix_tree.zig:70  pub const Found`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct State {
+    pub node: u32,
+    pub tail: Option<usize>,
+    pub at: u32,
+}
+
+/// A matched page position: `pages` logical pages into `node`, and the tokens
+/// below it.
+///
+/// Upstream: `prompt_radix_tree.zig:85  pub const Hit`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PageHit {
+    pub node: u32,
+    pub pages: usize,
+    pub at: u32,
+}
+
+/// A held page's rows [0, rows) into the stream's page `index` of `group`
+/// (parts first, then the prefix groups).
+///
+/// Upstream: `prompt_radix_parts.zig:44  pub const Copy`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Copy {
+    pub group: u32,
+    pub index: u32,
+    pub src: u32,
+    pub rows: u32,
+}
+
+/// A resumed checkpoint group's whole pages, held for the stream.
+///
+/// Upstream: `prompt_radix_parts.zig:41  Retained` as the plan's own copy.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeldPart {
+    pub base: u32,
+    pub ids: Vec<u32>,
+}
+
+/// Where a pass resumes and the marks it keeps states at.
+///
+/// Upstream: `prompt_radix.zig:64  pub const Plan`.
+#[derive(Clone, Debug, Default)]
+pub struct Plan {
+    pub from: u32,
+    pub why: crate::why::Why,
+    /// The marks kept, sorted.
+    pub marks: Vec<u32>,
+    /// Each retained group's whole pages, held once for the stream.
+    pub parts: Vec<HeldPart>,
+    /// Partial pages to copy into the stream's promise.
+    pub copies: Vec<Copy>,
+}
+
+/// What a resumed state handed the stream: where it comes from, its retained
+/// parts and its copies.
+///
+/// Upstream: `prompt_radix.zig:293  fn hand`.
+#[derive(Clone, Debug, Default)]
+pub struct Handed {
+    pub from: u32,
+    pub parts: Vec<HeldPart>,
+    pub copies: Vec<Copy>,
+}
+
 /// What a keep reports: whether the mark holds a state, and how many leading
 /// ids the stream swaps for the store's.
 ///
@@ -311,6 +380,18 @@ pub trait Radix {
     fn note_kept(&mut self);
     /// One failed keep counted.
     fn note_failed(&mut self);
+    /// The deepest node with a state at a resume point (`ok`) that `k`
+    /// repeats up to `limit_at`.
+    fn deepest(&self, k: Key<'_>, limit_at: usize, ok: &dyn Fn(u32) -> bool) -> Option<u32>;
+    /// The deepest tail `k` repeats at a resume point at most `limit` rows in.
+    fn deepest_tail(&self, k: Key<'_>, limit: usize, ok: &dyn Fn(u32) -> bool) -> Option<State>;
+    /// The deepest page edge `k` repeats up to `limit_at`, inside a node too.
+    fn deepest_page(&self, k: Key<'_>, limit_at: usize, ok: &dyn Fn(u32) -> bool) -> Option<PageHit>;
+    /// Pages of `k` (whole pages, then `ahead` words) the tree holds from the
+    /// start.
+    fn have(&self, k: Key<'_>) -> usize;
+    /// Ids a keep at `at` adds that a plan knows before the keep.
+    fn plan_ids(&self, at: u32, pages: &dyn Pages) -> usize;
     /// The longest held page prefix, its ids into `path`; the deepest node.
     fn held_prefix(
         &self,
@@ -341,6 +422,27 @@ pub trait Radix {
     /// The account of a lookup that resumed at `from`: the longest shared
     /// prefix and why it resumed no deeper.
     fn diagnose(&self, q: &Query<'_>, from: u32, rules: Rules, tails: bool, on: bool) -> crate::why::Why;
+    /// The last prompt of the state's entry.
+    fn entry_last(&self, state: State) -> &[u32];
+    /// A node pinned while a restore or a keep works on it.
+    fn pin(&mut self, node: u32);
+    fn unpin(&mut self, node: u32);
+    /// The ids of the path to `h`, each held once more for the caller.
+    fn take_to(&mut self, h: PageHit, adopt: &mut Vec<u32>, pages: &mut dyn Pages);
+    /// The state's snapshot and parts restored into `owner`, the node pinned.
+    fn restore(&mut self, state: State, owner: *mut c_void) -> Result<(), RadixError>;
+    /// The state's path adopted and its retained parts and copies handed out.
+    fn hand(
+        &mut self,
+        state: State,
+        adopt: &mut Vec<u32>,
+        pages: &mut dyn Pages,
+    ) -> Result<Handed, RadixError>;
+    /// The state resumed (or its restore failed and it was dropped).
+    fn resume(&mut self, state: State, prompt: &[u32], ok: bool, pages: &mut dyn Pages);
+    /// One miss and one hit counted.
+    fn note_miss(&mut self);
+    fn note_hit(&mut self);
     /// Every state and page given back (the store's own deinit).
     fn deinit(&mut self, pages: &mut dyn Pages);
 }

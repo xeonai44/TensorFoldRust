@@ -7,6 +7,7 @@
 use crate::prompt_cache::Pages;
 use crate::prompt_radix_parts::PartHooks;
 use crate::prompt_radix_tree::{overlapping, Key, Tail, Tree};
+use tensorfold_core::prompt_radix::Copy;
 
 /// Why a tail could not be made: the store had no pages, or a copy failed.
 #[derive(Debug)]
@@ -68,6 +69,24 @@ impl Tree {
         }
         hooks.fence(owner); // the copies are the checkpoint's from now on
         Ok(Tail { r, key, images, ns: k.ns, ids })
+    }
+
+    /// A resume's tail copies into `out`, one a prefix group, to page `index`;
+    /// each source held for the stream to finish.
+    ///
+    /// Upstream: `prompt_radix_tail.zig:63  pub fn handOut`.
+    pub fn hand_out_tail(
+        &mut self,
+        tl: &Tail,
+        first: u32,
+        index: u32,
+        out: &mut [Copy],
+        pages: &mut dyn Pages,
+    ) {
+        for (g, (id, c)) in tl.ids.iter().zip(out).enumerate() {
+            pages.retain(*id);
+            *c = Copy { group: first + g as u32, index, src: *id, rows: tl.r };
+        }
     }
 
     /// The tail's pages back to the tree's holds, and its slices freed.

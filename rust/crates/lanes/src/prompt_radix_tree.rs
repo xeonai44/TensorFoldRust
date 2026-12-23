@@ -12,7 +12,7 @@ use crate::prompt_cache::{Counts, Pages, Snapshots};
 use crate::prompt_radix_parts::Holds;
 use crate::prompt_radix_why::{Found, Gone, Hit};
 use crate::why::Reason;
-use tensorfold_core::prompt_radix::{KeepState, Query, Radix, RadixError, Retained};
+use tensorfold_core::prompt_radix::{Handed, KeepState, PageHit, Query, Radix, RadixError, Retained, State};
 use tensorfold_core::prompt_rules::Rules;
 
 /// A checkpoint's rows past its page edge: what it matches, and its partial
@@ -986,6 +986,18 @@ impl RadixTree {
         self.tree.counts.kept += 1;
         Ok(())
     }
+
+    /// The entry's own parts and tail back after a hand-out read them.
+    fn put_state(&mut self, state: State, parts: Vec<crate::prompt_radix_parts::Part>, tail: Option<Tail>) {
+        let n = &mut self.tree.nodes[state.node as usize];
+        let e = match state.tail {
+            Some(i) => &mut n.tails[i],
+            None => n.entry.as_mut().expect("a found state has an entry"),
+        };
+        e.parts = parts;
+        e.tail = tail;
+    }
+
 }
 
 impl Radix for RadixTree {
@@ -1028,6 +1040,29 @@ impl Radix for RadixTree {
 
     fn note_failed(&mut self) {
         self.tree.counts.failed += 1;
+    }
+
+    fn deepest(&self, k: Key<'_>, limit_at: usize, ok: &dyn Fn(u32) -> bool) -> Option<u32> {
+        self.tree.deepest(&k, limit_at, ok)
+    }
+
+    fn deepest_tail(&self, k: Key<'_>, limit: usize, ok: &dyn Fn(u32) -> bool) -> Option<State> {
+        let f = self.tree.deepest_tail(&k, limit, ok)?;
+        Some(State { node: f.node, tail: f.tail, at: f.at(&self.tree) })
+    }
+
+    fn deepest_page(&self, k: Key<'_>, limit_at: usize, ok: &dyn Fn(u32) -> bool) -> Option<PageHit> {
+        let h = self.tree.deepest_page(&k, limit_at, ok)?;
+        Some(PageHit { node: h.node, pages: h.pages, at: h.at(&self.tree) })
+    }
+
+    fn have(&self, k: Key<'_>) -> usize {
+        self.tree.have(&k)
+    }
+
+    fn plan_ids(&self, at: u32, pages: &dyn tensorfold_core::prompt_radix::Pages) -> usize {
+        let adapter = PagesAdapterRef(pages);
+        self.decl.plan_ids(&self.tree, at, &adapter)
     }
 
     fn held_prefix(
@@ -1126,6 +1161,167 @@ impl Radix for RadixTree {
 
     fn diagnose(&self, q: &Query<'_>, from: u32, rules: Rules, tails: bool, on: bool) -> crate::why::Why {
         crate::prompt_radix_why::diagnose(&self.tree, q, from, rules, tails, on)
+    }
+
+    fn entry_last(&self, state: State) -> &[u32] {
+        let n = &self.tree.nodes[state.node as usize];
+        let e = match state.tail {
+            Some(i) => &n.tails[i],
+            None => n.entry.as_ref().expect("a found state has an entry"),
+        };
+        &e.last
+    }
+
+    fn pin(&mut self, node: u32) {
+        self.tree.nodes[node as usize].pins += 1;
+    }
+
+    fn unpin(&mut self, node: u32) {
+        self.tree.nodes[node as usize].pins -= 1;
+    }
+
+    fn take_to(
+        &mut self,
+        h: PageHit,
+        adopt: &mut Vec<u32>,
+        pages: &mut dyn tensorfold_core::prompt_radix::Pages,
+    ) {
+        let hit = Hit { node: h.node, pages: h.pages };
+        self.tree.take_to(&hit, adopt, &mut PagesAdapter(pages));
+    }
+
+    fn restore(&mut self, state: State, owner: *mut core::ffi::c_void) -> Result<(), RadixError> {
+        let node = state.node;
+        self.tree.nodes[node as usize].pins += 1; // reclaim cannot evict its own source
+        let saved_ok = {
+            let n = &self.tree.nodes[node as usize];
+            let e = match state.tail {
+                Some(i) => &n.tails[i],
+                None => n.entry.as_ref().expect("a found state has an entry"),
+            };
+            match &e.saved {
+                Some(saved) => self.family.restore(owner, saved).is_ok(),
+                None => true,
+            }
+        };
+        let parts = {
+            let n = &self.tree.nodes[node as usize];
+            let e = match state.tail {
+                Some(i) => &n.tails[i],
+                None => n.entry.as_ref().expect("a found state has an entry"),
+            };
+            if saved_ok {
+                self.decl.restore(owner, &e.parts)
+            } else {
+                Ok(())
+            }
+        };
+        self.tree.nodes[node as usize].pins -= 1;
+        if !saved_ok {
+            return Err(RadixError::Family);
+        }
+        parts.map_err(|e| RadixError::Hook(e.to_string()))
+    }
+
+    fn hand(
+        &mut self,
+        state: State,
+        adopt: &mut Vec<u32>,
+        pages: &mut dyn tensorfold_core::prompt_radix::Pages,
+    ) -> Result<Handed, RadixError> {
+        let mut adapter = PagesAdapter(pages);
+        let pages = &mut adapter;
+        let had = adopt.len();
+        self.tree.take(state.node, adopt, pages);
+        let mut out = Handed { from: state.at, ..Handed::default() };
+        let (parts, tail, tail_ids) = {
+            let n = &mut self.tree.nodes[state.node as usize];
+            let e = match state.tail {
+                Some(i) => &mut n.tails[i],
+                None => n.entry.as_mut().expect("a found state has an entry"),
+            };
+            let tail_ids = e.tail.as_ref().map_or(0, |t| t.ids.len());
+            (std::mem::take(&mut e.parts), e.tail.take(), tail_ids)
+        };
+        if parts.is_empty() && tail.is_none() {
+            return Ok(out);
+        }
+        let handed = self.decl.hand_out(state.at, &parts, tail_ids, pages);
+        match handed {
+            Ok((hparts, mut copies)) => {
+                if let Some(tl) = &tail {
+                    let first = self.decl.specs.len() as u32;
+                    let index = self.tree.nodes[state.node as usize].end / self.tree.page as u32;
+                    let start = copies.len() - tail_ids;
+                    self.tree.hand_out_tail(tl, first, index, &mut copies[start..], pages);
+                }
+                self.put_state(state, parts, tail);
+                out.parts = hparts;
+                out.copies = copies;
+                Ok(out)
+            }
+            Err(e) => {
+                self.put_state(state, parts, tail);
+                for id in &adopt[had..] {
+                    pages.release(*id);
+                }
+                adopt.truncate(had);
+                Err(match e {
+                    crate::prompt_radix_make::MakeError::NoCachePages => RadixError::NoCachePages,
+                    crate::prompt_radix_make::MakeError::Hook(e) => RadixError::Hook(e.to_string()),
+                })
+            }
+        }
+    }
+
+    fn resume(
+        &mut self,
+        state: State,
+        prompt: &[u32],
+        ok: bool,
+        pages: &mut dyn tensorfold_core::prompt_radix::Pages,
+    ) {
+        let node = state.node;
+        if !ok {
+            self.tree.counts.failed += 1;
+            let f = Found { node, tail: state.tail };
+            let mut adapter = PagesAdapter(pages);
+            self.tree
+                .evict_at_reason(&f, Reason::Expired, &mut adapter, self.family.as_mut());
+            return;
+        }
+        self.tree.clock += 1;
+        let clock = self.tree.clock;
+        let f = Found { node, tail: state.tail };
+        let born = {
+            let n = &self.tree.nodes[node as usize];
+            let e = match state.tail {
+                Some(i) => &n.tails[i],
+                None => n.entry.as_ref().expect("a found state has an entry"),
+            };
+            e.born
+        };
+        let superseded = crate::prompt_radix_evict::superseded_at(&self.tree, &f, born);
+        {
+            let n = &mut self.tree.nodes[node as usize];
+            let e = match state.tail {
+                Some(i) => &mut n.tails[i],
+                None => n.entry.as_mut().expect("a found state has an entry"),
+            };
+            e.used = clock; // it is now the prompt's
+            e.hit = true;
+            e.branched = e.branched || superseded;
+            e.last = prompt.to_vec();
+        }
+        self.tree.counts.hits += 1;
+    }
+
+    fn note_miss(&mut self) {
+        self.tree.counts.misses += 1;
+    }
+
+    fn note_hit(&mut self) {
+        self.tree.counts.hits += 1;
     }
 
     fn deinit(&mut self, pages: &mut dyn tensorfold_core::prompt_radix::Pages) {

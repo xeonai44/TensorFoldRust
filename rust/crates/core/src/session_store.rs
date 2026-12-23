@@ -4,7 +4,7 @@
 //! `store_miss.zig`: this is the index side; the disk, runner and pending jobs
 //! follow.
 
-use crate::prompt_radix::{self, Key, KeepState, Kept, Query, Radix, Retained};
+use crate::prompt_radix::{self, Handed, Key, KeepState, Kept, Plan, Query, Radix, RadixError, Retained, State};
 use crate::session_disk::{Blob, OwnedBlob, WriteSrc, NONE};
 use crate::session_pool::Origin;
 use crate::session_pagestore::PageStore;
@@ -142,6 +142,11 @@ fn pool_error(e: crate::session_pool::Error) -> crate::session_disk::Error {
 ///
 /// Upstream: `store.zig`'s `removed: [64]Gone`.
 pub const REMOVED: usize = 64;
+
+/// The tokens of recently planned shared cuts the store keeps hashed.
+///
+/// Upstream: `prompt_radix.zig:136  const SHARED_KEYS`.
+const SHARED_KEYS: usize = 64;
 
 
 /// Why a history read refused.
@@ -1099,6 +1104,384 @@ impl<'a> Store<'a> {
         }
         out.copy_from_slice(&ids[..pos]);
         Ok(())
+    }
+
+    /// Tokens a resume leaves past its state: the lookahead it read, and at
+    /// least one to prefill.
+    ///
+    /// Upstream: `prompt_radix.zig:202  fn past`.
+    fn past(&self) -> u32 {
+        self.rules.lookahead.max(1)
+    }
+
+    /// Where `q` may resume: a page edge on its chunk schedule (the tree's
+    /// walks take it).
+    ///
+    /// Upstream: `prompt_radix.zig:197  fn resumable`.
+    fn resumable<'q>(&'q self, q: &'q Query<'_>) -> impl Fn(u32) -> bool + 'q {
+        let rules = self.cuts();
+        move |at| prompt_radix::usable(rules, q, at)
+    }
+
+    /// Where a pass from `from` keeps states: the history, then min_gap apart
+    /// the stable prefix, blocks, last page.
+    ///
+    /// Upstream: `prompt_radix.zig:438  pub fn marks`.
+    pub fn marks(
+        &self,
+        q: &Query<'_>,
+        from: u32,
+        history_len: u32,
+        shared: &[u32],
+        previous: &[u32],
+    ) -> Vec<u32> {
+        let prompt = q.key;
+        if prompt.len() < self.rules.min_prompt as usize || prompt.len() < 2 {
+            return Vec::new();
+        }
+        let mut out: Vec<u32> = Vec::new();
+        let mut want: Vec<u32> = vec![history_len];
+        if !previous.is_empty() {
+            let stable = previous
+                .iter()
+                .zip(prompt)
+                .position(|(a, b)| a != b)
+                .unwrap_or(previous.len().min(prompt.len())) as u32;
+            if stable > 0 && stable < history_len && stable >= history_len / 2 {
+                want.push(stable);
+            }
+        }
+        want.extend_from_slice(shared);
+        if self.rules.tail && prompt.len() > self.past() as usize {
+            want.push(prompt.len() as u32 - self.past());
+        }
+        for (k, w) in want.iter().enumerate() {
+            // its chunk start on a page edge (any row with tails)
+            let Some(m) = prompt_radix::mark_at(self.cuts(), q, *w) else { continue };
+            if m <= from || m >= prompt.len() as u32 || m + self.rules.lookahead > prompt.len() as u32 {
+                continue;
+            }
+            if k > 0 {
+                // the history's mark always; the others only away from it, each other and the resume point
+                if m - from < self.rules.min_gap {
+                    continue;
+                }
+                let near = out
+                    .iter()
+                    .any(|o| (*o).max(m) - (*o).min(m) < self.rules.min_gap);
+                if near {
+                    continue;
+                }
+            }
+            if !out.contains(&m) {
+                out.push(m);
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// The ids a keep at `at` adds that a plan knows before the keep.
+    ///
+    /// Upstream: `prompt_radix.zig:427  s.decl.planIds` and `s.tailIds`.
+    fn planned_ids(&mut self, at: u32) -> usize {
+        let tail = self.tail_ids(at);
+        let pages = book_pages(&mut self.pool);
+        match self.tree.as_ref() {
+            Some(t) => t.plan_ids(at, &pages) + tail,
+            None => tail,
+        }
+    }
+
+    /// The marks whose state the limits can hold (a new list); the rest are
+    /// refused now.
+    ///
+    /// Upstream: `prompt_radix.zig:422  fn fitting`.
+    pub fn fitting(&mut self, q: &Query<'_>, marks: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        for &m in marks {
+            let ids = (m / self.rules.page) as usize * self.per() + self.planned_ids(m);
+            if ids <= self.limits.pages && (self.page_only || self.limits.snaps > 0) {
+                out.push(m);
+            } else {
+                if let Some(t) = self.tree.as_mut() {
+                    t.note_refused();
+                }
+                self.refused(q, m);
+                crate::prompt_cache_note::note(format_args!(
+                    "kept nothing at {m} tokens: {ids} pages pass the limit of {}",
+                    self.limits.pages
+                ));
+            }
+        }
+        out
+    }
+
+    /// Room for every state the pass keeps, made before it: the snapshots and
+    /// the new pages of its last mark.
+    ///
+    /// Upstream: `prompt_radix.zig:382  fn reserve`.
+    fn reserve(&mut self, q: &Query<'_>, from: Option<u32>, marks: &[u32]) {
+        let prompt = q.key;
+        let Some(&last) = marks.last() else { return };
+        let mut parts_ids: usize = 0; // each mark's parts and tail, as far as they are known before the keep
+        let mut entries: usize = 0;
+        for &m in marks {
+            parts_ids += self.planned_ids(m);
+            entries += usize::from(!self.page_only || self.adds_tail(m));
+        }
+        loop {
+            let (path_ids, held, snaps) = {
+                let t = self.tree.as_ref().unwrap();
+                let have = t.have(q.key_of((last + self.rules.lookahead) as usize)) as u32;
+                ((last / self.rules.page - have) as usize * t.per(), t.held_pages(), t.snaps())
+            };
+            let new = path_ids + parts_ids;
+            if held + new <= self.limits.pages && snaps + entries <= self.limits.snaps {
+                return;
+            }
+            if !self.evict_one(q.key_of(prompt.len()), from) {
+                return;
+            }
+        }
+    }
+
+    /// The shared cuts this pass keeps noted: their states serve other
+    /// conversations too.
+    ///
+    /// Upstream: `prompt_radix.zig:414  fn noteShared`.
+    fn note_shared(&mut self, key: Key<'_>) {
+        let k = prompt_radix::shared_key(&key);
+        if self.shared_keys.contains(&k) {
+            return;
+        }
+        if self.shared_keys.len() == SHARED_KEYS {
+            self.shared_keys.remove(0);
+        }
+        self.shared_keys.push(k);
+    }
+
+    /// The state's snapshot and parts restored into `owner`.
+    ///
+    /// Upstream: `prompt_radix.zig:346  fn restore`.
+    fn restore(&mut self, owner: *mut core::ffi::c_void, f: State) -> Result<(), RadixError> {
+        match self.tree.as_mut() {
+            Some(t) => t.restore(f, owner),
+            None => Ok(()),
+        }
+    }
+
+    /// The state's path adopted and its retained parts and copies handed out.
+    ///
+    /// Upstream: `prompt_radix.zig:293  fn hand`.
+    fn hand(&mut self, f: State, adopt: &mut Vec<u32>) -> Result<Handed, RadixError> {
+        let mut pages = book_pages(&mut self.pool);
+        match self.tree.as_mut() {
+            Some(t) => t.hand(f, adopt, &mut pages),
+            None => Ok(Handed::default()),
+        }
+    }
+
+    /// The state resumed, or its failed restore dropped.
+    ///
+    /// Upstream: `prompt_radix.zig:365  pub fn resumed`.
+    fn resumed(&mut self, f: State, prompt: &[u32], ok: bool) {
+        let mut pages = book_pages(&mut self.pool);
+        if let Some(t) = self.tree.as_mut() {
+            t.resume(f, prompt, ok, &mut pages);
+        }
+    }
+
+    /// The deepest state `q` resumes into `owner`, its pages into `adopt` (held
+    /// once more); plans marks.
+    ///
+    /// Upstream: `prompt_radix.zig:257  pub fn begin`.
+    ///
+    /// # Errors
+    /// The hand-out's refusal ([`RadixError`]).
+    pub fn begin(
+        &mut self,
+        q: &Query<'_>,
+        history_len: u32,
+        shared: &[u32],
+        owner: *mut core::ffi::c_void,
+        adopt: &mut Vec<u32>,
+    ) -> Result<Plan, RadixError> {
+        let prompt = q.key;
+        if !self.on() {
+            return Ok(Plan::default());
+        }
+        if !prompt_radix::keyed(q) {
+            // a key that does not name the prompt's rows one word each reuses and keeps nothing
+            if let Some(t) = self.tree.as_mut() {
+                t.note_miss();
+            }
+            crate::prompt_cache_note::note(format_args!(
+                "a key of {} words for a prompt of {}: nothing reused or kept",
+                q.key.len(),
+                q.prompt_len
+            ));
+            return Ok(Plan::default());
+        }
+        // the tier's restore before a lookup waits on prompt_page_disk.zig
+        if self.page_only {
+            return self.begin_pages(q, history_len, shared, owner, adopt);
+        }
+        let found = self.find_prompt(q);
+        let from = found.map_or(0, |f| f.at);
+        let account = self.diagnose(q, from);
+        if found.is_none() {
+            if let Some(t) = self.tree.as_mut() {
+                t.note_miss();
+            }
+        }
+        let planned = match found {
+            Some(f) => {
+                let last: Vec<u32> = self.tree.as_ref().unwrap().entry_last(f).to_vec();
+                self.marks(q, from, history_len, shared, &last)
+            }
+            None => self.marks(q, from, history_len, shared, &[]),
+        };
+        let marks = self.fitting(q, &planned);
+        for &w in shared {
+            // the shared cuts this pass keeps: their states serve other conversations too
+            let Some(cut) = prompt_radix::mark_at(self.cuts(), q, w) else { continue };
+            if marks.contains(&cut) {
+                let key = q.key_of((cut + self.rules.lookahead) as usize);
+                self.note_shared(key);
+            }
+        }
+        self.reserve(q, found.map(|f| f.node), &marks);
+        let mut out = Plan { marks, why: account, ..Plan::default() };
+        if let Some(f) = found {
+            let ok = match self.restore(owner, f) {
+                Ok(()) => true,
+                Err(e) => {
+                    crate::prompt_cache_note::note(format_args!(
+                        "restoring {} tokens failed ({e}); prefilling from the start",
+                        f.at
+                    ));
+                    false
+                }
+            };
+            if ok {
+                let h = self.hand(f, adopt)?;
+                out.from = h.from;
+                out.parts = h.parts;
+                out.copies = h.copies;
+            }
+            self.resumed(f, prompt, ok);
+        }
+        out.why = out.why.ended(out.from);
+        Ok(out)
+    }
+
+    /// `begin` for a store with no checkpoint: the deepest matched page edge,
+    /// its path adopted, nothing restored.
+    ///
+    /// Upstream: `prompt_radix.zig:312  fn beginPages`.
+    fn begin_pages(
+        &mut self,
+        q: &Query<'_>,
+        history_len: u32,
+        shared: &[u32],
+        _owner: *mut core::ffi::c_void,
+        adopt: &mut Vec<u32>,
+    ) -> Result<Plan, RadixError> {
+        let prompt = q.key;
+        let limit_at = if prompt.len() < self.past() as usize + 1 {
+            0
+        } else {
+            (prompt.len() as u32 - self.past()) / self.rules.page * self.rules.page
+        };
+        let hit = if limit_at == 0 {
+            None
+        } else {
+            let ok = self.resumable(q);
+            self.tree
+                .as_ref()
+                .unwrap()
+                .deepest_page(q.key_of(prompt.len()), limit_at as usize, &ok)
+        };
+        let mut from: u32 = hit.map_or(0, |h| h.at);
+        // a tail past the deepest edge: it is an entry, so it resumes as one
+        let tail: Option<State> = if self.tails { self.find_prompt(q) } else { None }; // a page-only store's entries are tails
+        let deeper = tail.is_some_and(|f| f.at > from);
+        if let Some(f) = tail
+            && deeper
+        {
+            from = f.at;
+        }
+        let account = self.diagnose(q, from);
+        let planned = match tail {
+            Some(f) if deeper => {
+                let last: Vec<u32> = self.tree.as_ref().unwrap().entry_last(f).to_vec();
+                self.marks(q, from, history_len, shared, &last)
+            }
+            _ => self.marks(q, from, history_len, shared, &[]),
+        };
+        let marks = self.fitting(q, &planned);
+        let pin: Option<u32> = if deeper { tail.map(|f| f.node) } else { hit.map(|h| h.node) };
+        if let Some(n) = pin {
+            // the room made for the marks never prunes the path this pass resumes
+            self.tree.as_mut().unwrap().pin(n);
+        }
+        self.reserve(q, pin, &marks);
+        if let Some(n) = pin {
+            self.tree.as_mut().unwrap().unpin(n);
+        }
+        let mut out = Plan { marks, why: account, ..Plan::default() };
+        if deeper {
+            let f = tail.unwrap();
+            let h = self.hand(f, adopt)?;
+            out.from = h.from;
+            out.parts = h.parts;
+            out.copies = h.copies;
+            self.resumed(f, prompt, true);
+            return Ok(out);
+        }
+        let Some(h) = hit else {
+            if let Some(t) = self.tree.as_mut() {
+                t.note_miss();
+            }
+            return Ok(out);
+        };
+        {
+            let mut pages = book_pages(&mut self.pool);
+            self.tree.as_mut().unwrap().take_to(h, adopt, &mut pages);
+        }
+        if let Some(t) = self.tree.as_mut() {
+            t.note_hit();
+        }
+        out.from = from;
+        Ok(out)
+    }
+
+    /// The deepest state (an end or a tail) `q` resumes exactly: its words and
+    /// lookahead a prefix, a token left.
+    ///
+    /// Upstream: `prompt_radix.zig:245  pub fn find` (the index-side `find`
+    /// above is `sessions/store.zig:163`, another store).
+    pub fn find_prompt(&self, q: &Query<'_>) -> Option<prompt_radix::State> {
+        let prompt = q.key;
+        if !self.on() || prompt.len() < self.past() as usize + 1 {
+            return None;
+        }
+        let t = self.tree.as_ref()?;
+        let k = q.key_of(prompt.len());
+        let limit_at = prompt.len() as u32 - self.past();
+        let ok = self.resumable(q);
+        let end = t
+            .deepest(k, (limit_at / self.rules.page * self.rules.page) as usize, &ok)
+            .map(|n| prompt_radix::State { node: n, tail: None, at: t.node_end(n) });
+        if !self.tails {
+            return end;
+        }
+        let tail = t.deepest_tail(k, limit_at as usize, &ok)?;
+        Some(match end {
+            Some(e) if e.at >= tail.at => e,
+            _ => tail,
+        })
     }
 
     /// Whether a keep at `at` adds a tail: off a page edge, where the store
