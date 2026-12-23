@@ -490,7 +490,7 @@ impl<F: Snapshots> Store<F> {
 
     /// Whether a state at `at` may start or end a prompt pass: anywhere, or
     /// a chunk start for planned families. Upstream: `usable`.
-    fn usable(&self, at: u32, starts: &[u32]) -> bool {
+    pub(crate) fn usable(&self, at: u32, starts: &[u32]) -> bool {
         at > 0 && (!self.rules.planned || self.start_at(starts, at) == at)
     }
 

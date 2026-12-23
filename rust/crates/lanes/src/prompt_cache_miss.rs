@@ -5,6 +5,9 @@
 //! the miss's facts and the fixed ring. The read-only `derive` follows once the
 //! store keeps the position index, the ring and its image frame.
 
+use crate::cache_modes::{self, Span};
+use crate::prompt_cache::{Snapshots, Store};
+use crate::stream::Image;
 use tensorfold_core::wyhash::Wyhash;
 
 /// The cause codes the issue names; `None` = nothing further was available to
@@ -140,9 +143,180 @@ impl Ring {
     }
 }
 
+/// The message index at `at`: the request's message starts already
+/// consumed.
+///
+/// Upstream: `prompt_cache_miss.zig:71  fn messageAt`.
+fn message_at(starts: &[u32], at: u32) -> u32 {
+    let mut n: u32 = 0;
+    for st in starts {
+        if *st <= at {
+            n += 1;
+        } else {
+            break;
+        }
+    }
+    n
+}
+
+/// The last user message's start: before it, a change is the request's
+/// prompt; after, the reply's rendering changed.
+///
+/// Upstream: `prompt_cache_miss.zig:162  fn lastUserStart`.
+fn last_user_start(starts: &[u32], prompt_len: usize) -> u32 {
+    starts.last().copied().unwrap_or(prompt_len as u32)
+}
+
+/// How many words two runs share from the start.
+fn shared_words(a: &[u32], b: &[u32]) -> usize {
+    a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()))
+}
+
+impl<F: Snapshots> Store<F> {
+    /// The miss (or the further-resume stop) for this lookup, derived
+    /// read-only: the longest kept state on the prompt's path and the first
+    /// check it fails, then the removed states the ring remembers.
+    ///
+    /// Upstream: `prompt_cache_miss.zig:80  pub fn derive` (the store's image
+    /// query is an argument here).
+    pub fn derive_miss(
+        &self,
+        prompt: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+        hit: Option<u64>,
+        images: &[Image<'_>],
+        frame: u32,
+    ) -> Miss {
+        if prompt.len() < self.rules.min_prompt as usize {
+            return Miss { reason: Reason::TooShort, ..Miss::default() };
+        }
+        let resumed: u32 = hit.map_or(0, |id| self.entry(id).at); // the entry the store chose to restore
+        // The longest kept state on this prompt's path, and the first check it fails (find's skips, in words).
+        let mut n: u32 = 0;
+        let mut cause: Option<Reason> = None;
+        let (mut at, mut kept, mut request) = (0u32, 0u32, 0u32);
+        for id in &self.by_position {
+            let e = self.entry(*id); // longest first, as find walks them
+            if e.expired {
+                let common = e.tokens.len().min(prompt.len());
+                if common == 0 {
+                    continue;
+                }
+                if e.tokens[..common] == prompt[..common] {
+                    if cause.is_none() {
+                        cause = Some(Reason::Expired);
+                        n = common as u32;
+                    }
+                    continue;
+                }
+                // A divergent expired prefix is a changed prompt or reply, not an exact match that expired.
+            }
+            if e.at as usize >= prompt.len()
+                && e.tokens.starts_with(&prompt[..prompt.len().min(e.tokens.len())])
+            {
+                // the request ends inside this state, before its resume point
+                cause = Some(Reason::EndsInside);
+                n = prompt.len() as u32;
+                break;
+            }
+            if e.tokens.len() > prompt.len() || e.at as usize >= prompt.len() {
+                continue;
+            }
+            let lcp = shared_words(&e.tokens, prompt) as u32;
+            if lcp == 0 {
+                continue; // a foreign state: another conversation's path
+            }
+            if (lcp as usize) < e.tokens.len() && (lcp as usize) < prompt.len() {
+                // the paths part here
+                cause = Some(if lcp < e.at && (lcp as usize) < last_user_start(starts, prompt.len()) as usize {
+                    Reason::PromptChanged // an earlier message's tokens differ from what this path kept
+                } else {
+                    Reason::ReplyChanged // the earlier reply's own tokens differ from the request's history
+                });
+                n = lcp;
+                at = lcp;
+                kept = e.tokens[lcp as usize];
+                request = prompt[lcp as usize];
+                break;
+            }
+            // the tokens match through the state's length: the exact-reuse checks decide
+            if !self.usable(e.at, starts) {
+                if self.rules.planned {
+                    cause = Some(if starts.is_empty() { Reason::OffGrid } else { Reason::BetweenMarks });
+                }
+                n = e.at;
+                break;
+            }
+            if !cache_modes::equal(&e.decode_spans, spans, e.at) {
+                cause = Some(Reason::RowsChanged);
+                n = e.at;
+                break;
+            }
+            if !crate::cache_images::matches(e, images, frame) {
+                cause = Some(if frame != 0 { Reason::FrameChanged } else { Reason::ImageChanged });
+                n = e.at;
+                break;
+            }
+            // this state passes every check, so find() would have returned it (or a longer one did)
+            if cause.is_none() && e.at > n {
+                n = e.at;
+            }
+        }
+        if cause.is_none()
+            && let Some(rec) = self.ring.held(prompt)
+            && rec.at > resumed
+        {
+            // a removed state is a miss only when it resumed further than this lookup
+            cause = Some(rec.cause);
+            n = rec.at;
+        }
+        let reason = cause.unwrap_or(if hit.is_some() { Reason::None } else { Reason::Cold });
+        Miss {
+            reason,
+            shared_len: n,
+            resumed_len: resumed,
+            lost: n.saturating_sub(resumed),
+            message: message_at(starts, n),
+            at,
+            kept,
+            request,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The derive names the first check a kept path fails, or the hit.
+    #[test]
+    fn the_derive_names_the_parting_and_the_hit() {
+        use crate::prompt_cache::{Rules, Store as CacheStore};
+        use crate::prompt_cache_fake::Fake;
+        let mut fake = Fake::default();
+        let mut s = CacheStore::new(fake.clone(), Rules { lookahead: 1, min_prompt: 0, ..Rules::default() }, 1 << 20);
+        let t1: Vec<u32> = vec![1, 2, 3, 4, 5, 9, 9];
+        let p = s.begin(&t1, 5, &[], &[], std::ptr::null_mut(), &[]);
+        fake.pass(&mut s, &t1, &p);
+        // a prompt sharing four words then parting inside the kept state
+        let parted: Vec<u32> = vec![1, 2, 3, 4, 8, 8, 8, 8];
+        let m = s.derive_miss(&parted, &[], &[], None, &[], 0);
+        assert_eq!(m.reason, Reason::PromptChanged);
+        assert_eq!((m.shared_len, m.at, m.kept, m.request), (4, 4, 5, 8));
+        // the same prompt with its lookahead resumes: a hit
+        let longer: Vec<u32> = vec![1, 2, 3, 4, 5, 9, 7, 8];
+        let hit = s.lookup_rewind(&longer, 6, 0, &[], &[], &[]).entry;
+        assert!(hit.is_some());
+        let m = s.derive_miss(&longer, &[], &[], hit, &[], 0);
+        assert_eq!(m.reason, Reason::None);
+        // nothing kept: cold; a short prompt: too short
+        let m = s.derive_miss(&[9, 9, 9, 9], &[], &[], None, &[], 0);
+        assert_eq!(m.reason, Reason::Cold);
+        let mut short = s;
+        short.rules.min_prompt = 8;
+        assert_eq!(short.derive_miss(&[1, 2, 3], &[], &[], None, &[], 0).reason, Reason::TooShort);
+    }
 
     /// A noted state is held by its exact prefix, the longest wins, the newer
     /// of equals, and the ring wraps.

@@ -9232,3 +9232,9 @@ Gate: lanes 266 / 0, core 1074 / 0, workspace 3530 / 0 (the known-flaky fabric `
 `core/cache_images.zig`'s `matches` → `crates/lanes/src/cache_images.rs` and `prompt_cache.rs`: the entry's image identities and frame, and whether they match a query's images under its frame (the query is an argument, so no request slice lives in the store). A port-added walk covers the frame and the identity. The store's image-query field joins the lookup wiring.
 
 Gate: lanes 267 / 0, core 1074 / 0, workspace 3532 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-nineteenth tranche of the synced census -- the lookup's miss account)
+
+`core/prompt_cache_miss.zig`'s `derive` → `crates/lanes/src/prompt_cache_miss.rs` over the store's position index, ring, `usable` and image match: the prompt's too-short rule; the longest kept state on its path and the first check it fails (expired, ends inside, a parted path named prompt- or reply-changed with the diverging tokens, off the grid or between marks, rows changed, image or frame changed); the ring's removed state past the resumed point; else the hit's none or cold; and the facts (N, resumed, lost, message, at, kept, request). A port-added walk covers a parting, a hit, a cold miss and a short prompt. The divergence report follows.
+
+Gate: lanes 268 / 0, core 1074 / 0, workspace 3533 / 0, strict all-target clippy clean, check clean, doc clean.
