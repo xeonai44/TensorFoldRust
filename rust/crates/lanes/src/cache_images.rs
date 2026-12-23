@@ -1,0 +1,94 @@
+//! Exact image identities beside cache words; one image row cannot hold a
+//! 62-bit identity in a u32.
+//!
+//! Port of `zig/src/core/cache_images.zig` (211 lines): the pure identity half
+//! (the store-coupled lookup and keep wrappers follow). It lives in the lanes
+//! crate because it reads [`crate::stream::Image`], and core cannot depend on
+//! lanes (ADR-071).
+
+use crate::stream::Image;
+
+/// An image's exact identity: its position, rows, patch grid and content hash.
+///
+/// Upstream: `cache_images.zig:8  pub const Identity`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Identity {
+    pub at: u32,
+    pub tokens: u32,
+    pub gh: u32,
+    pub gw: u32,
+    pub hash: u64,
+}
+
+fn identity(i: &Image<'_>) -> Identity {
+    Identity { at: i.at, tokens: i.tokens, gh: i.gh, gw: i.gw, hash: i.hash }
+}
+
+/// Include the image when its first row enters the keyed prefix, including any
+/// required lookahead.
+///
+/// Upstream: `cache_images.zig:14  pub fn prefix`.
+#[must_use]
+pub fn prefix(images: &[Image<'_>], at: u32) -> Vec<Identity> {
+    images.iter().filter(|i| i.at < at).map(identity).collect()
+}
+
+/// Whether `kept` is exactly the identities of the images before `at`.
+///
+/// Upstream: `cache_images.zig:27  pub fn equal`.
+#[must_use]
+pub fn equal(kept: &[Identity], images: &[Image<'_>], at: u32) -> bool {
+    let mut n = 0;
+    for i in images {
+        if i.at < at {
+            if n == kept.len() || kept[n] != identity(i) {
+                return false;
+            }
+            n += 1;
+        }
+    }
+    n == kept.len()
+}
+
+/// Current disk formats have no image metadata: a reserved image word cannot
+/// be read or published safely.
+///
+/// Upstream: `cache_images.zig:72  pub fn diskSafe`.
+#[must_use]
+pub fn disk_safe(tokens: &[u32]) -> bool {
+    tokens.iter().all(|w| w & 0x8000_0000 == 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image(at: u32, gh: u32, gw: u32, tokens: u32, hash: u64) -> Image<'static> {
+        Image { pixels: &[], gh, gw, at, tokens, content_size: None, hash }
+    }
+
+    /// Mirrors `cache_images.zig:77`: the prefix identity includes geometry,
+    /// keeps text prefixes and ignores future images.
+    #[test]
+    fn prefix_identity_includes_geometry_keeps_text_prefixes_and_ignores_future_images() {
+        let original = image(4, 2, 2, 1, 7);
+        let kept = prefix(&[original], 5);
+        assert!(equal(&kept, &[original], 5));
+        assert!(equal(&[], &[original], 4));
+        assert!(!equal(&kept, &[], 5));
+        let mut changed = original;
+        changed.hash += 1;
+        assert!(!equal(&kept, &[changed], 5));
+        changed = original;
+        changed.tokens += 1;
+        assert!(!equal(&kept, &[changed], 5));
+        changed = original;
+        changed.gh += 1;
+        assert!(!equal(&kept, &[changed], 5));
+        changed = original;
+        changed.at += 2;
+        assert!(equal(&kept, &[original, changed], 5));
+        assert!(!disk_safe(&[1, 0x8000_0000, 2]));
+        assert!(disk_safe(&[1, 2, 3]));
+    }
+}
