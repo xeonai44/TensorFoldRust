@@ -1557,6 +1557,33 @@ impl<'a> Store<'a> {
         );
     }
 
+    /// Makes one saved-state slot available before a checked disk state is
+    /// imported.
+    ///
+    /// Upstream: `prompt_radix.zig:237  pub fn diskRoom`.
+    pub fn disk_room(&mut self, q: &Query<'_>) -> bool {
+        while !self.page_only && self.snaps() >= self.limits.snaps {
+            if !self.evict_one(q.key_of(q.prompt_len as usize), None) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// A resume's copies are done (the stream mapped its own pages from
+    /// them): each source's hold goes back.
+    ///
+    /// Upstream: `prompt_radix.zig:357  pub fn finish`.
+    pub fn finish(&mut self, owner: *mut core::ffi::c_void, copies: &[prompt_radix::Copy]) {
+        if copies.is_empty() {
+            return;
+        }
+        let mut pages = book_pages(&mut self.pool);
+        if let Some(t) = self.tree.as_mut() {
+            t.finish_copies(owner, copies, &mut pages);
+        }
+    }
+
     /// The snapshots the tree holds (0 without one).
     fn snaps(&self) -> usize {
         self.tree.as_ref().map_or(0, |t| t.snaps())

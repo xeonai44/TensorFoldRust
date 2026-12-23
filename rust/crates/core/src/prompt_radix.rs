@@ -522,6 +522,9 @@ pub trait Radix {
     /// One miss and one hit counted.
     fn note_miss(&mut self);
     fn note_hit(&mut self);
+    /// The stream's copies out of a state's sources are done: their holds go
+    /// back.
+    fn finish_copies(&mut self, owner: *mut c_void, copies: &[Copy], pages: &mut dyn Pages);
     /// Every state and page given back (the store's own deinit).
     fn deinit(&mut self, pages: &mut dyn Pages);
 }
