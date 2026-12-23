@@ -44,6 +44,15 @@ pub fn equal(kept: &[Identity], images: &[Image<'_>], at: u32) -> bool {
     n == kept.len()
 }
 
+/// Whether the entry's images are the query's, under the same frame.
+///
+/// Upstream: `cache_images.zig:36  pub fn matches` (the store's query is an
+/// argument here, so no request slice lives in the store).
+#[must_use]
+pub fn matches(e: &crate::prompt_cache::Entry, query: &[Image<'_>], frame: u32) -> bool {
+    e.image_frame == frame && equal(&e.images, query, e.tokens.len() as u32)
+}
+
 /// Current disk formats have no image metadata: a reserved image word cannot
 /// be read or published safely.
 ///

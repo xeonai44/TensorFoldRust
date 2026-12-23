@@ -9226,3 +9226,9 @@ Gate: lanes 266 / 0, core 1074 / 0, workspace 3531 / 0, strict all-target clippy
 `core/prompt_cache.zig`'s ring, expired flag and image frame → `crates/lanes/src/prompt_cache.rs`: an entry's **`expired`** and **`removedAs`**, the store's **`ring`** (a removed entry noted with its cause) and **`imageFrame`**. The position walk now checks a removal's identity in the ring. The read-only `derive` and the divergence report follow.
 
 Gate: lanes 266 / 0, core 1074 / 0, workspace 3530 / 0 (the known-flaky fabric `link_fake` walk failed once and passes alone), strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-eighteenth tranche of the synced census -- the entry's image record)
+
+`core/cache_images.zig`'s `matches` → `crates/lanes/src/cache_images.rs` and `prompt_cache.rs`: the entry's image identities and frame, and whether they match a query's images under its frame (the query is an argument, so no request slice lives in the store). A port-added walk covers the frame and the identity. The store's image-query field joins the lookup wiring.
+
+Gate: lanes 267 / 0, core 1074 / 0, workspace 3532 / 0, strict all-target clippy clean, check clean, doc clean.
