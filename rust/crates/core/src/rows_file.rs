@@ -115,6 +115,27 @@ impl Trailer {
     }
 }
 
+impl Trailer {
+    /// The trailer's 96 wire bytes read back (native-endian fields in
+    /// declaration order).
+    pub fn from_bytes(b: &[u8; 96]) -> Trailer {
+        Trailer {
+            magic: u32::from_ne_bytes(b[0..4].try_into().unwrap()),
+            version: u32::from_ne_bytes(b[4..8].try_into().unwrap()),
+            kind: u32::from_ne_bytes(b[8..12].try_into().unwrap()),
+            flags: u32::from_ne_bytes(b[12..16].try_into().unwrap()),
+            payload: u64::from_ne_bytes(b[16..24].try_into().unwrap()),
+            payload_hash: u64::from_ne_bytes(b[24..32].try_into().unwrap()),
+            meta: u64::from_ne_bytes(b[32..40].try_into().unwrap()),
+            meta_hash: u64::from_ne_bytes(b[40..48].try_into().unwrap()),
+            name: b[48..80].try_into().unwrap(),
+            at: u32::from_ne_bytes(b[80..84].try_into().unwrap()),
+            block: u32::from_ne_bytes(b[84..88].try_into().unwrap()),
+            reserved: u64::from_ne_bytes(b[88..96].try_into().unwrap()),
+        }
+    }
+}
+
 /// The file IO's counters: last and smoothed read/write milliseconds, their
 /// histograms, and the wall-clock time of the last of each.
 ///
@@ -168,6 +189,142 @@ pub fn get(file: &std::fs::File, dest: &mut [u8], at: u64) -> bool {
         }
         f.read_exact(dest).is_ok()
     }
+}
+
+/// Why an opened file refused.
+///
+/// Upstream: `rows_file.zig:221  error{ RowsMissing, RowsRead }` and the
+/// payload checks' `RowsStage`/`RowsHash`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadError {
+    /// The file is not there.
+    Missing,
+    /// Its trailer or bytes do not check.
+    Read,
+    /// The staging buffer is too small.
+    Stage,
+    /// Its payload or metadata hash differs.
+    Hash,
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            ReadError::Missing => "RowsMissing",
+            ReadError::Read => "RowsRead",
+            ReadError::Stage => "RowsStage",
+            ReadError::Hash => "RowsHash",
+        })
+    }
+}
+
+impl std::error::Error for ReadError {}
+
+/// A file opened for reading, its trailer checked.
+///
+/// Upstream: `rows_file.zig:210  pub const Opened` (the descriptor is the port's
+/// `File`, closed when it drops).
+pub struct Opened {
+    pub file: std::fs::File,
+    pub trailer: Trailer,
+}
+
+/// `file` opened, its trailer read and checked against its size, kind and
+/// (when given) its name.
+///
+/// Upstream: `rows_file.zig:221  pub fn open`.
+pub fn open(file: &str, kind: Kind, name: Option<crate::rows_chain::Name>) -> Result<Opened, ReadError> {
+    let f = open_options(file).map_err(|_| ReadError::Missing)?;
+    let end = f.metadata().map_err(|_| ReadError::Read)?.len();
+    if end < 96 {
+        return Err(ReadError::Read);
+    }
+    let mut raw = [0u8; 96];
+    if !get(&f, &mut raw, end - 96) {
+        return Err(ReadError::Read);
+    }
+    let t = Trailer::from_bytes(&raw);
+    if t.magic != MAGIC || t.version != VERSION || t.kind != kind.code() {
+        return Err(ReadError::Read);
+    }
+    // the two sizes are the file's own bytes: a pair that wraps past 2^64 names no file of the store
+    let sizes = t.payload.checked_add(t.meta).ok_or(ReadError::Read)?;
+    if sizes != end - 96 {
+        return Err(ReadError::Read);
+    }
+    if let Some(want) = name
+        && want != t.name
+    {
+        return Err(ReadError::Read);
+    }
+    Ok(Opened { file: f, trailer: t })
+}
+
+/// A file read-only, no link followed.
+fn open_options(path: &str) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW);
+    }
+    o.open(path)
+}
+
+impl Opened {
+    /// The payload into `into`, checked against its hash; the bytes are its
+    /// first `payload`.
+    ///
+    /// Upstream: `rows_file.zig:247  pub fn payload`.
+    pub fn payload<'a>(&self, into: &'a mut [u8]) -> Result<&'a [u8], ReadError> {
+        let n = self.trailer.payload as usize;
+        let span = n.next_multiple_of(ALIGNMENT);
+        if span > into.len() {
+            return Err(ReadError::Stage);
+        }
+        if !get(&self.file, &mut into[..n], 0) {
+            return Err(ReadError::Read);
+        }
+        let mut h = crate::wyhash::Wyhash::init(0);
+        h.update(&into[..n]);
+        if h.final_() != self.trailer.payload_hash {
+            return Err(ReadError::Hash);
+        }
+        Ok(&into[..n])
+    }
+
+    /// The metadata (a state's tokens, spans and starts) into owned memory,
+    /// checked against its hash.
+    ///
+    /// Upstream: `rows_file.zig:266  pub fn meta`.
+    pub fn meta(&self) -> Result<Vec<u8>, ReadError> {
+        let mut m = vec![0u8; self.trailer.meta as usize];
+        if !read_unaligned(&self.file, &mut m, self.trailer.payload) {
+            return Err(ReadError::Read);
+        }
+        let mut h = crate::wyhash::Wyhash::init(1);
+        h.update(&m);
+        if h.final_() != self.trailer.meta_hash {
+            return Err(ReadError::Hash);
+        }
+        Ok(m)
+    }
+}
+
+/// `dest.len` bytes at `at` of `file` (upstream's aligned bounce buffer is for
+/// O_DIRECT, which the port does not take, ADR-077).
+///
+/// Upstream: `rows_file.zig:277  fn readUnaligned`.
+fn read_unaligned(file: &std::fs::File, dest: &mut [u8], at: u64) -> bool {
+    get(file, dest, at)
+}
+
+/// A staging buffer that holds `bytes` read in aligned spans.
+///
+/// Upstream: `rows_file.zig:300  pub fn stage`.
+pub fn stage(bytes: u64) -> Vec<u8> {
+    vec![0u8; bytes.max(1).next_multiple_of(ALIGNMENT as u64) as usize]
 }
 
 /// One file written front to back through a `.part` name (0600), renamed into
@@ -344,6 +501,47 @@ impl Latency {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A written file reads back, and a flipped byte, a cut tail or another
+    /// name is refused.
+    #[test]
+    fn a_written_file_reads_back_and_a_bad_one_is_refused() {
+        let dir = std::env::temp_dir().join(format!("tf-rows-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy();
+        let payload = [1u8, 2, 3, 4, 5];
+        let meta = [9u8, 8, 7];
+        let mut name = [0u8; 32];
+        name[..8].copy_from_slice(b"the-name");
+        {
+            let mut w = Writer::open(&d, "a", ".st").unwrap();
+            w.append(&payload).unwrap();
+            let t = Trailer { kind: Kind::State.code(), name, ..Trailer::default() };
+            w.finish(t, &[&meta], false).unwrap();
+        }
+        let p = dir.join("a.st");
+        let path = p.to_str().unwrap();
+        let o = open(path, Kind::State, Some(name)).unwrap();
+        let mut into = stage(o.trailer.payload);
+        assert_eq!(o.payload(&mut into).unwrap(), &payload[..]);
+        assert_eq!(o.meta().unwrap(), meta.to_vec());
+        // another name is refused
+        let mut other = [0u8; 32];
+        other[..5].copy_from_slice(b"other");
+        assert_eq!(open(path, Kind::State, Some(other)).err().unwrap(), ReadError::Read);
+        // a flipped payload byte
+        let mut bytes = std::fs::read(&p).unwrap();
+        bytes[0] ^= 0xff;
+        std::fs::write(&p, &bytes).unwrap();
+        let o = open(path, Kind::State, None).unwrap();
+        let mut into = stage(o.trailer.payload);
+        assert_eq!(o.payload(&mut into).unwrap_err(), ReadError::Hash);
+        // a cut tail
+        std::fs::write(&p, &bytes[..bytes.len() - 1]).unwrap();
+        assert_eq!(open(path, Kind::State, None).err().unwrap(), ReadError::Read);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A finished write is its payload, metadata and trailer, renamed into
     /// place; an aborted one leaves nothing.
