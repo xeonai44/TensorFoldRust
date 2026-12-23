@@ -648,6 +648,49 @@ impl<'a> Store<'a> {
                 || self.pool.book.slot_refs[e.extra.pages[0] as usize] == 0)
     }
 
+    /// Rebuilds NVMe entries on restart (single rank); split tiers use
+    /// `reconcileSplit` with rank agreement.
+    ///
+    /// Upstream: `store.zig:542  pub fn reconcile`.
+    ///
+    /// # Errors
+    /// The disk's refusal, a delta without its base, or a base whose anchor
+    /// node is gone.
+    pub fn reconcile(&mut self) -> Result<u32, crate::session_disk::Error> {
+        let Some(d) = self.disk.as_mut() else {
+            return Ok(0);
+        };
+        if d.opts.world > 1 {
+            return Err(crate::session_disk::Error::Io(std::io::Error::other(
+                "SplitReconcileRequiresPeer",
+            )));
+        }
+        let mut found: Vec<crate::session_disk::Found> = Vec::new();
+        d.scan(&mut found)?;
+        for f in &found {
+            let mut anchor: u32 = NONE;
+            if f.head.has_base() {
+                let b = self
+                    .index
+                    .lookup(&f.head.base)
+                    .ok_or(crate::session_disk::Error::NoBase)?;
+                anchor = self
+                    .index
+                    .node_at(b, f.head.first_page)
+                    .ok_or(crate::session_disk::Error::BadHeader)?;
+            }
+            let r = self.index.insert_from(
+                f.head.tag,
+                anchor,
+                &f.ids,
+                Extra { file: true, kind: f.head.kind, ..Extra::default() },
+            );
+            self.clock += 1;
+            self.index.entries[r.id as usize].extra.used = self.clock;
+        }
+        Ok(found.len() as u32)
+    }
+
     /// Evicts LRU idle chats past the residency budget (the leaf parked,
     /// unshared older turns dropped); returns how many.
     ///
@@ -1633,6 +1676,58 @@ mod tests {
         assert_eq!(s.enforce().unwrap(), 1);
         assert_eq!(s.stats.chat_evictions, 1);
         assert_eq!(s.ram_count, 0);
+    }
+
+    /// The port adds this walk: parked files are rebuilt into a fresh store's
+    /// index on restart, newest clock last.
+    #[test]
+    fn a_restart_reconciles_the_parked_files() {
+        use crate::session_disk::{Disk, Options};
+        use crate::session_pool::{Layout, Pool};
+        struct NoStore;
+        impl PageStore for NoStore {
+            fn read(&mut self, _: u32, _: &[u32], _: &mut [u8]) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+            fn write(&mut self, _: u32, _: &[u32], _: &[u8]) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+            fn copy_page(&mut self, _: u32, _: u32, _: u32) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+            fn fence(&mut self) -> Result<u64, crate::session_pagestore::Error> { Ok(0) }
+            fn wait_fence(&mut self, _: u64) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+            fn publish(&mut self) -> Result<(), crate::session_pagestore::Error> { Ok(()) }
+        }
+        struct Fake;
+        impl Bounded for Fake {
+            fn nbytes(&self) -> u64 { 0 }
+            fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> { Ok(Vec::new()) }
+            fn release(&mut self) {}
+        }
+        let root = std::env::temp_dir().join(format!("tf-store-reconcile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let compat = [3u8; 16];
+        {
+            let fams: [crate::session_pool::Family; 0] = [];
+            let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+            let disk = Disk::open(Options { root: &root_text, compat, world: 1, min_tokens: 0, ..Options::default() }).unwrap();
+            let mut s = Store::new(pool, Policy::default()).with_tier(disk).with_pages(Box::new(NoStore));
+            let slot = s.pool.new_slot(16).unwrap();
+            s.pool.ensure(slot, 4).unwrap();
+            let id = s.save(slot, Box::new(Fake), &[1, 2, 3, 4], 0, 0).unwrap().unwrap();
+            s.evict(id).unwrap();
+            s.pool.ensure(slot, 8).unwrap();
+            let id = s.save(slot, Box::new(Fake), &[1, 2, 3, 4, 5, 6, 7, 8], 0, 0).unwrap().unwrap();
+            s.evict(id).unwrap();
+            assert_eq!(s.stats.parks, 2);
+        }
+        // the tier reopened: the files are indexed again
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = Pool::init(Layout { families: &fams, page: 4 }, 16, 1, 0).unwrap();
+        let disk = Disk::open(Options { root: &root_text, compat, world: 1, min_tokens: 0, ..Options::default() }).unwrap();
+        let mut s = Store::new(pool, Policy::default()).with_tier(disk).with_pages(Box::new(NoStore));
+        assert_eq!(s.reconcile().unwrap(), 2);
+        assert_eq!(s.index.entries.len(), 2);
+        assert!(s.index.entries.iter().all(|e| e.extra.file));
+        assert_eq!(s.clock, 2);
+        drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
 }
