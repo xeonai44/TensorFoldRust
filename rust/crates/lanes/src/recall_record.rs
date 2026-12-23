@@ -96,6 +96,21 @@ impl Record {
         self.end - self.base()
     }
 
+    /// The oldest held chunk's number.
+    pub fn first(&self) -> u32 {
+        self.first
+    }
+
+    /// One past the newest position.
+    pub fn end(&self) -> u32 {
+        self.end
+    }
+
+    /// Chunks held.
+    pub fn chunks_len(&self) -> usize {
+        self.chunks.len()
+    }
+
     /// Bytes the record takes in RAM: its chunks' ids and links, and the key
     /// table.
     ///

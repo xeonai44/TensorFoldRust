@@ -16,6 +16,10 @@ bumpalo = "3"
 wyhash-final4 = "0.2.2"
 sha2 = "0.10"
 
+# The recall store's directory lock is a Unix file call, as core's sockets are.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 # Criterion 0.7 keeps benchmarks compatible with the workspace's Rust 1.85 MSRV.
 criterion = "0.7"
