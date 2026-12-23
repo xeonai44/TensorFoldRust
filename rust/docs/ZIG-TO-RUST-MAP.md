@@ -8992,3 +8992,9 @@ Gate: core 1106 / 0, workspace 3452 / 0, strict all-target clippy clean, check c
 `core/cache_images.zig`'s identity half → `crates/lanes/src/cache_images.rs` (beside `stream`, ADR-071): an image's exact **`Identity`**, **`prefix`** (the images whose first row enters a keyed prefix), **`equal`** (the exact identity list before a position) and **`disk_safe`** (no reserved image word in a token stream). Upstream's first walk is mirrored; the store-coupled lookup and keep wrappers follow.
 
 Gate: lanes 204 / 0; the workspace run had one failure, the known-flaky fabric `link_fake` walk (it passes in isolation); strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-seventy-ninth tranche of the synced census -- the tree's key layer)
+
+`core/prompt_radix_tree.zig`'s key types → `crates/lanes/src/prompt_radix_tree.rs`: **`Ns`** (what rows depend on beyond key and images), **`Key`** (the prompt's words, its image identities and Ns), and the span arithmetic **`overlapping`** (the images whose rows touch [lo, hi)) and **`same_images`** (exact agreement inside the span). A port-added walk covers the span edges and the agreement. The node and tree over the page store follow.
+
+Gate: lanes 205 / 0, workspace 3460 / 0, strict all-target clippy clean, check clean, doc clean.
