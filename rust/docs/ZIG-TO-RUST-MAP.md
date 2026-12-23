@@ -9100,3 +9100,9 @@ Gate: lanes 230 / 0, core 1073 / 0, workspace 3493 / 0, strict all-target clippy
 `core/prompt_radix.zig`'s `forget` and `reclaim` → `crates/core/src/session_store.rs`: **`forgetPrompt`** (the cut's key shortened to the state and its lookahead, the deepest state found, and only one at `at` counted failed and evicted as expired) and **`reclaim`** (while pages are short, the store's own part and tail victims evicted first when it has any, then idle leaves; false when the tree cannot give that many). The `Radix` seam gains **`evictPartVictim`** over `prompt_radix_evict.zig:114  partVictim`. Two port-added walks cover a forget at a mismatched and a matching position, and a reclaim taking an idle leaf's pages back.
 
 Gate: lanes 232 / 0, core 1073 / 0, workspace 3495 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-ninety-seventh tranche of the synced census -- the flush)
+
+`core/prompt_radix_flush.zig` → `crates/core/src/session_store.rs` and `crates/core/src/prompt_radix.rs`: **`flush`** (the states and bytes before, the newest `count` states kept, the shared-cut keys cleared, what it dropped), **`clear`** (a zero flush), **`canFlush`** (a page-only store keeps no entries), **`retain`** (the oldest state evicted until `count` remains, then empty nodes pruned), **`Cleared`** and **`UnsupportedRetain`**. The `Radix` seam gains **`evictAtState`**, **`clear`**, **`heldBytes`**, **`oldestState`** and **`pruneEmpty`**, with **`BookPagesRef`** for the read-only counts. Two port-added walks cover a flush keeping the newest state and a clear dropping all, and a page-only store's refusal.
+
+Gate: lanes 234 / 0, core 1073 / 0, workspace 3497 / 0, strict all-target clippy clean, check clean, doc clean.

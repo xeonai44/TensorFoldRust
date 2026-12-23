@@ -227,6 +227,30 @@ pub struct Handed {
     pub copies: Vec<Copy>,
 }
 
+/// What a `clear` dropped: the states and the bytes of their pages and
+/// snapshots.
+///
+/// Upstream: `prompt_radix_flush.zig:8  pub const Cleared`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cleared {
+    pub states: usize,
+    pub bytes: u64,
+}
+
+/// Why a flush could not retain: a page-only store keeps no entries.
+///
+/// Upstream: `prompt_radix_flush.zig:20  error{UnsupportedRetain}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnsupportedRetain;
+
+impl std::fmt::Display for UnsupportedRetain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UnsupportedRetain")
+    }
+}
+
+impl std::error::Error for UnsupportedRetain {}
+
 /// What a keep reports: whether the mark holds a state, and how many leading
 /// ids the stream swaps for the store's.
 ///
@@ -295,6 +319,33 @@ impl Pages for BookPages<'_> {
     }
     fn release(&mut self, id: u32) {
         self.book.drop(&[id]).expect("a held page is dropped once");
+    }
+    fn holders(&self, id: u32) -> u32 {
+        u32::from(self.book.holders(id))
+    }
+    fn available(&self) -> usize {
+        self.book.available() as usize
+    }
+    fn hold(&mut self, _out: &mut [u32]) -> bool {
+        false
+    }
+}
+
+/// The pool book read-only: the counts and bytes a flush reads.
+pub struct BookPagesRef<'a> {
+    pub book: &'a Book,
+    pub page_bytes: u64,
+}
+
+impl Pages for BookPagesRef<'_> {
+    fn bytes(&self) -> u64 {
+        self.page_bytes
+    }
+    fn retain(&mut self, _id: u32) {
+        unreachable!("read-only pages never take a hold")
+    }
+    fn release(&mut self, _id: u32) {
+        unreachable!("read-only pages never give one back")
     }
     fn holders(&self, id: u32) -> u32 {
         u32::from(self.book.holders(id))
@@ -422,6 +473,16 @@ pub trait Radix {
     /// Evicts the least valuable state with a part or tail page only the store
     /// holds; false when none.
     fn evict_part_victim(&mut self, pages: &mut dyn Pages) -> bool;
+    /// Evicts the named state.
+    fn evict_at_state(&mut self, state: State, pages: &mut dyn Pages);
+    /// Every state and page dropped, as on a new tree.
+    fn clear(&mut self, pages: &mut dyn Pages);
+    /// Bytes the tree holds: its pages and its snapshots.
+    fn held_bytes(&self, pages: &dyn Pages) -> u64;
+    /// The state with the smallest use clock, entry or tail.
+    fn oldest_state(&self) -> Option<State>;
+    /// Nodes below the root that hold no state and have no kids, pruned.
+    fn prune_empty(&mut self, pages: &mut dyn Pages);
     /// The account of a lookup that resumed at `from`: the longest shared
     /// prefix and why it resumed no deeper.
     fn diagnose(&self, q: &Query<'_>, from: u32, rules: Rules, tails: bool, on: bool) -> crate::why::Why;

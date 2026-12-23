@@ -857,6 +857,48 @@ fn sum(nodes: &[Node], n: u32, out: &mut u64) {
     }
 }
 
+/// The oldest state below `n`, with its use clock: an entry or a tail.
+///
+/// Upstream: `prompt_radix_flush.zig:42  fn visit`.
+fn oldest(t: &Tree, n: u32) -> Option<(u64, State)> {
+    let node = &t.nodes[n as usize];
+    let mut best: Option<(u64, State)> = None;
+    if let Some(e) = &node.entry {
+        best = Some((e.used, State { node: n, tail: None, at: node.end }));
+    }
+    for (i, e) in node.tails.iter().enumerate() {
+        let at = node.end + e.tail.as_ref().map_or(0, |tl| tl.r);
+        if best.is_none_or(|(used, _)| e.used < used) {
+            best = Some((e.used, State { node: n, tail: Some(i), at }));
+        }
+    }
+    for &k in &node.kids {
+        if let Some((used, state)) = oldest(t, k)
+            && best.is_none_or(|(b, _)| used < b)
+        {
+            best = Some((used, state));
+        }
+    }
+    best
+}
+
+/// The first node below the root holding no state and having no kids.
+///
+/// Upstream: `prompt_radix_flush.zig:48  fn empty`.
+fn empty_node(nodes: &[Node], n: u32) -> Option<u32> {
+    let node = &nodes[n as usize];
+    for &k in &node.kids {
+        if let Some(leaf) = empty_node(nodes, k) {
+            return Some(leaf);
+        }
+    }
+    if node.parent.is_some() && node.entry.is_none() && node.tails.is_empty() && node.kids.is_empty() {
+        Some(n)
+    } else {
+        None
+    }
+}
+
 /// The tree as the session store drives it (ADR-074): the tree beside the
 /// family, the part declaration and the legacy flag it takes at each walk.
 pub struct RadixTree {
@@ -1166,6 +1208,30 @@ impl Radix for RadixTree {
         };
         self.tree.evict_at(&f, &mut adapter, self.family.as_mut());
         true
+    }
+
+    fn evict_at_state(&mut self, state: State, pages: &mut dyn tensorfold_core::prompt_radix::Pages) {
+        let f = Found { node: state.node, tail: state.tail };
+        self.tree.evict_at(&f, &mut PagesAdapter(pages), self.family.as_mut());
+    }
+
+    fn clear(&mut self, pages: &mut dyn tensorfold_core::prompt_radix::Pages) {
+        self.tree.clear(&mut PagesAdapter(pages), self.family.as_mut());
+    }
+
+    fn held_bytes(&self, pages: &dyn tensorfold_core::prompt_radix::Pages) -> u64 {
+        self.tree.held(&PagesAdapterRef(pages))
+    }
+
+    fn oldest_state(&self) -> Option<State> {
+        oldest(&self.tree, self.tree.root).map(|(_, state)| state)
+    }
+
+    fn prune_empty(&mut self, pages: &mut dyn tensorfold_core::prompt_radix::Pages) {
+        let mut adapter = PagesAdapter(pages);
+        while let Some(n) = empty_node(&self.tree.nodes, self.tree.root) {
+            self.tree.prune(n, &mut adapter, self.family.as_mut());
+        }
     }
 
     fn diagnose(&self, q: &Query<'_>, from: u32, rules: Rules, tails: bool, on: bool) -> crate::why::Why {
