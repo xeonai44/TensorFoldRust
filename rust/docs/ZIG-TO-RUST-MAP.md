@@ -9040,3 +9040,9 @@ Gate: lanes 210 / 0, workspace 3466 / 0, strict all-target clippy clean, check c
 `core/prompt_radix_tree.zig`'s `Found`/`Hit` and `core/lanes/paged_why.zig`'s node recording → `crates/lanes/src/{prompt_radix_tree,prompt_radix_why}.rs`: **`Found`** (a node's entry or one of its tails, read at its position) and **`Hit`** (a matched page position), and **`pruned`** over the `Tree` -- a node's whole row span folded from its parents' words and its in-range images into the removal history under the tree's reason (`words`/`images`). A port-added walk covers a pruned node matched by its rebuilt key and a shorter key that does not match. The entry-side `removed`/`refused` recordings follow.
 
 Gate: lanes 212 / 0, workspace 3467 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-eighty-seventh tranche of the synced census -- the entry recording)
+
+`core/lanes/paged_why.zig`'s `removed` → `crates/lanes/src/prompt_radix_why.rs`: a removed state's rows folded into the removal history -- the node's words (past its end only through a tail), the tail's own words, and the in-range images of both -- with the reason. A port-added walk covers a tail state matched by its rebuilt key and a key without the tail that does not match. `refused` (which reads the Store) and `diagnose` follow.
+
+Gate: lanes 213 / 0, workspace 3468 / 0, strict all-target clippy clean, check clean, doc clean.
