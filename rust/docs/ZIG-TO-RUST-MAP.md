@@ -9190,3 +9190,9 @@ Gate: lanes 260 / 0, core 1074 / 0, workspace 3525 / 0, strict all-target clippy
 `core/lane_host_status.zig`'s state and readers → `crates/lanes/src/lane_host_status.rs` and `lane_host.rs`: **`Mark`**, **`WINDOW`**, and **`StatusState`** -- the counts behind one short lock (the decoded marks in the window, the live tokens, the generated count, the prompt rate), the engine thread's identity and its counted round waits, with **`noteDecoded`**, **`noteLive`**, **`notePrefill`**, **`read`** (the streams' tokens into the caller's buffer, the 2 s rates, the generated count) and **`free`**; the host's separate decoded/prefill/live fields become it (ADR-076). Two port-added walks cover the window and the copy, and the engine thread's wait. The cache and disk snapshots wait on their status modules.
 
 Gate: lanes 262 / 0, core 1074 / 0, workspace 3527 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-twelfth tranche of the synced census -- the old cache's dashboard record)
+
+`core/prompt_cache_status.zig`'s entry record and the store's dashboard fields → `crates/lanes/src/prompt_cache.rs`: **`Seen`** (an entry's name stem, wall-clock created and last-use times and resumes, with **`now`**, **`touch`** and **`hit`**), the entry's **`seen`**, **`branched`** and **`borrowers`**, and the store's **`missCounts`** (one a status reason) and **`hold`** flag; a keep of the same state touches the record and a resume counts its hit. A port-added walk covers the record and the empty fields. The name stem's disk half, the miss counts' producers and the borrowers' lifecycle follow.
+
+Gate: lanes 263 / 0, core 1074 / 0, workspace 3528 / 0, strict all-target clippy clean, check clean, doc clean.

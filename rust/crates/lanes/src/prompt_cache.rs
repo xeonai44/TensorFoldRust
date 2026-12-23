@@ -198,6 +198,65 @@ pub struct Entry {
     /// Kept at a shared system block's cut: other conversations resume it,
     /// so its own never supersedes it.
     pub shared: bool,
+    /// Wall-clock created and last-use times and resumes: the dashboard,
+    /// never eviction (`used` orders that).
+    pub seen: Seen,
+    /// Resumed again after a later prompt kept a longer state extending it:
+    /// never superseded.
+    pub branched: bool,
+    /// Outstanding lookups: released by resumed or release, never evicted
+    /// while borrowed.
+    pub borrowers: u32,
+}
+
+/// An entry's wall-clock times and resumes: shown on the dashboard, never read
+/// by eviction.
+///
+/// Upstream: `prompt_cache_status.zig:11  pub const Seen` (its name stem
+/// waits on the disk tier).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// The state's name stem: its `.st` file's name when the store keeps it
+    /// on disk.
+    pub id: [u8; 16],
+    pub created_ms: i64,
+    pub last_ms: i64,
+    pub hits: u64,
+}
+
+impl Seen {
+    /// A new entry's times.
+    ///
+    /// Upstream: `prompt_cache_status.zig:17  pub fn now`.
+    pub fn now() -> Seen {
+        let t = wall_ms();
+        Seen { created_ms: t, last_ms: t, ..Seen::default() }
+    }
+
+    /// A keep of the same state again: its last use moves, the store's clock
+    /// passes through.
+    ///
+    /// Upstream: `prompt_cache_status.zig:35  pub fn touch`.
+    pub fn touch(&mut self, clock: u64) -> u64 {
+        self.last_ms = wall_ms();
+        clock
+    }
+
+    /// A resume: counted, and its last use moves.
+    ///
+    /// Upstream: `prompt_cache_status.zig:41  pub fn hit`.
+    pub fn hit(&mut self, clock: u64) -> u64 {
+        self.hits += 1;
+        self.touch(clock)
+    }
+}
+
+/// Wall-clock milliseconds since the epoch (upstream `rows_io.zig  wallMs`).
+fn wall_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 /// Upstream: `Counts` (prompt_cache.zig:82).
@@ -247,6 +306,11 @@ pub struct Store<F: Snapshots> {
     /// The tokens of recently planned shared cuts, hashed (at most
     /// SHARED_KEYS).
     shared_keys: Vec<u64>,
+    /// Each miss reason's count, in the status record's order.
+    pub miss_counts: [u64; tensorfold_core::engine_status::MISS_REASON_NAMES.len()],
+    /// Memory pressure: lookups plan no marks and keeps refuse, so no new
+    /// state is kept.
+    pub hold: bool,
     /// The last lookup's rewind state (0: none); hosts keep a pass's states
     /// before the next lookup.
     active_rewind_at: u32,
@@ -270,6 +334,8 @@ impl<F: Snapshots> Store<F> {
             counts: Counts::default(),
             lookup_failing: 0,
             shared_keys: Vec::new(),
+            miss_counts: [0; tensorfold_core::engine_status::MISS_REASON_NAMES.len()],
+            hold: false,
             active_rewind_at: 0,
             next_id: 0,
         }
@@ -746,6 +812,7 @@ impl<F: Snapshots> Store<F> {
         }
         self.clock += 1;
         self.entries[i].used = self.clock;
+        self.entries[i].seen.hit(self.clock);
         self.counts.hits += 1;
         self.entries[i].last = prompt.to_vec();
     }
@@ -906,6 +973,9 @@ impl<F: Snapshots> Store<F> {
             used: self.clock,
             last: prompt.to_vec(),
             shared: true,
+            seen: Seen::now(),
+            branched: false,
+            borrowers: 0,
         });
         self.held += state_bytes;
         note(format!("read {} learned tokens from disk", at));
@@ -939,6 +1009,7 @@ impl<F: Snapshots> Store<F> {
         if let Some(i) = same {
             let e = &mut self.entries[i];
             e.used = self.clock; // the same state again: no copy
+            e.seen.touch(self.clock);
             e.shared = e.shared || shared;
             if shared {
                 let id = e.id;
@@ -999,6 +1070,9 @@ impl<F: Snapshots> Store<F> {
             used: self.clock,
             last: prompt.to_vec(),
             shared,
+            seen: Seen::now(),
+            branched: false,
+            borrowers: 0,
         };
         self.held += charged;
         self.counts.kept += 1;
@@ -1706,4 +1780,19 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+    /// The port adds this walk: an entry's dashboard record starts now, a
+    /// re-keep touches it and a resume counts a hit; the store's dashboard
+    /// fields start empty.
+    #[test]
+    fn the_dashboard_record_keeps_times_and_resumes() {
+        let mut seen = Seen::now();
+        assert_eq!(seen.created_ms, seen.last_ms);
+        assert_eq!(seen.hits, 0);
+        assert_eq!(seen.touch(7), 7);
+        assert_eq!((seen.hit(8), seen.hits), (8, 1));
+        let (_f, s) = store(Rules::default(), 1 << 20);
+        assert_eq!(s.miss_counts, [0; tensorfold_core::engine_status::MISS_REASON_NAMES.len()]);
+        assert!(!s.hold);
+    }
+
 }
