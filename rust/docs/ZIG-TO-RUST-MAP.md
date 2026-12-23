@@ -9268,3 +9268,9 @@ Gate: lanes 270 / 0, core 1076 / 0, workspace 3537 / 0, strict all-target clippy
 `core/rows_file.zig`'s kinds and trailer → `crates/core/src/rows_file.rs`: the file **`Kind`** (block, state; its wire code and back), the magic, version and read alignment, and the 96-byte **`Trailer`** (what it is, its sizes and hashes, its name, a state's position) with its defaults and a compile-time size check. A port-added walk pins the size, the magic/version and the kind codes. The writer and the rest of the file IO follow.
 
 Gate: lanes 270 / 0, core 1077 / 0, workspace 3538 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-twenty-fifth tranche of the synced census -- the file path)
+
+`core/rows_file.zig`'s `path` → `crates/core/src/rows_file.rs`: a file's `dir/stem.ext`, `.part` while it is written (the caller's buffer is an owned string). A port-added walk covers both. The writer and the file IO follow.
+
+Gate: lanes 270 / 0, core 1078 / 0, workspace 3539 / 0, strict all-target clippy clean, check clean, doc clean.
