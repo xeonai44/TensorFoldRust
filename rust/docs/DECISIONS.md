@@ -1029,3 +1029,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** The `Store` owns its `Disk` (by value, when it has one), and `Runner::submit` runs a job inline on the caller's thread, which is the complete path for the default policy. The tier thread is not ported until a caller needs it; when one does, the Disk becomes `Arc<Mutex<Disk>>` shared by the Store and Runner -- upstream's raw pointer made an explicit lock -- and that tranche will carry the change through every Disk call.
 
 **Consequences:** Park and restore work synchronously today with no new unsafe and no lock around the Disk; the async path is honestly absent (documented in the map), and its later port is a contained refactor rather than a half-shared pointer now.
+
+## ADR-071: cache_images lives beside stream in the lanes crate
+
+**Context:** `core/cache_images.zig` reads `lanes.stream.Image` (and later the lanes `Stream`), while the port's dependency graph has `tensorfold-lanes` depending on `tensorfold-core`. A core module importing lanes would cycle.
+
+**Decision:** `cache_images` is a module of `tensorfold-lanes`, beside `stream`. The pure identity half (Identity, prefix, equal, disk-safe) lands first; the store-coupled lookup and keep wrappers follow.
+
+**Consequences:** The dependency graph stays acyclic and the module reads the exact image type it is defined over; the cost is one upstream core file living in the lanes crate, which the map and the module header name explicitly (the same shape as ADR-069).

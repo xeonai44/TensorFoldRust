@@ -94,6 +94,7 @@ pub(crate) mod sampling_reference;
 pub mod serial_host;
 pub mod solo_chunk;
 pub mod shape;
+pub mod cache_images;
 pub mod shared_price;
 pub mod stagger;
 pub mod stream;

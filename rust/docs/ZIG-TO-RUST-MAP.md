@@ -8986,3 +8986,9 @@ Gate: core 1106 / 0, workspace 3452 / 0, strict all-target clippy clean, check c
 ## Ported (Phase 3, two-thousand-and-seventy-seventh tranche of the synced census -- the stream's image)
 
 `core/lanes/stream.zig`'s `Image` → `crates/lanes/src/stream.rs`: one image of a prompt -- its pixel bytes, grid, where its placeholder rows start, how many, the visible size before padding, and the identity hash the prompt cache keys it by (`stream.zig:104`). It is the first link of the paged-radix chain: `cache_images` reads it next.
+
+## Ported (Phase 3, two-thousand-and-seventy-eighth tranche of the synced census -- the image identities)
+
+`core/cache_images.zig`'s identity half → `crates/lanes/src/cache_images.rs` (beside `stream`, ADR-071): an image's exact **`Identity`**, **`prefix`** (the images whose first row enters a keyed prefix), **`equal`** (the exact identity list before a position) and **`disk_safe`** (no reserved image word in a token stream). Upstream's first walk is mirrored; the store-coupled lookup and keep wrappers follow.
+
+Gate: lanes 204 / 0; the workspace run had one failure, the known-flaky fabric `link_fake` walk (it passes in isolation); strict all-target clippy clean, check clean, doc clean.
