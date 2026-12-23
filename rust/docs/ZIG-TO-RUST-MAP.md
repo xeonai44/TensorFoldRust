@@ -8982,3 +8982,7 @@ Gate: core 1106 / 0, workspace 3452 / 0, strict all-target clippy clean, check c
 ## Ported (Phase 3, two-thousand-and-seventy-sixth tranche of the synced census -- the split reconcile)
 
 `sessions/reconcile_split.zig`'s `reconcile` → `crates/core/src/session_reconcile.rs`: the tier scanned on restart; a split world's peer checked against its rank and world; the local shards summarized as candidates with their recorded charge; the agreed list kept; unagreed shards removed deltas-first (reverse scan order) so bases have zero dependents; agreed shards inserted in rank 0's canonical order from their base's anchor node with the store clock and the tier's LRU reordered; and the flat **`Error`**. A port-added rank-0 walk over a two-rank tier parks two files, reopens it, reconciles both, and refuses a peer of another world. Upstream's threaded `TestHub` walk is not ported (its eight-rank barrier has no Rust counterpart here yet).
+
+## Ported (Phase 3, two-thousand-and-seventy-seventh tranche of the synced census -- the stream's image)
+
+`core/lanes/stream.zig`'s `Image` → `crates/lanes/src/stream.rs`: one image of a prompt -- its pixel bytes, grid, where its placeholder rows start, how many, the visible size before padding, and the identity hash the prompt cache keys it by (`stream.zig:104`). It is the first link of the paged-radix chain: `cache_images` reads it next.
