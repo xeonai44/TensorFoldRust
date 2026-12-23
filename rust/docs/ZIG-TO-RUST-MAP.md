@@ -9280,3 +9280,9 @@ Gate: lanes 270 / 0, core 1078 / 0, workspace 3539 / 0, strict all-target clippy
 `core/rows_file.zig`'s IO record and writer → `crates/core/src/rows_file.rs`: the **`IO`** counters (last and smoothed read/write milliseconds, their histograms, the last times; its write/sync callbacks are `std::fs`, ADR-077), **`put`**/**`get`**, the trailer's wire bytes, and the **`Writer`** -- **`open`** and **`openUnique`** (a private 0600 `.part`), **`append`** (hashed payload), **`seal`** (the metadata pieces hashed apart, the trailer written, the optional sync, the file closed), **`finish`** (then the rename), **`publish`** and **`abort`**. A port-added walk writes, seals, publishes and aborts. The reader side (`Opened`, payload and meta) follows.
 
 Gate: lanes 270 / 0, core 1079 / 0, workspace 3540 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-twenty-seventh tranche of the synced census -- the rows reader)
+
+`core/rows_file.zig`'s reader side → `crates/core/src/rows_file.rs`: the trailer's bytes read back, **`Opened`**, **`open`** (the trailer at the file's end checked against its magic, version, kind, the two sizes summing to the file, and the wanted name), **`payload`** (into a staging buffer, hash-checked), **`meta`** (owned, hash-checked), **`readUnaligned`** (the plain read: O_DIRECT's bounce buffer is not the port's, ADR-077), **`stage`** and **`ReadError`**. A port-added walk writes, reads back, and refuses another name, a flipped byte and a cut tail.
+
+Gate: lanes 270 / 0, core 1080 / 0, workspace 3541 / 0, strict all-target clippy clean, check clean, doc clean.
