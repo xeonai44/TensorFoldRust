@@ -9124,3 +9124,9 @@ Gate: lanes 237 / 0, core 1073 / 0, workspace 3500 / 0, strict all-target clippy
 `core/prompt_radix_groups_test.zig`'s walks → `crates/lanes/src/prompt_radix_test.rs` over the store and its tree: a logical page two ids wide (`per = 2`), so a keep holds each page's two ids page-major and a resume adopts them in that order; a longer prompt sharing the first page's ids and splitting the second; the page limit counted in ids rather than logical pages; and a page-only store keeping pages with no snapshot slot, resuming at a matched page edge, and freeing an idle leaf for another prompt. The test store helper takes the prefix-group width, and the fake family records the position a restored state was kept at. The `initGroups` rule checks follow.
 
 Gate: lanes 242 / 0, core 1073 / 0, workspace 3505 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-first tranche of the synced census -- opening groups)
+
+`core/prompt_radix.zig`'s `initGroups` checks → `crates/lanes/src/prompt_radix_tree.rs`: **`RadixTree::groups`** opens a tree over a family's groups under its rules -- a page and a planned grid that is its multiple, every prefix group a page wide, parts with hooks and holdable pages, retained groups with rows, tails with hooks and holdable pages -- and keeps the groups' legacy, tail and page-only flags; **`GroupsError`** is its flat refusal. A port-added walk covers each refusal and a two-group page-only open.
+
+Gate: lanes 243 / 0, core 1073 / 0, workspace 3506 / 0, strict all-target clippy clean, check clean, doc clean.

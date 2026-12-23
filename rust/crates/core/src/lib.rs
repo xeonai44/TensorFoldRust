@@ -224,6 +224,7 @@ pub mod session_pool;
 pub mod session_reconcile;
 pub mod session_jobs;
 pub mod session_prefix;
+pub mod session_radix;
 pub mod session_store;
 pub mod speech_guard;
 pub mod stagger;
