@@ -303,6 +303,9 @@ pub struct Store<'a> {
     pub tails: bool,
     /// The paged radix tree, when the store keeps prompt states (ADR-074).
     pub tree: Option<Box<dyn Radix>>,
+    /// The family's KV pool as the tree's page owner, when it has one: the
+    /// store's own pool book otherwise.
+    pub radix_pages: Option<Box<dyn prompt_radix::Pages>>,
     /// The tokens of recently planned shared cuts, hashed (at most
     /// `SHARED_KEYS`).
     pub shared_keys: Vec<u64>,
@@ -336,6 +339,7 @@ impl<'a> Store<'a> {
             page_only: false,
             tails: false,
             tree: None,
+            radix_pages: None,
             shared_keys: Vec::new(),
         }
     }
@@ -347,13 +351,21 @@ impl<'a> Store<'a> {
         self
     }
 
+    /// The tree's pages are `pages` (a family's KV pool) rather than this
+    /// store's own pool book.
+    #[must_use]
+    pub fn with_radix_pages(mut self, pages: Box<dyn prompt_radix::Pages>) -> Store<'a> {
+        self.radix_pages = Some(pages);
+        self
+    }
+
     /// The disk closed and the tree's states and pages given back.
     ///
     /// Upstream: `prompt_radix.zig:206  pub fn deinit`.
     pub fn deinit(&mut self) {
         if let Some(mut t) = self.tree.take() {
-            let mut pages = book_pages(&mut self.pool);
-            t.deinit(&mut pages);
+            let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
+            t.deinit(at.get());
         }
         if let Some(d) = self.disk.take() {
             d.close();
@@ -1186,9 +1198,9 @@ impl<'a> Store<'a> {
     /// Upstream: `prompt_radix.zig:427  s.decl.planIds` and `s.tailIds`.
     fn planned_ids(&mut self, at: u32) -> usize {
         let tail = self.tail_ids(at);
-        let pages = book_pages(&mut self.pool);
+        let mut book = pages_at(&mut self.radix_pages, &mut self.pool);
         match self.tree.as_ref() {
-            Some(t) => t.plan_ids(at, &pages) + tail,
+            Some(t) => t.plan_ids(at, book.get()) + tail,
             None => tail,
         }
     }
@@ -1275,9 +1287,9 @@ impl<'a> Store<'a> {
     ///
     /// Upstream: `prompt_radix.zig:293  fn hand`.
     fn hand(&mut self, f: State, adopt: &mut Vec<u32>) -> Result<Handed, RadixError> {
-        let mut pages = book_pages(&mut self.pool);
+        let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
         match self.tree.as_mut() {
-            Some(t) => t.hand(f, adopt, &mut pages),
+            Some(t) => t.hand(f, adopt, at.get()),
             None => Ok(Handed::default()),
         }
     }
@@ -1286,9 +1298,9 @@ impl<'a> Store<'a> {
     ///
     /// Upstream: `prompt_radix.zig:365  pub fn resumed`.
     fn resumed(&mut self, f: State, prompt: &[u32], ok: bool) {
-        let mut pages = book_pages(&mut self.pool);
+        let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
         if let Some(t) = self.tree.as_mut() {
-            t.resume(f, prompt, ok, &mut pages);
+            t.resume(f, prompt, ok, at.get());
         }
     }
 
@@ -1447,8 +1459,8 @@ impl<'a> Store<'a> {
             return Ok(out);
         };
         {
-            let mut pages = book_pages(&mut self.pool);
-            self.tree.as_mut().unwrap().take_to(h, adopt, &mut pages);
+            let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
+            self.tree.as_mut().unwrap().take_to(h, adopt, at.get());
         }
         if let Some(t) = self.tree.as_mut() {
             t.note_hit();
@@ -1495,10 +1507,10 @@ impl<'a> Store<'a> {
         if f.at != at {
             return;
         }
-        let mut pages = book_pages(&mut self.pool);
+        let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
         if let Some(t) = self.tree.as_mut() {
             // a failed state: counted, then evicted as expired
-            t.resume(f, cut.key, false, &mut pages);
+            t.resume(f, cut.key, false, at.get());
         }
     }
 
@@ -1511,24 +1523,30 @@ impl<'a> Store<'a> {
         let parts = self.tree.as_ref().is_some_and(|t| t.prefix_group() > 0) || self.tails;
         if parts {
             loop {
-                if self.pool.book.available() as usize >= want {
+                if self.available_pages() >= want {
                     break;
                 }
-                let mut pages = book_pages(&mut self.pool);
+                let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
                 let Some(t) = self.tree.as_mut() else { break };
-                if !t.evict_part_victim(&mut pages) {
+                if !t.evict_part_victim(at.get()) {
                     break;
                 }
             }
         }
         loop {
-            if self.pool.book.available() as usize >= want {
+            if self.available_pages() >= want {
                 return true;
             }
             if !self.evict_leaf() {
                 return false;
             }
         }
+    }
+
+    /// Free pages the tree's page owner has.
+    fn available_pages(&mut self) -> usize {
+        let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
+        at.get().available()
     }
 
     /// One log line after a prompt pass: where it resumed, how many states it
@@ -1578,9 +1596,9 @@ impl<'a> Store<'a> {
         if copies.is_empty() {
             return;
         }
-        let mut pages = book_pages(&mut self.pool);
+        let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
         if let Some(t) = self.tree.as_mut() {
-            t.finish_copies(owner, copies, &mut pages);
+            t.finish_copies(owner, copies, at.get());
         }
     }
 
@@ -1593,10 +1611,14 @@ impl<'a> Store<'a> {
     ///
     /// Upstream: `prompt_radix_tree.zig:506  pub fn held`.
     fn held_bytes(&self) -> u64 {
+        let Some(t) = self.tree.as_ref() else { return 0 };
+        if let Some(pages) = self.radix_pages.as_deref() {
+            return t.held_bytes(pages);
+        }
         let world = self.pool.book.world;
         let page_bytes = self.pool.layout.page_bytes(world);
         let pages = prompt_radix::BookPagesRef { book: &self.pool.book, page_bytes };
-        self.tree.as_ref().map_or(0, |t| t.held_bytes(&pages))
+        t.held_bytes(&pages)
     }
 
     /// Every kept state and page dropped (a flush, or weights that moved):
@@ -1646,22 +1668,22 @@ impl<'a> Store<'a> {
     /// Upstream: `prompt_radix_flush.zig:28  pub fn retain`.
     fn retain_states(&mut self, count: u32) {
         if count == 0 || self.snaps() == 0 {
-            let mut pages = book_pages(&mut self.pool);
+            let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
             if let Some(t) = self.tree.as_mut() {
-                t.clear(&mut pages);
+                t.clear(at.get());
             }
             return;
         }
         while self.snaps() > count as usize {
             let Some(oldest) = self.tree.as_ref().and_then(|t| t.oldest_state()) else { break };
-            let mut pages = book_pages(&mut self.pool);
+            let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
             if let Some(t) = self.tree.as_mut() {
-                t.evict_at_state(oldest, &mut pages);
+                t.evict_at_state(oldest, at.get());
             }
         }
-        let mut pages = book_pages(&mut self.pool);
+        let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
         if let Some(t) = self.tree.as_mut() {
-            t.prune_empty(&mut pages);
+            t.prune_empty(at.get());
         }
     }
 
@@ -1703,9 +1725,9 @@ impl<'a> Store<'a> {
     ///
     /// Upstream: `prompt_radix.zig:232  evict_mod.victim` and `evictAt`.
     fn evict_victim(&mut self, key: Key<'_>, skip: Option<u32>) -> bool {
-        let mut pages = book_pages(&mut self.pool);
+        let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
         match self.tree.as_mut() {
-            Some(t) => t.evict_victim(key, skip, &mut pages),
+            Some(t) => t.evict_victim(key, skip, at.get()),
             None => false,
         }
     }
@@ -1725,9 +1747,9 @@ impl<'a> Store<'a> {
     ///
     /// Upstream: `prompt_radix.zig:221  fn limit` (its leaf loop).
     fn evict_leaf(&mut self) -> bool {
-        let mut pages = book_pages(&mut self.pool);
+        let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
         match self.tree.as_mut() {
-            Some(t) => t.evict_leaf(&mut pages),
+            Some(t) => t.evict_leaf(at.get()),
             None => false,
         }
     }
@@ -1884,9 +1906,9 @@ impl<'a> Store<'a> {
             // every id the keep adds to the holds
             let tail_ids = self.tail_ids(at);
             let ids = {
-                let pages = book_pages(&mut self.pool);
+                let mut book = pages_at(&mut self.radix_pages, &mut self.pool);
                 let t = self.tree.as_ref().unwrap();
-                (np - got) * per + t.ids(at, retained, &pages) + tail_ids
+                (np - got) * per + t.ids(at, retained, book.get()) + tail_ids
             };
             let room = {
                 let t = self.tree.as_ref().unwrap();
@@ -1903,11 +1925,11 @@ impl<'a> Store<'a> {
             }
         }
         let node = {
-            let mut pages = book_pages(&mut self.pool);
+            let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
             self.tree
                 .as_mut()
                 .unwrap()
-                .insert(q.key_of(tokens.len()), &mine[..whole], path, &mut pages)
+                .insert(q.key_of(tokens.len()), &mine[..whole], path, at.get())
         };
         if !entry_kept {
             self.tree.as_mut().unwrap().note_kept();
@@ -1928,8 +1950,8 @@ impl<'a> Store<'a> {
             tailed,
         };
         let out = {
-            let mut pages = book_pages(&mut self.pool);
-            self.tree.as_mut().unwrap().keep_state(state, &mut pages)
+            let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
+            self.tree.as_mut().unwrap().keep_state(state, at.get())
         };
         match out {
             Ok(()) => Kept { held: true, shared: whole },
@@ -2035,6 +2057,32 @@ fn book_pages<'a>(pool: &'a mut crate::session_pool::Pool<'_>) -> prompt_radix::
     let world = pool.book.world;
     let page_bytes = pool.layout.page_bytes(world);
     prompt_radix::BookPages { book: &mut pool.book, page_bytes }
+}
+
+/// The pages a radix-side call drives: the family's KV pool when installed,
+/// else the store's own pool book.
+enum PagesAt<'a> {
+    Book(prompt_radix::BookPages<'a>),
+    External(&'a mut (dyn prompt_radix::Pages + 'a)),
+}
+
+impl PagesAt<'_> {
+    fn get(&mut self) -> &mut dyn prompt_radix::Pages {
+        match self {
+            PagesAt::Book(b) => b,
+            PagesAt::External(e) => *e,
+        }
+    }
+}
+
+fn pages_at<'a>(
+    external: &'a mut Option<Box<dyn prompt_radix::Pages>>,
+    pool: &'a mut crate::session_pool::Pool<'_>,
+) -> PagesAt<'a> {
+    match external {
+        Some(p) => PagesAt::External(p.as_mut()),
+        None => PagesAt::Book(book_pages(pool)),
+    }
 }
 
 /// What the RAM tier and the park policy keep.

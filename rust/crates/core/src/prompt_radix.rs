@@ -344,6 +344,39 @@ impl Pages for BookPages<'_> {
     }
 }
 
+/// A KV pool shared between a family's streams and the store's tree.
+///
+/// Upstream shares the pool by raw pointer (`cuda_prompt_pages.zig:39`); the
+/// port's single-threaded owner shares it by `Rc<RefCell<_>>`.
+pub struct SharedPool(pub std::rc::Rc<std::cell::RefCell<kv_pool::Pool>>);
+
+impl SharedPool {
+    pub fn new(pool: std::rc::Rc<std::cell::RefCell<kv_pool::Pool>>) -> SharedPool {
+        SharedPool(pool)
+    }
+}
+
+impl Pages for SharedPool {
+    fn bytes(&self) -> u64 {
+        self.0.borrow().page_bytes
+    }
+    fn retain(&mut self, id: u32) {
+        self.0.borrow_mut().retain(id);
+    }
+    fn release(&mut self, id: u32) {
+        self.0.borrow_mut().release(id);
+    }
+    fn holders(&self, id: u32) -> u32 {
+        self.0.borrow().holders(id)
+    }
+    fn available(&self) -> usize {
+        self.0.borrow().available()
+    }
+    fn hold(&mut self, out: &mut [u32]) -> bool {
+        self.0.borrow_mut().hold(out)
+    }
+}
+
 /// The pool book read-only: the counts and bytes a flush reads.
 pub struct BookPagesRef<'a> {
     pub book: &'a Book,
