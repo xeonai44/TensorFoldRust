@@ -9148,3 +9148,9 @@ Gate: lanes 245 / 0, core 1074 / 0, workspace 3509 / 0, strict all-target clippy
 `native/snap_rules.zig` → `crates/lanes/src/snap_rules.rs`: **`SnapFamily`** as the family's `snap_*` declarations (Zig's `@hasDecl` checks become defaults: lookahead 1, the warm flags, fork, a tail profile setting, an intermediate ladder, a planned grid; the four required copies and the optional charged/spare/trim/reuses), **`cache_rules`** filling `prompt_rules::Rules` from them, and **`Snaps`** implementing the tree's `Snapshots` source over the family. Two fake-family walks cover the rules (including the tail switch read from the profile) and every copy forwarded or defaulted.
 
 Gate: lanes 247 / 0, core 1074 / 0, workspace 3511 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-fifth tranche of the synced census -- the recall record)
+
+`core/lanes/recall_record.zig` → `crates/lanes/src/recall_record.rs`: the record of the ids a server read and wrote, its segments ended by **`MARK`**, its constants (`KEY_LEN`, `CHUNK_TOKENS`, `MAX_STEPS`, `MAX_MATCH`, the position limit), **`Match`**/**`Found`**/**`Run`**, and the **`Record`** -- chunks of ids linked by their key buckets (`init`, `base`, `held`, `ramBytes`, `id`, `room`, `add`, `push`, `dropOldest`, `clear`), the bounded newest-first **Walk**, and its searches (`longest`, `copy`, `continuations`, `heldRun`). The four upstream walks are mirrored against plain scans: a randomized comparison over a small alphabet, no key across a mark with a copy stopping at one, distinct newest-first continuations bounded by `min`, and a dropped chunk with `clear`.
+
+Gate: lanes 251 / 0, core 1074 / 0, workspace 3515 / 0, strict all-target clippy clean, check clean, doc clean.
