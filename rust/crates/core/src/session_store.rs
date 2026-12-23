@@ -740,9 +740,36 @@ impl<'a> Store<'a> {
             .ids_of(id, &mut ids)
             .map_err(|_| crate::session_disk::Error::BadHeader)?;
         let npages = crate::session_pool::pages_for(pos, page);
+        // the delta base: the origin's file, or its nearest ancestor that starts
+        // before the pages this entry leads with, under max_chain
+        let mut base: Option<Digest> = None;
+        let mut first: u32 = 0;
+        if self.policy.delta
+            && let Some(o) = origin
+            && o.pages > 0
+            && let Some(d) = self.disk.as_ref()
+        {
+            let mut r = d.get(o.key);
+            while let Some(rec) = r {
+                if rec.first_page < o.pages {
+                    break;
+                }
+                r = if rec.base == crate::session_disk::NONE {
+                    None
+                } else {
+                    d.recs.get(rec.base as usize)
+                };
+            }
+            if let Some(rec) = r
+                && rec.depth < d.opts.max_chain
+            {
+                base = Some(rec.key);
+                first = o.pages;
+            }
+        }
         let lists = {
             let pages = self.index.entries[id as usize].extra.pages.clone();
-            self.family_lists(&pages, 0, true)
+            self.family_lists(&pages, first, true)
         };
         let blobs = match self.index.entries[id as usize].extra.bounded.as_mut() {
             Some(b) => b
@@ -776,14 +803,14 @@ impl<'a> Store<'a> {
                 .map_err(|e| crate::session_disk::Error::Io(std::io::Error::other(e)))?;
             let mut src = WriteSrc {
                 key,
-                base: None,
+                base,
                 tag,
                 kind,
                 page,
                 pos,
-                first_page: 0,
+                first_page: first,
                 npages,
-                ids: &ids,
+                ids: &ids[first as usize * page as usize..],
                 store: pages.as_mut(),
                 fence,
                 families: pool.layout.families,
@@ -794,9 +821,11 @@ impl<'a> Store<'a> {
             let size = disk.write_file(&mut src)?;
             disk.register(&src, size)?;
         };
-        let _ = origin;
         self.index.entries[id as usize].extra.file = true;
         self.stats.parks += 1;
+        if base.is_some() {
+            self.stats.delta_parks += 1;
+        }
         self.leave_ram(id).map_err(pool_error)?;
         self.trim_disk()
     }
@@ -1492,6 +1521,18 @@ mod tests {
         assert_eq!(s.ram_count, 0);
         assert!(!s.index.entry(id).ram && s.index.entry(id).extra.file);
         assert!(s.disk.as_ref().unwrap().by_key.contains_key(&key));
+        // a later entry leading with the first file's pages parks as its delta
+        s.pool.ensure(slot, 8).unwrap();
+        s.pool.slots[slot as usize].origin =
+            Some(crate::session_pool::Origin { key, pages: 1 });
+        let tail = [5i32, 6, 7, 8];
+        let delta = s.save(slot, Box::new(Fake), &tail, 0, 0).unwrap().unwrap();
+        s.evict(delta).unwrap();
+        assert_eq!(s.stats.delta_parks, 1);
+        let delta_key = s.index.entry(delta).key;
+        let rec = s.disk.as_ref().unwrap().get(delta_key).unwrap();
+        assert_ne!(rec.base, crate::session_disk::NONE);
+        assert_eq!(rec.first_page, 1);
         // entries past a zero RAM budget are parked by the trim, which
         // keeps at least one
         s.pool.ensure(slot, 12).unwrap();
@@ -1503,7 +1544,7 @@ mod tests {
         s.policy.ram_bytes = 0;
         s.trim_ram(b).unwrap();
         assert_eq!(s.ram_count, 1);
-        assert_eq!(s.stats.parks, 2);
+        assert_eq!(s.stats.parks, 3);
         let _ = (a, b);
         drop(s);
         std::fs::remove_dir_all(&root).unwrap();
