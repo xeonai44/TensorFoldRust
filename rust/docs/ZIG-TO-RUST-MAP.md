@@ -9064,3 +9064,9 @@ Gate: core 1113 / 0, workspace 3470 / 0, strict all-target clippy clean, check c
 `core/prompt_radix_tree.zig` under ADR-073 → `crates/lanes/src/prompt_radix_tree.rs`: the **`Tree`** drops its stored page store, and **`take`**, **`holds`**/**`hand`** and **`insert`** take `&mut dyn Pages` from the caller -- the Store passes its own at each call, as `Slot` takes its `Book`. The walks keep upstream's loops with the extra parameter, and the per-walk page fakes they no longer use are gone.
 
 Gate: lanes 214 / 0, workspace 3470 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-ninety-first tranche of the synced census -- the tree's family by argument)
+
+`core/prompt_radix_tree.zig` under ADR-073 (extended to the family) → `crates/lanes/src/prompt_radix_tree.rs`: the **`Tree`** drops its stored family, so **`init`** takes only the page size, lookahead and prefix groups and the tree is a plain borrow-free value the Store can own beside the family and page store it hands to each walk. The dead per-walk family fakes are gone.
+
+Gate: lanes 214 / 0, workspace 3470 / 0, strict all-target clippy clean, check clean, doc clean.
