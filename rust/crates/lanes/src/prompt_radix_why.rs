@@ -5,7 +5,7 @@
 //! and its key digest (the tree-coupled diagnose follows).
 
 use crate::cache_images::Identity;
-use crate::prompt_radix_tree::{Key, Ns};
+use crate::prompt_radix_tree::{Key, Node, Ns, Tree};
 use crate::why::Reason;
 use tensorfold_core::wyhash::Wyhash;
 
@@ -53,6 +53,93 @@ fn digest(k: &Key<'_>, n: usize) -> u64 {
         }
     }
     h.h.final_()
+}
+
+
+/// A state the tree holds: a node's entry at its end, or one of its tails.
+///
+/// Upstream: `prompt_radix_tree.zig:70  pub const Found`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub node: u32,
+    pub tail: Option<usize>,
+}
+
+impl Found {
+    /// The state's entry.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:74  pub fn entry`.
+    pub fn entry<'t, 'a>(&self, t: &'t Tree<'a>) -> &'t crate::prompt_radix_tree::Entry<'a> {
+        let n = &t.nodes[self.node as usize];
+        match self.tail {
+            Some(i) => &n.tails[i],
+            None => n.entry.as_ref().expect("a found state has an entry"),
+        }
+    }
+
+    /// The tokens below the state.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:79  pub fn at`.
+    pub fn at(&self, t: &Tree<'_>) -> u32 {
+        let n = &t.nodes[self.node as usize];
+        n.end
+            + match self.tail {
+                Some(i) => n.tails[i].tail.as_ref().map_or(0, |tl| tl.r),
+                None => 0,
+            }
+    }
+}
+
+/// A matched position: `pages` logical pages into `node` (1 to its count).
+///
+/// Upstream: `prompt_radix_tree.zig:85  pub const Hit`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hit {
+    pub node: u32,
+    pub pages: usize,
+}
+
+impl Hit {
+    /// The tokens below the position.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:90  pub fn at`.
+    pub fn at(&self, t: &Tree<'_>) -> u32 {
+        let n = &t.nodes[self.node as usize];
+        n.end - ((t.npages(self.node) - self.pages) * t.page) as u32
+    }
+}
+
+/// Folds a node's words (its own and its parents') into the hash, up to `end`.
+///
+/// Upstream: `paged_why.zig:62  fn words`.
+fn words(h: &mut Hash, nodes: &[Node<'_>], n: u32, end: usize) {
+    let node = &nodes[n as usize];
+    let lo = match node.parent {
+        Some(parent) => {
+            words(h, nodes, parent, nodes[parent as usize].end as usize);
+            nodes[parent as usize].end as usize
+        }
+        None => 0,
+    };
+    let count = node.tokens.len().min(end.saturating_sub(lo));
+    for t in &node.tokens[..count] {
+        h.h.update(&t.to_ne_bytes());
+    }
+}
+
+/// Folds a node's images up to `end` into the hash.
+///
+/// Upstream: `paged_why.zig:70  fn images`.
+fn images(h: &mut Hash, nodes: &[Node<'_>], n: u32, end: usize) {
+    let node = &nodes[n as usize];
+    if let Some(parent) = node.parent {
+        images(h, nodes, parent, end);
+    }
+    for i in &node.images {
+        if (i.at as usize) < end {
+            h.image(*i);
+        }
+    }
 }
 
 /// One remembered removal: the key digest, its word count, its position and
@@ -127,6 +214,22 @@ impl Gone {
     }
 }
 
+impl Tree<'_> {
+    /// Folds a pruned node's rows into the removal history under the tree's
+    /// reason.
+    ///
+    /// Upstream: `paged_why.zig:85  pub fn pruned`.
+    pub fn pruned(&mut self, n: u32) {
+        let end = self.nodes[n as usize].end as usize + self.ahead;
+        let ns = self.nodes[n as usize].ns;
+        let mut h = Hash::init(ns, end);
+        words(&mut h, &self.nodes, n, end);
+        images(&mut h, &self.nodes, n, end);
+        let at = self.nodes[n as usize].end;
+        self.gone.note(h.h.final_(), end, at, self.removal_reason);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,4 +273,42 @@ mod tests {
         }
         assert_eq!(g.next, 1); // 65 notes put the next at 65 % 64
     }
+
+    /// The port adds this walk: a pruned node records its whole row span, and
+    /// the recorded removal matches the key rebuilt over those rows.
+    #[test]
+    fn a_pruned_node_records_and_matches() {
+        use crate::prompt_cache::{Pages, Snapshots};
+        struct NoFamily;
+        impl Snapshots for NoFamily {
+            fn bytes(&self, _at: u32) -> u64 { unreachable!() }
+            fn save(&mut self, _owner: *mut core::ffi::c_void, _at: u32) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> { unreachable!() }
+            fn restore(&mut self, _owner: *mut core::ffi::c_void, _saved: &crate::prompt_cache::Saved) -> Result<(), crate::prompt_cache::StoreError> { unreachable!() }
+            fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
+            fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
+        }
+        struct NoPages;
+        impl Pages for NoPages {
+            fn bytes(&self) -> u64 { 0 }
+            fn retain(&mut self, _id: u32) {}
+            fn release(&mut self, _id: u32) {}
+            fn holders(&self, _id: u32) -> u32 { 0 }
+            fn available(&self) -> usize { 0 }
+        }
+        let mut fam = NoFamily;
+        let mut pages = NoPages;
+        let mut t = Tree::init(&mut fam, &mut pages, 4, 0, 1);
+        t.nodes.push(Node { parent: Some(0), end: 8, tokens: vec![1, 2, 3, 4, 5, 6, 7, 8], pages: vec![10, 11], ..Node::default() });
+        t.nodes[0].kids.push(1);
+        t.removal_reason = Reason::Evicted;
+        t.pruned(1);
+        let rec = t.gone.recs[0];
+        assert_eq!((rec.at, rec.n, rec.reason), (8, 8, Reason::Evicted));
+        let k = Key { tokens: &[1, 2, 3, 4, 5, 6, 7, 8], images: &[], ns: Ns::default() };
+        assert_eq!(t.gone.match_key(&k, 0).unwrap().at, 8);
+        // a key that parts inside the node no longer matches
+        let short = Key { tokens: &[1, 2, 3, 4], images: &[], ns: Ns::default() };
+        assert_eq!(t.gone.match_key(&short, 0), None);
+    }
+
 }
