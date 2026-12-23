@@ -207,6 +207,10 @@ pub struct Entry {
     /// Outstanding lookups: released by resumed or release, never evicted
     /// while borrowed.
     pub borrowers: u32,
+    /// The images overlapping its rows, at prompt positions.
+    pub images: Vec<crate::cache_images::Identity>,
+    /// The image frame its rows were computed under.
+    pub image_frame: u32,
     /// Dropped (a failed restore, a peer's refusal): a later lookup says so.
     pub expired: bool,
     /// Why it left the cache, for the miss ring.
@@ -1065,6 +1069,8 @@ impl<F: Snapshots> Store<F> {
             seen: Seen::now(),
             branched: false,
             borrowers: 0,
+            images: Vec::new(),
+            image_frame: 0,
             expired: false,
             removed_as: crate::prompt_cache_miss::Reason::None,
         });
@@ -1165,6 +1171,8 @@ impl<F: Snapshots> Store<F> {
             seen: Seen::now(),
             branched: false,
             borrowers: 0,
+            images: Vec::new(),
+            image_frame: 0,
             expired: false,
             removed_as: crate::prompt_cache_miss::Reason::None,
         };
@@ -1939,6 +1947,33 @@ mod tests {
         // and its identity goes to the miss ring
         let rec = s.ring.held(&gone).unwrap();
         assert_eq!(rec.cause, crate::prompt_cache_miss::Reason::Evicted);
+    }
+
+    /// The port adds this walk: an entry's image record matches a query only
+    /// under the same frame and the same identities.
+    #[test]
+    fn an_entrys_images_match_the_query_under_its_frame() {
+        let (mut f, mut s) =
+            store(Rules { lookahead: 1, min_prompt: 0, ..Default::default() }, 1 << 20);
+        let t1: Vec<u32> = vec![1, 2, 3, 4, 5, 9, 9];
+        let p = s.begin(&t1, 5, &[], &[], std::ptr::null_mut(), &[]);
+        f.pass(&mut s, &t1, &p);
+        let img = crate::cache_images::Identity { at: 2, tokens: 2, gh: 1, gw: 1, hash: 7 };
+        let stream_img = crate::stream::Image {
+            pixels: &[],
+            gh: 1,
+            gw: 1,
+            at: 2,
+            tokens: 2,
+            content_size: None,
+            hash: 7,
+        };
+        s.entries[0].images = vec![img];
+        s.entries[0].image_frame = 3;
+        assert!(crate::cache_images::matches(&s.entries[0], &[stream_img], 3));
+        assert!(!crate::cache_images::matches(&s.entries[0], &[stream_img], 2)); // another frame
+        let other = crate::stream::Image { hash: 9, ..stream_img };
+        assert!(!crate::cache_images::matches(&s.entries[0], &[other], 3)); // another picture
     }
 
 }
