@@ -9166,3 +9166,9 @@ Gate: lanes 253 / 0, core 1074 / 0, workspace 3517 / 0, strict all-target clippy
 `core/lanes/recall_store.zig` → `crates/lanes/src/recall_store.rs`: **`Identity`** (the tokenizer's digest, vocabulary and model name, its short hex), **`Options`**, **`Stats`**, **`OpenError`**/**`EmptyError`**, and the **`Store`** -- the record in a 0700 directory: opening (the cap's bucket table, the identity file's refusal by tokenizer name, the directory lock, the chunk files loaded from the first whole one), the chunk files (header-checked reads a segment at a time, the torn tail truncated and the files past a gap deleted, the oldest dropped past the cap file and all), writing (the dedup's held runs with their overlaps, the free-disk floor, the appended positions), the prompt and reply reads, emptying (files unlinked, the record cleared, a file left named in `why`), and the stats. The record gains its chunk-count and position accessors. The six upstream walks are mirrored: reload and re-read, growing turns, a tokenizer refusal, the cap, a torn tail, and read-only/second-writer/empty.
 
 Gate: lanes 259 / 0, core 1074 / 0, workspace 3523 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-eighth tranche of the synced census -- the recall reader's shared record)
+
+`core/lanes/recall.zig`'s `Reader` ownership → `crates/lanes/src/recall.rs`: the reader owns an `Arc<Shared>` instead of borrowing it, so the lane host's bridge to the record (upstream's raw `*Shared`) never extends a pointer's lifetime; the store's shared record is already an `Arc` (`recall_store.zig:58`). The recall walks stay green.
+
+Gate: lanes 259 / 0, core 1074 / 0, workspace 3523 / 0, strict all-target clippy clean, check clean, doc clean.

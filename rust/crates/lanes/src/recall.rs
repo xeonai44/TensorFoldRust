@@ -165,8 +165,8 @@ impl Default for Params {
 ///
 /// Upstream: `recall.zig:92  pub const Reader` (its `Shared` pointer is a
 /// shared reference).
-pub struct Reader<'a> {
-    pub shared: &'a Shared,
+pub struct Reader {
+    pub shared: std::sync::Arc<Shared>,
     pub params: Params,
     out: Vec<u32>,
     /// Tokens the stream's own rounds landed lately: the bar a copy's expected
@@ -186,9 +186,9 @@ pub struct Reader<'a> {
     pub accepted: u64,
 }
 
-impl<'a> Reader<'a> {
-    /// A reader over `shared`.
-    pub fn new(shared: &'a Shared) -> Reader<'a> {
+impl Reader {
+    /// A reader over `shared` (a clone: the record outlives the host's raw pointer upstream).
+    pub fn new(shared: std::sync::Arc<Shared>) -> Reader {
         Reader {
             shared,
             params: Params::default(),
@@ -343,14 +343,14 @@ mod tests {
     /// remembers the same ask, and backs off after a copy that lands nothing.
     #[test]
     fn a_reader_proposes_pays_and_backs_off() {
-        let shared = Shared::new(16);
+        let shared = std::sync::Arc::new(Shared::new(16));
         {
             let mut st = shared.lock();
             let mut seg: Vec<u32> = (1..=20).collect();
             seg.extend(21..=30);
             st.record.add(&seg);
         }
-        let mut x = Reader::new(&shared);
+        let mut x = Reader::new(shared.clone());
         x.head = 1.0;
         let ctx: Vec<u32> = (1..=20).collect();
         let got = x.propose(&ctx, 8, 0).to_vec();
