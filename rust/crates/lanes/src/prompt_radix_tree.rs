@@ -345,6 +345,29 @@ impl<'a> Tree<'a> {
         node
     }
 
+
+    /// Retains `pages` once more for the caller and marks `n` used.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:290  fn hand`.
+    fn hand(&mut self, n: u32, pages: &[u32], adopt: &mut Vec<u32>) {
+        adopt.reserve(pages.len());
+        for id in pages {
+            self.pages.retain(*id);
+            adopt.push(*id);
+        }
+        self.touch(n);
+    }
+
+    /// The node's pages retained once more for the caller; the node marked
+    /// used.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:292  pub fn holds`.
+    pub fn holds(&mut self, n: u32, adopt: &mut Vec<u32>) {
+        let pages = std::mem::take(&mut self.nodes[n as usize].pages);
+        self.hand(n, &pages, adopt);
+        self.nodes[n as usize].pages = pages;
+    }
+
     /// Splits `c` after its first `p` pages: a node of those pages now stands
     /// above it.
     ///
@@ -669,6 +692,42 @@ mod tests {
         assert_eq!(t.nodes[3].pages, [12]);
         assert_eq!(got, 3);
         assert_eq!(count.get(), 3);
+    }
+
+    /// The port adds this walk for `holds`: a node's pages are retained into
+    /// the caller's list and the node is touched, its own table unchanged.
+    #[test]
+    fn holds_retains_a_nodes_pages_and_keeps_them() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct NoFamily;
+        impl crate::prompt_cache::Snapshots for NoFamily {
+            fn bytes(&self, _at: u32) -> u64 { unreachable!() }
+            fn save(&mut self, _owner: *mut core::ffi::c_void, _at: u32) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> { unreachable!() }
+            fn restore(&mut self, _owner: *mut core::ffi::c_void, _saved: &crate::prompt_cache::Saved) -> Result<(), crate::prompt_cache::StoreError> { unreachable!() }
+            fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
+            fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
+        }
+        #[derive(Clone, Default)]
+        struct CountingPages { retained: Rc<Cell<u32>> }
+        impl crate::prompt_cache::Pages for CountingPages {
+            fn bytes(&self) -> u64 { 0 }
+            fn retain(&mut self, _id: u32) { self.retained.set(self.retained.get() + 1); }
+            fn release(&mut self, _id: u32) {}
+            fn holders(&self, _id: u32) -> u32 { 0 }
+            fn available(&self) -> usize { 0 }
+        }
+        let mut fam = NoFamily;
+        let mut pages = CountingPages::default();
+        let count = Rc::clone(&pages.retained);
+        let mut t = Tree::init(&mut fam, &mut pages, 4, 0, 1);
+        t.nodes[0].pages = vec![1, 2];
+        let mut adopt = Vec::new();
+        t.holds(0, &mut adopt);
+        assert_eq!(adopt, [1, 2]);
+        assert_eq!(count.get(), 2);
+        assert_eq!(t.nodes[0].pages, [1, 2]); // the table is unchanged
+        assert_eq!(t.nodes[0].used, 1);
     }
 
 }
