@@ -51,7 +51,7 @@ pub mod readout;
 pub mod round_receipt;
 pub mod row_cost;
 pub mod step_cap;
-pub mod why;
+pub use tensorfold_core::why;
 pub mod cache_modes;
 pub mod cost_cache;
 pub mod cost_rule;

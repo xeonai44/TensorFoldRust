@@ -338,6 +338,9 @@ pub trait Radix {
     fn evict_victim(&mut self, k: Key<'_>, skip: Option<u32>, pages: &mut dyn Pages) -> bool;
     /// A refused cut recorded in the removal history.
     fn record_refused(&mut self, k: Key<'_>, n: usize, at: u32);
+    /// The account of a lookup that resumed at `from`: the longest shared
+    /// prefix and why it resumed no deeper.
+    fn diagnose(&self, q: &Query<'_>, from: u32, rules: Rules, tails: bool, on: bool) -> crate::why::Why;
     /// Every state and page given back (the store's own deinit).
     fn deinit(&mut self, pages: &mut dyn Pages);
 }

@@ -9,6 +9,7 @@ use crate::prompt_radix_tree::RadixTree;
 use std::cell::Cell;
 use std::rc::Rc;
 use tensorfold_core::prompt_radix::Query;
+use crate::why::Reason;
 use tensorfold_core::session_pool::{Family, Layout, Pool};
 use tensorfold_core::session_store::{Limits, Policy, Store};
 
@@ -201,4 +202,28 @@ fn a_keep_with_a_short_page_list_or_path_is_refused() {
     // a path of four for five whole ids
     assert!(!s.keep(&q, 20, std::ptr::null_mut(), &mine, &mut path[..4]).held);
     assert_eq!(counts(&s).0, 0);
+}
+
+#[test]
+fn a_lookup_is_diagnosed_from_the_shared_prefix_and_the_removal_history() {
+    let (_f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    let prompt = seq(24, 0);
+    // nothing can be kept: no lookup, the default reason
+    assert_eq!(s.diagnose(&Query::of(&prompt), 0).reason, Reason::Bypass);
+    s.limit(Limits { pages: 40, snaps: 1 });
+    let q = Query::of(&prompt);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    assert!(s.keep(&q, 20, std::ptr::null_mut(), &mine, &mut path).held);
+    // a longer prompt shares the kept rows, then some of the entry's last
+    let longer = seq(30, 0);
+    let d = s.diagnose(&Query::of(&longer), 0);
+    assert_eq!((d.reason, d.shared), (Reason::BetweenMarks, 24));
+    // another conversation takes the one snapshot: the removal names the miss
+    let other = seq(24, 100);
+    let other_mine: Vec<u32> = (5..10).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut other_path = vec![0u32; 5];
+    assert!(s.keep(&Query::of(&other), 20, std::ptr::null_mut(), &other_mine, &mut other_path).held);
+    let d = s.diagnose(&Query::of(&longer), 0);
+    assert_eq!((d.reason, d.shared), (Reason::Evicted, 20));
 }

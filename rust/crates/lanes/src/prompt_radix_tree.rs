@@ -12,7 +12,8 @@ use crate::prompt_cache::{Counts, Pages, Snapshots};
 use crate::prompt_radix_parts::Holds;
 use crate::prompt_radix_why::{Found, Gone, Hit};
 use crate::why::Reason;
-use tensorfold_core::prompt_radix::{KeepState, Radix, RadixError, Retained};
+use tensorfold_core::prompt_radix::{KeepState, Query, Radix, RadixError, Retained};
+use tensorfold_core::prompt_rules::Rules;
 
 /// A checkpoint's rows past its page edge: what it matches, and its partial
 /// page as one held copy a prefix group.
@@ -1121,6 +1122,10 @@ impl Radix for RadixTree {
 
     fn record_refused(&mut self, k: Key<'_>, n: usize, at: u32) {
         self.tree.refused(&k, n, at);
+    }
+
+    fn diagnose(&self, q: &Query<'_>, from: u32, rules: Rules, tails: bool, on: bool) -> crate::why::Why {
+        crate::prompt_radix_why::diagnose(&self.tree, q, from, rules, tails, on)
     }
 
     fn deinit(&mut self, pages: &mut dyn tensorfold_core::prompt_radix::Pages) {

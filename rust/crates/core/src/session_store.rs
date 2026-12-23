@@ -1220,6 +1220,17 @@ impl<'a> Store<'a> {
         kept
     }
 
+    /// Where the pass's why account: the longest shared prefix and the reason
+    /// it resumed no deeper.
+    ///
+    /// Upstream: `prompt_radix.zig:268  why.diagnose`.
+    pub fn diagnose(&self, q: &Query<'_>, from: u32) -> crate::why::Why {
+        match self.tree.as_ref() {
+            Some(t) => t.diagnose(q, from, self.rules, self.tails, self.on()),
+            None => crate::why::Why::default(),
+        }
+    }
+
     /// A refused cut recorded in the tree's removal history.
     ///
     /// Upstream: `paged_why.zig:92  pub fn refused`.

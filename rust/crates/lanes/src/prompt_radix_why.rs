@@ -7,7 +7,10 @@
 
 use crate::cache_images::Identity;
 use crate::prompt_radix_tree::{Key, Node, Ns, Tree};
-use crate::why::Reason;
+use tensorfold_core::prompt_radix::Query;
+use crate::why::{Reason, Why, SLACK};
+use tensorfold_core::prompt_radix::{keyed, usable};
+use tensorfold_core::prompt_rules::Rules;
 use tensorfold_core::wyhash::Wyhash;
 
 /// The key digest's running hash, images folded in without repeating a neighbour.
@@ -277,6 +280,219 @@ impl Tree {
         }
         self.gone.note(h.h.final_(), end, at, reason);
     }
+}
+
+
+
+/// A query's key as the removal history hashes it.
+///
+/// Upstream: `paged_why.zig:37  fn query`.
+fn query<'a>(q: &'a Query<'_>) -> Key<'a> {
+    q.key_of(q.key.len())
+}
+
+/// The words `tokens` shares with the node's row span.
+///
+/// Upstream: `paged_why.zig:97  fn prefix`.
+fn prefix(nodes: &[Node], n: u32, tokens: &[u32]) -> usize {
+    let node = &nodes[n as usize];
+    let lo: usize = match node.parent {
+        Some(p) => {
+            let got = prefix(nodes, p, tokens);
+            if got < nodes[p as usize].end as usize {
+                return got;
+            }
+            nodes[p as usize].end as usize
+        }
+        None => 0,
+    };
+    if lo >= tokens.len() {
+        return tokens.len();
+    }
+    let len = (tokens.len() - lo).min(node.tokens.len());
+    lo + tokens[lo..lo + len]
+        .iter()
+        .zip(&node.tokens[..len])
+        .position(|(a, b)| a != b)
+        .unwrap_or(len)
+}
+
+/// Whether the node or a parent holds the image.
+///
+/// Upstream: `paged_why.zig:107  fn hasImage`.
+fn has_image(nodes: &[Node], n: u32, image: &Identity) -> bool {
+    let node = &nodes[n as usize];
+    if node.images.contains(image) {
+        return true;
+    }
+    match node.parent {
+        Some(p) => has_image(nodes, p, image),
+        None => false,
+    }
+}
+
+/// Whether the images wanted up to `end` are exactly the node's (plus the
+/// extra the entry holds), and its parents' agree up to their ends.
+///
+/// Upstream: `paged_why.zig:111  fn imagesMatch`.
+fn images_match(
+    nodes: &[Node],
+    n: u32,
+    extra: &[Identity],
+    wanted: &[Identity],
+    end: usize,
+) -> bool {
+    let node = &nodes[n as usize];
+    for i in wanted {
+        if (i.at as usize) < end && !has_image(nodes, n, i) && !extra.contains(i) {
+            return false;
+        }
+    }
+    for i in &node.images {
+        if (i.at as usize) < end && !wanted.contains(i) {
+            return false;
+        }
+    }
+    for i in extra {
+        if (i.at as usize) < end && !wanted.contains(i) {
+            return false;
+        }
+    }
+    match node.parent {
+        Some(p) => images_match(nodes, p, &[], wanted, end.min(nodes[p as usize].end as usize)),
+        None => true,
+    }
+}
+
+/// How many words two prompts share from the start.
+fn shared_words(a: &[u32], b: &[u32]) -> usize {
+    a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()))
+}
+
+/// The lookup's scan over the tree: each state weighed against the query.
+///
+/// Upstream: `paged_why.zig:138  fn Scan`.
+struct Scan<'a, 'q> {
+    t: &'a Tree,
+    q: &'q Query<'q>,
+    why: Why,
+    identity: bool,
+    rules: Rules,
+}
+
+impl Scan<'_, '_> {
+    /// One state weighed: a deeper shared prefix wins, and the first state at
+    /// it names the reason.
+    ///
+    /// Upstream: `paged_why.zig:144  fn candidate`.
+    fn candidate(&mut self, ns: Ns, shared: usize, at: u32, last_len: usize, n: u32, extra: &[Identity]) {
+        if ns.salt != self.q.salt || shared < self.why.shared as usize {
+            return;
+        }
+        let same = ns.namespace == self.q.namespace
+            && ns.frame == self.q.frame
+            && images_match(&self.t.nodes, n, extra, self.q.images, shared);
+        if shared == self.why.shared as usize && (!same || self.identity) {
+            return;
+        }
+        self.identity = same;
+        self.why.shared = shared as u32;
+        self.why.reason = if ns.namespace != self.q.namespace {
+            Reason::RowsChanged
+        } else if ns.frame != self.q.frame {
+            Reason::FrameChanged
+        } else if !same {
+            Reason::ImageChanged
+        } else if shared == self.q.key.len() && at as usize >= self.q.key.len() {
+            Reason::EndsInside
+        } else if at > self.why.resumed && (at as usize) <= shared && !usable(self.rules, self.q, at) {
+            Reason::OffGrid
+        } else if shared < last_len.min(self.q.key.len()) {
+            Reason::PromptChanged
+        } else {
+            Reason::BetweenMarks
+        };
+    }
+
+    /// The node's states, then its kids'.
+    ///
+    /// Upstream: `paged_why.zig:154  fn visit`.
+    fn visit(&mut self, n: u32) {
+        let mut found: Vec<(Ns, usize, u32, usize, u32, Vec<Identity>)> = Vec::new();
+        {
+            let node = &self.t.nodes[n as usize];
+            if node.parent.is_some() {
+                found.push((
+                    node.ns,
+                    prefix(&self.t.nodes, n, self.q.key),
+                    node.end,
+                    node.end as usize + self.t.ahead,
+                    n,
+                    Vec::new(),
+                ));
+            }
+            if let Some(e) = &node.entry {
+                found.push((node.ns, shared_words(&e.last, self.q.key), node.end, e.last.len(), n, Vec::new()));
+            }
+            for e in &node.tails {
+                if let Some(tl) = &e.tail {
+                    found.push((
+                        tl.ns,
+                        shared_words(&e.last, self.q.key),
+                        node.end + tl.r,
+                        e.last.len(),
+                        n,
+                        tl.images.clone(),
+                    ));
+                }
+            }
+        }
+        for (ns, shared, at, last_len, n, extra) in found {
+            self.candidate(ns, shared, at, last_len, n, &extra);
+        }
+        let kids = self.t.nodes[n as usize].kids.clone();
+        for kid in kids {
+            self.visit(kid);
+        }
+    }
+}
+
+/// The account of a lookup that resumed at `from`: the longest shared prefix
+/// and why it resumed no deeper.
+///
+/// Upstream: `paged_why.zig:168  pub fn diagnose`.
+pub fn diagnose(t: &Tree, q: &Query<'_>, from: u32, rules: Rules, tails: bool, on: bool) -> Why {
+    if !on || !keyed(q) {
+        return Why::default();
+    }
+    let mut cut = rules;
+    if tails {
+        cut.page = 1;
+    }
+    let mut scan = Scan {
+        t,
+        q,
+        why: Why { reason: Reason::Cold, shared: from, resumed: from },
+        identity: false,
+        rules: cut,
+    };
+    scan.visit(t.root);
+    if let Some(gone) = t.gone.match_key(&query(q), from) {
+        if gone.at >= scan.why.shared {
+            scan.why.shared = scan.why.shared.max(gone.at);
+            scan.why.reason = gone.reason;
+        }
+    }
+    if from > 0 && scan.why.shared.saturating_sub(from) < SLACK {
+        scan.why.reason = Reason::None;
+    }
+    if from == 0
+        && scan.why.shared == 0
+        && (q.key.len() < rules.min_prompt as usize || q.key.len() <= rules.lookahead as usize)
+    {
+        scan.why.reason = Reason::TooShort;
+    }
+    scan.why
 }
 
 #[cfg(test)]

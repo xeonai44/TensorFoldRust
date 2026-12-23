@@ -153,6 +153,7 @@ pub mod kv_groups;
 pub mod kv_ledger;
 pub mod kv_reclaim;
 pub mod kv_pool;
+pub mod kv_prompts;
 pub mod kv_pool_retire;
 pub mod metal_kv_pages;
 #[cfg(target_os = "macos")]
@@ -188,6 +189,7 @@ pub mod prompt_rules;
 pub mod prompt_tail;
 pub mod prompt_cache_note;
 pub mod prompt_radix;
+pub mod why;
 pub mod qk_ref;
 pub mod qmmw_source;
 pub mod quant;
