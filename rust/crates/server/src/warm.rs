@@ -103,6 +103,9 @@ fn start(
         Box::new(tensorfold_engine::Request {
             prompt: Box::leak(prompt.to_vec().into_boxed_slice()),
             return_progress: false,
+            untaught: false,
+            salted: false,
+            scope: 0,
             max_tokens: 0,
             sampling: None,
             eos: Box::leak(Vec::new().into_boxed_slice()),

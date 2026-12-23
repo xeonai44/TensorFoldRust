@@ -1794,6 +1794,9 @@ fn finish_prepare(
     let request: Box<Request<'static>> = Box::new(Request {
         prompt: Box::leak(ids.into_boxed_slice()),
         return_progress: false,
+        untaught: false,
+        salted: false,
+        scope: 0,
         max_tokens,
         sampling,
         eos: Box::leak(

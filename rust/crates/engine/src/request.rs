@@ -121,6 +121,15 @@ pub struct Request<'a> {
     /// Send a progress event after each prompt call that leaves the pass open
     /// (engine_api's `return_progress`).
     pub return_progress: bool,
+    /// The model as shipped: no learned neuron acts on its rows, no prompt
+    /// state is kept or reused (a lesson's writer).
+    pub untaught: bool,
+    /// `cache_key` is salted (`cache_salt`): the lane host neither drafts from
+    /// nor adds to Recall's shared record.
+    pub salted: bool,
+    /// A handover scope's private prompt store (0: the shared cache). Never
+    /// falls back to the shared one.
+    pub scope: u64,
 }
 
 impl<'a> Default for Request<'a> {
@@ -148,6 +157,23 @@ impl<'a> Default for Request<'a> {
             loop_guard: false,
             logprobs: None,
             return_progress: false,
+            untaught: false,
+            salted: false,
+            scope: 0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The request's new fields default off: no lesson writer, no salt, the
+    /// shared store.
+    #[test]
+    fn the_request_defaults_are_off() {
+        let r = Request::default();
+        assert!(!r.untaught && !r.salted);
+        assert_eq!(r.scope, 0);
     }
 }

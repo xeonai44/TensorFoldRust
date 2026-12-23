@@ -9172,3 +9172,9 @@ Gate: lanes 259 / 0, core 1074 / 0, workspace 3523 / 0, strict all-target clippy
 `core/lanes/recall.zig`'s `Reader` ownership → `crates/lanes/src/recall.rs`: the reader owns an `Arc<Shared>` instead of borrowing it, so the lane host's bridge to the record (upstream's raw `*Shared`) never extends a pointer's lifetime; the store's shared record is already an `Arc` (`recall_store.zig:58`). The recall walks stay green.
 
 Gate: lanes 259 / 0, core 1074 / 0, workspace 3523 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-ninth tranche of the synced census -- the request's lesson, salt and scope)
+
+`core/engine_request.zig`'s `untaught`, `salted` and `scope` → `crates/engine/src/request.rs`: the model-as-shipped flag, the salted cache key, and a handover scope's private prompt store, with their defaults; the two exhaustive server literals name the defaults. A port-added walk pins them. `promptOnly()` waits on the embedding and readout request modes.
+
+Gate: workspace 3524 / 0, strict all-target clippy clean, check clean, doc clean.
