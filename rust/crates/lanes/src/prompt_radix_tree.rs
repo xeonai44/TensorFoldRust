@@ -224,6 +224,86 @@ impl<'a> Tree<'a> {
     pub fn npages(&self, n: u32) -> usize {
         self.nodes[n as usize].pages.len() / self.per
     }
+
+    /// The kid of `n` whose first page `k` repeats from `at`: its words, the
+    /// `ahead` more, its images and its Ns.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:207  fn child`.
+    fn child(&self, n: u32, k: &Key<'_>, at: usize) -> Option<u32> {
+        let w = self.page + self.ahead;
+        for &c in &self.nodes[n as usize].kids {
+            let node = &self.nodes[c as usize];
+            if node.ns != k.ns || node.tokens[..w] != k.tokens[at..][..w] {
+                continue;
+            }
+            if same_images(&node.images, k.images, at, at + w) {
+                return Some(c);
+            }
+        }
+        None
+    }
+
+    /// Whole pages of `n` (from `at`) that `k` repeats, words, `ahead` more and
+    /// images each, at most `most`.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:216  fn common`.
+    fn common(&self, n: u32, k: &Key<'_>, at: usize, most: usize) -> usize {
+        let w = self.page + self.ahead;
+        let node = &self.nodes[n as usize];
+        let mut p = 0;
+        while p < self.npages(n) && p < most {
+            let lo = at + p * self.page;
+            if node.tokens[p * self.page..][..w] != k.tokens[lo..][..w] {
+                break;
+            }
+            if !same_images(&node.images, k.images, lo, lo + w) {
+                break;
+            }
+            p += 1;
+        }
+        p
+    }
+
+    /// Logical pages of `tokens` (`np` whole pages and `ahead` more) the tree
+    /// holds, their ids into `path` if any; the deepest node into `last`.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:303  pub fn heldPrefix`.
+    pub fn held_prefix(
+        &self,
+        k: &Key<'_>,
+        np: usize,
+        mut path: Option<&mut [u32]>,
+        last: &mut Option<u32>,
+    ) -> usize {
+        let mut node = self.root;
+        let mut pi: usize = 0;
+        while pi < np {
+            let Some(c) = self.child(node, k, pi * self.page) else {
+                break;
+            };
+            let p = self.common(c, k, pi * self.page, np - pi);
+            if let Some(out) = path.as_deref_mut() {
+                out[pi * self.per..][..p * self.per]
+                    .copy_from_slice(&self.nodes[c as usize].pages[..p * self.per]);
+            }
+            pi += p;
+            node = c;
+            if p < self.npages(c) {
+                break;
+            }
+        }
+        *last = if node == self.root { None } else { Some(node) };
+        pi
+    }
+
+    /// Pages of `k` (whole pages, then `ahead` words) the tree holds from the
+    /// start.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:319  pub fn have`.
+    pub fn have(&self, k: &Key<'_>) -> usize {
+        let mut last: Option<u32> = None;
+        self.held_prefix(k, (k.tokens.len().saturating_sub(self.ahead)) / self.page, None, &mut last)
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -314,6 +394,56 @@ mod tests {
         t.nodes[0].pages = vec![1, 2, 3, 4];
         assert_eq!(t.npages(0), 2); // four ids over two prefix groups
         assert_eq!(t.removal_reason, Reason::Evicted);
+    }
+
+    /// The port adds this walk for `heldPrefix`/`have`: a matching child's whole
+    /// pages are held (their ids into the path), a parting key holds a prefix,
+    /// and another Ns never matches.
+    #[test]
+    fn a_held_prefix_walks_the_matching_pages() {
+        struct NoFamily;
+        impl crate::prompt_cache::Snapshots for NoFamily {
+            fn bytes(&self, _at: u32) -> u64 { unreachable!() }
+            fn save(&mut self, _owner: *mut core::ffi::c_void, _at: u32) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> { unreachable!() }
+            fn restore(&mut self, _owner: *mut core::ffi::c_void, _saved: &crate::prompt_cache::Saved) -> Result<(), crate::prompt_cache::StoreError> { unreachable!() }
+            fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
+            fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
+        }
+        struct NoPages;
+        impl crate::prompt_cache::Pages for NoPages {
+            fn bytes(&self) -> u64 { unreachable!() }
+            fn retain(&mut self, _id: u32) { unreachable!() }
+            fn release(&mut self, _id: u32) { unreachable!() }
+            fn holders(&self, _id: u32) -> u32 { unreachable!() }
+            fn available(&self) -> usize { unreachable!() }
+        }
+        let mut fam = NoFamily;
+        let mut pages = NoPages;
+        let mut t = Tree::init(&mut fam, &mut pages, 4, 0, 1);
+        t.nodes.push(Node {
+            parent: Some(0),
+            end: 8,
+            tokens: vec![1, 2, 3, 4, 5, 6, 7, 8],
+            pages: vec![10, 11],
+            ..Node::default()
+        });
+        t.nodes[0].kids.push(1);
+        let k = Key { tokens: &[1, 2, 3, 4, 5, 6, 7, 8, 9], images: &[], ns: Ns::default() };
+        assert_eq!(t.have(&k), 2);
+        let mut path = [0u32; 2];
+        let mut last: Option<u32> = None;
+        t.held_prefix(&k, 2, Some(&mut path), &mut last);
+        assert_eq!(path, [10, 11]);
+        assert_eq!(last, Some(1));
+        // a key parting after one page holds one
+        let k2 = Key { tokens: &[1, 2, 3, 4, 9, 9, 9, 9], images: &[], ns: Ns::default() };
+        let mut last: Option<u32> = None;
+        assert_eq!(t.held_prefix(&k2, 2, None, &mut last), 1);
+        // another Ns never matches
+        let k3 = Key { ns: Ns { salt: Some(1), ..Ns::default() }, ..k };
+        let last: Option<u32> = None;
+        assert_eq!(t.have(&k3), 0);
+        assert_eq!(last, None);
     }
 
 }

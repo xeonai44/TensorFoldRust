@@ -9016,3 +9016,9 @@ Gate: lanes 207 / 0, workspace 3462 / 0, strict all-target clippy clean, check c
 `core/prompt_radix_tree.zig`'s `Tree` declaration → `crates/lanes/src/prompt_radix_tree.rs`: the tree over its family and page store, page size, prefix groups, lookahead, root arena index, clock, page **`holds`**, snapshot count, **`counts`**, removal history and reason, and the **`nodes`** arena with its free list -- with **`init`** (a root and nothing else) and **`npages`** (a node's page ids over the prefix groups). `prompt_cache::Snapshots` was made object-safe (`saved_ptr` bounded to `Self: Sized`, which every caller satisfies). A port-added walk covers the root and the page count. The tree's `child`/`common`/`heldPrefix`/`insert`/`split` walks follow.
 
 Gate: lanes 208 / 0, workspace 3463 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-eighty-third tranche of the synced census -- the held prefix)
+
+`core/prompt_radix_tree.zig`'s match helpers → `crates/lanes/src/prompt_radix_tree.rs`: **`child`** (the kid whose first page repeats the key from a position, words and `ahead` more, images and Ns), **`common`** (how many whole pages it repeats, bounded), **`held_prefix`** (the longest held page prefix, ids into an optional path, the deepest node reported) and **`have`** (the held pages of a key). A port-added walk covers a whole match with its path ids, a parting key, and another Ns. `take`/`insert`/`split` follow.
+
+Gate: lanes 209 / 0, workspace 3464 / 0, strict all-target clippy clean, check clean, doc clean.
