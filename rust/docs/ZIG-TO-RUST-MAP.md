@@ -9154,3 +9154,9 @@ Gate: lanes 247 / 0, core 1074 / 0, workspace 3511 / 0, strict all-target clippy
 `core/lanes/recall_record.zig` → `crates/lanes/src/recall_record.rs`: the record of the ids a server read and wrote, its segments ended by **`MARK`**, its constants (`KEY_LEN`, `CHUNK_TOKENS`, `MAX_STEPS`, `MAX_MATCH`, the position limit), **`Match`**/**`Found`**/**`Run`**, and the **`Record`** -- chunks of ids linked by their key buckets (`init`, `base`, `held`, `ramBytes`, `id`, `room`, `add`, `push`, `dropOldest`, `clear`), the bounded newest-first **Walk**, and its searches (`longest`, `copy`, `continuations`, `heldRun`). The four upstream walks are mirrored against plain scans: a randomized comparison over a small alphabet, no key across a mark with a copy stopping at one, distinct newest-first continuations bounded by `min`, and a dropped chunk with `clear`.
 
 Gate: lanes 251 / 0, core 1074 / 0, workspace 3515 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-sixth tranche of the synced census -- Recall's reader)
+
+`core/lanes/recall.zig` → `crates/lanes/src/recall.rs`: **`Shared`** (the record and the banded rates behind one lock -- upstream's raw pointer is a shared reference), **`State`**, **`Rates`** (the landing priors, the band of a match, its chance, an observation's decay and probe backoff, whether a copy pays), **`expected`**, **`Params`**, and the **`Reader`** -- a priced **`propose`** (the memo, the record's longest match, the copy, the pay check), **`observe`**, **`noteHead`**, the graft **`candidates`**, and **`telemetry`**. `fill::Proposal` gains upstream's **`recalled`** flag. Two walks cover a propose that pays, memoizes and backs off after nothing landed, and the expected tokens with the band edges.
+
+Gate: lanes 253 / 0, core 1074 / 0, workspace 3517 / 0, strict all-target clippy clean, check clean, doc clean.
