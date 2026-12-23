@@ -207,6 +207,7 @@ pub mod row_cutover;
 #[cfg(target_os = "macos")]
 pub mod row_projection;
 pub mod rows_chain;
+pub mod rows_file;
 pub mod rows_io;
 pub mod rows_over;
 pub mod rows_starts;
