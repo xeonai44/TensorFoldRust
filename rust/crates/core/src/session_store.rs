@@ -1531,6 +1531,32 @@ impl<'a> Store<'a> {
         }
     }
 
+    /// One log line after a prompt pass: where it resumed, how many states it
+    /// kept, and what the tree holds.
+    ///
+    /// Upstream: `prompt_radix_bookkeeping.zig:16  pub fn report` (the disk's
+    /// counts line waits on the disk's `Counts`).
+    pub fn report(&self, prompt: usize, from: u32, kept: u64) {
+        if cfg!(test) {
+            return;
+        }
+        let (snaps, pages, bytes, c) = match self.tree.as_ref() {
+            Some(t) => (t.snaps(), t.held_pages(), self.held_bytes(), t.counts()),
+            None => (0, 0, 0, prompt_radix::RadixCounts::default()),
+        };
+        eprintln!(
+            "prompt cache: {prompt} tokens, resumed at {from}, kept {kept}; {snaps} states and {pages} pages ({} MiB) of {} states and {} pages (hits {}, misses {}, evicted {}, refused {}, failed {})",
+            bytes >> 20,
+            self.limits.snaps,
+            self.limits.pages,
+            c.hits,
+            c.misses,
+            c.evicted,
+            c.refused,
+            c.failed
+        );
+    }
+
     /// The snapshots the tree holds (0 without one).
     fn snaps(&self) -> usize {
         self.tree.as_ref().map_or(0, |t| t.snaps())

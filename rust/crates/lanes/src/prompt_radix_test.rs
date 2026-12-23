@@ -389,3 +389,21 @@ fn a_page_only_store_refuses_a_flush_that_retains_states() {
     assert!(s.flush(1).is_err());
     assert!(s.flush(0).is_ok());
 }
+
+#[test]
+fn the_store_counts_its_hits_misses_and_kept_states() {
+    let (_f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 40, snaps: 8 });
+    let prompt = seq(24, 0);
+    let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(i).unwrap()).collect();
+    let mut path = vec![0u32; 5];
+    assert!(s.keep(&Query::of(&prompt), 20, std::ptr::null_mut(), &mine, &mut path).held);
+    let mut adopt = Vec::new();
+    let _ = s.begin(&Query::of(&seq(32, 0)), 28, &[], std::ptr::null_mut(), &mut adopt).unwrap();
+    let _ = s.begin(&Query::of(&seq(32, 500)), 28, &[], std::ptr::null_mut(), &mut adopt).unwrap();
+    let c = s.tree.as_ref().unwrap().counts();
+    assert_eq!((c.hits, c.misses, c.kept), (1, 1, 1));
+    // a report reads them without changing anything; the test build stays quiet
+    s.report(32, 20, 1);
+    assert_eq!(s.tree.as_ref().unwrap().counts(), c);
+}
