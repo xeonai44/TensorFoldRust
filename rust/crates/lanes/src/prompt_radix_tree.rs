@@ -163,7 +163,6 @@ pub fn same_images(x: &[Identity], y: &[Identity], lo: usize, hi: usize) -> bool
 /// Upstream: `prompt_radix_tree.zig:115  pub const Tree`.
 pub struct Tree<'a> {
     pub family: &'a mut dyn Snapshots,
-    pub pages: &'a mut dyn Pages,
     /// Tokens a page holds.
     pub page: usize,
     /// Prefix groups: page ids a logical page, page-major on each node
@@ -194,7 +193,6 @@ impl<'a> Tree<'a> {
     /// Upstream: `prompt_radix_tree.zig:135  pub fn init`.
     pub fn init(
         family: &'a mut dyn Snapshots,
-        pages: &'a mut dyn Pages,
         page: usize,
         ahead: usize,
         per: usize,
@@ -202,7 +200,6 @@ impl<'a> Tree<'a> {
         let nodes = vec![Node::default()]; // the root
         Tree {
             family,
-            pages,
             page,
             per,
             ahead,
@@ -302,7 +299,13 @@ impl<'a> Tree<'a> {
     /// more) in the tree; `path` gets its ids.
     ///
     /// Upstream: `prompt_radix_tree.zig:341  pub fn insert`.
-    pub fn insert(&mut self, k: &Key<'_>, mine: &[u32], path: &mut [u32]) -> u32 {
+    pub fn insert(
+        &mut self,
+        k: &Key<'_>,
+        mine: &[u32],
+        path: &mut [u32],
+        pages: &mut dyn Pages,
+    ) -> u32 {
         let np = mine.len() / self.per;
         let mut node = self.root;
         let mut pi: usize = 0;
@@ -328,7 +331,7 @@ impl<'a> Tree<'a> {
                 });
                 self.nodes[node as usize].kids.push(leaf);
                 for id in &self.nodes[leaf as usize].pages {
-                    self.holds.share_assume_capacity(self.pages, *id);
+                    self.holds.share_assume_capacity(pages, *id);
                 }
                 path[pi * self.per..].copy_from_slice(&self.nodes[leaf as usize].pages);
                 self.touch(leaf);
@@ -349,10 +352,10 @@ impl<'a> Tree<'a> {
     /// Retains `pages` once more for the caller and marks `n` used.
     ///
     /// Upstream: `prompt_radix_tree.zig:290  fn hand`.
-    fn hand(&mut self, n: u32, pages: &[u32], adopt: &mut Vec<u32>) {
-        adopt.reserve(pages.len());
-        for id in pages {
-            self.pages.retain(*id);
+    fn hand(&mut self, n: u32, held: &[u32], adopt: &mut Vec<u32>, pages: &mut dyn Pages) {
+        adopt.reserve(held.len());
+        for id in held {
+            pages.retain(*id);
             adopt.push(*id);
         }
         self.touch(n);
@@ -362,10 +365,10 @@ impl<'a> Tree<'a> {
     /// used.
     ///
     /// Upstream: `prompt_radix_tree.zig:292  pub fn holds`.
-    pub fn holds(&mut self, n: u32, adopt: &mut Vec<u32>) {
-        let pages = std::mem::take(&mut self.nodes[n as usize].pages);
-        self.hand(n, &pages, adopt);
-        self.nodes[n as usize].pages = pages;
+    pub fn holds(&mut self, n: u32, adopt: &mut Vec<u32>, pages: &mut dyn Pages) {
+        let held = std::mem::take(&mut self.nodes[n as usize].pages);
+        self.hand(n, &held, adopt, pages);
+        self.nodes[n as usize].pages = held;
     }
 
     /// Splits `c` after its first `p` pages: a node of those pages now stands
@@ -432,7 +435,7 @@ impl<'a> Tree<'a> {
     /// nodes marked used.
     ///
     /// Upstream: `prompt_radix_tree.zig:325  pub fn take`.
-    pub fn take(&mut self, n: u32, adopt: &mut Vec<u32>) {
+    pub fn take(&mut self, n: u32, adopt: &mut Vec<u32>, pages: &mut dyn Pages) {
         let mut path: Vec<u32> = Vec::new();
         let mut w = Some(n);
         while let Some(x) = w {
@@ -444,7 +447,7 @@ impl<'a> Tree<'a> {
         adopt.reserve(n as usize / self.page * self.per);
         while let Some(x) = path.pop() {
             for id in &self.nodes[x as usize].pages {
-                self.pages.retain(*id);
+                pages.retain(*id);
                 adopt.push(*id);
             }
             self.touch(x);
@@ -533,17 +536,8 @@ mod tests {
             fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
             fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
         }
-        struct NoPages;
-        impl crate::prompt_cache::Pages for NoPages {
-            fn bytes(&self) -> u64 { unreachable!() }
-            fn retain(&mut self, _id: u32) { unreachable!() }
-            fn release(&mut self, _id: u32) { unreachable!() }
-            fn holders(&self, _id: u32) -> u32 { unreachable!() }
-            fn available(&self) -> usize { unreachable!() }
-        }
         let mut fam = NoFamily;
-        let mut pages = NoPages;
-        let mut t = Tree::init(&mut fam, &mut pages, 256, 1, 2);
+        let mut t = Tree::init(&mut fam, 256, 1, 2);
         assert_eq!((t.root, t.nodes.len()), (0, 1));
         assert_eq!(t.npages(0), 0);
         t.nodes[0].pages = vec![1, 2, 3, 4];
@@ -564,17 +558,8 @@ mod tests {
             fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
             fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
         }
-        struct NoPages;
-        impl crate::prompt_cache::Pages for NoPages {
-            fn bytes(&self) -> u64 { unreachable!() }
-            fn retain(&mut self, _id: u32) { unreachable!() }
-            fn release(&mut self, _id: u32) { unreachable!() }
-            fn holders(&self, _id: u32) -> u32 { unreachable!() }
-            fn available(&self) -> usize { unreachable!() }
-        }
         let mut fam = NoFamily;
-        let mut pages = NoPages;
-        let mut t = Tree::init(&mut fam, &mut pages, 4, 0, 1);
+        let mut t = Tree::init(&mut fam, 4, 0, 1);
         t.nodes.push(Node {
             parent: Some(0),
             end: 8,
@@ -630,18 +615,18 @@ mod tests {
         let mut fam = NoFamily;
         let mut pages = CountingPages::default();
         let count = Rc::clone(&pages.retained);
-        let mut t = Tree::init(&mut fam, &mut pages, 4, 0, 1);
+        let mut t = Tree::init(&mut fam, 4, 0, 1);
         t.nodes[0].pages = vec![1, 2, 3, 4];
         t.nodes.push(Node { parent: Some(0), end: 4, pages: vec![5, 6], ..Node::default() });
         t.nodes[0].kids.push(1);
         let mut adopt = Vec::new();
-        t.take(1, &mut adopt);
+        t.take(1, &mut adopt, &mut pages);
         assert_eq!(adopt, [5, 6]); // the path's non-root pages only
         assert_eq!(count.get(), 2);
         assert_eq!(t.nodes[1].used, 1);
         // the root itself is excluded, and its pages are still retained
         adopt.clear();
-        t.take(0, &mut adopt);
+        t.take(0, &mut adopt, &mut pages);
         assert!(adopt.is_empty());
     }
 
@@ -672,10 +657,10 @@ mod tests {
         let mut fam = NoFamily;
         let mut pages = CountingPages::default();
         let count = std::rc::Rc::clone(&pages.retained);
-        let mut t = Tree::init(&mut fam, &mut pages, 4, 0, 1);
+        let mut t = Tree::init(&mut fam, 4, 0, 1);
         let k = Key { tokens: &[1, 2, 3, 4, 5, 6, 7, 8], images: &[], ns: Ns::default() };
         let mut path = [0u32; 2];
-        let leaf = t.insert(&k, &[10, 11], &mut path);
+        let leaf = t.insert(&k, &[10, 11], &mut path, &mut pages);
         assert_eq!(leaf, 1);
         assert_eq!(path, [10, 11]);
         assert_eq!(count.get(), 2); // one hold a page
@@ -683,7 +668,7 @@ mod tests {
         // a key sharing page 0 then parting: split after one page
         let k2 = Key { tokens: &[1, 2, 3, 4, 9, 9, 9, 9], images: &[], ns: Ns::default() };
         let mut path2 = [0u32; 2];
-        let got = t.insert(&k2, &[10, 12], &mut path2);
+        let got = t.insert(&k2, &[10, 12], &mut path2, &mut pages);
         assert_eq!(path2, [10, 12]); // the head keeps page 0, then a new leaf
         assert_eq!(t.nodes[leaf as usize].parent, Some(2));
         assert_eq!(t.nodes[leaf as usize].pages, [11]); // the tail keeps page 1
@@ -720,10 +705,10 @@ mod tests {
         let mut fam = NoFamily;
         let mut pages = CountingPages::default();
         let count = Rc::clone(&pages.retained);
-        let mut t = Tree::init(&mut fam, &mut pages, 4, 0, 1);
+        let mut t = Tree::init(&mut fam, 4, 0, 1);
         t.nodes[0].pages = vec![1, 2];
         let mut adopt = Vec::new();
-        t.holds(0, &mut adopt);
+        t.holds(0, &mut adopt, &mut pages);
         assert_eq!(adopt, [1, 2]);
         assert_eq!(count.get(), 2);
         assert_eq!(t.nodes[0].pages, [1, 2]); // the table is unchanged

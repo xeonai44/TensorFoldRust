@@ -9058,3 +9058,9 @@ Gate: lanes 214 / 0, workspace 3469 / 0, strict all-target clippy clean, check c
 `sessions/store.zig`'s rules and limits → `crates/core/src/session_store.rs`: the Store's **`Limits`** (pages and snapshots, upstream prompt_radix.zig:32), the cache **`rules`**, **`page_only`** and **`tails`** flags, and **`on`** (whether anything can be kept: page room and, unless page-only, snapshot room). A port-added walk covers the room combinations. The `tree` field and `keep` follow.
 
 Gate: core 1113 / 0, workspace 3470 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-ninetieth tranche of the synced census -- the tree's page store by argument)
+
+`core/prompt_radix_tree.zig` under ADR-073 → `crates/lanes/src/prompt_radix_tree.rs`: the **`Tree`** drops its stored page store, and **`take`**, **`holds`**/**`hand`** and **`insert`** take `&mut dyn Pages` from the caller -- the Store passes its own at each call, as `Slot` takes its `Book`. The walks keep upstream's loops with the extra parameter, and the per-walk page fakes they no longer use are gone.
+
+Gate: lanes 214 / 0, workspace 3470 / 0, strict all-target clippy clean, check clean, doc clean.
