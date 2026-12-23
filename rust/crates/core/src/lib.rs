@@ -218,6 +218,7 @@ pub mod session_disk_charge;
 pub mod session_disk_pages;
 pub mod session_pagestore;
 pub mod session_pool;
+pub mod session_reconcile;
 pub mod session_jobs;
 pub mod session_prefix;
 pub mod session_store;
