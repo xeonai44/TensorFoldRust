@@ -78,6 +78,14 @@ impl Default for Trailer {
 
 const _: () = assert!(std::mem::size_of::<Trailer>() == 96);
 
+/// A file's path: `dir`/`stem``ext` (and `.part` while it is written).
+///
+/// Upstream: `rows_file.zig:42  pub fn path` (the caller's buffer is the
+/// port's owned string).
+pub fn path(dir: &str, stem: &str, ext: &str, part: bool) -> String {
+    format!("{dir}/{stem}{ext}{}", if part { ".part" } else { "" })
+}
+
 /// The bucket edges, in milliseconds.
 pub const LATENCY_EDGES: [f64; 12] =
     [1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0];
@@ -131,6 +139,14 @@ impl Latency {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The path joins the directory, stem and extension, `.part` while a
+    /// file is written.
+    #[test]
+    fn the_path_joins_the_directory_stem_and_extension() {
+        assert_eq!(path("d", "0123", ".st", false), "d/0123.st");
+        assert_eq!(path("d", "0123", ".st", true), "d/0123.st.part");
+    }
 
     /// The trailer is the format's 96 bytes with its magic and version.
     #[test]
