@@ -9028,3 +9028,9 @@ Gate: lanes 209 / 0, workspace 3464 / 0, strict all-target clippy clean, check c
 `core/prompt_radix_tree.zig`'s `touch` and `take` → `crates/lanes/src/prompt_radix_tree.rs`: a node marked used now (the tree's clock), and the path from the root to a node walked leaf-first with each non-root node's pages retained once more for the caller into its list. A port-added walk covers the root-to-leaf order of the adopted ids, the retained count and the root's exclusion. `insert` and `split` follow.
 
 Gate: lanes 210 / 0, workspace 3465 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-eighty-fifth tranche of the synced census -- inserting and splitting)
+
+`core/prompt_radix_tree.zig`'s `insert` and `split` → `crates/lanes/src/prompt_radix_tree.rs`: **`insert`** walks the matching child, splits where the key diverges (or takes the child whole), and otherwise makes a leaf that owns its tokens, page ids and images, reserves its holds before linking, shares each page into them and returns it with the caller's path filled; **`split`** interposes a head node over the tail, cutting tokens, pages and images over each side's rows and re-parenting the tail. A port-added walk covers a whole insert and a parting key's split. The tree-coupled removal recordings follow.
+
+Gate: lanes 210 / 0, workspace 3466 / 0, strict all-target clippy clean, check clean, doc clean.

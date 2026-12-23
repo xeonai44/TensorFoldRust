@@ -297,6 +297,106 @@ impl<'a> Tree<'a> {
     }
 
 
+
+    /// Puts `tokens` (whole pages, `mine` the caller's ids page-major, `ahead`
+    /// more) in the tree; `path` gets its ids.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:341  pub fn insert`.
+    pub fn insert(&mut self, k: &Key<'_>, mine: &[u32], path: &mut [u32]) -> u32 {
+        let np = mine.len() / self.per;
+        let mut node = self.root;
+        let mut pi: usize = 0;
+        while pi < np {
+            let Some(c) = self.child(node, k, pi * self.page) else {
+                let own_tokens = k.tokens[pi * self.page..].to_vec();
+                let own_pages = mine[pi * self.per..].to_vec();
+                let own_images = overlapping(k.images, pi * self.page, k.tokens.len()).to_vec();
+                let end = (np * self.page) as u32;
+                let leaf = self.nodes.len() as u32;
+                // before the leaf is linked: what follows cannot fail
+                self.holds
+                    .reserve(own_pages.len())
+                    .expect("the holds reserve before linking");
+                self.nodes.push(Node {
+                    parent: Some(node),
+                    end,
+                    tokens: own_tokens,
+                    pages: own_pages,
+                    images: own_images,
+                    ns: k.ns,
+                    ..Node::default()
+                });
+                self.nodes[node as usize].kids.push(leaf);
+                for id in &self.nodes[leaf as usize].pages {
+                    self.holds.share_assume_capacity(self.pages, *id);
+                }
+                path[pi * self.per..].copy_from_slice(&self.nodes[leaf as usize].pages);
+                self.touch(leaf);
+                return leaf;
+            };
+            let p = self.common(c, k, pi * self.page, np - pi);
+            let up = if p < self.npages(c) { self.split(c, p) } else { c };
+            path[pi * self.per..][..p * self.per]
+                .copy_from_slice(&self.nodes[up as usize].pages[..p * self.per]);
+            self.touch(up);
+            node = up;
+            pi += p;
+        }
+        node
+    }
+
+    /// Splits `c` after its first `p` pages: a node of those pages now stands
+    /// above it.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:375  fn split`.
+    fn split(&mut self, c: u32, p: usize) -> u32 {
+        let parent = self.nodes[c as usize].parent.expect("a split child has a parent");
+        let cut = self.nodes[parent as usize].end + (p * self.page) as u32;
+        let head_tokens = self.nodes[c as usize].tokens[..p * self.page + self.ahead].to_vec();
+        let tail_tokens = self.nodes[c as usize].tokens[p * self.page..].to_vec();
+        let head_pages = self.nodes[c as usize].pages[..p * self.per].to_vec();
+        let tail_pages = self.nodes[c as usize].pages[p * self.per..].to_vec();
+        // each side keeps the images over its rows and `ahead` words
+        let head_images = overlapping(
+            &self.nodes[c as usize].images,
+            self.nodes[parent as usize].end as usize,
+            cut as usize + self.ahead,
+        )
+        .to_vec();
+        let tail_images = overlapping(
+            &self.nodes[c as usize].images,
+            cut as usize,
+            self.nodes[c as usize].end as usize + self.ahead,
+        )
+        .to_vec();
+        let (used, ns) = (self.nodes[c as usize].used, self.nodes[c as usize].ns);
+        let up = self.nodes.len() as u32;
+        self.nodes.push(Node {
+            parent: Some(parent),
+            end: cut,
+            tokens: head_tokens,
+            pages: head_pages,
+            images: head_images,
+            ns,
+            used,
+            ..Node::default()
+        });
+        self.nodes[up as usize].kids.push(c);
+        let slot = self
+            .nodes[parent as usize]
+            .kids
+            .iter()
+            .position(|&x| x == c)
+            .expect("the child is linked");
+        self.nodes[parent as usize].kids[slot] = up;
+        let tail = &mut self.nodes[c as usize];
+        tail.tokens = tail_tokens;
+        tail.pages = tail_pages;
+        tail.images = tail_images;
+        tail.parent = Some(up);
+        up
+    }
+
     /// Marks `n` used now.
     ///
     /// Upstream: `prompt_radix_tree.zig:193  pub fn touch`.
@@ -520,6 +620,55 @@ mod tests {
         adopt.clear();
         t.take(0, &mut adopt);
         assert!(adopt.is_empty());
+    }
+
+    /// The port adds this walk for insert/split: a whole insert owns its pages
+    /// (shared into the holds), and a second key parting after one page splits
+    /// the child so the head keeps that page.
+    #[test]
+    fn insert_owns_its_pages_and_a_parting_key_splits() {
+        struct NoFamily;
+        impl crate::prompt_cache::Snapshots for NoFamily {
+            fn bytes(&self, _at: u32) -> u64 { unreachable!() }
+            fn save(&mut self, _owner: *mut core::ffi::c_void, _at: u32) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> { unreachable!() }
+            fn restore(&mut self, _owner: *mut core::ffi::c_void, _saved: &crate::prompt_cache::Saved) -> Result<(), crate::prompt_cache::StoreError> { unreachable!() }
+            fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
+            fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
+        }
+        #[derive(Clone, Default)]
+        struct CountingPages {
+            retained: std::rc::Rc<std::cell::Cell<u32>>,
+        }
+        impl crate::prompt_cache::Pages for CountingPages {
+            fn bytes(&self) -> u64 { 0 }
+            fn retain(&mut self, _id: u32) { self.retained.set(self.retained.get() + 1); }
+            fn release(&mut self, _id: u32) {}
+            fn holders(&self, _id: u32) -> u32 { 0 }
+            fn available(&self) -> usize { 0 }
+        }
+        let mut fam = NoFamily;
+        let mut pages = CountingPages::default();
+        let count = std::rc::Rc::clone(&pages.retained);
+        let mut t = Tree::init(&mut fam, &mut pages, 4, 0, 1);
+        let k = Key { tokens: &[1, 2, 3, 4, 5, 6, 7, 8], images: &[], ns: Ns::default() };
+        let mut path = [0u32; 2];
+        let leaf = t.insert(&k, &[10, 11], &mut path);
+        assert_eq!(leaf, 1);
+        assert_eq!(path, [10, 11]);
+        assert_eq!(count.get(), 2); // one hold a page
+        assert_eq!(t.npages(leaf), 2);
+        // a key sharing page 0 then parting: split after one page
+        let k2 = Key { tokens: &[1, 2, 3, 4, 9, 9, 9, 9], images: &[], ns: Ns::default() };
+        let mut path2 = [0u32; 2];
+        let got = t.insert(&k2, &[10, 12], &mut path2);
+        assert_eq!(path2, [10, 12]); // the head keeps page 0, then a new leaf
+        assert_eq!(t.nodes[leaf as usize].parent, Some(2));
+        assert_eq!(t.nodes[leaf as usize].pages, [11]); // the tail keeps page 1
+        assert_eq!(t.nodes[2].end, 4);
+        assert_eq!(t.nodes[2].kids, [leaf, 3]);
+        assert_eq!(t.nodes[3].pages, [12]);
+        assert_eq!(got, 3);
+        assert_eq!(count.get(), 3);
     }
 
 }
