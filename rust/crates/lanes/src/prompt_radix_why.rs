@@ -230,6 +230,43 @@ impl Tree<'_> {
     }
 }
 
+
+impl Tree<'_> {
+    /// Folds a removed state's rows into the removal history: the node's words
+    /// (past its end only through a tail) and the tail's own rows and images.
+    ///
+    /// Upstream: `paged_why.zig:75  pub fn removed`.
+    pub fn removed(&mut self, f: &Found, reason: Reason) {
+        let at = f.at(self);
+        let end = at as usize + self.ahead;
+        let (ns, tail_words, tail_images) = {
+            let e = f.entry(self);
+            match &e.tail {
+                Some(tl) => (tl.ns, tl.key.clone(), tl.images.clone()),
+                None => (self.nodes[f.node as usize].ns, Vec::new(), Vec::new()),
+            }
+        };
+        let mut h = Hash::init(ns, end);
+        let node_end = self.nodes[f.node as usize].end as usize;
+        words(
+            &mut h,
+            &self.nodes,
+            f.node,
+            if tail_words.is_empty() { end } else { node_end },
+        );
+        for w in &tail_words {
+            h.h.update(&w.to_ne_bytes());
+        }
+        images(&mut h, &self.nodes, f.node, end);
+        for i in &tail_images {
+            if (i.at as usize) < end {
+                h.image(*i);
+            }
+        }
+        self.gone.note(h.h.final_(), end, at, reason);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +346,48 @@ mod tests {
         // a key that parts inside the node no longer matches
         let short = Key { tokens: &[1, 2, 3, 4], images: &[], ns: Ns::default() };
         assert_eq!(t.gone.match_key(&short, 0), None);
+    }
+
+    /// The port adds this walk: a removed state with a tail records the node's
+    /// words plus the tail's, and the key rebuilt over both matches.
+    #[test]
+    fn a_removed_tail_state_records_and_matches() {
+        use crate::prompt_cache::{Pages, Snapshots};
+        use crate::prompt_radix_tree::{Entry, Tail};
+        struct NoFamily;
+        impl Snapshots for NoFamily {
+            fn bytes(&self, _at: u32) -> u64 { unreachable!() }
+            fn save(&mut self, _owner: *mut core::ffi::c_void, _at: u32) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> { unreachable!() }
+            fn restore(&mut self, _owner: *mut core::ffi::c_void, _saved: &crate::prompt_cache::Saved) -> Result<(), crate::prompt_cache::StoreError> { unreachable!() }
+            fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
+            fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
+        }
+        struct NoPages;
+        impl Pages for NoPages {
+            fn bytes(&self) -> u64 { 0 }
+            fn retain(&mut self, _id: u32) {}
+            fn release(&mut self, _id: u32) {}
+            fn holders(&self, _id: u32) -> u32 { 0 }
+            fn available(&self) -> usize { 0 }
+        }
+        let mut fam = NoFamily;
+        let mut pages = NoPages;
+        let mut t = Tree::init(&mut fam, &mut pages, 4, 0, 1);
+        t.nodes.push(Node { parent: Some(0), end: 4, tokens: vec![1, 2, 3, 4], ..Node::default() });
+        t.nodes[0].kids.push(1);
+        t.nodes[1].tails.push(Entry {
+            tail: Some(Tail { r: 2, key: vec![5, 6], images: Vec::new(), ns: Ns::default(), ids: Vec::new() }),
+            ..Entry::default()
+        });
+        let f = Found { node: 1, tail: Some(0) };
+        assert_eq!(f.at(&t), 6);
+        t.removed(&f, Reason::Expired);
+        let rec = t.gone.recs[0];
+        assert_eq!((rec.at, rec.n, rec.reason), (6, 6, Reason::Expired));
+        let k = Key { tokens: &[1, 2, 3, 4, 5, 6], images: &[], ns: Ns::default() };
+        assert_eq!(t.gone.match_key(&k, 0).unwrap().at, 6);
+        let no_tail = Key { tokens: &[1, 2, 3, 4, 9, 9], images: &[], ns: Ns::default() };
+        assert_eq!(t.gone.match_key(&no_tail, 0), None);
     }
 
 }
