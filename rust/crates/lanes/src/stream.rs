@@ -157,6 +157,25 @@ pub struct Held {
     pub parents: Option<Vec<i32>>,
 }
 
+/// One image of a prompt: `tokens` placeholder rows from `at`, its grid, and
+/// the visible size before padding; `hash` keys the cache.
+///
+/// Upstream: `stream.zig:104  pub const Image`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Image<'a> {
+    pub pixels: &'a [f32],
+    pub gh: u32,
+    pub gw: u32,
+    pub at: u32,
+    pub tokens: u32,
+    /// Visible pixel height and width before padding, for towers with
+    /// content-normalized positions.
+    pub content_size: Option<[u32; 2]>,
+    /// Core/picture/identity.zig's: the bytes and the grid, as the prompt
+    /// cache's key names the image.
+    pub hash: u64,
+}
+
 /// Upstream: `stream.zig:99  pub const Spec` — what a stream is asked to be.
 #[derive(Default)]
 pub struct Spec<'a> {
