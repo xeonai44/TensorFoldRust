@@ -6,6 +6,10 @@
 //! records over the arena (ADR-072); the tree's walks follow.
 
 use crate::cache_images::Identity;
+use crate::prompt_cache::{Counts, Pages, Snapshots};
+use crate::prompt_radix_parts::Holds;
+use crate::prompt_radix_why::Gone;
+use crate::why::Reason;
 
 /// A checkpoint's rows past its page edge: what it matches, and its partial
 /// page as one held copy a prefix group.
@@ -152,6 +156,75 @@ pub fn same_images(x: &[Identity], y: &[Identity], lo: usize, hi: usize) -> bool
     a == b
 }
 
+
+/// The tree: its family and page store, the arena of nodes (ADR-072), the page
+/// holds, the counters and the removal history.
+///
+/// Upstream: `prompt_radix_tree.zig:115  pub const Tree`.
+pub struct Tree<'a> {
+    pub family: &'a mut dyn Snapshots,
+    pub pages: &'a mut dyn Pages,
+    /// Tokens a page holds.
+    pub page: usize,
+    /// Prefix groups: page ids a logical page, page-major on each node
+    /// (`pages[p * per + g]`).
+    pub per: usize,
+    /// Tokens past a page that its rows read (the family's lookahead): a page
+    /// matches only when they match too.
+    pub ahead: usize,
+    /// The root's arena index.
+    pub root: u32,
+    pub clock: u64,
+    /// The pages the tree holds, one pool reference each however many nodes
+    /// name them.
+    pub holds: Holds,
+    /// Snapshots the tree holds.
+    pub snaps: usize,
+    pub counts: Counts,
+    pub gone: Gone,
+    pub removal_reason: Reason,
+    /// The node arena and its free list.
+    pub nodes: Vec<Node<'a>>,
+    pub free_nodes: Vec<u32>,
+}
+
+impl<'a> Tree<'a> {
+    /// A tree with its root and nothing else, over `family` and `pages`.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:135  pub fn init`.
+    pub fn init(
+        family: &'a mut dyn Snapshots,
+        pages: &'a mut dyn Pages,
+        page: usize,
+        ahead: usize,
+        per: usize,
+    ) -> Tree<'a> {
+        let nodes = vec![Node::default()]; // the root
+        Tree {
+            family,
+            pages,
+            page,
+            per,
+            ahead,
+            root: 0,
+            clock: 0,
+            holds: Holds::default(),
+            snaps: 0,
+            counts: Counts::default(),
+            gone: Gone::default(),
+            removal_reason: Reason::Evicted,
+            nodes,
+            free_nodes: Vec::new(),
+        }
+    }
+
+    /// Logical pages of node `n`: its ids over the prefix groups.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:142  pub fn npages`.
+    pub fn npages(&self, n: u32) -> usize {
+        self.nodes[n as usize].pages.len() / self.per
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +284,36 @@ mod tests {
         // another image identity in the span never matches
         let img = Key { images: &[image(5, 2, 2)], ..k };
         assert!(!tl.matches(4, &img));
+    }
+
+    /// The port adds this walk for the tree's arena: it starts at a root and
+    /// counts whole pages across the prefix groups.
+    #[test]
+    fn a_tree_starts_at_its_root_and_counts_whole_pages() {
+        struct NoFamily;
+        impl crate::prompt_cache::Snapshots for NoFamily {
+            fn bytes(&self, _at: u32) -> u64 { unreachable!() }
+            fn save(&mut self, _owner: *mut core::ffi::c_void, _at: u32) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> { unreachable!() }
+            fn restore(&mut self, _owner: *mut core::ffi::c_void, _saved: &crate::prompt_cache::Saved) -> Result<(), crate::prompt_cache::StoreError> { unreachable!() }
+            fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
+            fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
+        }
+        struct NoPages;
+        impl crate::prompt_cache::Pages for NoPages {
+            fn bytes(&self) -> u64 { unreachable!() }
+            fn retain(&mut self, _id: u32) { unreachable!() }
+            fn release(&mut self, _id: u32) { unreachable!() }
+            fn holders(&self, _id: u32) -> u32 { unreachable!() }
+            fn available(&self) -> usize { unreachable!() }
+        }
+        let mut fam = NoFamily;
+        let mut pages = NoPages;
+        let mut t = Tree::init(&mut fam, &mut pages, 256, 1, 2);
+        assert_eq!((t.root, t.nodes.len()), (0, 1));
+        assert_eq!(t.npages(0), 0);
+        t.nodes[0].pages = vec![1, 2, 3, 4];
+        assert_eq!(t.npages(0), 2); // four ids over two prefix groups
+        assert_eq!(t.removal_reason, Reason::Evicted);
     }
 
 }

@@ -9010,3 +9010,9 @@ Gate: lanes 206 / 0, workspace 3461 / 0, strict all-target clippy clean, check c
 `core/lanes/paged_why.zig`'s history → `crates/lanes/src/prompt_radix_why.rs`: the fixed removal history -- **`Rec`** (a key digest, its word count, position and reason), **`Gone`** with **`note`** (a zero position or count ignored, the same removal renamed, else the ring overwritten) and **`match_key`** (the deepest remembered removal past a position whose recomputed digest still prefixes the key) -- over the ported `Key`/`Ns`/`Identity`/`Reason` and the shared Wyhash. A port-added walk covers the rename, the deepest match, a shorter key and the ring wrap. The tree-coupled `removed`/`pruned`/`refused`/`diagnose` follow with the `Tree`.
 
 Gate: lanes 207 / 0, workspace 3462 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, two-thousand-and-eighty-second tranche of the synced census -- the tree's arena root)
+
+`core/prompt_radix_tree.zig`'s `Tree` declaration → `crates/lanes/src/prompt_radix_tree.rs`: the tree over its family and page store, page size, prefix groups, lookahead, root arena index, clock, page **`holds`**, snapshot count, **`counts`**, removal history and reason, and the **`nodes`** arena with its free list -- with **`init`** (a root and nothing else) and **`npages`** (a node's page ids over the prefix groups). `prompt_cache::Snapshots` was made object-safe (`saved_ptr` bounded to `Self: Sized`, which every caller satisfies). A port-added walk covers the root and the page count. The tree's `child`/`common`/`heldPrefix`/`insert`/`split` walks follow.
+
+Gate: lanes 208 / 0, workspace 3463 / 0, strict all-target clippy clean, check clean, doc clean.

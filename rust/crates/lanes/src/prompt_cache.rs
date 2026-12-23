@@ -67,7 +67,9 @@ pub trait Snapshots {
     /// The saved state's opaque pointer, for the backend's own restore
     /// (upstream's `Saved` is the thin pointer itself; the port's Box needs
     /// the family's bridge).
-    fn saved_ptr(saved: &Saved) -> *mut core::ffi::c_void;
+    fn saved_ptr(saved: &Saved) -> *mut core::ffi::c_void
+    where
+        Self: Sized;
     /// The storage a kept state holds: new storage up to `bytes`, or the
     /// spare storage it took. Upstream: `charged` (None: `bytes`).
     fn charged(&mut self, _saved: &Saved, at: u32) -> u64 {
