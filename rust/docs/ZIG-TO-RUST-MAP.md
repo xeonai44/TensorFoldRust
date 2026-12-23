@@ -9238,3 +9238,9 @@ Gate: lanes 267 / 0, core 1074 / 0, workspace 3532 / 0, strict all-target clippy
 `core/prompt_cache_miss.zig`'s `derive` → `crates/lanes/src/prompt_cache_miss.rs` over the store's position index, ring, `usable` and image match: the prompt's too-short rule; the longest kept state on its path and the first check it fails (expired, ends inside, a parted path named prompt- or reply-changed with the diverging tokens, off the grid or between marks, rows changed, image or frame changed); the ring's removed state past the resumed point; else the hit's none or cold; and the facts (N, resumed, lost, message, at, kept, request). A port-added walk covers a parting, a hit, a cold miss and a short prompt. The divergence report follows.
 
 Gate: lanes 268 / 0, core 1074 / 0, workspace 3533 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-twentieth tranche of the synced census -- the divergence report)
+
+`core/prompt_cache_divergence.zig` → `crates/lanes/src/prompt_cache_divergence.rs`: **`Difference`** and **`find`** (the entries past the resumed state, longest first, skipped when expired, shared, unborn, born past it or images unmatched; the first token changed inside the saved reply, checked against its born and decode spans) and **`report`** (the line, through the note sink under test). A re-rendered-reply fixture walk covers the divergence, the no-resume case and the quiet report.
+
+Gate: lanes 269 / 0, core 1074 / 0, workspace 3534 / 0, strict all-target clippy clean, check clean, doc clean.
