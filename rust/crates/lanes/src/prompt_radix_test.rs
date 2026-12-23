@@ -356,3 +356,36 @@ fn reclaiming_evicts_idle_leaves_until_pages_are_free() {
     // nothing left to give
     assert!(!s.reclaim(65));
 }
+
+#[test]
+fn a_flush_keeps_the_newest_states_and_a_clear_drops_all() {
+    let (_f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.limit(Limits { pages: 40, snaps: 8 });
+    for k in 0..3u32 {
+        let prompt = seq(24, 100 * k);
+        let mine: Vec<u32> = (0..5).map(|i| s.pool.book.take_at(k * 5 + i).unwrap()).collect();
+        let mut path = vec![0u32; 5];
+        assert!(s.keep(&Query::of(&prompt), 20, std::ptr::null_mut(), &mine, &mut path).held);
+    }
+    assert_eq!(counts(&s).0, 3);
+    // one state kept: the newest, the two older ones dropped
+    let cleared = s.flush(1).unwrap();
+    assert_eq!(cleared.states, 2);
+    assert_eq!(counts(&s).0, 1);
+    assert!(s.find_prompt(&Query::of(&seq(24, 200))).is_some());
+    assert!(s.find_prompt(&Query::of(&seq(24, 0))).is_none());
+    // every state and page dropped
+    let cleared = s.clear();
+    assert_eq!(cleared.states, 1);
+    assert_eq!(counts(&(s)), (0, 0));
+}
+
+#[test]
+fn a_page_only_store_refuses_a_flush_that_retains_states() {
+    let (_f, mut s) = store(4, 64, Rules { page: 4, min_prompt: 0, min_gap: 8, ..Rules::default() });
+    s.page_only = true;
+    assert!(!s.can_flush(1));
+    assert!(s.can_flush(0));
+    assert!(s.flush(1).is_err());
+    assert!(s.flush(0).is_ok());
+}

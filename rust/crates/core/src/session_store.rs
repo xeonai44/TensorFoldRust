@@ -1531,6 +1531,87 @@ impl<'a> Store<'a> {
         }
     }
 
+    /// The snapshots the tree holds (0 without one).
+    fn snaps(&self) -> usize {
+        self.tree.as_ref().map_or(0, |t| t.snaps())
+    }
+
+    /// Bytes the tree holds: its pages and its snapshots.
+    ///
+    /// Upstream: `prompt_radix_tree.zig:506  pub fn held`.
+    fn held_bytes(&self) -> u64 {
+        let world = self.pool.book.world;
+        let page_bytes = self.pool.layout.page_bytes(world);
+        let pages = prompt_radix::BookPagesRef { book: &self.pool.book, page_bytes };
+        self.tree.as_ref().map_or(0, |t| t.held_bytes(&pages))
+    }
+
+    /// Every kept state and page dropped (a flush, or weights that moved):
+    /// what it held, as `report` counts it.
+    ///
+    /// Upstream: `prompt_radix_flush.zig:11  pub fn clear`.
+    pub fn clear(&mut self) -> prompt_radix::Cleared {
+        self.flush(0).expect("a zero flush is always supported")
+    }
+
+    /// Whether a flush retaining `count` states is allowed: a page-only store
+    /// keeps no entries.
+    ///
+    /// Upstream: `prompt_radix_flush.zig:15  pub fn canFlush`.
+    pub fn can_flush(&self, count: u32) -> bool {
+        count == 0 || !self.page_only
+    }
+
+    /// A flush keeps the newest complete states and every prefix page they
+    /// need; only between passes.
+    ///
+    /// Upstream: `prompt_radix_flush.zig:20  pub fn flush`.
+    ///
+    /// # Errors
+    /// [`prompt_radix::UnsupportedRetain`] when a page-only store is asked to
+    /// retain states.
+    pub fn flush(
+        &mut self,
+        count: u32,
+    ) -> Result<prompt_radix::Cleared, prompt_radix::UnsupportedRetain> {
+        if !self.can_flush(count) {
+            return Err(prompt_radix::UnsupportedRetain);
+        }
+        let before = prompt_radix::Cleared { states: self.snaps(), bytes: self.held_bytes() };
+        self.retain_states(count);
+        self.shared_keys.clear();
+        let after = prompt_radix::Cleared { states: self.snaps(), bytes: self.held_bytes() };
+        Ok(prompt_radix::Cleared {
+            states: before.states - after.states,
+            bytes: before.bytes - after.bytes,
+        })
+    }
+
+    /// The newest `count` states kept, the rest evicted oldest first; empty
+    /// nodes pruned.
+    ///
+    /// Upstream: `prompt_radix_flush.zig:28  pub fn retain`.
+    fn retain_states(&mut self, count: u32) {
+        if count == 0 || self.snaps() == 0 {
+            let mut pages = book_pages(&mut self.pool);
+            if let Some(t) = self.tree.as_mut() {
+                t.clear(&mut pages);
+            }
+            return;
+        }
+        while self.snaps() > count as usize {
+            let Some(oldest) = self.tree.as_ref().and_then(|t| t.oldest_state()) else { break };
+            let mut pages = book_pages(&mut self.pool);
+            if let Some(t) = self.tree.as_mut() {
+                t.evict_at_state(oldest, &mut pages);
+            }
+        }
+        let mut pages = book_pages(&mut self.pool);
+        if let Some(t) = self.tree.as_mut() {
+            t.prune_empty(&mut pages);
+        }
+    }
+
     /// Whether a keep at `at` adds a tail: off a page edge, where the store
     /// keeps entries.
     ///
