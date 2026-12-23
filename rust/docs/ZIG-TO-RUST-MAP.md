@@ -9244,3 +9244,9 @@ Gate: lanes 268 / 0, core 1074 / 0, workspace 3533 / 0, strict all-target clippy
 `core/prompt_cache_divergence.zig` → `crates/lanes/src/prompt_cache_divergence.rs`: **`Difference`** and **`find`** (the entries past the resumed state, longest first, skipped when expired, shared, unborn, born past it or images unmatched; the first token changed inside the saved reply, checked against its born and decode spans) and **`report`** (the line, through the note sink under test). A re-rendered-reply fixture walk covers the divergence, the no-resume case and the quiet report.
 
 Gate: lanes 269 / 0, core 1074 / 0, workspace 3534 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-twenty-first tranche of the synced census -- the dashboard's cache copy)
+
+`core/prompt_cache_status.zig`'s `PromptCache` → `crates/lanes/src/prompt_cache_status.rs`: the kept states' copy into the status record -- states, bytes (held plus spare), the hit/miss/keep/evict/refuse/fail counts, the miss reasons, the budget and spare, the memory-pressure flag and the 64 most recently used entries newest first (each id stem, position, bytes, flags, borrowers, times and hits). A port-added walk covers the counts and the order. The disk tier's copy follows its module.
+
+Gate: lanes 270 / 0, core 1074 / 0, workspace 3535 / 0, strict all-target clippy clean, check clean, doc clean.

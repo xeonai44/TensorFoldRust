@@ -79,6 +79,7 @@ pub mod learned_plan;
 pub mod prompt_cache;
 pub mod prompt_cache_divergence;
 pub mod prompt_cache_lookup_log;
+pub mod prompt_cache_status;
 pub mod prompt_cache_miss;
 pub mod prompt_cache_restore;
 pub mod prompt_cuts;
