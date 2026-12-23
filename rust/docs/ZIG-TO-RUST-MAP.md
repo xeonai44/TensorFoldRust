@@ -9178,3 +9178,9 @@ Gate: lanes 259 / 0, core 1074 / 0, workspace 3523 / 0, strict all-target clippy
 `core/engine_request.zig`'s `untaught`, `salted` and `scope` → `crates/engine/src/request.rs`: the model-as-shipped flag, the salted cache key, and a handover scope's private prompt store, with their defaults; the two exhaustive server literals name the defaults. A port-added walk pins them. `promptOnly()` waits on the embedding and readout request modes.
 
 Gate: workspace 3524 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-tenth tranche of the synced census -- the lane host's Recall)
+
+`core/lane_host_recall.zig` → `crates/lanes/src/lane_host.rs`: **`RecallSlot`** (a job's reader and whether it reads), **`attachRecall`**, **`recallReader`** (a drafted request's reader over the record's shared state), **`recallWrites`** (not a background, untaught, salted or scoped request; embedding and readout requests are not ported), **`recallPrompted`** (the prompt from its resume point), **`recallFinished`** (the reply after the prompt's tail, the reader's telemetry into the stats) and **`recallRelease`** (at the finished event). The reader starts with a lone pass, the prompt is written when the pass reports, and a finished pass carries its counters. A port-added walk covers a prompted pass and the telemetry.
+
+Gate: lanes 260 / 0, core 1074 / 0, workspace 3525 / 0, strict all-target clippy clean, check clean, doc clean.
