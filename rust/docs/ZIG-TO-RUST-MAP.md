@@ -8974,3 +8974,7 @@ Gate: core 1106 / 0, workspace 3452 / 0, strict all-target clippy clean, check c
 ## Ported (Phase 3, two-thousand-and-seventy-fourth tranche of the synced census -- the store's find)
 
 `sessions/store.zig`'s `find` → `crates/core/src/session_store.rs`: the prompt's page digests, the index's lookup at any tier, the miss account kept on the store, and the hit (entry, RAM residency, position) -- the whole prompt a kept entry holds reporting ends-inside rather than resuming. A port-added walk covers a stored prefix, the exact prompt, another tag and a cold miss.
+
+## Ported (Phase 3, two-thousand-and-seventy-fifth tranche of the synced census -- the split consensus)
+
+`sessions/reconcile_split.zig`'s consensus → `crates/core/src/session_reconcile.rs`: **`Peer`** as the port's transport trait (rank, world, broadcast, all-and; upstream's context and callbacks), **`TransportError`**, the wire-stable **`Candidate`** (a shard's key, base, position, charge, tag, kind, first page and page count; `has_base`, byte equality, `from_found`), and **`agree_candidates`** -- rank 0's list broadcast, each rank voting whether it holds the identical shard, the element-wise AND, and agreement in rank 0 order that cascades a missing base to its deltas. A port-added walk covers the order, the cascade and a rank's dissenting vote. `reconcile` over the Store follows.
