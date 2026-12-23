@@ -6,7 +6,7 @@
 //! records over the arena (ADR-072); the tree's walks follow.
 
 use crate::cache_images::Identity;
-use crate::prompt_cache::{Counts, Pages, Snapshots};
+use crate::prompt_cache::{Counts, Pages};
 use crate::prompt_radix_parts::Holds;
 use crate::prompt_radix_why::Gone;
 use crate::why::Reason;
@@ -162,7 +162,6 @@ pub fn same_images(x: &[Identity], y: &[Identity], lo: usize, hi: usize) -> bool
 ///
 /// Upstream: `prompt_radix_tree.zig:115  pub const Tree`.
 pub struct Tree<'a> {
-    pub family: &'a mut dyn Snapshots,
     /// Tokens a page holds.
     pub page: usize,
     /// Prefix groups: page ids a logical page, page-major on each node
@@ -191,15 +190,9 @@ impl<'a> Tree<'a> {
     /// A tree with its root and nothing else, over `family` and `pages`.
     ///
     /// Upstream: `prompt_radix_tree.zig:135  pub fn init`.
-    pub fn init(
-        family: &'a mut dyn Snapshots,
-        page: usize,
-        ahead: usize,
-        per: usize,
-    ) -> Tree<'a> {
+    pub fn init(page: usize, ahead: usize, per: usize) -> Tree<'a> {
         let nodes = vec![Node::default()]; // the root
         Tree {
-            family,
             page,
             per,
             ahead,
@@ -528,16 +521,7 @@ mod tests {
     /// counts whole pages across the prefix groups.
     #[test]
     fn a_tree_starts_at_its_root_and_counts_whole_pages() {
-        struct NoFamily;
-        impl crate::prompt_cache::Snapshots for NoFamily {
-            fn bytes(&self, _at: u32) -> u64 { unreachable!() }
-            fn save(&mut self, _owner: *mut core::ffi::c_void, _at: u32) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> { unreachable!() }
-            fn restore(&mut self, _owner: *mut core::ffi::c_void, _saved: &crate::prompt_cache::Saved) -> Result<(), crate::prompt_cache::StoreError> { unreachable!() }
-            fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
-            fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
-        }
-        let mut fam = NoFamily;
-        let mut t = Tree::init(&mut fam, 256, 1, 2);
+        let mut t = Tree::init(256, 1, 2);
         assert_eq!((t.root, t.nodes.len()), (0, 1));
         assert_eq!(t.npages(0), 0);
         t.nodes[0].pages = vec![1, 2, 3, 4];
@@ -550,16 +534,7 @@ mod tests {
     /// and another Ns never matches.
     #[test]
     fn a_held_prefix_walks_the_matching_pages() {
-        struct NoFamily;
-        impl crate::prompt_cache::Snapshots for NoFamily {
-            fn bytes(&self, _at: u32) -> u64 { unreachable!() }
-            fn save(&mut self, _owner: *mut core::ffi::c_void, _at: u32) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> { unreachable!() }
-            fn restore(&mut self, _owner: *mut core::ffi::c_void, _saved: &crate::prompt_cache::Saved) -> Result<(), crate::prompt_cache::StoreError> { unreachable!() }
-            fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
-            fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
-        }
-        let mut fam = NoFamily;
-        let mut t = Tree::init(&mut fam, 4, 0, 1);
+        let mut t = Tree::init(4, 0, 1);
         t.nodes.push(Node {
             parent: Some(0),
             end: 8,
@@ -593,14 +568,6 @@ mod tests {
     fn take_retains_the_paths_pages_from_the_root_down() {
         use std::cell::Cell;
         use std::rc::Rc;
-        struct NoFamily;
-        impl crate::prompt_cache::Snapshots for NoFamily {
-            fn bytes(&self, _at: u32) -> u64 { unreachable!() }
-            fn save(&mut self, _owner: *mut core::ffi::c_void, _at: u32) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> { unreachable!() }
-            fn restore(&mut self, _owner: *mut core::ffi::c_void, _saved: &crate::prompt_cache::Saved) -> Result<(), crate::prompt_cache::StoreError> { unreachable!() }
-            fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
-            fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
-        }
         #[derive(Clone, Default)]
         struct CountingPages {
             retained: Rc<Cell<u32>>,
@@ -612,10 +579,9 @@ mod tests {
             fn holders(&self, _id: u32) -> u32 { 0 }
             fn available(&self) -> usize { 0 }
         }
-        let mut fam = NoFamily;
         let mut pages = CountingPages::default();
         let count = Rc::clone(&pages.retained);
-        let mut t = Tree::init(&mut fam, 4, 0, 1);
+        let mut t = Tree::init(4, 0, 1);
         t.nodes[0].pages = vec![1, 2, 3, 4];
         t.nodes.push(Node { parent: Some(0), end: 4, pages: vec![5, 6], ..Node::default() });
         t.nodes[0].kids.push(1);
@@ -635,14 +601,6 @@ mod tests {
     /// the child so the head keeps that page.
     #[test]
     fn insert_owns_its_pages_and_a_parting_key_splits() {
-        struct NoFamily;
-        impl crate::prompt_cache::Snapshots for NoFamily {
-            fn bytes(&self, _at: u32) -> u64 { unreachable!() }
-            fn save(&mut self, _owner: *mut core::ffi::c_void, _at: u32) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> { unreachable!() }
-            fn restore(&mut self, _owner: *mut core::ffi::c_void, _saved: &crate::prompt_cache::Saved) -> Result<(), crate::prompt_cache::StoreError> { unreachable!() }
-            fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
-            fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
-        }
         #[derive(Clone, Default)]
         struct CountingPages {
             retained: std::rc::Rc<std::cell::Cell<u32>>,
@@ -654,10 +612,9 @@ mod tests {
             fn holders(&self, _id: u32) -> u32 { 0 }
             fn available(&self) -> usize { 0 }
         }
-        let mut fam = NoFamily;
         let mut pages = CountingPages::default();
         let count = std::rc::Rc::clone(&pages.retained);
-        let mut t = Tree::init(&mut fam, 4, 0, 1);
+        let mut t = Tree::init(4, 0, 1);
         let k = Key { tokens: &[1, 2, 3, 4, 5, 6, 7, 8], images: &[], ns: Ns::default() };
         let mut path = [0u32; 2];
         let leaf = t.insert(&k, &[10, 11], &mut path, &mut pages);
@@ -685,14 +642,6 @@ mod tests {
     fn holds_retains_a_nodes_pages_and_keeps_them() {
         use std::cell::Cell;
         use std::rc::Rc;
-        struct NoFamily;
-        impl crate::prompt_cache::Snapshots for NoFamily {
-            fn bytes(&self, _at: u32) -> u64 { unreachable!() }
-            fn save(&mut self, _owner: *mut core::ffi::c_void, _at: u32) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> { unreachable!() }
-            fn restore(&mut self, _owner: *mut core::ffi::c_void, _saved: &crate::prompt_cache::Saved) -> Result<(), crate::prompt_cache::StoreError> { unreachable!() }
-            fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) { unreachable!() }
-            fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void { unreachable!() }
-        }
         #[derive(Clone, Default)]
         struct CountingPages { retained: Rc<Cell<u32>> }
         impl crate::prompt_cache::Pages for CountingPages {
@@ -702,10 +651,9 @@ mod tests {
             fn holders(&self, _id: u32) -> u32 { 0 }
             fn available(&self) -> usize { 0 }
         }
-        let mut fam = NoFamily;
         let mut pages = CountingPages::default();
         let count = Rc::clone(&pages.retained);
-        let mut t = Tree::init(&mut fam, 4, 0, 1);
+        let mut t = Tree::init(4, 0, 1);
         t.nodes[0].pages = vec![1, 2];
         let mut adopt = Vec::new();
         t.holds(0, &mut adopt, &mut pages);
