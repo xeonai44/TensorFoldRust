@@ -9262,3 +9262,9 @@ Gate: lanes 270 / 0, core 1075 / 0, workspace 3536 / 0, strict all-target clippy
 `core/rows_file.zig`'s `Latency` → `crates/core/src/rows_file.rs`: a fixed-bucket histogram in milliseconds (the twelve edges and the top bucket), **`observe`** and **`percentile`** (the bucket's edge, zero before any observation, the top edge past it). A port-added walk covers the buckets, two percentiles and the top bucket. The file records and writer follow.
 
 Gate: lanes 270 / 0, core 1076 / 0, workspace 3537 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-twenty-fourth tranche of the synced census -- the trailer)
+
+`core/rows_file.zig`'s kinds and trailer → `crates/core/src/rows_file.rs`: the file **`Kind`** (block, state; its wire code and back), the magic, version and read alignment, and the 96-byte **`Trailer`** (what it is, its sizes and hashes, its name, a state's position) with its defaults and a compile-time size check. A port-added walk pins the size, the magic/version and the kind codes. The writer and the rest of the file IO follow.
+
+Gate: lanes 270 / 0, core 1077 / 0, workspace 3538 / 0, strict all-target clippy clean, check clean, doc clean.
