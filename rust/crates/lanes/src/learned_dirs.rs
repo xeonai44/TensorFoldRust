@@ -33,12 +33,23 @@ fn is_current(keep: &str, id: u64) -> bool {
         .unwrap_or(false)
 }
 
+/// One of upstream's named learned-directory errors (its `anyerror` tags
+/// are the Display text the OverCap log prints).
+fn refused(name: &'static str) -> std::io::Error {
+    std::io::Error::other(name)
+}
+
 /// The next identity directory after `after`, in id order (an error names
 /// a malformed tree). Upstream: `next` (learned_dirs.zig:14).
 pub fn next(root: &str, keep: &str, after: Option<u64>) -> std::io::Result<Option<u64>> {
     let mut out: Option<u64> = None;
-    for entry in std::fs::read_dir(root)? {
-        let entry = entry?;
+    let entries = match std::fs::read_dir(root) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(e),
+        Err(_) => return Err(refused("LearnedDirectoryRead")),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|_| refused("LearnedDirectoryRead"))?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else {
             continue;
@@ -50,10 +61,14 @@ pub fn next(root: &str, keep: &str, after: Option<u64>) -> std::io::Result<Optio
             continue;
         };
         if id == u64::MAX {
-            return Err(std::io::Error::other("a learned directory is not one"));
+            return Err(refused("LearnedDirectoryType"));
         }
-        if !entry.file_type()?.is_dir() {
-            return Err(std::io::Error::other("a learned directory is not one"));
+        if !entry
+            .file_type()
+            .map_err(|_| refused("LearnedDirectoryRead"))?
+            .is_dir()
+        {
+            return Err(refused("LearnedDirectoryType"));
         }
         if is_current(keep, id) || after.is_some_and(|a| id <= a) {
             continue;
@@ -71,7 +86,7 @@ pub fn unlink(file: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(file) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
+        Err(_) => Err(refused("LearnedUnlink")),
     }
 }
 
@@ -84,19 +99,26 @@ pub fn bytes(dir: &str) -> std::io::Result<u64> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(e) => return Err(e),
+        Err(_) => return Err(refused("LearnedDirectoryRead")),
     };
     for entry in entries {
-        let entry = entry?;
+        let entry = entry.map_err(|_| refused("LearnedDirectoryRead"))?;
         let name = entry.file_name();
         if name == "." || name == ".." {
             continue;
         }
-        if !entry.file_type()?.is_file() {
-            return Err(std::io::Error::other("a learned directory is not one"));
+        if !entry
+            .file_type()
+            .map_err(|_| refused("LearnedDirectoryRead"))?
+            .is_file()
+        {
+            return Err(refused("LearnedDirectoryType"));
         }
-        n = n.checked_add(entry.metadata()?.len())
-            .ok_or(std::io::Error::other("the learned bytes overflow"))?;
+        let len = entry
+            .metadata()
+            .map_err(|_| refused("LearnedDirectoryRead"))?
+            .len();
+        n = n.checked_add(len).ok_or_else(|| refused("Overflow"))?;
     }
     Ok(n)
 }
@@ -107,7 +129,7 @@ pub fn file_bytes(file: &Path) -> std::io::Result<u64> {
     match std::fs::metadata(file) {
         Ok(m) => Ok(m.len()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
-        Err(e) => Err(e),
+        Err(_) => Err(refused("LearnedDirectoryRead")),
     }
 }
 
@@ -145,7 +167,7 @@ pub fn size_others(
         *bad = Some(id);
         n = n
             .checked_add(other_bytes(root, keep, id)?)
-            .ok_or(std::io::Error::other("the learned bytes overflow"))?;
+            .ok_or_else(|| refused("Overflow"))?;
         cursor = Some(id);
     }
 }
@@ -163,14 +185,14 @@ pub fn used(root: &str, id: u64) -> std::io::Result<u64> {
     let mut file = match std::fs::File::open(&path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(e) => return Err(e),
+        Err(_) => return Err(refused("LearnedDirectoryRead")),
     };
     let mut data = [0u8; 8];
     match file.read_exact(&mut data) {
         Ok(()) => Ok(u64::from_le_bytes(data)),
         // A torn recency hint is oldest; it cannot make a learned payload valid
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(0),
-        Err(e) => Err(e),
+        Err(_) => Err(refused("LearnedDirectoryRead")),
     }
 }
 
@@ -187,23 +209,27 @@ pub fn remove_other(root: &str, keep: &str, id: u64) -> std::io::Result<()> {
     let entries = match std::fs::read_dir(&dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
+        Err(_) => return Err(refused("LearnedDirectoryRead")),
     };
     for entry in entries {
-        let entry = entry?;
+        let entry = entry.map_err(|_| refused("LearnedDirectoryRead"))?;
         let name = entry.file_name();
         if name == "." || name == ".." {
             continue;
         }
-        if !entry.file_type()?.is_file() {
-            return Err(std::io::Error::other("a learned directory is not one"));
+        if !entry
+            .file_type()
+            .map_err(|_| refused("LearnedDirectoryRead"))?
+            .is_file()
+        {
+            return Err(refused("LearnedDirectoryType"));
         }
         unlink(&entry.path())?;
     }
     match std::fs::remove_dir(&dir) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
+        Err(_) => Err(refused("LearnedUnlink")),
     }
 }
 

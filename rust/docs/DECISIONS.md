@@ -1165,3 +1165,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the six walks that need no injected write fault as `crates/lanes/src/rows_close_test.rs`, driving close-time drains through the fixture's owned store (`rows_drain(deadline)`, `rows_step`, `settle`, `idle`). Leave the blocked-write deadline walk unported with the Gate deferral recorded in the map; the expired-deadline walk still pins the zero-budget stop path.
 
 **Consequences:** Close-time spill ordering, cap and pending-eviction behaviour are now gated on every workspace run; shutdown-during-a-blocked-syscall still waits on a filesystem-level write-stall seam. No production code changes.
+
+## ADR-087: Learned-directory refusals carry upstream's error tags as their Display text
+
+**Context:** `learned_dirs.zig` returns named error sets (`LearnedDirectoryRead`, `LearnedDirectoryType`, `LearnedUnlink`, `LearnedBusy`, `LearnedLock`, and `Overflow` from `std.math.add`), and `rows_over.Over` prints the error's name into the `OverCap` log line (`... (LearnedUnlink)` / `... (LearnedDirectoryType)`). The port's `learned_dirs` returns `std::io::Result` and previously surfaced OS messages such as "a learned directory is not one"; the upstream `rows_over_test` walks pin the exact tags.
+
+**Decision:** Keep the `std::io::Result` signatures (the lanes callers and GLM pair already map them by `is_err`/`?`), but construct non-NotFound failures with `std::io::Error::other(<upstream tag>)` at the points upstream names them: `next`/`bytes`/`file_bytes`/`used`/`remove_other` listing and metadata reads return `LearnedDirectoryRead`; malformed identity entries and non-regular/non-directory entries return `LearnedDirectoryType`; failed unlink/rmdir returns `LearnedUnlink`; checked-add overflow returns `Overflow`. NotFound stays an OS NotFound where the caller checks the kind (missing directory is zero bytes, missing file is already gone).
+
+**Consequences:** `Over`'s `Refused.err` and the `OverCap` log line print upstream's names, and all three `rows_over_test.zig` walks pass, including the chmod read-only sibling sweep and the unsized-directory case. Callers that only test success/failure are unaffected; the cost is that raw OS error detail for read failures is replaced by the tag (which is what upstream exposes).
