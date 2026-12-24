@@ -205,6 +205,259 @@ pub fn present<F: Snapshots>(
     Ok(())
 }
 
+
+/// A disk state reaching further than `have`, read back into a new RAM entry
+/// where that costs less than prefilling.
+///
+/// Upstream: `rows_read.zig:118  pub fn recall`.
+pub fn recall<F: Snapshots>(
+    s: &mut crate::prompt_cache::Store<F>,
+    prompt: &[u32],
+    born: u32,
+    starts: &[u32],
+    spans: &[crate::cache_modes::Span],
+    have: Option<u64>,
+) -> Option<u64> {
+    let mut before: Option<u32> = None;
+    match attempt(s, prompt, born, starts, spans, have, &mut before) {
+        Ok(v) => v,
+        Err(_) => match attempt(s, prompt, born, starts, spans, have, &mut before) {
+            Ok(v) => v,
+            Err(_) => have,
+        },
+    }
+}
+
+fn failed(before: &mut Option<u32>, at: u32, err: &Error, have: Option<u64>) -> Error {
+    let retry = before.is_none();
+    *before = Some(at);
+    let then = if retry {
+        "trying one shorter kept state"
+    } else if have.is_some() {
+        "resuming the shorter state kept in RAM"
+    } else {
+        "prefilling from the start"
+    };
+    note(format_args!(
+        "disk restore of {at} tokens failed ({}); {then}",
+        err.name()
+    ));
+    err.clone()
+}
+
+fn attempt<F: Snapshots>(
+    s: &mut crate::prompt_cache::Store<F>,
+    prompt: &[u32],
+    born: u32,
+    starts: &[u32],
+    spans: &[crate::cache_modes::Span],
+    have: Option<u64>,
+    before: &mut Option<u32>,
+) -> Result<Option<u64>, Error> {
+    if s.disk.is_none() {
+        return Ok(have);
+    }
+    {
+        let crate::prompt_cache::Store {
+            disk,
+            family,
+            entries,
+            ..
+        } = s;
+        let r = disk.as_mut().expect("the disk is present");
+        crate::rows_write::reap(r, family, entries);
+    }
+    let choice = if let Some(at) = *before {
+        crate::rows_select::shorter(s, prompt, starts, spans, have, at)
+    } else {
+        crate::rows_select::choose(s, prompt, starts, spans, have)
+    };
+    let Some(chosen) = choice.restore else {
+        return Ok(have);
+    };
+    let candidate = s
+        .disk
+        .as_ref()
+        .expect("the disk is present")
+        .states[chosen]
+        .clone();
+    if s.image_frame != 0 || !crate::cache_images::disk_safe(&candidate.tokens) {
+        return Ok(have);
+    }
+    let name = candidate.name;
+    let at = candidate.at;
+    let bytes = {
+        let crate::prompt_cache::Store { disk, family, .. } = s;
+        disk.as_mut()
+            .expect("the disk is present")
+            .blank_bytes(family, at)
+    };
+    if bytes > s.budget || s.most == 0 {
+        return Ok(have);
+    }
+    if !ready(s, at, bytes) {
+        let result = {
+            let crate::prompt_cache::Store { disk, family, .. } = s;
+            let r = disk.as_mut().expect("the disk is present");
+            present(r, family, chosen)
+        };
+        if let Err(err) = result {
+            return Err(failed(before, at, &err, have));
+        }
+    }
+    {
+        let r = s.disk.as_mut().expect("the disk is present");
+        if r.spill != crate::rows_store::Spill::Off {
+            r.touch(chosen);
+        }
+    }
+    while !ready(s, at, bytes) {
+        if s.family.has_trim() {
+            let spare = s.spare();
+            let room = s.budget.saturating_sub(s.held).saturating_sub(bytes);
+            s.family.trim(room);
+            if s.spare() < spare {
+                continue;
+            }
+        }
+        let Some(i) = s.victim_but(have, prompt) else {
+            return Ok(have);
+        };
+        s.remove(i);
+        s.counts.evicted += 1;
+    }
+    let Some(i) = s
+        .disk
+        .as_ref()
+        .expect("the disk is present")
+        .find(name)
+    else {
+        return Ok(have);
+    };
+    let st = s
+        .disk
+        .as_ref()
+        .expect("the disk is present")
+        .states[i]
+        .clone();
+    let saved = {
+        let crate::prompt_cache::Store { disk, family, .. } = s;
+        let r = disk.as_mut().expect("the disk is present");
+        match read(r, family, i) {
+            Ok(saved) => saved,
+            Err(err) => return Err(failed(before, at, &err, have)),
+        }
+    };
+    let charged = s.family.charged(&saved, at);
+    s.next_id += 1;
+    let id = s.next_id;
+    let entry = crate::prompt_cache::Entry {
+        id,
+        tokens: st.tokens,
+        decode_spans: st.spans,
+        at: st.at,
+        saved,
+        bytes: charged,
+        born,
+        used: s.clock,
+        last: prompt.to_vec(),
+        shared: st.shared,
+        seen: crate::prompt_cache::Seen::now(),
+        branched: false,
+        borrowers: 0,
+        images: Vec::new(),
+        image_frame: 0,
+        image_noted: false,
+        expired: false,
+        removed_as: crate::prompt_cache_miss::Reason::None,
+    };
+    s.entries.push(entry);
+    s.index_add(id);
+    s.held += charged;
+    Ok(Some(id))
+}
+
+/// Room in `s` for a read state of `bytes` at `at` without evicting.
+///
+/// Upstream: `rows_read.zig:181  pub fn ready`.
+pub fn ready<F: Snapshots>(
+    s: &mut crate::prompt_cache::Store<F>,
+    at: u32,
+    bytes: u64,
+) -> bool {
+    if s.held > s.budget || s.entries.len() >= s.most {
+        return false;
+    }
+    // a pool without trim reads into spare storage that takes the state, as
+    // a keep would
+    if !s.family.has_trim() && s.family.has_reuses() && s.family.reuses(at) {
+        return true;
+    }
+    let room = s.budget.saturating_sub(s.held);
+    let spare = s.spare();
+    spare <= room && bytes <= room.saturating_sub(spare)
+}
+
+/// Where `prompt`'s next request would resume, read on the engine thread.
+///
+/// Upstream: `rows_read.zig:202  pub fn resumable`.
+pub fn resumable<F: Snapshots>(
+    s: &mut crate::prompt_cache::Store<F>,
+    prompt: &[u32],
+    starts: &[u32],
+    spans: &[crate::cache_modes::Span],
+) -> Resume {
+    let mut out = Resume {
+        tokens: prompt.len() as u32,
+        ..Resume::default()
+    };
+    let have = s.find(prompt, starts, spans);
+    if let Some(id) = have
+        && let Some(e) = s.entries.iter().find(|e| e.id == id)
+    {
+        out.ram = e.at;
+    }
+    out.from = if out.ram > 0 {
+        ResumeFrom::Ram
+    } else {
+        ResumeFrom::None
+    };
+    if s.disk.is_none() {
+        return finish_resume(s, out);
+    }
+    let chosen = crate::rows_select::choose(s, prompt, starts, spans, have);
+    if let Some(i) = chosen.disk {
+        let st = &s.disk.as_ref().expect("disk").states[i];
+        out.disk = st.at;
+        out.disk_bytes = st.own.saturating_add(st.rows);
+    }
+    if chosen.restore.is_some() {
+        out.from = ResumeFrom::Disk;
+        out.seconds = chosen.read_seconds;
+    }
+    finish_resume(s, out)
+}
+
+fn finish_resume<F: Snapshots>(
+    s: &crate::prompt_cache::Store<F>,
+    x: Resume,
+) -> Resume {
+    let mut out = x;
+    let start = if out.from == ResumeFrom::Disk {
+        out.disk
+    } else {
+        out.ram
+    };
+    let rate = s.disk.as_ref().map_or(0.0, |r| r.prefill_rate);
+    if crate::rows_select::known_rate(rate) {
+        let total = out.seconds + (out.tokens.saturating_sub(start)) as f64 / rate;
+        if total.is_finite() {
+            out.seconds = total;
+        }
+    }
+    out
+}
+
 /// How much of a prompt the server resumes, and from where, with the
 /// estimated wait for the rest.
 ///
@@ -255,4 +508,135 @@ fn note_read_latency(r: &mut Rows, ns: i128) {
     };
     r.file_io.read_lat.observe(ms);
     r.file_io.last_read_ms = rows_io::wall_ms();
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+    use crate::prompt_cache::{Rules, StoreError};
+    use crate::rows_store::{Options, RowsImage};
+    use std::ffi::c_void;
+
+    struct Img(std::cell::RefCell<Vec<u8>>);
+
+    struct FakeImage {
+        parts: Vec<rows_image::Part>,
+    }
+
+    impl Snapshots for FakeImage {
+        fn bytes(&self, _at: u32) -> u64 {
+            100
+        }
+        fn save(&mut self, _owner: *mut c_void, _at: u32) -> Result<Saved, StoreError> {
+            let n = rows_image::image_bytes(&self.parts) as usize;
+            let v: Vec<u8> = (0..n).map(|i| (i % 251) as u8).collect();
+            Ok(Box::new(Img(std::cell::RefCell::new(v))))
+        }
+        fn restore(&mut self, _owner: *mut c_void, _saved: &Saved) -> Result<(), StoreError> {
+            Ok(())
+        }
+        fn drop_saved(&mut self, _saved: Saved) {}
+        fn saved_ptr(_saved: &Saved) -> *mut c_void {
+            std::ptr::null_mut()
+        }
+        fn rows_image(&mut self) -> Option<&mut dyn RowsImage> {
+            Some(self)
+        }
+    }
+
+    impl RowsImage for FakeImage {
+        fn parts(&mut self, _at: u32) -> Result<Vec<rows_image::Part>, Error> {
+            Ok(self.parts.clone())
+        }
+        fn gather(&mut self, saved: &Saved, ranges: &[Range], out: &mut [u8]) -> Result<(), Error> {
+            let img = saved.downcast_ref::<Img>().ok_or(Error::RowsWrite)?;
+            let bytes = img.0.borrow();
+            let mut o = 0usize;
+            for r in ranges {
+                let len = r.len as usize;
+                let off = r.off as usize;
+                out[o..o + len].copy_from_slice(&bytes[off..off + len]);
+                o += len;
+            }
+            Ok(())
+        }
+        fn blank(&mut self, _at: u32) -> Result<Saved, Error> {
+            let n = rows_image::image_bytes(&self.parts) as usize;
+            Ok(Box::new(Img(std::cell::RefCell::new(vec![0u8; n]))))
+        }
+        fn scatter(&mut self, saved: &Saved, ranges: &[Range], input: &[u8]) -> Result<(), Error> {
+            let img = saved.downcast_ref::<Img>().ok_or(Error::RowsWrite)?;
+            let mut bytes = img.0.borrow_mut();
+            let mut i = 0usize;
+            for r in ranges {
+                let len = r.len as usize;
+                let off = r.off as usize;
+                bytes[off..off + len].copy_from_slice(&input[i..i + len]);
+                i += len;
+            }
+            Ok(())
+        }
+    }
+
+    /// The port-added walk attaches rows to a prompt-cache store, keeps a
+    /// state, writes it to disk, removes the RAM entry, recalls it from disk
+    /// and begins a pass that restores it at its position.
+    #[test]
+    fn attach_keep_write_remove_recall_and_begin() {
+        let root = std::env::temp_dir().join(format!("tf-store-rows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let at = 512u32;
+        let fake = FakeImage {
+            parts: vec![rows_image::Part {
+                bytes: at as u64 * 8,
+                row: 8,
+                per: 1,
+                window: 0,
+            }],
+        };
+        let rules = Rules { lookahead: 0, min_prompt: 0, min_gap: 1, ..Rules::default() };
+        let mut store: crate::prompt_cache::Store<FakeImage> =
+            crate::prompt_cache::Store::new(fake, rules, 1 << 20);
+        let opts = Options {
+            root: root.to_str().unwrap().to_string(),
+            identity: 7,
+            cap: 1 << 30,
+            floor: 0,
+            daily: 1 << 40,
+            sync_writes: true,
+            staging_bytes: 2 << 20,
+            slots: Some(4),
+            cadence: Some(crate::rows_cadence::Policy::default()),
+            ..Options::default()
+        };
+        crate::rows_store::attach(&mut store, opts).unwrap();
+        assert!(store.disk.is_some());
+        assert_eq!(store.most, 4);
+        let tokens: Vec<u32> = (0..520).collect();
+        assert!(store.keep(&tokens, at, std::ptr::null_mut(), &[], &[]));
+        assert_eq!(store.entries.len(), 1);
+        assert_eq!(store.disk.as_ref().unwrap().queue.len(), 1);
+        let mut steps = 0;
+        while store.rows_step(40_000_000) {
+            steps += 1;
+            assert!(steps < 20);
+        }
+        assert_eq!(store.disk.as_ref().unwrap().states.len(), 1);
+        assert_eq!(store.disk.as_ref().unwrap().counts.writes, 1);
+        store.remove(0);
+        assert!(store.entries.is_empty());
+        assert_eq!(store.disk.as_ref().unwrap().states.len(), 1);
+        let status = resumable(&mut store, &tokens, &[], &[]);
+        assert_eq!(status.from, ResumeFrom::Disk);
+        assert_eq!(status.disk, at);
+        let got = recall(&mut store, &tokens, 520, &[], &[], None);
+        assert!(got.is_some());
+        assert_eq!(store.entries.len(), 1);
+        assert_eq!(store.entries[0].at, at);
+        assert_eq!(store.disk.as_ref().unwrap().counts.reads, 1);
+        let plan = store.begin(&tokens, 520, &[], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(plan.from, at);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

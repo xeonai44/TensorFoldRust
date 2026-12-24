@@ -141,6 +141,15 @@ impl Snapshots for FxSnaps {
         k.st.cap as u64
     }
 
+    fn has_spare(&self) -> bool {
+        true
+    }
+    fn has_trim(&self) -> bool {
+        true
+    }
+    fn has_reuses(&self) -> bool {
+        true
+    }
     fn spare(&mut self) -> u64 {
         let h = unsafe { &mut *self.host };
         h.engine().snap_pool.spare() as u64
