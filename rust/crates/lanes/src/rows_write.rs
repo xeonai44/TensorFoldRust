@@ -82,6 +82,15 @@ pub fn wanted(r: &Rows, n: chain_rows::Stem) -> bool {
     r.worker.as_ref().is_some_and(|w| w.wanted(n))
 }
 
+/// A direct info line that upstream guards with `builtin.is_test` (startup
+/// plan, successful reads, verify results): quiet in lanes tests, logged in
+/// release builds through the same seam as `note`.
+pub(crate) fn info(args: std::fmt::Arguments<'_>) {
+    if !cfg!(test) {
+        note(args);
+    }
+}
+
 /// A line on the engine's log; the lanes tests hear it through the core
 /// sink (upstream `prompt_cache.zig`'s `note`).
 pub(crate) fn note(args: std::fmt::Arguments<'_>) {

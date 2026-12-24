@@ -108,6 +108,8 @@ mod rows_over_test;
 #[cfg(test)]
 mod rows_reclaim_test;
 #[cfg(test)]
+mod rows_drop_test;
+#[cfg(test)]
 pub(crate) mod rows_test_wait;
 #[cfg(test)]
 mod rows_store_test;

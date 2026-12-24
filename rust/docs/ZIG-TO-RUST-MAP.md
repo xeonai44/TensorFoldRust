@@ -9437,3 +9437,9 @@ Gate: lanes 339 / 0, core 1087 / 0, workspace 3617 / 0, strict all-target clippy
 All three `rows_reclaim_test.zig` walks are mirrored in `crates/lanes/src/rows_reclaim_test.rs` over a fake-family store at identity 7: a sibling identity's 200-byte directory does not charge the cap without `reclaim_others` and is never swept; with reclaim it counts and goes for room (50 + 200 over cap 100); and with reclaim an unsizable sibling (a directory inside it) refuses the write and keeps the sibling rather than evicting the store's own state.
 
 Gate: lanes 342 / 0, core 1087 / 0, workspace 3620 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-fifty-third tranche of the synced census -- the open-time drop walk)
+
+`rows_drop_test.zig`'s store walk → `crates/lanes/src/rows_drop_test.rs`: eight cases plant truncated, missing, renamed, deleted and flipped state/block files, reopen the store, compare the exact dropped/unnamed-block log lines, check which states remain and that state/block file counts match, then resume through `resumable` and the full request (a flipped block fails its check on read, falls back once, and says so), and collect remaining states quietly. The failing-allocator walk is not ported (Rust has no failing allocator seam); the Dropped-unit walk was already mirrored in `rows_dropped`'s tests. `rows_write::info` now mirrors upstream's `builtin.is_test` quiet direct-info logs (ADR-088).
+
+Gate: lanes 343 / 0, core 1087 / 0, workspace 3621 / 0, strict all-target clippy clean, check clean, doc clean.
