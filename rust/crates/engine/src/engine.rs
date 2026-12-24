@@ -143,11 +143,13 @@ pub struct Status {
     pub generation_tokens: u64,
 }
 
-/// Upstream: `engine_api.zig:223  pub const SubmitError = error{ Closed, Busy, InvalidSpans };`
+/// Upstream: `engine_api.zig:223  pub const SubmitError = error{ Closed, Busy, MemoryPressure, InvalidSpans };`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubmitError {
     Closed,
     Busy,
+    /// The host governs under critical memory pressure: the request is refused with 503.
+    MemoryPressure,
     InvalidSpans,
 }
 

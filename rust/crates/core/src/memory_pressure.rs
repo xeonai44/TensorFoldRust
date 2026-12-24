@@ -6,6 +6,7 @@
 //! governor owns its reading source and its line sink.
 
 use crate::{environment_read, memory_policy};
+use std::sync::Arc;
 
 /// The pressure levels, in ascending order.
 ///
@@ -43,7 +44,7 @@ pub enum Source {
     #[default]
     Kernel,
     /// A test's reading, or any host-supplied reading.
-    Fake(Box<dyn Fn() -> Option<Level>>),
+    Fake(Arc<dyn Fn() -> Option<Level> + Send + Sync>),
 }
 
 impl Source {
@@ -57,8 +58,8 @@ impl Source {
 
     /// A reading source backed by `read`.
     #[must_use]
-    pub fn from_fn(read: impl Fn() -> Option<Level> + 'static) -> Source {
-        Source::Fake(Box::new(read))
+    pub fn from_fn(read: impl Fn() -> Option<Level> + Send + Sync + 'static) -> Source {
+        Source::Fake(Arc::new(read))
     }
 
     /// One reading, or None when the kernel gives none.
@@ -87,7 +88,7 @@ pub struct Change {
 /// Upstream: `memory_pressure.zig:29  pub const Log`. A set `line` closure
 /// hears `(change, mark)`; without one the default line is written (quiet
 /// under tests, as upstream's `builtin.is_test`).
-pub type LineSink = Box<dyn Fn(Change, Option<u64>)>;
+pub type LineSink = Box<dyn Fn(Change, Option<u64>) + Send + Sync>;
 
 /// Where a change's one log line goes.
 ///
@@ -100,7 +101,7 @@ pub struct Log {
 impl Log {
     /// A log whose lines go to `line` (a test recorder).
     #[must_use]
-    pub fn record(line: impl Fn(Change, Option<u64>) + 'static) -> Log {
+    pub fn record(line: impl Fn(Change, Option<u64>) + Send + Sync + 'static) -> Log {
         Log {
             line: Some(Box::new(line)),
         }
@@ -377,9 +378,8 @@ fn write(c: Change, mark: Option<u64>) {
 mod tests {
     use super::*;
     use crate::memory_pressure_linux as linux;
-    use std::cell::Cell;
     use std::path::{Path, PathBuf};
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const S_NS: i128 = 1_000_000_000;
@@ -387,24 +387,32 @@ mod tests {
 
     /// A pressure source a test sets, counting its reads.
     struct Dial {
-        level: Cell<Option<Level>>,
-        reads: Cell<usize>,
+        level: Mutex<Option<Level>>,
+        reads: AtomicUsize,
     }
 
     impl Dial {
-        fn new(level: Option<Level>) -> Rc<Dial> {
-            Rc::new(Dial {
-                level: Cell::new(level),
-                reads: Cell::new(0),
+        fn new(level: Option<Level>) -> Arc<Dial> {
+            Arc::new(Dial {
+                level: Mutex::new(level),
+                reads: AtomicUsize::new(0),
             })
         }
 
-        fn read(self: &Rc<Dial>) -> Option<Level> {
-            self.reads.set(self.reads.get() + 1);
-            self.level.get()
+        fn set(&self, level: Option<Level>) {
+            *self.level.lock().unwrap() = level;
         }
 
-        fn source(self: &Rc<Dial>) -> Source {
+        fn read(&self) -> Option<Level> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            *self.level.lock().unwrap()
+        }
+
+        fn reads(&self) -> usize {
+            self.reads.load(Ordering::Relaxed)
+        }
+
+        fn source(self: &Arc<Dial>) -> Source {
             let dial = self.clone();
             Source::from_fn(move || dial.read())
         }
@@ -447,7 +455,7 @@ mod tests {
         ];
         let mut changes: usize = 0;
         for st in steps {
-            dial.level.set(Some(st.raw));
+            dial.set(Some(st.raw));
             let c = g.poll(st.at_ms * MS_NS);
             assert_eq!(st.governed, g.level);
             assert_eq!(st.change, c.is_some());
@@ -474,9 +482,9 @@ mod tests {
         for ms in [0i128, 100, 249, 250, 400, 500] {
             let _ = g.poll(ms * MS_NS);
         }
-        assert_eq!(dial.reads.get(), 3);
+        assert_eq!(dial.reads(), 3);
         assert_eq!(g.level, Level::Warning);
-        dial.level.set(None); // the sysctl failed
+        dial.set(None); // the sysctl failed
         let _ = g.poll(S_NS);
         assert_eq!(g.level, Level::Normal);
     }
@@ -567,11 +575,11 @@ mod tests {
             "memory pressure: critical: new requests are refused with 503 until it eases; the prompt cache sheds toward 0 MiB"
         );
         // a recorder hears the change once, the mark as given
-        let heard = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = Arc::new(Mutex::new(Vec::new()));
         let sink = heard.clone();
-        let log = Log::record(move |c, m| sink.borrow_mut().push((c, m)));
+        let log = Log::record(move |c, m| sink.lock().unwrap().push((c, m)));
         log.write(warning, Some(42));
-        assert_eq!(heard.borrow().as_slice(), [(warning, Some(42))]);
+        assert_eq!(heard.lock().unwrap().as_slice(), [(warning, Some(42))]);
     }
 
     // ------------------------------------------------------------------
@@ -631,12 +639,12 @@ mod tests {
 
     struct Files {
         root: PathBuf,
-        reads: Cell<usize>,
+        reads: AtomicUsize,
     }
 
     impl Files {
         fn read(&self) -> Option<Level> {
-            self.reads.set(self.reads.get() + 1);
+            self.reads.fetch_add(1, Ordering::Relaxed);
             let reading = linux::read_at(&self.root)?;
             Some(of_kernel(reading.level()))
         }
@@ -654,9 +662,9 @@ mod tests {
         let reading = linux::read_at(root).expect("reading");
         assert_eq!(reading.available, 4u64 << 30);
         assert_eq!(reading.level(), 1);
-        let files = Rc::new(Files {
+        let files = Arc::new(Files {
             root: root.to_path_buf(),
-            reads: Cell::new(0),
+            reads: AtomicUsize::new(0),
         });
         let f = files.clone();
         let mut g = Governor {

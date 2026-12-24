@@ -80,8 +80,8 @@ struct RecallSlot {
 /// One admitted or queued request. The job owns the request, the sink, the
 /// stream and the proposer for as long as it lives (upstream's Job holds the
 /// same four).
-pub(crate) struct Job {
-    id: Id,
+pub struct Job {
+    pub(crate) id: Id,
     pub(crate) request: Box<Request<'static>>,
     sink: Option<Box<dyn EventSink + Send>>,
     pub(crate) stream: Option<Box<Stream<'static>>>,
@@ -100,7 +100,7 @@ pub(crate) struct Job {
     kept0: u64,
     /// The admission ran: the pass's reports reach the store
     /// (lane_host.zig:62's started).
-    started: bool,
+    pub(crate) started: bool,
     /// a lone driver's prefilled event went out (lane_host.zig:61's
     /// prefill_sent)
     lone_prefill_sent: bool,
@@ -111,13 +111,18 @@ pub(crate) struct Job {
     /// Its disk state read ahead while queued (`lane_host_fetch.zig:11`'s
     /// Ticket, lane_job.zig:50).
     pub(crate) fetch: crate::lane_host_fetch::Ticket,
+    /// Slow-reader hold state (upstream `lane_host_backlog.zig:14`'s Watch).
+    pub(crate) backlog: crate::lane_host_backlog::Watch,
+    /// The job's KV ledger lease, promised when it leaves the queue and
+    /// returned when it ends (`lane_host_ledger.zig`).
+    pub(crate) lease: tensorfold_core::kv_ledger::Lease,
 }
 
 pub(crate) struct Shared {
     pub(crate) queued: Vec<Arc<Mutex<Job>>>,
     pub(crate) admitted: Vec<Arc<Mutex<Job>>>,
-    cancels: Vec<Id>,
-    closing: bool,
+    pub(crate) cancels: Vec<Id>,
+    pub(crate) closing: bool,
 }
 
 /// Upstream: lane_host.zig:19  pub const LaneHost.
@@ -162,6 +167,19 @@ pub struct LaneHost {
     /// The exact page tier below the prompt radix store (upstream
     /// lane_host.zig:60's `page_disk: ?*Tier` — the port's engine-thread seam).
     page_disk: Option<crate::lane_host_fetch::PageDiskSlot>,
+    /// Slow-reader limits and counters (upstream `unread_limits`).
+    pub(crate) unread_limits: crate::lane_host_backlog::Limits,
+    /// OS memory pressure (upstream `pressure: ?Governor`), behind a mutex
+    /// for the engine thread's polls and the submit path's refusal.
+    pub(crate) pressure: Mutex<Option<tensorfold_core::memory_pressure::Governor>>,
+    /// Owned work scopes for a backend's watchdog; None: off.
+    activity: Option<crate::lane_activity::Activity>,
+    /// Restore before admission, release at idle.
+    weight_release: Option<crate::lane_activity::WeightRelease>,
+    /// Hears a round's or request's error; None: off.
+    failure: Option<crate::lane_activity::Failure>,
+    /// The KV ledger (upstream `kv: ?kv.Ledger` + Info.ledger's price).
+    pub(crate) kv: Mutex<Option<crate::lane_host_ledger::ByteLedger>>,
     /// The engine thread, joined by `stop` (upstream joins its thread there).
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -194,6 +212,12 @@ impl LaneHost {
             open_sink: Mutex::new(None),
             lesson_open: std::sync::atomic::AtomicBool::new(false),
             page_disk: None,
+            unread_limits: crate::lane_host_backlog::Limits::default(),
+            pressure: Mutex::new(None),
+            activity: None,
+            weight_release: None,
+            failure: None,
+            kv: Mutex::new(None),
             thread: Mutex::new(None),
         }
     }
@@ -265,7 +289,25 @@ impl LaneHost {
             progress_rows: 0,
             recall: RecallSlot::default(),
             fetch: crate::lane_host_fetch::Ticket::default(),
+            backlog: crate::lane_host_backlog::Watch::default(),
+            lease: tensorfold_core::kv_ledger::Lease::default(),
         }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_job_with_stream(
+        &self,
+        id: Id,
+        request: Box<Request<'static>>,
+        stream: Box<Stream<'static>>,
+    ) -> Arc<Mutex<Job>> {
+        let job = self.test_job(id, request);
+        {
+            let mut j = job.lock().unwrap();
+            j.stream = Some(stream);
+            j.started = true;
+        }
+        job
     }
 
     #[cfg(test)]
@@ -339,6 +381,121 @@ impl LaneHost {
         *self.lone.lock().unwrap() = Some(driver);
     }
 
+    /// Slow-reader limits for streamed replies (upstream `unread_limits`,
+    /// set before start).
+    pub fn with_unread_limits(mut self, limits: crate::lane_host_backlog::Limits) -> LaneHost {
+        self.unread_limits = limits;
+        self
+    }
+
+    /// The memory-pressure governor (upstream `pressure = .fromEnv()`, set by
+    /// the family before start).
+    pub fn with_pressure(mut self, governor: tensorfold_core::memory_pressure::Governor) -> LaneHost {
+        self.pressure = Mutex::new(Some(governor));
+        self
+    }
+
+    /// Set or clear the pressure governor on a host (tests and late wiring).
+    pub fn set_pressure(&self, governor: Option<tensorfold_core::memory_pressure::Governor>) {
+        *self.pressure.lock().unwrap_or_else(|e| e.into_inner()) = governor;
+    }
+
+    /// The governed pressure level, None when the host has no governor.
+    pub fn pressure_level(&self) -> Option<tensorfold_core::memory_pressure::Level> {
+        self.pressure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|g| g.level)
+    }
+
+    /// The backend's owned-work activity observer.
+    pub fn with_activity(mut self, activity: crate::lane_activity::Activity) -> LaneHost {
+        self.activity = Some(activity);
+        self
+    }
+
+    /// The family's weight owner: restores before admission, releases at idle.
+    pub fn with_weight_release(mut self, release: crate::lane_activity::WeightRelease) -> LaneHost {
+        self.weight_release = Some(release);
+        self
+    }
+
+    /// The backend's failure observer (a round's or request's error).
+    pub fn with_failure(mut self, failure: crate::lane_activity::Failure) -> LaneHost {
+        self.failure = Some(failure);
+        self
+    }
+
+    /// A priced KV ledger: admitted jobs promise their caches' bytes and return
+    /// them as they end (upstream `Info.ledger`).
+    pub fn with_ledger(
+        mut self,
+        total: u64,
+        cost: impl Fn(u32, u32) -> u64 + Send + Sync + 'static,
+    ) -> LaneHost {
+        self.kv = Mutex::new(Some(crate::lane_host_ledger::ByteLedger::new(total, cost)));
+        self
+    }
+
+    /// A KV ledger with an explicit byte configuration (standing streams or a
+    /// paged pool).
+    pub fn with_byte_ledger(mut self, ledger: crate::lane_host_ledger::ByteLedger) -> LaneHost {
+        self.kv = Mutex::new(Some(ledger));
+        self
+    }
+
+    /// Slow-reader limits, for a host built on the test thread.
+    #[cfg(test)]
+    pub(crate) fn set_unread_limits(&mut self, limits: crate::lane_host_backlog::Limits) {
+        self.unread_limits = limits;
+    }
+
+    /// The host's slow-reader limits.
+    pub(crate) fn unread_limits(&self) -> &crate::lane_host_backlog::Limits {
+        &self.unread_limits
+    }
+
+    /// Restore weights before queueing; a refusal is Busy (upstream
+    /// `lane_activity.restore`).
+    fn restore_weights(&self) -> Result<(), SubmitError> {
+        crate::lane_activity::restore_work(self.weight_release.as_ref())
+            .map_err(|_| SubmitError::Busy)
+    }
+
+    /// Tell the backend's failure observer about an error.
+    fn failure_hook(&self, text: &str) {
+        crate::lane_activity::failed(self.failure.as_ref(), text);
+    }
+
+    /// The host's busy state for an idle weight release, from the shared lock.
+    fn busy_state(&self, shared: &Shared) -> crate::lane_activity::BusyState {
+        let active = self
+            .core
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active_count();
+        let lessons = self.lessons.lock().unwrap_or_else(|e| e.into_inner()).len();
+        crate::lane_activity::BusyState {
+            queued: shared.queued.len(),
+            admitted: shared.admitted.len(),
+            filling: 0,
+            cancels: shared.cancels.len(),
+            active,
+            scores: 0,
+            mem_ops: 0,
+            lesson_open: self
+                .lesson_open
+                .load(std::sync::atomic::Ordering::Acquire),
+            lessons,
+        }
+    }
+
+    /// Return a job's KV lease (idempotent once its lease is empty).
+    fn release_lease(&self, job: &mut Job) {
+        crate::lane_host_ledger::release(self, job);
+    }
+
     /// Upstream: `start` (lane_host.zig:92) — the engine thread, 16 MiB of stack.
     pub fn start(self) -> Arc<LaneHost> {
         let host = Arc::new(self);
@@ -379,9 +536,13 @@ impl LaneHost {
         // Upstream stop calls fetch.stop after the engine thread drained
         // (lane_host_fetch.zig:70).
         crate::lane_host_fetch::stop(self);
+        // The engine thread has ended every job: warn on a lease that never
+        // came back, and detach any paged pool from the ledger.
+        crate::lane_host_ledger::check_idle(self);
+        crate::lane_host_ledger::uncount(self);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
         self.shared.0.lock().unwrap()
     }
 }
@@ -465,12 +626,18 @@ impl Engine for LaneHost {
             progress_rows: 0,
             recall: RecallSlot::default(),
             fetch: crate::lane_host_fetch::Ticket::default(),
+            backlog: crate::lane_host_backlog::Watch::default(),
+            lease: tensorfold_core::kv_ledger::Lease::default(),
         }));
         let background = job.lock().unwrap().request.background;
         let mut shared = self.lock();
         if shared.closing {
             return Err(SubmitError::Closed);
         }
+        if crate::lane_host_pressure::refuses(self) {
+            return Err(SubmitError::MemoryPressure);
+        }
+        self.restore_weights()?;
         let mut at = shared.queued.len();
         if !background {
             while at > 0 && shared.queued[at - 1].lock().unwrap().request.background {
@@ -515,7 +682,11 @@ impl Engine for LaneHost {
 /// The engine thread. Upstream: `run` (lane_host.zig:480).
 fn run(h: Arc<LaneHost>) {
     loop {
+        // holds precede activity: waits are idle
+        crate::lane_host_backlog::step(&h);
+        let mut activity = h.activity.as_ref().map(|a| a.enter());
         take_cancels(&h);
+        crate::lane_host_pressure::step(&h);
         tick_rows(&h);
         while admit_one(&h) {}
         note_live(&h);
@@ -582,6 +753,17 @@ fn run(h: Arc<LaneHost>) {
                         || shared.admitted.len() >= h.info.lanes as usize
                         || crate::lane_host_fetch::holds(&h, &shared.queued))
                 {
+                    // waits are idle: end owned work and release weights only
+                    // when every list and queue is empty (lane_activity.idle)
+                    if let Some(mut scope) = activity.take() {
+                        scope.end();
+                    }
+                    let busy = h.busy_state(&shared);
+                    crate::lane_activity::idle(
+                        h.weight_release.as_ref(),
+                        shared.closing,
+                        &busy,
+                    );
                     let (_, wake) = &*h.shared;
                     let _ = wake
                         .wait_timeout(shared, std::time::Duration::from_millis(100))
@@ -769,7 +951,16 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
     };
     let yield_now = {
         let h = Arc::clone(h);
+        let job = Arc::clone(job);
         move || {
+            // a reader `limit` behind hands its stream back: the host holds it
+            // until its client reads (lane_host_lone.zig's yield hook)
+            {
+                let j = job.lock().unwrap_or_else(|e| e.into_inner());
+                if crate::lane_host_backlog::behind(&h, &j) {
+                    return true;
+                }
+            }
             let shared = h.lock();
             !shared.queued.is_empty() || !shared.cancels.is_empty() || shared.closing
         }
@@ -803,6 +994,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
                 shared.admitted.remove(at);
             }
             drop(shared);
+            h.release_lease(&mut j);
             emit_finished(&mut j, Reason::Cancelled, Stats::default(), "");
             true
         }
@@ -817,6 +1009,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
             drop(shared);
             let stats = Stats::default();
             let stats = stats_with_prefill(stats, &j);
+            h.release_lease(&mut j);
             emit_finished(&mut j, Reason::Failed, stats, &message);
             true
         }
@@ -843,6 +1036,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
                 drop(shared);
                 let stats = stats_with_prefill(stats, &j);
                 let stats = h.recall_finished(&mut j, reason, stats);
+                h.release_lease(&mut j);
                 emit_finished(&mut j, reason, stats, "");
                 true
             } else {
@@ -864,6 +1058,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
                     drop(shared);
                     let stats = Stats::default();
                     let stats = stats_with_prefill(stats, &j);
+                    h.release_lease(&mut j);
                     emit_finished(&mut j, Reason::Failed, stats, &message);
                     return true;
                 }
@@ -908,13 +1103,18 @@ fn take_cancels(h: &Arc<LaneHost>) {
         };
         if let Some(job) = queued {
             let mut j = job.lock().unwrap();
+            h.release_lease(&mut j);
             finish_reported(h, &mut j);
             emit_finished(&mut j, Reason::Cancelled, Stats::default(), "");
             continue;
         }
         let admitted = {
-            let shared = h.lock();
-            shared.admitted.iter().find(|j| j.lock().unwrap().id == id).cloned()
+            let mut shared = h.lock();
+            shared
+                .admitted
+                .iter()
+                .position(|j| j.lock().unwrap().id == id)
+                .map(|at| shared.admitted.remove(at))
         };
         if let Some(job) = admitted {
             let mut j = job.lock().unwrap();
@@ -934,6 +1134,7 @@ fn take_cancels(h: &Arc<LaneHost>) {
             }
             let began = j.began;
             let stats = stats_with_prefill(stats, &j);
+            h.release_lease(&mut j);
             emit_finished(&mut j, Reason::Cancelled, stats, "");
             let _ = began;
         }
@@ -1024,12 +1225,23 @@ impl Facts {
 }
 
 fn admit_one(h: &Arc<LaneHost>) -> bool {
+    // Under memory pressure a running stream holds admission: nothing starts
+    // or is read ahead (lane_host_admit.zig:14).
+    if crate::lane_host_pressure::holds(h) {
+        return false;
+    }
     // Upstream pick (lane_host_admit.zig:16): disk states read ahead for queued
     // requests, a lane free or not.
     crate::lane_host_fetch::queue(h);
     let job = {
         let mut shared = h.lock();
         if shared.queued.is_empty() || shared.admitted.len() >= h.info.lanes as usize {
+            return false;
+        }
+        if crate::lane_host_pressure::holds_level(
+            h.pressure_level(),
+            shared.admitted.len(),
+        ) {
             return false;
         }
         // Upstream passedFor (lane_host_admit.zig:43): a queued request waiting
@@ -1048,6 +1260,33 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
         let Some(at) = at else {
             return false;
         };
+        // A request past the whole budget alone fails with the ledger's words
+        // instead of waiting forever (lane_host.takeJob's ledger.never).
+        let past_whole = {
+            let j = shared.queued[at].lock().unwrap_or_else(|e| e.into_inner());
+            crate::lane_host_ledger::never(h, &j)
+        };
+        if past_whole {
+            let job = shared.queued.remove(at);
+            drop(shared);
+            let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+            h.release_lease(&mut j);
+            emit_finished(
+                &mut j,
+                Reason::Failed,
+                Stats::default(),
+                crate::lane_host_ledger::TOO_BIG,
+            );
+            return true;
+        }
+        // Bytes before any stream: the job stays queued when they do not fit.
+        let promised = {
+            let mut j = shared.queued[at].lock().unwrap_or_else(|e| e.into_inner());
+            crate::lane_host_ledger::promise(h, &mut j)
+        };
+        if !promised {
+            return false;
+        }
         let job = shared.queued.remove(at);
         shared.admitted.push(Arc::clone(&job));
         job
@@ -1217,6 +1456,7 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
                 }
                 let reason = Reason::Stop;
                 let stats = stats_with_prefill(stats, &j);
+                h.release_lease(&mut j);
                 emit_finished(&mut j, reason, stats, "");
                 let mut shared = h.lock();
                 if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, &job)) {
@@ -1233,6 +1473,10 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
             } else {
                 Reason::Failed
             };
+            if reason == Reason::Failed {
+                h.failure_hook(&e.to_string());
+            }
+            h.release_lease(&mut j);
             emit_finished(&mut j, reason, Stats::default(), &e.to_string());
             let mut shared = h.lock();
             if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, &job)) {
@@ -1406,6 +1650,7 @@ fn deliver(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
         }
     };
     let stats = stats_with_prefill(stats, &j);
+    h.release_lease(&mut j);
     emit_finished(&mut j, reason, stats, "");
     true
 }
@@ -1477,9 +1722,11 @@ fn note_live(h: &Arc<LaneHost>) {
 /// Upstream: `failAll` (lane_host.zig:526) — a failed round ends every stream it
 /// held.
 fn fail_all(h: &Arc<LaneHost>, message: &str) {
+    h.failure_hook(message);
     let jobs: Vec<Arc<Mutex<Job>>> = std::mem::take(&mut h.lock().admitted);
     for job in jobs {
         let mut j = job.lock().unwrap();
+        h.release_lease(&mut j);
         finish_reported(h, &mut j);
         let mut stats = Stats::default();
         if let Some(stream) = j.stream.take() {
@@ -1984,6 +2231,8 @@ mod engine_tests {
             progress_rows: 0,
             recall: RecallSlot::default(),
             fetch: crate::lane_host_fetch::Ticket::default(),
+            backlog: crate::lane_host_backlog::Watch::default(),
+            lease: tensorfold_core::kv_ledger::Lease::default(),
         };
         crate::lane_host_progress::chunk(&mut j, 2, 4, 0);
         assert_eq!(j.progress_rows, 2);
@@ -2039,6 +2288,8 @@ mod engine_tests {
             progress_rows: 0,
             recall: RecallSlot::default(),
             fetch: crate::lane_host_fetch::Ticket::default(),
+            backlog: crate::lane_host_backlog::Watch::default(),
+            lease: tensorfold_core::kv_ledger::Lease::default(),
         };
         assert!(h.recall_reader(&mut j));
         h.recall_prompted(&j);

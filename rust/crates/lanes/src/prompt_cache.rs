@@ -2065,6 +2065,18 @@ pub trait CacheStore: Send {
     fn clear(&mut self);
     /// The kept count, for the report line.
     fn counts_kept(&self) -> u64;
+    /// Memory pressure holds the store: no lookup marks, no new kept states
+    /// (upstream `lane_host_pressure.zig:18  s.hold`).
+    fn set_hold(&mut self, _hold: bool) {}
+    /// Sheds kept states toward `mark`, least valuable first (upstream
+    /// `prompt_cache_shed.shed` through `lane_host_pressure.zig:19`).
+    fn shed(&mut self, _mark: u64) -> bool {
+        false
+    }
+    /// The store's budget in bytes, for the pressure watermark.
+    fn budget_bytes(&self) -> u64 {
+        0
+    }
     /// Whether the store has a rows disk tier (`lane_host_fetch.zig:29`).
     fn fetch_disk_present(&self) -> bool {
         false
@@ -2156,6 +2168,15 @@ impl<F: Snapshots + Send> CacheStore for Store<F> {
     }
     fn counts_kept(&self) -> u64 {
         self.counts.kept
+    }
+    fn set_hold(&mut self, hold: bool) {
+        self.hold = hold;
+    }
+    fn shed(&mut self, mark: u64) -> bool {
+        crate::prompt_cache_shed::shed(self, mark)
+    }
+    fn budget_bytes(&self) -> u64 {
+        self.budget
     }
     fn fetch_disk_present(&self) -> bool {
         Store::fetch_disk_present(self)

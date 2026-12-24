@@ -104,6 +104,7 @@ fn start(
             prompt: Box::leak(prompt.to_vec().into_boxed_slice()),
             return_progress: false,
             untaught: false,
+            unread: None,
             cache_key: &[],
             salted: false,
             cache_salt: 0,

@@ -9793,3 +9793,9 @@ Gate: lanes 561 / 0, core 1443 / 0, workspace 4229 / 0, strict all-target clippy
 `nvfp4_slice.zig` → `crates/core/src/nvfp4_slice.rs`: `Scales`/`Source`/`Dims`/`Linear`, shapes/dimensions/slice/stored/read/scalar/name, plain/CSF scale decoding through ported `nvfp4_csf`, packed code nibbles, unchanged FP32 global bits, named refusals; all 4 `nvfp4_slice_test.zig` walks ported (allocation walk adapted to owned linear drop invariants) (ADR-153).
 
 Gate: lanes 561 / 0, core 1447 / 0, workspace 4233 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-twelfth tranche of the synced census -- LaneHost activity/backlog/pressure/ledger and misc core helpers)
+
+`lane_activity.zig`, `lane_host_backlog.zig`, `lane_host_pressure.zig`, `lane_host_ledger.zig` → `crates/lanes/src/` and wired into `lane_host`: safe activity/weight-release/failure scopes and idle release, slow-reader backlog limits/watch/Request.unread and stall cancel, pressure governor holds/shed/503 MemoryPressure, KV byte ledger promises/leases/returns and `take_cancels` admitted-removal fix; 8+5+3+3 walks ported/adapted with skips reported (ADR-154). `config_fields.zig`, `state_walk.zig`, `l2_ref.zig`, `nvfp4_rows.zig`, `exl3_layout.zig` → `crates/core/src/` with 3 walks each (serde number tagging/Problem truncation, Addr/Walk, Accumulator trait, NVFP4 row gather/overlap predicate, EXL3 layout/Codebook re-export) (ADR-155).
+
+Gate: lanes 580 / 0, core 1462 / 0, workspace 4267 / 0, strict all-target clippy clean, check clean, doc clean.
