@@ -1229,6 +1229,47 @@ impl<F: Snapshots> Store<F> {
         starts: &[u32],
         spans: &[Span],
     ) -> bool {
+        self.keep_born_frame(
+            prompt,
+            prompt.len() as u32,
+            at,
+            owner,
+            starts,
+            spans,
+            &[],
+            0,
+        )
+    }
+
+    /// `keep` as a prompt of `born` tokens. Upstream: `keepBorn`
+    /// (`prompt_cache.zig:350`).
+    pub fn keep_born(
+        &mut self,
+        prompt: &[u32],
+        born: u32,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        starts: &[u32],
+        spans: &[Span],
+    ) -> bool {
+        self.keep_born_frame(prompt, born, at, owner, starts, spans, &[], 0)
+    }
+
+    /// `keep_born` under an image query and frame: the exact image prefix
+    /// identifies the state beside the prompt, and image states stay in RAM.
+    /// Upstream: `cache_images.zig:60  keepBornFrame`.
+    #[allow(clippy::too_many_arguments)] // upstream's own signature
+    pub fn keep_born_frame(
+        &mut self,
+        prompt: &[u32],
+        born: u32,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+        frame: u32,
+    ) -> bool {
         self.collect_expired();
         let n = at as usize + self.rules.lookahead as usize;
         if at == 0 || n > prompt.len() {
@@ -1242,6 +1283,7 @@ impl<F: Snapshots> Store<F> {
             e.at == at
                 && e.tokens[..] == prompt[..n]
                 && cache_modes::equal(&e.decode_spans, spans, at)
+                && crate::cache_images::matches(e, images, frame)
         });
         if let Some(i) = same {
             {
@@ -1268,6 +1310,9 @@ impl<F: Snapshots> Store<F> {
             }
             return true;
         }
+        let image_noted = self.disk.is_some()
+            && crate::rows_write::image_noted(self, &prompt[..n], images, frame);
+        let image_ids = crate::cache_images::prefix(images, n as u32);
         let decoded = cache_modes::prefix(spans, at);
         let bytes = self.family.bytes(at);
         if bytes > self.budget || self.most == 0 {
@@ -1321,16 +1366,16 @@ impl<F: Snapshots> Store<F> {
             at,
             saved,
             bytes: charged,
-            born: prompt.len() as u32,
+            born,
             used: self.clock,
             last: prompt.to_vec(),
             shared,
             seen: Seen::now(),
             branched: false,
             borrowers: 0,
-            images: Vec::new(),
-            image_frame: 0,
-            image_noted: false,
+            images: image_ids,
+            image_frame: frame,
+            image_noted,
             expired: false,
             removed_as: crate::prompt_cache_miss::Reason::None,
         };
