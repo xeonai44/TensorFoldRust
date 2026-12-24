@@ -9829,3 +9829,9 @@ Gate: lanes 617 / 0, core 1462 / 0, workspace 4304 / 0, strict all-target clippy
 `checkpoint_file_cache.zig` → `crates/core/src/checkpoint_file_cache.rs` (macOS mmap/msync release with SAFETY-commented libc, no-op elsewhere/on errors; 2 walks). `engine_capabilities.zig` → `crates/engine/src/capabilities.rs` + `engine.rs` capability bool/optional presence fields (`Capability` 30 variants, exhaustive `read`, `Info::capability`, `Feature`/`Rerank`/`SpeechInfo`/`vision`; 2 walks) (ADR-160).
 
 Gate: lanes 617 / 0, core 1464 / 0, workspace 4308 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eighteenth tranche of the synced census -- explain, cache report, draft sources, startup corpus)
+
+`explain.zig` → `crates/core/src/explain.rs` (TF_EXPLAIN switch/dedup/Group/Shape/2048-byte lines; 1 walk). `prompt_cache_report.zig` → `crates/lanes/src/prompt_cache_report.rs` (Level/Line/State, reminders/warnings/1024-byte lines, Store/CacheStore report wiring in prefilled scope-0 paths; 1 walk). `draft_sources.zig` → `crates/lanes/src/draft_sources.rs` with config `copy_drafts`/`lone_copies` and ordering (1 walk). `rows_startup_corpus.zig` → `crates/lanes/src/rows_startup_corpus.rs` (pure in-memory deterministic corpus builders; 2 walks) (ADR-161).
+
+Gate: lanes 621 / 0, core 1465 / 0, workspace 4313 / 0, strict all-target clippy clean, check clean, doc clean.

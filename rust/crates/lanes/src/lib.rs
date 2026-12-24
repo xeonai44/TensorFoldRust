@@ -375,3 +375,6 @@ pub fn backend_error(text: impl Into<String>) -> Error {
 
 pub mod drafted;
 pub mod drafter;
+pub mod draft_sources;
+pub mod prompt_cache_report;
+pub mod rows_startup_corpus;

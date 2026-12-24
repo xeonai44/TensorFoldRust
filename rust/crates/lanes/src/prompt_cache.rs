@@ -38,6 +38,8 @@ pub enum StoreError {
     /// The family's snapshot no longer matches the kept state (upstream
     /// GLM's `error.SnapshotStale`).
     SnapshotStale,
+    /// The family does not supply this hook (upstream's `error.Unsupported`).
+    Unsupported,
 }
 
 impl std::fmt::Display for StoreError {
@@ -50,6 +52,7 @@ impl std::fmt::Display for StoreError {
             StoreError::DeleteFailed => write!(f, "DeleteFailed"),
             StoreError::RestoreRejected => write!(f, "RestoreRejected"),
             StoreError::SnapshotStale => write!(f, "SnapshotStale"),
+            StoreError::Unsupported => write!(f, "Unsupported"),
         }
     }
 }
@@ -426,6 +429,9 @@ pub struct Store<F: Snapshots> {
     /// Memory pressure: lookups plan no marks and keeps refuse, so no new
     /// state is kept.
     pub hold: bool,
+    /// The per-request pressure report's rate-limit state (upstream
+    /// `prompt_cache.zig:151  report_state`).
+    pub report_state: crate::prompt_cache_report::State,
     /// The last lookup's rewind state (0: none); hosts keep a pass's states
     /// before the next lookup.
     pub(crate) active_rewind_at: u32,
@@ -490,6 +496,7 @@ impl<F: Snapshots> Store<F> {
             gone: crate::prompt_cache_why::Gone::default(),
             miss_counts: [0; tensorfold_core::engine_status::MISS_REASON_NAMES.len()],
             hold: false,
+            report_state: crate::prompt_cache_report::State::default(),
             active_rewind_at: 0,
             active_rewind_key: 0,
             active_rewind_repeat: false,
@@ -671,6 +678,13 @@ impl<F: Snapshots> Store<F> {
         self.budget
             .saturating_sub(self.held)
             .saturating_sub(self.family_spare())
+    }
+
+    /// One log line after a prompt pass: where it resumed, how many states it
+    /// kept, and what the store holds. Upstream: `prompt_cache.zig:575
+    /// pub const report = prompt_cache_report.report`.
+    pub fn report(&mut self, prompt: usize, from: u32, kept: u64, now: i128) {
+        crate::prompt_cache_report::report(self, prompt, from, kept, now);
     }
 
     /// Whether a state at `at` may start or end a prompt pass: anywhere, or
@@ -2153,6 +2167,9 @@ pub trait CacheStore: Send {
     fn budget_bytes(&self) -> u64 {
         0
     }
+    /// One per-request prompt-cache report line (`prompt_cache.zig:575
+    /// pub const report = prompt_cache_report.report`).
+    fn report(&mut self, _prompt: usize, _from: u32, _kept: u64, _now: i128) {}
     /// Whether the store has a rows disk tier (`lane_host_fetch.zig:29`).
     fn fetch_disk_present(&self) -> bool {
         false
@@ -2253,6 +2270,9 @@ impl<F: Snapshots + Send> CacheStore for Store<F> {
     }
     fn budget_bytes(&self) -> u64 {
         self.budget
+    }
+    fn report(&mut self, prompt: usize, from: u32, kept: u64, now: i128) {
+        crate::prompt_cache_report::report(self, prompt, from, kept, now);
     }
     fn fetch_disk_present(&self) -> bool {
         Store::fetch_disk_present(self)

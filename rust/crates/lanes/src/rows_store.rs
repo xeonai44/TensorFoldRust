@@ -235,6 +235,9 @@ pub enum Error {
     Cancelled,
     NoSpaceLeft,
     SyncFailed,
+    /// `error.Unsupported`: a family hook this image does not supply (the
+    /// startup corpus's image only lays out parts).
+    Unsupported,
 }
 
 impl Error {
@@ -283,6 +286,7 @@ impl Error {
             Error::Cancelled => "Cancelled",
             Error::NoSpaceLeft => "NoSpaceLeft",
             Error::SyncFailed => "SyncFailed",
+            Error::Unsupported => "Unsupported",
         }
     }
 }

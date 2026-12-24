@@ -119,6 +119,12 @@ pub struct Model<'a> {
     pub draft_probabilities: bool,
     /// The head drafts every stream of a shared round in one batch.
     pub draft_streams: bool,
+    /// Global serving switch for copies, independent of shared verification
+    /// capacity (config.zig:28 copy_drafts).
+    pub copy_drafts: bool,
+    /// A lone stream proposes copies (false: only streams in shared rounds
+    /// do) (config.zig:74 lone_copies).
+    pub lone_copies: bool,
     /// The head drafts trees of lanes (DraftRequest.lanes) and holds them.
     pub head_trees: bool,
     /// A lone stream's window ms by rows, up to its widest tree (timed at load).
@@ -160,6 +166,8 @@ impl Default for Model<'_> {
             shared_costs: &[],
             draft_probabilities: false,
             draft_streams: false,
+            copy_drafts: true,
+            lone_copies: true,
             head_trees: false,
             lane_costs: &[],
         }
@@ -184,6 +192,8 @@ pub struct Config {
     pub pipelined: bool,
     pub plain_guard: bool,
     pub most_drafts: u32,
+    /// A lone stream proposes copies (config.zig:130 lone_copies).
+    pub lone_copies: bool,
     pub family_streams: bool,
     pub batch_rows: u32,
     pub batch_streams: u32,
@@ -226,13 +236,13 @@ impl Config {
             return Err(Error::BadMaxRows);
         }
         let width = 1.max(m.exact_width.max(1).min(max_rows));
-        let max_copy = width - 1;
+        let max_copy = if m.copy_drafts { width - 1 } else { 0 };
         let first_rows: i64 = if m.first_copy_rows != 0 {
             m.first_copy_rows as i64
         } else {
             width as i64
         };
-        let first_copy = (1.max(max_copy as i64).min(first_rows - 1)).max(1) as u32;
+        let first_copy = 1.max((max_copy as i64).min(first_rows - 1)) as u32;
         let prior: &[f64] = if !m.draft_prior.is_empty() {
             m.draft_prior
         } else {
@@ -270,6 +280,7 @@ impl Config {
             pipelined: m.gpu_tokens,
             plain_guard: m.plain_guard,
             most_drafts: m.drafts.min(width - 1).min(max_draft),
+            lone_copies: m.lone_copies,
             family_streams: streams,
             batch_rows,
             batch_streams: if streams {
