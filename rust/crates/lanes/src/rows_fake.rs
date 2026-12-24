@@ -57,6 +57,10 @@ pub struct Inner {
     pub refuse: bool,
     pub live: usize,
     pub blanks: usize,
+    /// A test's blank refusal at or past this position (upstream's image
+    /// hook swap); every blank call's position is recorded.
+    pub blank_limit: Option<u32>,
+    pub blank_calls: Vec<u32>,
     /// A family whose states each take one of so many slots (past them, none).
     pub slots: Option<usize>,
     /// Copies out of kept states that succeed before every later one fails.
@@ -84,6 +88,8 @@ impl Default for Inner {
             refuse: false,
             live: 0,
             blanks: 0,
+            blank_limit: None,
+            blank_calls: Vec::new(),
             slots: None,
             gathers: None,
             scatters: None,
@@ -370,6 +376,12 @@ impl RowsImage for Fake {
 
     fn blank(&mut self, at: u32) -> Result<Saved, Error> {
         let mut f = self.0.borrow_mut();
+        f.blank_calls.push(at);
+        if let Some(limit) = f.blank_limit
+            && at >= limit
+        {
+            return Err(Error::RowsStage);
+        }
         if let Some(n) = f.slots
             && f.live >= n
         {
