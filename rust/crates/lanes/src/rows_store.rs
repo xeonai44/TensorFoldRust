@@ -189,6 +189,11 @@ pub trait RowsImage {
     fn whole(&self, _saved: &Saved) -> bool {
         true
     }
+    /// Whether the family set upstream's optional `transient` hook (rows
+    /// may disappear outside cache eviction).
+    fn has_transient(&self) -> bool {
+        false
+    }
 }
 
 /// A rows-store refusal.
