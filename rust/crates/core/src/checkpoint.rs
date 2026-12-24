@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub enum OpenError {
@@ -177,6 +178,41 @@ fn shard_at_impl(path: &Path, prefix: Option<&str>) -> Result<Shard, OpenError> 
     })
 }
 
+/// A copy of a mapped view: a pointer and length into the arena that holds
+/// it. Upstream: the `[]const u8` values in `Checkpoint.copies`
+/// (checkpoint.zig:75) and `checkpoint_direct`'s slot maps.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CopiedSlice {
+    /// Stored as an address (not a raw pointer) so a `Checkpoint` holding a
+    /// map stays `Send`; the arena owner keeps it valid as `slice` documents.
+    ptr: usize,
+    len: usize,
+}
+
+impl CopiedSlice {
+    pub(crate) fn from_slice(bytes: &[u8]) -> CopiedSlice {
+        CopiedSlice {
+            ptr: bytes.as_ptr() as usize,
+            len: bytes.len(),
+        }
+    }
+
+    /// The bytes, with the lifetime extended because the map holding this
+    /// value is cleared before the arena is mutated or dropped (upstream's
+    /// pointer lifetime in `checkpoint.zig:75`).
+    pub(crate) fn slice(&self) -> &'static [u8] {
+        // SAFETY: every `CopiedSlice` is made from a mapped view or a view
+        // into a `checkpoint_direct` slot arena; the owner (`Checkpoint`'s
+        // `copies` or the slot's `moved`) clears it before rewriting or
+        // dropping that arena.
+        unsafe { std::slice::from_raw_parts(self.ptr as *const u8, self.len) }
+    }
+}
+
+/// `get`'s copies by full name (upstream: `Checkpoint.copies`,
+/// checkpoint.zig:75, a `StringHashMapUnmanaged([]const u8)`).
+pub(crate) type Copies = HashMap<String, CopiedSlice>;
+
 /// The checkpoint: shards in name order, tensors by name.
 ///
 /// Upstream: `checkpoint.zig:10  pub const Checkpoint = struct { ... }` — "The
@@ -191,6 +227,11 @@ pub struct Checkpoint {
     /// upstream's get takes no exclusivity a reader can observe, and
     /// several mapped tensors read at once.
     used: RefCell<HashSet<String>>,
+    /// Copies `get` returns in place of the mapping's bytes, by full name
+    /// (checkpoint_direct's current layer). Upstream: `Checkpoint.copies`
+    /// (checkpoint.zig:75); an `Arc` lets the slot own its map while the
+    /// checkpoint shares it, replacing upstream's borrowed pointer.
+    pub(crate) copies: RefCell<Option<Arc<Copies>>>,
     /// Prepended to the names `get`, `expect`, `has` and `skip` take
     /// ("model." for a model part opened under a prefix). Upstream:
     /// `Checkpoint.scope` (checkpoint.zig:73).
@@ -227,6 +268,7 @@ impl Checkpoint {
             dir: PathBuf::new(),
             shards: Vec::new(),
             used: RefCell::new(HashSet::new()),
+            copies: RefCell::new(None),
             scope: String::new(),
             coded: None,
         }
@@ -242,6 +284,7 @@ impl Checkpoint {
             dir: dir.to_path_buf(),
             shards,
             used: RefCell::new(HashSet::new()),
+            copies: RefCell::new(None),
             scope: String::new(),
             coded: None,
         })
@@ -259,6 +302,7 @@ impl Checkpoint {
             dir: dir.to_path_buf(),
             shards,
             used: RefCell::new(HashSet::new()),
+            copies: RefCell::new(None),
             scope: String::new(),
             coded: None,
         })
@@ -305,10 +349,42 @@ impl Checkpoint {
         for s in &self.shards {
             if let Some(t) = s.st.get(name) {
                 self.used.borrow_mut().insert(name.to_string());
+                let mut out = t;
+                let copies = self.copies.borrow().clone();
+                if let Some(c) = copies {
+                    if let Some(copy) = c.get(name) {
+                        out.data = copy.slice();
+                    }
+                }
+                return Some(out);
+            }
+        }
+        None
+    }
+
+    /// A header's tensor by full name without marking it used (upstream:
+    /// `safetensors.File.get`, which `checkpoint_direct`'s collect reads its
+    /// mapped views from; checkpoint_direct.zig:133).
+    pub(crate) fn mapped_tensor(&self, name: &str) -> Option<Tensor<'_>> {
+        for s in &self.shards {
+            if let Some(t) = s.st.get(name) {
                 return Some(t);
             }
         }
         None
+    }
+
+    /// Installs (or clears) the current layer's copies (upstream:
+    /// `ck.copies = &s.copies` / `ck.copies = null`,
+    /// checkpoint_direct.zig:60, 74, 87, 113).
+    pub(crate) fn set_copies(&self, copies: Option<Arc<Copies>>) {
+        *self.copies.borrow_mut() = copies;
+    }
+
+    /// Whether a copies map is installed (upstream: `ck.copies != null`).
+    #[cfg(test)]
+    pub(crate) fn copies_active(&self) -> bool {
+        self.copies.borrow().is_some()
     }
 
     /// A header entry by full name, without marking it used. Upstream:
