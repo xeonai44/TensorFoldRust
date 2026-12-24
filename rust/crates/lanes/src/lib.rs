@@ -126,6 +126,8 @@ mod page_disk_startup_test;
 #[cfg(test)]
 mod rows_serial_test;
 #[cfg(test)]
+mod rows_expiry_test;
+#[cfg(test)]
 pub(crate) mod rows_scale_fixture;
 #[cfg(test)]
 mod rows_startup_fault_test;

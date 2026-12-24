@@ -847,6 +847,44 @@ impl<F: Snapshots> Store<F> {
     pub fn release(&mut self, id: u64) {
         let e = self.entry_mut(id);
         e.borrowers = e.borrowers.saturating_sub(1);
+        self.collect_expired();
+    }
+
+    /// A backend operation invalidated the state `saved` names (immediate,
+    /// no destruction or allocation): an outstanding lookup keeps the entry
+    /// alive until it releases. Upstream: `prompt_cache_lifetime.zig:5
+    /// expired`.
+    pub fn expired(&mut self, saved: &Saved) {
+        let target = F::saved_ptr(saved) as usize;
+        self.expired_ptr(target);
+    }
+
+    /// `expired` keyed by the state's opaque pointer value, for a caller
+    /// that cannot hold an `&Saved` borrow of its own entry.
+    pub fn expired_ptr(&mut self, target: usize) {
+        let found = self.entries.iter().position(|e| {
+            !e.expired && F::saved_ptr(&e.saved) as usize == target
+        });
+        if let Some(i) = found {
+            let e = &mut self.entries[i];
+            e.expired = true;
+            e.removed_as = crate::prompt_cache_miss::Reason::Expired;
+            self.counts.evicted += 1;
+        }
+    }
+
+    /// Reclaim expired entries between backend operations, keeping every
+    /// outstanding lookup alive. Upstream: `prompt_cache_lifetime.zig:13
+    /// collect`.
+    pub fn collect_expired(&mut self) {
+        let mut i = 0usize;
+        while i < self.entries.len() {
+            if self.entries[i].expired && self.entries[i].borrowers == 0 {
+                self.remove(i);
+            } else {
+                i += 1;
+            }
+        }
     }
 
     /// Room for every state the pass keeps, made before it. Upstream:
@@ -1191,6 +1229,7 @@ impl<F: Snapshots> Store<F> {
         starts: &[u32],
         spans: &[Span],
     ) -> bool {
+        self.collect_expired();
         let n = at as usize + self.rules.lookahead as usize;
         if at == 0 || n > prompt.len() {
             return false;
