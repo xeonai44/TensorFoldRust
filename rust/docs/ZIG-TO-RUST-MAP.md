@@ -9763,3 +9763,9 @@ Gate: lanes 561 / 0, core 1399 / 0, workspace 4185 / 0, strict all-target clippy
 `drafter_release.zig`, `drafter_layout.zig`, `drafter_published.zig` → `crates/core/src/{drafter_release,drafter_layout,drafter_published}.rs`: format/version/Why, config/architecture/target/adapter/taps/recording/safetensors validation and exact refusals, layout name resolution, published pre-v1 mappings/window/weights/architecture table/v1 conversion; all 13 walks ported (ADR-148).
 
 Gate: lanes 561 / 0, core 1412 / 0, workspace 4198 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-seventh tranche of the synced census -- direct gather and direct checkpoint layering)
+
+`direct_gather.zig` → `crates/core/src/direct_gather.rs` (`enabled`, `Source`, named errors, aligned `Gather`/`Pair` read/join/cut/reorder, read-ahead views/hooks, worker errors) and `checkpoint_direct.zig` → `checkpoint_direct.rs` (`Layers` enter/mapped/layer_at/repoint/moved/init gate, `Repoint` trait) with `Checkpoint.copies`/`mapped_tensor`/`stored` overlay; 4 + 5 walks mirrored plus an env-grammar test (ADR-149).
+
+Gate: lanes 561 / 0, core 1422 / 0, workspace 4208 / 0, strict all-target clippy clean, check clean, doc clean.
