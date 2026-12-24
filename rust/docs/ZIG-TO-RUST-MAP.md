@@ -9521,3 +9521,9 @@ Gate: lanes 391 / 0, core 1087 / 0, workspace 3669 / 0, strict all-target clippy
 All three `rows_tier_test.zig` walks → `crates/lanes/src/rows_tier_test.rs`: second sight refuses the first sighting and writes the state once on the second (one `.st`, restored equal); the RAM read cache serves a second restore byte-identically with no further disk read; and dropping the free-memory floor to 63 bytes evicts cached real page payloads while the next restore still succeeds. `rows_second_sight::SecondSight::set_enabled` and `rows_read_cache::Cache::configure_test`/`count` are the test seams (ADR-100); the walks share a static mutex and an atomic free-bytes gauge.
 
 Gate: lanes 394 / 0, core 1087 / 0, workspace 3672 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-sixty-seventh tranche of the synced census -- the cadence-floor walks)
+
+Six of `rows_cadence_floor_test.zig`'s nine walks → `crates/lanes/src/rows_cadence_floor_test.rs` (ADR-101): default-off against env-unset produces identical counts, queue, spill outcomes and byte-identical `.st`/`.blk` files; the `min_tokens` floor checks `Entry.at` strictly (born 900 / at 599 / 600 tokens stays unwritten, 600 seeds); `Spill::Off`/`Evicted`/`Finish` handle below-floor and deferred entries (deferred drops, promotes on eviction, spills); default-off transient keeps still flush a prior sync job when second sight refuses; second sight and cadence compose without leaking planned starts; and a non-cadence refusal preserves the prior sync job while 300 below-floor keeps leave the second-sight ledger intact. The leak walk (Gate/borrowed clear), environment walk (parallel env mutation) and failing-allocator sweep wait on their seams.
+
+Gate: lanes 400 / 0, core 1087 / 0, workspace 3678 / 0, strict all-target clippy clean, check clean, doc clean.
