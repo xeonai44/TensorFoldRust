@@ -124,12 +124,35 @@ pub struct Request<'a> {
     /// The model as shipped: no learned neuron acts on its rows, no prompt
     /// state is kept or reused (a lesson's writer).
     pub untaught: bool,
+    /// The prompt as the prompt cache matches it (each image's placeholders by its content); empty: `prompt`.
+    pub cache_key: &'a [u32],
     /// `cache_key` is salted (`cache_salt`): the lane host neither drafts from
     /// nor adds to Recall's shared record.
     pub salted: bool,
+    /// The full salt id that produced `cache_key`, compared separately from its
+    /// non-injective masked words.
+    pub cache_salt: u64,
     /// A handover scope's private prompt store (0: the shared cache). Never
     /// falls back to the shared one.
     pub scope: u64,
+}
+
+impl<'a> Request<'a> {
+    /// The cache-tenant identity: None for an unsalted request, the exact
+    /// numeric salt otherwise. Upstream: `Request.cacheSalt` (engine_request.zig:132).
+    pub fn cache_salt(&self) -> Option<u64> {
+        if self.salted { Some(self.cache_salt) } else { None }
+    }
+
+    /// The prompt as the prompt cache matches it: an image request's placeholders
+    /// stand for their images. Upstream: `Request.cacheKey` (engine_request.zig:137).
+    pub fn cache_key(&self) -> &'a [u32] {
+        if self.cache_key.is_empty() {
+            self.prompt
+        } else {
+            self.cache_key
+        }
+    }
 }
 
 impl<'a> Default for Request<'a> {
@@ -158,7 +181,9 @@ impl<'a> Default for Request<'a> {
             logprobs: None,
             return_progress: false,
             untaught: false,
+            cache_key: &[],
             salted: false,
+            cache_salt: 0,
             scope: 0,
         }
     }

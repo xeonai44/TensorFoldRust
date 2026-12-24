@@ -9627,3 +9627,9 @@ Gate: lanes 498 / 0, core 1088 / 0, workspace 3777 / 0, strict all-target clippy
 The one `rows_startup_scale_test.zig` walk → `crates/lanes/src/rows_startup_scale_test.rs` (ADR-118): seeds 1,000 / 10,000 / 100,000 state corpora, opens the rows tier, checks the state count, restores states `[0, count/2, count-1]` with matching fake restore and live-zero cleanup, and prints upstream-style timing without the Peak metadata byte columns. The failing-allocator startup-fault walk remains skipped (no per-call allocator seam); the wrapped-position startup-fault walk remains ported.
 
 Gate: lanes 499 / 0, core 1088 / 0, workspace 3778 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-eighty-fourth tranche of the synced census -- the queued-request fetch pass)
+
+`lane_host_fetch.zig` → `crates/lanes/src/lane_host_fetch.rs` (`Ticket`, `PageDiskQueue`, engine-thread `PageDiskSlot`, `queue`/`held`/`stop`/`keyed`/`wake`); `LaneHost` gains `Job.fetch`, `with_page_disk`, fetch calls in admission, rows ticking/draining, all-held queue waiting, `fetch::stop` on shutdown, engine-thread join in `stop` and `RequestStop` forwarding. `CacheStore` gains the rows-prefetch fetch seams, `Prefetch::limits()`, and `Request.cache_key`/`cache_salt`. `lane_host_fetch_test.zig` (2 walks) → `lane_host_fetch_test.rs`; `rows_prefetch_stack_test.zig` (3 walks) → `rows_prefetch_stack_test.rs`; the skipped `prompt_page_disk_test.zig:429` lane-queue salt-keyed prefetch walk is ported (12 of 13 page-disk walks; the Windows refusal is covered by `page_disk_startup_test`), and the four prefetch tests sharing the global `Gate` reader are serialized (ADR-119).
+
+Gate: lanes 505 / 0, core 1088 / 0, workspace 3784 / 0, strict all-target clippy clean, check clean, doc clean.

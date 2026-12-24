@@ -8,6 +8,8 @@
 
 #[cfg(test)]
 mod tests {
+    use super::super::lane_host::LaneHost;
+    use super::super::lane_host_fetch::PageDiskQueue;
     use super::super::page_disk_files as fs;
     use super::super::prompt_cache::{Saved, Snapshots, StoreError};
     use super::super::prompt_page_disk::{Codec, Error, Identity, Tier};
@@ -19,8 +21,10 @@ mod tests {
     use tensorfold_core::kv_pool;
     use tensorfold_core::prompt_radix::{Query, SharedPool};
     use tensorfold_core::prompt_rules::Rules;
+    use tensorfold_core::rows_chain::Name;
     use tensorfold_core::session_pool::{Family, Layout, Pool as SessionPool};
     use tensorfold_core::session_store::{pages_at, Limits, Policy, Store};
+    use tensorfold_engine::Request;
 
     const FAMS: [Family<'static>; 0] = [];
 
@@ -729,11 +733,84 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The lane queue's page-disk seam over the rig's tier and store.
+    struct TierQueue(Rc<RefCell<Rig>>);
+
+    impl PageDiskQueue for TierQueue {
+        fn sweep(&self, named: &dyn Fn(Name) -> bool) {
+            self.0.borrow().tier.sweep(named);
+        }
+
+        fn request_name(&self, q: &Query<'_>) -> Name {
+            let rig = self.0.borrow();
+            rig.tier.request_name(&rig.s, q)
+        }
+
+        fn prefetch(&self, q: &Query<'_>) {
+            let mut rig = self.0.borrow_mut();
+            let Rig { s, tier, .. } = &mut *rig;
+            tier.prefetch(s, q);
+        }
+    }
+
+    /// Mirrors `prompt_page_disk_test.zig:429`: the actual lane queue starts a
+    /// salt-keyed prefetch without a legacy snapshot cache.
+    #[test]
+    fn the_actual_lane_queue_starts_a_salt_keyed_prefetch_without_a_legacy_snapshot_cache() {
+        let root = tmp_root("lane-queue");
+        let r = Rc::new(RefCell::new(Rig::open(&root, identity_base()).unwrap()));
+        let mut q = Query::of(&PROMPT_A);
+        q.salt = Some(9);
+        {
+            let mut rig = r.borrow_mut();
+            rig.keep(&q, 16);
+            rig.flush().unwrap();
+            rig.evict(&q).unwrap();
+        }
+        let host =
+            LaneHost::test_host(2).with_page_disk(Box::new(TierQueue(Rc::clone(&r))));
+        let request = Box::new(Request {
+            prompt: &PROMPT_A,
+            max_tokens: 8,
+            salted: true,
+            cache_salt: 9,
+            ..Request::default()
+        });
+        let job = host.test_job(1, request);
+        host.test_push_queued(&job);
+        super::super::lane_host_fetch::queue(&host);
+        let (page_looked, page_name) = {
+            let j = job.lock().unwrap();
+            (j.fetch.page_looked, j.fetch.page_name)
+        };
+        assert!(page_looked);
+        let want = {
+            let rig = r.borrow();
+            rig.tier.request_name(&rig.s, &q)
+        };
+        assert_eq!(Some(want), page_name);
+        let until = clock::now_ns() + 1_000_000_000;
+        while !r.borrow().tier.worker().idle() && clock::now_ns() < until {
+            clock::nap();
+        }
+        let name = page_name.unwrap();
+        {
+            let rig = r.borrow();
+            assert!(rig.tier.worker().read_job(name).unwrap().is_done());
+            assert_eq!(rig.fake.borrow().imports, 0);
+        }
+        assert_eq!(16, r.borrow_mut().begin(&q).unwrap());
+        drop(host);
+        drop(job);
+        let rig = match Rc::try_unwrap(r) {
+            Ok(v) => v.into_inner(),
+            Err(_) => panic!("the host still holds the page-disk seam"),
+        };
+        rig.close();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // Skipped walks from `prompt_page_disk_test.zig`:
     //
-    // * `:429` "the actual lane queue starts a salt-keyed prefetch without a
-    //   legacy snapshot cache" needs `lane_host_fetch`'s queued-pass hook
-    //   (`page_disk`, `page_looked`, `page_name`) and the family attach; the
-    //   Rust lane host has no page-disk job fields or fetch queue pass yet.
     // * `:488` Windows refusal is exercised by `page_disk_startup_test`.
 }

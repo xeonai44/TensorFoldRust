@@ -108,11 +108,14 @@ pub(crate) struct Job {
     pub(crate) progress_rows: u32,
     /// Its reads of Recall's record.
     recall: RecallSlot,
+    /// Its disk state read ahead while queued (`lane_host_fetch.zig:11`'s
+    /// Ticket, lane_job.zig:50).
+    pub(crate) fetch: crate::lane_host_fetch::Ticket,
 }
 
-struct Shared {
-    queued: Vec<Arc<Mutex<Job>>>,
-    admitted: Vec<Arc<Mutex<Job>>>,
+pub(crate) struct Shared {
+    pub(crate) queued: Vec<Arc<Mutex<Job>>>,
+    pub(crate) admitted: Vec<Arc<Mutex<Job>>>,
     cancels: Vec<Id>,
     closing: bool,
 }
@@ -156,6 +159,11 @@ pub struct LaneHost {
     /// lane_host.zig:46's `lesson_open` — an atomic so the host stays
     /// Sync for the Arc`<dyn Engine>`)
     lesson_open: std::sync::atomic::AtomicBool,
+    /// The exact page tier below the prompt radix store (upstream
+    /// lane_host.zig:60's `page_disk: ?*Tier` — the port's engine-thread seam).
+    page_disk: Option<crate::lane_host_fetch::PageDiskSlot>,
+    /// The engine thread, joined by `stop` (upstream joins its thread there).
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl LaneHost {
@@ -185,7 +193,89 @@ impl LaneHost {
             recall: Mutex::new(None),
             open_sink: Mutex::new(None),
             lesson_open: std::sync::atomic::AtomicBool::new(false),
+            page_disk: None,
+            thread: Mutex::new(None),
         }
+    }
+
+    /// The page-disk lane queue seam (upstream's `h.host.page_disk = tier`, set
+    /// before start).
+    pub fn with_page_disk(
+        mut self,
+        disk: Box<dyn crate::lane_host_fetch::PageDiskQueue>,
+    ) -> LaneHost {
+        self.page_disk = Some(crate::lane_host_fetch::PageDiskSlot::new(disk));
+        self
+    }
+
+    pub(crate) fn page_disk_queue(&self) -> Option<&dyn crate::lane_host_fetch::PageDiskQueue> {
+        self.page_disk.as_ref().map(|d| d.get())
+    }
+
+    pub(crate) fn shared_handle(&self) -> &Arc<(Mutex<Shared>, Condvar)> {
+        &self.shared
+    }
+
+    pub(crate) fn cache_handle(
+        &self,
+    ) -> Option<&Arc<Mutex<Box<dyn crate::prompt_cache::CacheStore>>>> {
+        self.cache.as_ref()
+    }
+
+    /// A bare host over a leaked fake core for the fetch-queue tests that never
+    /// start the engine thread.
+    #[cfg(test)]
+    pub(crate) fn test_host(lanes: u32) -> LaneHost {
+        let cfg: &'static crate::config::Config = Box::leak(Box::new(
+            crate::config::Config::new(&crate::config::Model::default(), 1, 0)
+                .expect("the test config"),
+        ));
+        let fake: &'static mut crate::fake::Fake =
+            Box::leak(Box::new(crate::fake::Fake::new()));
+        let clock: &'static mut crate::backend::FixedClock =
+            Box::leak(Box::new(crate::backend::FixedClock::default()));
+        let core = crate::engine::Engine::init(cfg, fake, clock);
+        LaneHost::new(
+            core,
+            Info {
+                lanes,
+                ..Info::default()
+            },
+        )
+    }
+
+    /// A job for the fetch-queue tests (the fields `submit` fills, no sink).
+    #[cfg(test)]
+    pub(crate) fn test_job(&self, id: Id, request: Box<Request<'static>>) -> Arc<Mutex<Job>> {
+        Arc::new(Mutex::new(Job {
+            id,
+            request,
+            sink: None,
+            stream: None,
+            delivered: 0,
+            rows_delivered: 0,
+            began: None,
+            prefilled: None,
+            decoded_mark: None,
+            entry: None,
+            marks: Vec::new(),
+            kept0: 0,
+            started: false,
+            lone_prefill_sent: false,
+            progress_rows: 0,
+            recall: RecallSlot::default(),
+            fetch: crate::lane_host_fetch::Ticket::default(),
+        }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_push_queued(&self, job: &Arc<Mutex<Job>>) {
+        self.lock().queued.push(Arc::clone(job));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_push_admitted(&self, job: &Arc<Mutex<Job>>) {
+        self.lock().admitted.push(Arc::clone(job));
     }
 
     /// The prompt-cache store the engine hands the host (upstream's
@@ -257,7 +347,7 @@ impl LaneHost {
             .stack_size(16 << 20)
             .spawn(move || run(thread_host))
             .expect("the engine thread starts");
-        let _ = thread; // the thread holds its Arc and exits when closing drains
+        *host.thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(thread);
         host
     }
 
@@ -277,6 +367,18 @@ impl LaneHost {
                 (*l.sink.0).event(LearnEvent::Done { message: closed });
             }
         }
+        if let Some(handle) = self
+            .thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            && handle.thread().id() != std::thread::current().id()
+        {
+            let _ = handle.join();
+        }
+        // Upstream stop calls fetch.stop after the engine thread drained
+        // (lane_host_fetch.zig:70).
+        crate::lane_host_fetch::stop(self);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
@@ -362,6 +464,7 @@ impl Engine for LaneHost {
             lone_prefill_sent: false,
             progress_rows: 0,
             recall: RecallSlot::default(),
+            fetch: crate::lane_host_fetch::Ticket::default(),
         }));
         let background = job.lock().unwrap().request.background;
         let mut shared = self.lock();
@@ -413,6 +516,7 @@ impl Engine for LaneHost {
 fn run(h: Arc<LaneHost>) {
     loop {
         take_cancels(&h);
+        tick_rows(&h);
         while admit_one(&h) {}
         note_live(&h);
         {
@@ -435,6 +539,9 @@ fn run(h: Arc<LaneHost>) {
                             }
                         }
                     }
+                    // Upstream lane_host_run.zig:55 returns rows_host.flush(h):
+                    // the waited writes finish under the stop budget.
+                    flush_rows(&h);
                     return;
                 }
                 drop(shared);
@@ -471,7 +578,9 @@ fn run(h: Arc<LaneHost>) {
                     continue;
                 }
                 if shared.cancels.is_empty()
-                    && (shared.queued.is_empty() || shared.admitted.len() >= h.info.lanes as usize)
+                    && (shared.queued.is_empty()
+                        || shared.admitted.len() >= h.info.lanes as usize
+                        || crate::lane_host_fetch::holds(&h, &shared.queued))
                 {
                     let (_, wake) = &*h.shared;
                     let _ = wake
@@ -496,6 +605,23 @@ fn run(h: Arc<LaneHost>) {
                 }
             }
         }
+    }
+}
+
+/// One rows write step per loop (upstream `rows_host.answer`, lane_host_rows.zig:39).
+fn tick_rows(h: &Arc<LaneHost>) {
+    if let Some(cache) = h.cache_handle() {
+        let mut store = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = store.rows_step(crate::rows_slice::ROUND_SLICE_NS);
+    }
+}
+
+/// On close, the waiting rows writes finish (upstream `rows_host.flush`,
+/// lane_host_rows.zig:110; the stop budget is `lane_host_rows.zig:7  stop_ns`).
+fn flush_rows(h: &Arc<LaneHost>) {
+    if let Some(cache) = h.cache_handle() {
+        let mut store = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = store.rows_drain(crate::rows_io::now_ns() + 20_000_000_000);
     }
 }
 
@@ -869,7 +995,7 @@ struct Facts {
     eos: &'static [u32],
     sampling: Option<tensorfold_engine::Sampling>,
     drafts: bool,
-    has_stop: bool,
+    stop: Option<Box<dyn tensorfold_engine::StopCheck>>,
     think_budget: u32,
     think_close: &'static [u32],
     think_end: Option<u32>,
@@ -886,7 +1012,7 @@ impl Facts {
             eos: r.eos,
             sampling: r.sampling,
             drafts: r.drafts,
-            has_stop: r.stop.is_some(),
+            stop: None,
             think_budget: r.think_budget,
             think_close: r.think_close,
             think_end: r.think_end,
@@ -898,12 +1024,31 @@ impl Facts {
 }
 
 fn admit_one(h: &Arc<LaneHost>) -> bool {
+    // Upstream pick (lane_host_admit.zig:16): disk states read ahead for queued
+    // requests, a lane free or not.
+    crate::lane_host_fetch::queue(h);
     let job = {
         let mut shared = h.lock();
         if shared.queued.is_empty() || shared.admitted.len() >= h.info.lanes as usize {
             return false;
         }
-        let job = shared.queued.remove(0);
+        // Upstream passedFor (lane_host_admit.zig:43): a queued request waiting
+        // for its disk state's read is passed over.
+        let mut at = None;
+        for (i, candidate) in shared.queued.iter().enumerate() {
+            let blocked = {
+                let j = candidate.lock().unwrap_or_else(|e| e.into_inner());
+                crate::lane_host_fetch::held(h, &j)
+            };
+            if !blocked {
+                at = Some(i);
+                break;
+            }
+        }
+        let Some(at) = at else {
+            return false;
+        };
+        let job = shared.queued.remove(at);
         shared.admitted.push(Arc::clone(&job));
         job
     };
@@ -965,7 +1110,12 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
                 };
             }
         }
-        Facts::of(&j.request)
+        let mut facts = Facts::of(&j.request);
+        // The request's own stop check moves into the stream (the request's
+        // stop policy is called on the engine thread; upstream's stream holds
+        // the pointer).
+        facts.stop = j.request.stop.take();
+        facts
     };
     let (job_id, _) = {
         let j = job.lock().unwrap();
@@ -990,7 +1140,9 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
         .expect("the drafter starts"))),
         // The request's own stop check, moved into the stream (the stream's
         // rounds call it on the engine thread).
-        stop_check: r_facts.has_stop.then(|| Box::new(StopForward) as Box<dyn crate::stream::StopCheck>),
+        stop_check: r_facts
+            .stop
+            .map(|s| Box::new(RequestStop(s)) as Box<dyn crate::stream::StopCheck>),
         cancel_check: Some(Box::new(cancel)),
         think_budget: r_facts.think_budget,
         think_close: r_facts.think_close,
@@ -1093,14 +1245,11 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
 
 /// The stop-string check, forwarded to the request's own (the stream's rounds
 /// call it on the engine thread; the request's check owns its stop policy).
-struct StopForward;
+struct RequestStop(Box<dyn tensorfold_engine::StopCheck>);
 
-impl crate::stream::StopCheck for StopForward {
-    fn should_stop(&mut self, _emitted: &[u32]) -> bool {
-        // The stream's own stop_check runs the request's; the Spec takes one
-        // hook, so the request's is installed directly (see admit_one — this
-        // forwarder is unused and never constructed).
-        false
+impl crate::stream::StopCheck for RequestStop {
+    fn should_stop(&mut self, emitted: &[u32]) -> bool {
+        self.0.should_stop(emitted)
     }
 }
 
@@ -1834,6 +1983,7 @@ mod engine_tests {
             lone_prefill_sent: false,
             progress_rows: 0,
             recall: RecallSlot::default(),
+            fetch: crate::lane_host_fetch::Ticket::default(),
         };
         crate::lane_host_progress::chunk(&mut j, 2, 4, 0);
         assert_eq!(j.progress_rows, 2);
@@ -1888,6 +2038,7 @@ mod engine_tests {
             lone_prefill_sent: false,
             progress_rows: 0,
             recall: RecallSlot::default(),
+            fetch: crate::lane_host_fetch::Ticket::default(),
         };
         assert!(h.recall_reader(&mut j));
         h.recall_prompted(&j);
