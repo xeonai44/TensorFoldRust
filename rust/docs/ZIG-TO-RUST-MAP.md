@@ -9739,3 +9739,9 @@ Gate: lanes 561 / 0, core 1293 / 0, workspace 4079 / 0, strict all-target clippy
 `nvfp4_store.zig` → `crates/core/src/nvfp4_store.rs` (GROUP/MAX_CODE/MAX_SCALE, e2m1_code, NanRule, Format, quantize/dequantize, 6 walks). `sparse_index.zig` → `crates/core/src/sparse_index.rs` (Phi/Reduce, Summary/Reuse/Policy/Query/Keys/Selection, blocks/score/above/summarise/budget/block_summary/select/select_staged/flips/check, 18 walks). `sparse_topology.zig` → `crates/core/src/sparse_topology.rs` (Entry/Source/Follow/Lists, build/follow_latest/kept_bytes/tile_rows, 5 walks). Owned outputs, named errors, local Box-Muller random helper (ADR-143).
 
 Gate: lanes 561 / 0, core 1322 / 0, workspace 4108 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-third tranche of the synced census -- the LoRA merge directory pipeline and ModelOpt parts)
+
+`lora_merge_dir.zig` + `lora_plan.zig` + `lora_shards.zig` + `lora_gate.zig` → `crates/core/src/` (arg parsing, source/dest validation, shard index/containment, layout/plan/adapter-config validation, merge/recompute/fold/refold/off-grid 4-gate reporting, staged publish refusing non-empty destinations, cleanup, exact output) with `shard_edit` overwrite/create additions; all 50 walks (26+11+7+6) ported, two allocation sweeps adapted (ADR-144). `nvfp4.zig` + `modelopt_part.zig` → `crates/core/src/{nvfp4,modelopt_part}.rs` (checkpoint NVFP4 Meta/dims/stored/Linear; part Kind/Act/Scalars/Want/Part, Meta trait, weight_dims/check_blocks/scalar/read/read_why, exact refusals/Why), re-exported as `modelopt::part`; all 10 + 2 walks ported (ADR-145).
+
+Gate: lanes 561 / 0, core 1384 / 0, workspace 4170 / 0, strict all-target clippy clean, check clean, doc clean.

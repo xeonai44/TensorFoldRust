@@ -36,6 +36,7 @@ pub enum ShardEditError {
     BadSafetensors,
     MissingTensor,
     ShardWrite,
+    SizeChanged,
     Io(std::io::Error),
 }
 
@@ -54,6 +55,7 @@ impl std::fmt::Display for ShardEditError {
             ShardEditError::BadSafetensors => write!(f, "a shard's header is not the expected shape"),
             ShardEditError::MissingTensor => write!(f, "a shard lacks a tensor an edit replaces"),
             ShardEditError::ShardWrite => write!(f, "a shard's write failed"),
+            ShardEditError::SizeChanged => write!(f, "a replacement's dtype or size differs from the shard's tensor"),
             ShardEditError::Io(e) => write!(f, "{e}"),
         }
     }
@@ -163,6 +165,92 @@ pub fn bake(dir: &Path, edits: &[Replacement<'_>]) -> Result<(), ShardEditError>
     }
     write_json(&config_path, &config)?;
     Ok(())
+}
+
+/// `edits` over their tensors in place, each keeping its dtype and size;
+/// the index, config.json and all else stay (upstream shard_edit.zig:164
+/// overwrite).
+pub fn overwrite(dir: &Path, edits: &[Replacement<'_>]) -> Result<(), ShardEditError> {
+    let index_path = dir.join(INDEX_NAME);
+    let index: Option<Value> = match fs::read_to_string(&index_path) {
+        Ok(text) => Some(serde_json::from_str(&text).map_err(|_| ShardEditError::BadIndex)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    if let Some(ix) = &index {
+        crate::checkpoint_names::plain_weight_map(ix).map_err(|_| ShardEditError::BadIndex)?;
+    }
+    for r in edits {
+        let shard = match &index {
+            Some(ix) => field(field(ix, "weight_map")?, r.name)?
+                .as_str()
+                .ok_or(ShardEditError::BadIndex)?
+                .to_string(),
+            None => SINGLE_NAME.to_string(),
+        };
+        let path = dir.join(shard);
+        if !in_place(&path, &[r])? {
+            return Err(ShardEditError::SizeChanged);
+        }
+    }
+    Ok(())
+}
+
+/// A tensor of a file written whole by [`create`] (upstream shard_edit.zig:179
+/// `New`).
+pub struct New<'a> {
+    pub name: &'a str,
+    pub dtype: DType,
+    pub shape: &'a [usize],
+    pub bytes: &'a [u8],
+}
+
+/// A whole safetensors file at `path`, metadata first, published through
+/// an exclusively created sibling file (upstream shard_edit.zig:182
+/// `create`).
+pub fn create(
+    path: &Path,
+    metadata: &[(&str, &str)],
+    tensors: &[New<'_>],
+) -> Result<(), ShardEditError> {
+    let mut header = Map::new();
+    if !metadata.is_empty() {
+        let mut meta = Map::new();
+        for (k, v) in metadata {
+            meta.insert((*k).to_string(), Value::String((*v).to_string()));
+        }
+        header.insert("__metadata__".to_string(), Value::Object(meta));
+    }
+    let mut parts: Vec<Vec<u8>> = Vec::new();
+    let mut offset = 0usize;
+    for t in tensors {
+        if t.bytes.len() != numel(t.shape) * t.dtype.size() {
+            return Err(ShardEditError::BadReplacement);
+        }
+        header.insert(
+            t.name.to_string(),
+            json!({
+                "dtype": t.dtype.as_str(),
+                "shape": t.shape,
+                "data_offsets": [offset, offset + t.bytes.len()],
+            }),
+        );
+        parts.push(t.bytes.to_vec());
+        offset += t.bytes.len();
+    }
+    let text = Value::Object(header).to_string();
+    let text_len = text.len();
+    let padded = text_len.next_multiple_of(8);
+    let mut head = [0u8; 8];
+    head.copy_from_slice(&(padded as u64).to_le_bytes());
+    let mut out: Vec<Vec<u8>> = vec![
+        head.to_vec(),
+        text.into_bytes(),
+        vec![b' '; padded - text_len],
+    ];
+    out.extend(parts);
+    // `write_file` takes owned parts; the file is staged and renamed.
+    write_file(path, &out)
 }
 
 /// `edits` written over their tensors where they lie, if each keeps its

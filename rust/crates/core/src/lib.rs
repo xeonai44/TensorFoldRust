@@ -124,6 +124,7 @@ pub mod memory_pressure_linux;
 pub mod folder_lock;
 pub mod myelin;
 pub mod myelin_api;
+pub mod nvfp4;
 pub mod nvfp4_csf32;
 pub mod ocr_html;
 pub mod nvfp4_store;
@@ -173,6 +174,8 @@ pub mod learned_plan;
 pub mod load_budget;
 pub mod mapped_tables;
 pub mod modelopt;
+pub use crate::modelopt_part as part;
+pub mod modelopt_part;
 pub mod moe_ref;
 #[cfg(target_os = "macos")]
 pub mod moe_route;
@@ -231,6 +234,21 @@ pub mod runtime_lora_overlay;
 pub mod runtime_lora;
 pub mod lora_merge;
 pub mod lora_quant;
+pub mod lora_shards;
+pub mod lora_plan;
+pub mod lora_gate;
+pub mod lora_merge_dir;
+
+#[cfg(test)]
+pub(crate) mod lora_fixture;
+#[cfg(test)]
+mod lora_merge_dir_test;
+#[cfg(test)]
+mod lora_fold_test;
+#[cfg(test)]
+mod lora_gate_test;
+#[cfg(test)]
+mod lora_quantizer_test;
 #[cfg(test)]
 pub mod runtime_lora_test;
 #[cfg(target_os = "macos")]

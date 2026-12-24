@@ -1621,3 +1621,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port all three into `crates/core/src/{nvfp4_store,sparse_index,sparse_topology}.rs` with owned `Vec` outputs, explicit named errors (`nan` kept as non-camel-case `NaN` variant; topology omits `OutOfMemory`), no allocator args/unsafe, and `contract::zig_random::Random` with a local Box-Muller normal helper replacing Zig's ziggurat fixture draws (assertions are properties/relations, not pinned PRNG values). Mirror all 6 + 18 + 5 upstream walks with line citations; `summarise` asserts output length where upstream traps.
 
 **Consequences:** NVFP4 quantize/dequantize/NaN policy, sparse key scoring/selection/summary/budget/staged/flip/check logic and topology derivation are gated with 29 new walks; existing quant/nvfp4/sparse tests stay green.
+
+## ADR-144: The `tensorfold merge` directory pipeline stages owned files, validates shard layouts safely, and reports the four merge gates
+
+**Context:** `lora_merge_dir.zig` implements folding a PEFT LoRA onto shipped MLX affine-4 weights or into dense fresh-quantized weights: arg parsing, source/destination checks, shard planning/index mapping, per-projection merge/recompute/fold/refold/off-grid gates, staged copy/symlink-safe writes, safe publish refusing non-empty destinations, failure cleanup, and exact CLI output. It depends on `shard_edit`, full `lora_merge`/`lora_quant`, `lora_plan`, `lora_shards` and `lora_gate`; Zig uses allocator/arena slices and two failing-allocator sweeps.
+
+**Decision:** Port `lora_shards`, `lora_plan`, `lora_gate` and `lora_merge_dir` into `crates/core/src/`, reusing ported `checkpoint_names::plain_name`, `shard_edit` (gains `overwrite`/`create`/`New` matching upstream), `quant::mlx_widths` and the full `lora_merge`/`lora_quant`; replace allocators/Io with owned paths/Vec/`std::io::Write`, no new deps or unsafe. Port all 50 upstream walks (26 merge_dir, 11 fold, 7 gate, 6 quantizer) plus test fixture; adapt the two failing-allocator sweeps to same-named completion/cleanup invariant walks with comments. No CLI `merge` command is wired yet.
+
+**Consequences:** Directory merge planning, shard/index containment/refusals, 4-gate reporting, staging/publish/cleanup and byte-identity/no-op/quantizer cases are gated with 50 new walks; `shard_edit` stays green.
+
+## ADR-145: ModelOpt projection parts use a `Meta` trait for storage-free shape checks and reuse the ported quant/NVFP4 reference
+
+**Context:** `nvfp4.zig` is the checkpoint-facing NVFP4 metadata/dims/stored/Linear reader (distinct from ported `quant/nvfp4.rs` kernel/reference code); `modelopt_part.zig` reads weight/blocks/global-scale/input-scale parts by kind (NVFP4/FP8/BF16) with exact names, dtypes, block shapes, scalar/rank-0 scales, positive-scale and activation skip/optional/required rules and `Why` messages. Zig uses owned/mapped checkpoint tensors and allocator args; Rust checkpoints borrow tensors.
+
+**Decision:** Port `nvfp4.zig` as top-level `crates/core/src/nvfp4.rs` reusing `quant::nvfp4` and checkpoint APIs, and `modelopt_part.zig` as `crates/core/src/modelopt_part.rs` with a `Meta` trait (implemented for `Tensor`/`nvfp4::Meta`), `Kind`, `Act`, `Scalars`, `Want`, `Part`, `weight_dims`, `check_blocks`, `scalar`, `read`/`read_why`, exact refusals/Why text and 256-byte name handling, re-exporting `modelopt::part`. Remove allocator args; no unsafe. Mirror all 10 `modelopt_part_test.zig` walks and both `nvfp4.zig` inline walks; test used-tensor accounting via `unused()` plus explicit scale fetches since Rust `Checkpoint::used` is private.
+
+**Consequences:** ModelOpt NVFP4/FP8/BF16 part reading, shape/dtype/block/scalar/activation validation/refusals and checkpoint NVFP4 dims/linear decoding are gated with 12 new walks; existing quant/modelopt tests stay green.
