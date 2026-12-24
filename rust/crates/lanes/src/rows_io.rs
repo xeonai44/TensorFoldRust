@@ -223,7 +223,7 @@ struct Slots {
 pub struct Worker {
     dir: String,
     io: rows_file::IO,
-    limit: u64,
+    limit: AtomicU64,
     eviction_allowance: u64,
     slots: Mutex<Slots>,
     generation: AtomicU64,
@@ -246,7 +246,7 @@ impl Worker {
         let w = Arc::new(Worker {
             dir: dir.to_string(),
             io,
-            limit,
+            limit: AtomicU64::new(limit),
             eviction_allowance,
             slots: Mutex::new(Slots {
                 slots: std::array::from_fn(|_| None),
@@ -272,14 +272,25 @@ impl Worker {
         self.slots.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The staging permit's byte limit (upstream tests write `w.limit`
+    /// directly).
+    pub fn set_limit(&self, limit: u64) {
+        self.limit.store(limit, Ordering::Relaxed);
+    }
+
+    pub fn limit(&self) -> u64 {
+        self.limit.load(Ordering::Relaxed)
+    }
+
     fn fits_sliced_locked(&self, s: &Slots, amount: u64) -> bool {
+        let limit = self.limit();
         amount == 0
-            || amount <= self.limit.saturating_sub(s.used)
-            || (amount > self.limit && s.used == 0)
+            || amount <= limit.saturating_sub(s.used)
+            || (amount > limit && s.used == 0)
     }
 
     fn eviction_limit_locked(&self) -> u64 {
-        std::cmp::max(self.limit, self.eviction_allowance)
+        std::cmp::max(self.limit(), self.eviction_allowance)
     }
 
     /// Whether a staging slot is free and the worker is not stopping.
@@ -387,7 +398,8 @@ impl Worker {
     /// Upstream: `rows_io.zig:180  pub fn fits`.
     pub fn fits(&self, amount: u64) -> bool {
         let s = self.lock_slots();
-        if self.stopped.load(Ordering::Acquire) || amount > self.limit.saturating_sub(s.used) {
+        let limit = self.limit();
+        if self.stopped.load(Ordering::Acquire) || amount > limit.saturating_sub(s.used) {
             return false;
         }
         s.slots.iter().any(|x| x.is_none())
@@ -398,7 +410,7 @@ impl Worker {
     /// Upstream: `rows_io.zig:189  pub fn busy`.
     pub fn busy(&self, amount: u64) -> bool {
         let s = self.lock_slots();
-        if self.stopped.load(Ordering::Acquire) || amount > self.limit {
+        if self.stopped.load(Ordering::Acquire) || amount > self.limit() {
             return false;
         }
         s.slots.iter().any(|x| x.is_some())
@@ -409,7 +421,7 @@ impl Worker {
     /// Upstream: `rows_io.zig:197  pub fn submit`.
     pub fn submit(&self, j: Arc<Job>) {
         let mut s = self.lock_slots();
-        debug_assert!(j.staged <= self.limit.saturating_sub(s.used));
+        debug_assert!(j.staged <= self.limit().saturating_sub(s.used));
         for i in 0..s.slots.len() {
             if s.slots[i].is_none() {
                 s.used += j.staged;
@@ -919,7 +931,7 @@ mod tests {
         Worker {
             dir: String::new(),
             io: rows_file::IO::default(),
-            limit: 1 << 20,
+            limit: AtomicU64::new(1 << 20),
             eviction_allowance: 0,
             slots: Mutex::new(Slots {
                 slots: std::array::from_fn(|_| None),
