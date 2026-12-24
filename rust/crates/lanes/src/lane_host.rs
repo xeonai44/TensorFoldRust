@@ -1317,6 +1317,18 @@ fn lone_prefilled(h: &Arc<LaneHost>, j: &mut Job) {
     }
     j.prefilled = Some(done);
     reported(h, j, &**j.stream.as_ref().unwrap() as *const Stream as *mut Stream);
+    if j.request.scope == 0 {
+        if let Some(store) = h.cache.as_ref() {
+            let mut store = store.lock().unwrap();
+            let kept = store.counts_kept().saturating_sub(j.kept0);
+            store.report(
+                prompt_len,
+                cached,
+                kept,
+                crate::rows_io::now_ns(),
+            );
+        }
+    }
     crate::lane_host_progress::filled(j);
     emit(j, Event::Prefilled(cached));
     h.recall_prompted(j); // its prompt goes in after the pass reported
@@ -1685,6 +1697,21 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
                 );
             }
             let prefilled = j.stream.as_ref().map(|s| s.cached).unwrap_or(0);
+            if j.request.scope == 0 {
+                // Upstream's `prefilled` also skips memory-snapshot fills;
+                // the port has no memory-snapshot job path, so the shared
+                // store report follows scope 0 alone.
+                if let Some(store) = h.cache.as_ref() {
+                    let mut store = store.lock().unwrap();
+                    let kept = store.counts_kept().saturating_sub(j.kept0);
+                    store.report(
+                        prompt_len,
+                        prefilled,
+                        kept,
+                        crate::rows_io::now_ns(),
+                    );
+                }
+            }
             emit(&mut j, Event::Prefilled(prefilled));
             h.recall_prompted(&j);
             let finished_now = j.stream.as_ref().map(|s| s.finished).unwrap_or(true);

@@ -312,6 +312,7 @@ pub mod drafter_release;
 pub mod dspine;
 pub mod eaq_container;
 pub mod exl3_format;
+pub mod explain;
 pub mod exl3_load;
 pub mod exl3_layout;
 pub mod exl3_projection_decode;
