@@ -1404,6 +1404,38 @@ impl<F: Snapshots> Store<F> {
         (dropped, ram_freed)
     }
 
+    /// Whether any rows write waits.
+    pub fn rows_pending(&self) -> bool {
+        self.disk
+            .as_ref()
+            .is_some_and(crate::rows_write::pending)
+    }
+
+    /// Whether a rows write step can make progress now.
+    pub fn rows_ready(&self) -> bool {
+        self.disk
+            .as_ref()
+            .is_some_and(crate::rows_write::ready)
+    }
+
+    /// Drains the rows writer until empty or `deadline` (monotonic ns); the
+    /// states left unwritten.
+    pub fn rows_drain(&mut self, deadline: i128) -> usize {
+        let Store { disk, family, entries, .. } = self;
+        if let Some(r) = disk.as_mut() {
+            crate::rows_write::drain(r, family, entries, deadline)
+        } else {
+            0
+        }
+    }
+
+    /// Stops the rows writer at `deadline`.
+    pub fn rows_stop(&mut self, deadline: i128) {
+        if let Some(r) = self.disk.as_mut() {
+            crate::rows_write::stop(r, deadline);
+        }
+    }
+
     /// One rows write step over the store's disk and entries.
     pub fn rows_step(&mut self, budget_ns: i128) -> bool {
         let Store { disk, family, entries, .. } = self;
