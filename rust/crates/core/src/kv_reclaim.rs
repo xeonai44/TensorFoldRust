@@ -8,6 +8,13 @@
 /// ctx become the trait).
 pub trait Reclaim {
     fn call(&mut self, want: usize) -> bool;
+
+    /// Reclaim pages a store holds in the pool, naming their ids in `release`
+    /// for the pool to give back after the call. Upstream's ctx carries the
+    /// pool pointer and releases directly; the queue keeps that borrow safe.
+    fn call_releasing(&mut self, want: usize, _release: &mut Vec<u32>) -> bool {
+        self.call(want)
+    }
 }
 
 /// Stores one pool asks at most: a family's prompt store today, room for a
@@ -69,6 +76,16 @@ impl Chain {
     pub fn reclaim(&mut self, want: usize) -> bool {
         for h in self.at.iter_mut() {
             if h.call(want) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Ask each store in order, collecting the pool pages a store releases.
+    pub fn reclaim_releasing(&mut self, want: usize, release: &mut Vec<u32>) -> bool {
+        for h in self.at.iter_mut() {
+            if h.call_releasing(want, release) {
                 return true;
             }
         }
