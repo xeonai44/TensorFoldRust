@@ -9709,3 +9709,9 @@ Gate: lanes 540 / 0, core 1257 / 0, workspace 4011 / 0, strict all-target clippy
 `checkpoint_coded.zig` → `crates/core/src/checkpoint_coded.rs` (`Shapes`, `Coded` decode-once cache, `get`/`has`/`release`, group attach validation, quiet refusals) with `Checkpoint` scope/stored/coded/release APIs and `CheckpointError` propagated to flashnext/nemotron/qwen27/qwen4; 7 of 8 walks ported (content-digest walk awaits `checkpoint_identity::Content`; allocation walk adapted) (ADR-136). `memory_pressure.zig` → `crates/core/src/memory_pressure.rs` (`Level`/`of_kernel`/`Source`/`Change`/`Log`, `Settings::{from_text,for_os}`, `Governor::{from_env,mark,poll,observe}` with exact hysteresis/log lines) and `crates/lanes/src/memory_pressure.rs` tests; prompt cache `fitting` now honors `hold` (no new marks under pressure); all 6 core + 5 Linux walks mirrored plus one extra log-text walk (ADR-137).
 
 Gate: lanes 544 / 0, core 1272 / 0, workspace 4030 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-ninety-ninth tranche of the synced census -- DFly2 checkpoint projection validation)
+
+`dflash_checkpoint.zig` → `crates/core/src/dflash_checkpoint.rs`: `Source` trait/impl for `Checkpoint`, `floating`, `shape` (MAX_RANK/checked bytes), `validate`, `linear`, `Linear::{Dense,Quantized}`, named refusals over ported `dflash_affine`/checkpoint/safetensors; all 7 inline walks ported (packed/mixed scales, dense f16/bf16/f32, shape/format refusals, dtype/truncation, module override, borrowed shared source/used accounting, invalid affine spec/integer scale/rank) (ADR-139).
+
+Gate: lanes 544 / 0, core 1279 / 0, workspace 4037 / 0, strict all-target clippy clean, check clean, doc clean.
