@@ -104,6 +104,8 @@ mod rows_flush_retain_test;
 #[cfg(test)]
 mod rows_close_test;
 #[cfg(test)]
+mod rows_over_test;
+#[cfg(test)]
 pub(crate) mod rows_test_wait;
 #[cfg(test)]
 mod rows_store_test;
