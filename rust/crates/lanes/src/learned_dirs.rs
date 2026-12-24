@@ -123,15 +123,31 @@ pub fn other_bytes(root: &str, keep: &str, id: u64) -> std::io::Result<u64> {
 /// Every other identity's bytes, in id order. Upstream: `totalOthers`
 /// (learned_dirs.zig:66).
 pub fn total_others(root: &str, keep: &str) -> std::io::Result<u64> {
+    let mut bad: Option<u64> = None;
+    size_others(root, keep, &mut bad)
+}
+
+/// `total_others`, with the identity whose bytes could not be read in `bad`
+/// (None: the root's listing failed). Upstream: `sizeOthers`
+/// (learned_dirs.zig:178).
+pub fn size_others(
+    root: &str,
+    keep: &str,
+    bad: &mut Option<u64>,
+) -> std::io::Result<u64> {
     let mut cursor: Option<u64> = None;
     let mut n: u64 = 0;
-    while let Some(id) = next(root, keep, cursor)? {
+    loop {
+        *bad = None;
+        let Some(id) = next(root, keep, cursor)? else {
+            return Ok(n);
+        };
+        *bad = Some(id);
         n = n
             .checked_add(other_bytes(root, keep, id)?)
             .ok_or(std::io::Error::other("the learned bytes overflow"))?;
         cursor = Some(id);
     }
-    Ok(n)
 }
 
 /// Every identity's bytes. Upstream: `total` (learned_dirs.zig:76).

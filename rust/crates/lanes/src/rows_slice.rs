@@ -115,6 +115,69 @@ pub fn over_cap(r: &Rows, bytes: u64) -> u64 {
         .saturating_sub(r.cap)
 }
 
+
+/// Abandons the active sliced job with `err` and clears its record.
+///
+/// Upstream: `rows_slice.zig:271  pub fn abandon`.
+pub fn abandon(r: &mut Rows, err: &str) {
+    let Some(act) = r.sliced.active.take() else {
+        return;
+    };
+    if let Some(j) = &act.job {
+        j.abandon(err);
+    }
+    r.sliced.abandoned += 1;
+}
+
+/// Whether the active sliced job can move a step now.
+///
+/// Upstream: `rows_slice.zig:279  pub fn canStep`.
+pub fn can_step(r: &Rows) -> bool {
+    let Some(act) = &r.sliced.active else {
+        return false;
+    };
+    let Some(w) = &r.worker else {
+        return false;
+    };
+    let Some(j) = &act.job else {
+        return true;
+    };
+    if !w.valid(j) || j.is_done() {
+        return true;
+    }
+    w.can_charge(next_file_bytes(act))
+}
+
+/// An entry leaving the RAM store leaves its sliced gather and name wait.
+///
+/// Upstream: `rows_slice.zig:286  pub fn onEntryDropped`.
+pub fn on_entry_dropped(r: &mut Rows, entry: u64) {
+    if r.sliced
+        .active
+        .as_ref()
+        .is_some_and(|act| act.entry == entry)
+    {
+        abandon(r, "EntryDropped");
+    }
+    if r.sliced
+        .waiting_name
+        .as_ref()
+        .is_some_and(|wn| wn.entry == entry)
+    {
+        r.sliced.waiting_name = None;
+    }
+}
+
+/// The bytes of the active sliced job's next file payload.
+fn next_file_bytes(act: &Active) -> u64 {
+    if act.next < act.wants.len() {
+        return act.wants[act.next]
+            .bytes
+            .saturating_sub(std::mem::size_of::<tensorfold_core::rows_file::Trailer>() as u64);
+    }
+    tensorfold_core::rows_image::total(&act.own)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

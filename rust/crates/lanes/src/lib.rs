@@ -90,6 +90,8 @@ pub(crate) mod prompt_cache_fake;
 mod prompt_radix_test;
 pub mod prompt_learn;
 pub mod rows_cadence;
+pub mod rows_dropped;
+pub mod rows_expiry;
 pub mod rows_io;
 pub mod rows_slice;
 pub mod rows_store;

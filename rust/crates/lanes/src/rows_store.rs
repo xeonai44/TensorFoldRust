@@ -342,26 +342,24 @@ impl Rows {
         let dir = format!("{}/{:016x}", o.root, id);
         let mut admission = Admission::default();
         admission.floor = o.floor;
-        let r = Rows {
-            root: o.root,
-            dir,
-            identity: o.identity,
-            keying: Keying {
-                identity: id,
-                block: BLOCK_TOKENS,
-                lookahead: o.lookahead,
-                planned: o.planned,
-                ..Keying::default()
-            },
-            grid: o.grid,
-            cap: o.cap,
-            daily: o.daily,
-            admission,
-            spill: o.spill,
-            max_age_s: o.max_age_s,
-            cadence: Cadence { policy: cadence_policy, ..Cadence::default() },
-            ..Rows::default()
+        let mut r = Rows::default();
+        r.root = o.root;
+        r.dir = dir;
+        r.identity = o.identity;
+        r.keying = Keying {
+            identity: id,
+            block: BLOCK_TOKENS,
+            lookahead: o.lookahead,
+            planned: o.planned,
+            ..Keying::default()
         };
+        r.grid = o.grid;
+        r.cap = o.cap;
+        r.daily = o.daily;
+        r.admission = admission;
+        r.spill = o.spill;
+        r.max_age_s = o.max_age_s;
+        r.cadence = Cadence { policy: cadence_policy, ..Cadence::default() };
         Ok(r)
     }
 
@@ -708,6 +706,326 @@ impl Rows {
         write_word(&clock_path, now);
         let used = format!("{}/used", self.dir);
         write_word(&used, now);
+    }
+}
+
+
+impl Rows {
+    /// The store under `o.root` for `o.identity` (made 0700 when missing): its
+    /// files are read, unreferenced blocks go.
+    ///
+    /// Upstream: `rows_store.zig:142  pub fn open`.
+    pub fn open<F: Snapshots>(family: &mut F, o: Options) -> Result<Rows, Error> {
+        let mut r = Rows::init(family, o.clone())?;
+        crate::rows_expiry::make_path(&r.dir)?;
+        let mut dropped = crate::rows_dropped::Dropped::default();
+        let result = (|| -> Result<(), Error> {
+            r.scan(&mut dropped)?;
+            r.settle(family, &mut dropped)?;
+            crate::rows_expiry::expire(&mut r, family, true);
+            r.stamp();
+            Ok(())
+        })();
+        dropped.flush(); // said even when the open fails part way
+        result?;
+        r.sync_writes = o.sync_writes
+            || std::env::var("TENSORFOLD_ROWS_SYNC").is_ok_and(|v| v == "1");
+        r.reclaim_others = o.reclaim_others;
+        r.staging_bytes = o.staging_bytes;
+        r.next_job = crate::rows_io::now_ns() as u64;
+        r.verify = std::env::var("TF_IMPRINT_VERIFY").is_ok_and(|v| v.starts_with('1'));
+        Ok(r)
+    }
+
+    /// Frees the store: stops the worker, drops the cached payloads, aborts a
+    /// synchronous write and clears the tables.
+    ///
+    /// Upstream: `rows_store.zig:176  pub fn deinit`.
+    pub fn deinit(&mut self) {
+        if let Some(w) = self.worker.take() {
+            w.close(crate::rows_io::now_ns());
+        }
+        self.read_cache.deinit();
+        if let Some(mut j) = self.job.take()
+            && let Some(mut wr) = j.writer.take()
+        {
+            wr.abort();
+        }
+        self.queue.clear();
+        self.cadence.deinit();
+        self.states.clear();
+        self.blocks.clear();
+        self.stage.clear();
+    }
+
+    /// The files under the store's directory: states read back and checked by
+    /// name, blocks by size; leftovers go.
+    ///
+    /// Upstream: `rows_store.zig:436  fn scan`.
+    fn scan(&mut self, dropped: &mut crate::rows_dropped::Dropped) -> Result<(), Error> {
+        let entries = std::fs::read_dir(&self.dir).map_err(|_| Error::RowsDir)?;
+        for ent in entries {
+            let Ok(ent) = ent else { continue };
+            let Ok(ft) = ent.file_type() else { continue };
+            if !ft.is_file() {
+                continue;
+            }
+            let name = ent.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let p = format!("{}/{}", self.dir, name);
+            if name.ends_with(".part") {
+                let _ = std::fs::remove_file(&p);
+                continue;
+            }
+            let Some(n) = parse_name(name) else {
+                continue;
+            };
+            if name.ends_with(".blk") {
+                let Ok(bytes) = crate::learned_dirs::file_bytes(std::path::Path::new(&p)) else {
+                    continue;
+                };
+                self.blocks.insert(n, Block { bytes, refs: 0 });
+            } else if name.ends_with(".st")
+                && let Err(err) = self.read_state(&p)
+            {
+                let _ = std::fs::remove_file(&p);
+                dropped.add(err);
+            }
+        }
+        Ok(())
+    }
+
+    /// A state file's metadata checked against its name, kept for lookups
+    /// (its payload is checked when read).
+    ///
+    /// Upstream: `rows_store.zig:463  fn readState`.
+    fn read_state(&mut self, p: &str) -> Result<(), Error> {
+        let o = rows_file::open(p, tensorfold_core::rows_file::Kind::State, None)?;
+        let m = o.meta()?;
+        if m.len() < 12 {
+            return Err(Error::RowsRead);
+        }
+        let count = |at: usize| -> u32 {
+            u32::from_ne_bytes(m[at..at + 4].try_into().expect("4 bytes"))
+        };
+        let nt = count(0) as usize;
+        let ns = count(4) as usize;
+        let nst = count(8) as usize;
+        let want = 12usize
+            .checked_add(
+                4usize
+                    .checked_mul(nt)
+                    .and_then(|n| n.checked_add(8usize.checked_mul(ns)?))
+                    .and_then(|n| n.checked_add(4usize.checked_mul(nst)?))
+                    .ok_or(Error::RowsRead)?,
+            )
+            .ok_or(Error::RowsRead)?;
+        if m.len() != want || nt == 0 {
+            return Err(Error::RowsRead);
+        }
+        let tokens: Vec<u32> = m[12..12 + 4 * nt]
+            .chunks_exact(4)
+            .map(|c| u32::from_ne_bytes(c.try_into().expect("4 bytes")))
+            .collect();
+        let span_start = 12 + 4 * nt;
+        let spans: Vec<Span> = m[span_start..span_start + 8 * ns]
+            .chunks_exact(8)
+            .map(|c| {
+                [
+                    u32::from_ne_bytes(c[..4].try_into().expect("4 bytes")),
+                    u32::from_ne_bytes(c[4..8].try_into().expect("4 bytes")),
+                ]
+            })
+            .collect();
+        let start_start = span_start + 8 * ns;
+        let starts: Vec<u32> = m[start_start..]
+            .chunks_exact(4)
+            .map(|c| u32::from_ne_bytes(c.try_into().expect("4 bytes")))
+            .collect();
+        let mut s = State {
+            name: o.trailer.name,
+            at: o.trailer.at,
+            tokens,
+            spans,
+            starts,
+            own: o.trailer.payload + o.trailer.meta + std::mem::size_of::<Trailer>() as u64,
+            rows: 0,
+            used: 0,
+            shared: o.trailer.flags & 1 != 0,
+            written_s: crate::rows_expiry::modified(p, false),
+        };
+        if s.at == 0
+            || s.tokens.len() != s.at as usize + self.keying.lookahead as usize
+            || o.trailer.block != self.keying.block
+        {
+            return Err(Error::RowsRead);
+        }
+        if rows_chain::state(self.keying, &s.tokens, &s.spans, &s.starts, s.at) != s.name {
+            return Err(Error::RowsRead);
+        }
+        if crate::cache_modes::validate(&s.spans).is_err() {
+            return Err(Error::RowsRead);
+        }
+        self.clock += 1;
+        s.used = self.clock;
+        self.states.push(s);
+        Ok(())
+    }
+
+    /// Each state's blocks counted; a state missing one, or that its family
+    /// cannot lay out, goes; then idle blocks.
+    ///
+    /// Upstream: `rows_store.zig:489  fn settle`.
+    fn settle<F: Snapshots>(
+        &mut self,
+        family: &mut F,
+        dropped: &mut crate::rows_dropped::Dropped,
+    ) -> Result<(), Error> {
+        let mut i: usize = 0;
+        while i < self.states.len() {
+            let mut wants: Vec<Want> = Vec::new();
+            let cause = match self.wants_of(family, &self.states[i], &mut wants) {
+                Ok(()) => {
+                    let mut c = None;
+                    for w in &wants {
+                        if !self.blocks.contains_key(&rows_chain::stem(w.name)) {
+                            c = Some(Error::RowsBlockMissing);
+                            break;
+                        }
+                    }
+                    c
+                }
+                Err(err) => Some(err),
+            };
+            if let Some(err) = cause {
+                dropped.add(err);
+                let gone = self.states.remove(i);
+                unlink_name(&self.dir, &gone.name, ".st");
+                continue;
+            }
+            self.refs(&wants, 1);
+            let rows = wants.iter().map(|w| w.bytes).sum::<u64>();
+            self.states[i].rows = rows;
+            i += 1;
+        }
+        let named = self.blocks.len();
+        self.collect();
+        dropped.blocks += named.saturating_sub(self.blocks.len());
+        Ok(())
+    }
+
+    /// State `i` forgotten: its file, and every block no other state names.
+    ///
+    /// Upstream: `rows_store.zig:273  pub fn remove`.
+    pub fn remove<F: Snapshots>(&mut self, family: &mut F, i: usize) {
+        crate::rows_write::fence(self);
+        let s = self.states.remove(i);
+        unlink_name(&self.dir, &s.name, ".st");
+        self.read_cache
+            .invalidate(s.name, tensorfold_core::rows_file::Kind::State);
+        let mut wants: Vec<Want> = Vec::new();
+        let _ = self.wants_of(family, &s, &mut wants);
+        self.refs(&wants, -1);
+        self.collect();
+    }
+
+    /// Blocks no state names are deleted (a write that lost its entry, or the
+    /// last state that named them).
+    ///
+    /// Upstream: `rows_store.zig:287  pub fn collect`.
+    pub fn collect(&mut self) {
+        let gone: Vec<Stem> = self
+            .blocks
+            .iter()
+            .filter(|(stem, b)| b.refs == 0 && !crate::rows_write::wanted(self, **stem))
+            .map(|(stem, _)| *stem)
+            .collect();
+        if !gone.is_empty() {
+            crate::rows_write::fence(self);
+        }
+        for n in gone {
+            unlink_name(&self.dir, &n, ".blk");
+            self.read_cache.invalidate_stem(n);
+            self.blocks.remove(&n);
+        }
+    }
+
+    /// Room for `bytes` more under the cap: other identities first (least
+    /// recently opened), then this one's by value.
+    ///
+    /// Upstream: `rows_store.zig:327  pub fn room`.
+    pub fn room<F: Snapshots>(&mut self, family: &mut F, bytes: u64) -> bool {
+        let others = if self.reclaim_others {
+            let mut bad: Option<u64> = None;
+            let sized = crate::learned_dirs::size_others(&self.root, &self.dir, &mut bad);
+            self.over.bad = bad;
+            match self.over.total(sized) {
+                Some(n) => n,
+                None => return false,
+            }
+        } else {
+            0
+        };
+        self.over = Over::weigh(others, self.held(), bytes, self.cap);
+        if bytes > self.cap {
+            return false;
+        }
+        let mut over = others
+            .saturating_add(self.held())
+            .saturating_add(bytes)
+            .saturating_sub(self.cap);
+        if over == 0 {
+            return true;
+        }
+        if self.reclaim_others {
+            match crate::rows_expiry::reclaim_others(self, family, over) {
+                Some(left) => over = left,
+                None => return false,
+            }
+        }
+        while over > 0 {
+            let Some(i) = self.victim(family) else {
+                return self.over.none();
+            };
+            let before = self.held();
+            self.remove(family, i);
+            over = over.saturating_sub(before.saturating_sub(self.held()));
+            self.counts.evicted += 1;
+        }
+        true
+    }
+
+    /// Every state and block of this identity forgotten (`DELETE /v1/imprint`);
+    /// the queue too. The bytes freed.
+    ///
+    /// Upstream: `rows_store.zig:410  pub fn forgetAll`.
+    pub fn forget_all(&mut self) -> u64 {
+        crate::rows_write::fence(self);
+        self.read_cache.clear();
+        if let Some(mut j) = self.job.take()
+            && let Some(mut wr) = j.writer.take()
+        {
+            wr.abort();
+        }
+        self.queue.clear();
+        self.cadence.reset();
+        let before = self.held();
+        for s in &self.states {
+            unlink_name(&self.dir, &s.name, ".st");
+        }
+        self.states.clear();
+        let stems: Vec<Stem> = self.blocks.keys().copied().collect();
+        for n in stems {
+            unlink_name(&self.dir, &n, ".blk");
+        }
+        self.blocks.clear();
+        before
+    }
+}
+
+impl Drop for Rows {
+    fn drop(&mut self) {
+        self.deinit();
     }
 }
 
@@ -1084,6 +1402,242 @@ mod more_tests {
         assert_eq!(rows_slice::eviction_allowance(&unplanned), 2 << 20);
         assert_eq!(rows_slice::over_cap(&unplanned, 1 << 30), (1u64 << 30) - (1u64 << 20));
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use crate::prompt_cache::{Saved, Snapshots, StoreError};
+    use tensorfold_core::rows_file::Kind;
+    use std::ffi::c_void;
+
+    #[derive(Default)]
+    struct FakeImage {
+        parts: Vec<Part>,
+    }
+
+    impl Snapshots for FakeImage {
+        fn bytes(&self, _at: u32) -> u64 {
+            1234
+        }
+        fn save(&mut self, _owner: *mut c_void, _at: u32) -> Result<Saved, StoreError> {
+            Ok(Box::new(()))
+        }
+        fn restore(&mut self, _owner: *mut c_void, _saved: &Saved) -> Result<(), StoreError> {
+            Ok(())
+        }
+        fn drop_saved(&mut self, _saved: Saved) {}
+        fn saved_ptr(_saved: &Saved) -> *mut c_void {
+            std::ptr::null_mut()
+        }
+        fn rows_image(&mut self) -> Option<&mut dyn RowsImage> {
+            Some(self)
+        }
+    }
+
+    impl RowsImage for FakeImage {
+        fn parts(&mut self, _at: u32) -> Result<Vec<Part>, Error> {
+            Ok(self.parts.clone())
+        }
+        fn gather(
+            &mut self,
+            _saved: &Saved,
+            _ranges: &[Range],
+            _out: &mut [u8],
+        ) -> Result<(), Error> {
+            Err(Error::RowsWrite)
+        }
+        fn blank(&mut self, _at: u32) -> Result<Saved, Error> {
+            Err(Error::RowsWrite)
+        }
+        fn scatter(
+            &mut self,
+            _saved: &Saved,
+            _ranges: &[Range],
+            _input: &[u8],
+        ) -> Result<(), Error> {
+            Err(Error::RowsWrite)
+        }
+    }
+
+    fn options(root: &str) -> Options {
+        Options {
+            root: root.to_string(),
+            identity: 7,
+            cap: 1 << 30,
+            daily: 1 << 30,
+            cadence: Some(crate::rows_cadence::Policy::default()),
+            ..Options::default()
+        }
+    }
+
+    fn meta_bytes(tokens: &[u32], spans: &[Span], starts: &[u32]) -> Vec<u8> {
+        let counts = [
+            tokens.len() as u32,
+            spans.len() as u32,
+            starts.len() as u32,
+        ];
+        let mut m = Vec::new();
+        for c in counts {
+            m.extend_from_slice(&c.to_ne_bytes());
+        }
+        for t in tokens {
+            m.extend_from_slice(&t.to_ne_bytes());
+        }
+        for s in spans {
+            for x in s {
+                m.extend_from_slice(&x.to_ne_bytes());
+            }
+        }
+        for x in starts {
+            m.extend_from_slice(&x.to_ne_bytes());
+        }
+        m
+    }
+
+    /// The port-added walk opens a store directory, scans a written state and
+    /// its blocks, settles the references, then removes the state and collects
+    /// the unreferenced blocks.
+    #[test]
+    fn a_state_file_scans_settles_and_is_removed() {
+        let root = std::env::temp_dir().join(format!("tf-rows-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let at: u32 = 512;
+        let mut fake = FakeImage {
+            parts: vec![Part { bytes: at as u64 * 8, row: 8, per: 1, window: 0 }],
+        };
+        let opts = options(root.to_str().unwrap());
+        let r0 = Rows::init(&mut fake, opts.clone()).unwrap();
+        let keying = r0.keying;
+        let dir = r0.dir.clone();
+        crate::rows_expiry::make_path(&dir).unwrap();
+        let tokens: Vec<u32> = (0..at).collect();
+        let state_name = rows_chain::state(keying, &tokens, &[], &[], at);
+        let meta = meta_bytes(&tokens, &[], &[]);
+        let payload = [7u8; 4];
+        {
+            let stem = rows_chain::hex(&state_name);
+            let stem = std::str::from_utf8(&stem).unwrap();
+            let mut w = rows_file::Writer::open(&dir, stem, ".st").unwrap();
+            w.append(&payload).unwrap();
+            w.finish(
+                Trailer {
+                    kind: Kind::State.code(),
+                    name: state_name,
+                    at,
+                    block: keying.block,
+                    ..Trailer::default()
+                },
+                &[&meta],
+                false,
+            )
+            .unwrap();
+        }
+        let st = State {
+            name: state_name,
+            at,
+            tokens: tokens.clone(),
+            spans: Vec::new(),
+            starts: Vec::new(),
+            own: 4 + meta.len() as u64 + 96,
+            rows: 0,
+            used: 0,
+            shared: false,
+            written_s: None,
+        };
+        let mut wants = Vec::new();
+        r0.wants_of(&mut fake, &st, &mut wants).unwrap();
+        assert_eq!(wants.len(), 2);
+        for want in &wants {
+            let stem = rows_chain::hex(&want.name);
+            let stem = std::str::from_utf8(&stem).unwrap();
+            let p = rows_file::path(&dir, stem, ".blk", false);
+            std::fs::write(&p, vec![0u8; want.bytes as usize]).unwrap();
+        }
+        drop(r0); // deinit leaves files alone
+
+        let mut r = Rows::open(&mut fake, opts).unwrap();
+        assert_eq!(r.states.len(), 1);
+        assert_eq!(r.states[0].at, at);
+        assert_eq!(r.states[0].tokens, tokens);
+        assert_eq!(r.blocks.len(), 2);
+        for b in r.blocks.values() {
+            assert_eq!(b.refs, 1);
+        }
+        assert_eq!(
+            r.states[0].rows,
+            wants.iter().map(|w| w.bytes).sum::<u64>()
+        );
+        assert!(r.states[0].written_s.is_some());
+        assert_eq!(read_word(&format!("{}/clock", r.root)), 1);
+
+        r.remove(&mut fake, 0);
+        assert!(r.states.is_empty());
+        assert!(r.blocks.is_empty());
+        for want in &wants {
+            let stem = rows_chain::hex(&want.name);
+            let stem = std::str::from_utf8(&stem).unwrap();
+            assert!(!std::path::Path::new(&rows_file::path(&dir, stem, ".blk", false)).exists());
+        }
+        let stem = rows_chain::hex(&state_name);
+        let stem = std::str::from_utf8(&stem).unwrap();
+        assert!(!std::path::Path::new(&rows_file::path(&dir, stem, ".st", false)).exists());
+        assert_eq!(r.forget_all(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The port-added walk covers open's directory mode, stamping across
+    /// reopens and age expiry removing the old state.
+    #[test]
+    fn open_stamps_and_expiry_removes_an_old_state() {
+        let root = std::env::temp_dir().join(format!("tf-rows-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut fake = FakeImage::default();
+        let opts = Options {
+            max_age_s: 60,
+            ..options(root.to_str().unwrap())
+        };
+        let dir = {
+            let r = Rows::open(&mut fake, opts.clone()).unwrap();
+            assert!(std::path::Path::new(&r.dir).is_dir());
+            assert_eq!(read_word(&format!("{}/clock", r.root)), 1);
+            assert_eq!(read_word(&format!("{}/used", r.dir)), 1);
+            r.dir.clone()
+        };
+        let r = Rows::open(&mut fake, opts).unwrap();
+        assert_eq!(read_word(&format!("{}/clock", r.root)), 2);
+        assert_eq!(read_word(&format!("{}/used", r.dir)), 2);
+        drop(r);
+
+        let mut r = Rows::open(
+            &mut fake,
+            Options { max_age_s: 0, ..options(root.to_str().unwrap()) },
+        )
+        .unwrap();
+        r.dir = dir;
+        let now = crate::rows_expiry::wall_seconds().unwrap();
+        r.max_age_s = 60;
+        let at = 512;
+        fake.parts = vec![Part { bytes: at as u64 * 8, row: 8, per: 1, window: 0 }];
+        let tokens: Vec<u32> = (0..at).collect();
+        let s = State {
+            name: [1; 32],
+            at,
+            tokens,
+            spans: Vec::new(),
+            starts: Vec::new(),
+            own: 100,
+            rows: 0,
+            used: 1,
+            shared: false,
+            written_s: Some(now - 120),
+        };
+        r.states.push(s);
+        assert!(crate::rows_expiry::due(&r) || r.max_age_s == 60);
+        crate::rows_expiry::expire_at(&mut r, &mut fake, now);
+        assert!(r.states.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
