@@ -7,6 +7,7 @@
 //! host wiring.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 
 use tensorfold_core::prompt_radix as radix;
 use tensorfold_core::session_store;
@@ -191,6 +192,27 @@ impl Ask {
             return; // withdrawn
         }
         self.answer_inner(store, keys);
+        self.done.store(true, Ordering::Release);
+    }
+
+    /// The answer from no store (the engine stopping): done, and an ask
+    /// without a handover answer keeps its unanswered failure.
+    ///
+    /// Upstream: `rows_ask.zig:56  pub fn answer` with a null store.
+    pub fn answer_none(&mut self) {
+        if self.op == Op::Flush
+            && self
+                .claim
+                .compare_exchange(
+                    CLAIM_QUEUED,
+                    CLAIM_TAKEN,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_err()
+        {
+            return; // withdrawn
+        }
         self.done.store(true, Ordering::Release);
     }
 
@@ -399,6 +421,146 @@ fn flush<F: Snapshots>(a: &mut Ask, s: &mut Store<F>) {
     }
 }
 
+
+/// A host's side of disk states: the asks waiting for its engine thread, and
+/// when the engine last went quiet.
+///
+/// Upstream: `rows_ask.zig:175  pub const Disk` (the host shares an ask by
+/// `Arc<Mutex<Ask>>`; the upstream raw `*Ask` pointer contract becomes the
+/// queue handle here, and the optional `shared` TF_KV_SHARE store pointer is
+/// wired by the host port that owns its borrowed `Store` -- ADR-084).
+#[derive(Default)]
+pub struct Disk {
+    pub asks: Vec<Queued>,
+    /// while one waits unwithdrawn, the host admits nothing new
+    pub flushes: Vec<Queued>,
+    /// the host's admissions when the writer last looked: a new one restarts
+    /// the quiet
+    pub seen: u64,
+    pub since: Option<i128>,
+}
+
+/// A queued ask shared between the host and the engine thread (the port's
+/// safe stand-in for upstream's raw `*Ask` kept alive by the host).
+#[derive(Clone)]
+pub struct Queued(Arc<Mutex<Ask>>);
+
+impl Queued {
+    pub fn new(a: Ask) -> Queued {
+        Queued(Arc::new(Mutex::new(a)))
+    }
+
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, Ask> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn op(&self) -> Op {
+        self.lock().op
+    }
+
+    pub fn done(&self) -> bool {
+        self.lock().done.load(Ordering::Acquire)
+    }
+
+    /// A flush's caller stops waiting (the upstream `withdraw` through the
+    /// host's shared pointer).
+    pub fn withdraw(&self) -> bool {
+        self.lock().withdraw()
+    }
+
+    /// The answer within `ms` milliseconds (false: none came).
+    pub fn wait(&self, ms: u32) -> bool {
+        let mut waited: u32 = 0;
+        loop {
+            if self.done() {
+                return true;
+            }
+            if waited >= ms {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            waited += 2;
+        }
+    }
+}
+
+impl Disk {
+    /// The quiet after the last admission before the first write: a client's
+    /// next turn often comes sooner.
+    ///
+    /// Upstream: `rows_ask.zig:184  pub const quiet_ns`.
+    pub const QUIET_NS: i128 = 150 * 1_000_000;
+
+    /// Queue `a` (the host's lock held).
+    ///
+    /// Upstream: `rows_ask.zig:187  pub fn push`.
+    pub fn push(&mut self, a: Queued) -> bool {
+        if a.op() == Op::Flush {
+            self.flushes.push(a);
+        } else {
+            self.asks.push(a);
+        }
+        true
+    }
+
+    /// Whether a flush waits for the requests in flight: admissions hold
+    /// until it is answered (the host's lock held).
+    ///
+    /// Upstream: `rows_ask.zig:194  pub fn holding`.
+    pub fn holding(&self) -> bool {
+        self.flushes
+            .iter()
+            .any(|a| a.lock().claim_state() == Claim::Queued)
+    }
+
+    /// Whether any ask waits, a flush or another (the host's lock held).
+    ///
+    /// Upstream: `rows_ask.zig:201  pub fn waiting`.
+    pub fn waiting(&self) -> bool {
+        !self.asks.is_empty() || !self.flushes.is_empty()
+    }
+
+    /// The waiting flushes, taken whole once no request is in flight (the
+    /// host's lock held).
+    ///
+    /// Upstream: `rows_ask.zig:206  pub fn takeFlushes`.
+    pub fn take_flushes(&mut self) -> Vec<Queued> {
+        std::mem::take(&mut self.flushes)
+    }
+
+    /// The queued asks, taken (the host's lock held).
+    ///
+    /// Upstream: `rows_ask.zig:213  pub fn take`.
+    pub fn take(&mut self) -> Vec<Queued> {
+        std::mem::take(&mut self.asks)
+    }
+
+    /// Whether the writer may run now: no admission since `QUIET_NS` ago
+    /// (`admissions`: the host's count so far).
+    ///
+    /// Upstream: `rows_ask.zig:220  pub fn quiet`.
+    pub fn quiet(&mut self, admissions: u64, now: i128) -> bool {
+        if self.seen != admissions || self.since.is_none() {
+            self.seen = admissions;
+            self.since = Some(now);
+            return false;
+        }
+        now - self.since.unwrap_or(now) >= Self::QUIET_NS
+    }
+
+    /// Asks left when the engine stops, answered as having no states.
+    ///
+    /// Upstream: `rows_ask.zig:229  pub fn close`.
+    pub fn close(&mut self) {
+        for a in self.asks.drain(..) {
+            a.lock().answer_none();
+        }
+        for a in self.flushes.drain(..) {
+            a.lock().answer_none();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,4 +601,74 @@ mod tests {
         assert!(!a.disk);
         assert!(a.wait(1));
     }
+    /// The port-added walk queues a where ask and a flush, checks holding and
+    /// waiting, withdraws the flush and takes both lists.
+    #[test]
+    fn the_host_queue_sorts_asks_and_flushes_and_takes_them() {
+        let mut d = Disk::default();
+        assert!(!d.waiting() && !d.holding());
+        let where_ask = Queued::new(Ask::new(Op::Where));
+        let flush = Queued::new(Ask::new(Op::Flush));
+        assert!(d.push(where_ask.clone()));
+        assert!(d.push(flush.clone()));
+        assert!(d.waiting());
+        assert!(d.holding());
+        assert_eq!(d.asks.len(), 1);
+        assert_eq!(d.flushes.len(), 1);
+        assert!(flush.withdraw());
+        assert!(!flush.withdraw());
+        assert!(!d.holding());
+        let taken = d.take();
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].op(), Op::Where);
+        assert!(d.asks.is_empty() && d.waiting());
+        let flushes = d.take_flushes();
+        assert_eq!(flushes.len(), 1);
+        assert_eq!(flushes[0].op(), Op::Flush);
+        assert!(!d.waiting() && !d.holding());
+    }
+
+    /// The port-added walk checks the quiet window restarts on an admission
+    /// and opens after `QUIET_NS` with no new one.
+    #[test]
+    fn the_quiet_window_restarts_on_an_admission_and_opens_after_its_wait() {
+        let mut d = Disk::default();
+        assert!(!d.quiet(1, 0));
+        assert!(!d.quiet(1, Disk::QUIET_NS - 1));
+        assert!(d.quiet(1, Disk::QUIET_NS));
+        assert!(!d.quiet(2, 2 * Disk::QUIET_NS));
+        assert!(!d.quiet(2, 3 * Disk::QUIET_NS - 1));
+        assert!(d.quiet(2, 3 * Disk::QUIET_NS));
+    }
+
+    /// The port-added walk closes the queue: asks are answered as having no
+    /// states, flush claims are taken, and a withdrawn flush stays unanswered.
+    #[test]
+    fn closing_the_queue_answers_every_waiting_ask() {
+        let mut d = Disk::default();
+        let where_ask = Queued::new(Ask::new(Op::Where));
+        let import = Queued::new(Ask::new(Op::ImportState));
+        let flush = Queued::new(Ask::new(Op::Flush));
+        let withdrawn = Queued::new(Ask::new(Op::Flush));
+        assert!(d.push(where_ask.clone()));
+        assert!(d.push(import.clone()));
+        assert!(d.push(flush.clone()));
+        assert!(d.push(withdrawn.clone()));
+        assert!(withdrawn.withdraw());
+        d.close();
+        assert!(!d.waiting() && !d.holding());
+        assert!(where_ask.done() && where_ask.wait(1));
+        assert_eq!(
+            where_ask.lock().failed.as_deref(),
+            Some("HandoverUnanswered")
+        );
+        assert!(import.done());
+        assert_eq!(import.lock().failed.as_deref(), Some("HandoverUnanswered"));
+        assert!(flush.done());
+        assert!(flush.lock().wait(1));
+        assert_eq!(flush.lock().claim_state(), Claim::Taken);
+        assert!(!withdrawn.done());
+        assert_eq!(withdrawn.lock().claim_state(), Claim::Withdrawn);
+    }
+
 }
