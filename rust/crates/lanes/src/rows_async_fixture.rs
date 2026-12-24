@@ -1,11 +1,13 @@
 //! Host fixtures for spill concurrency and fault tests; every store has
 //! independent filesystem hooks.
 //!
-//! Port of `zig/src/core/rows_async_fixture.zig` (148 lines) without the
-//! `Gate` file-IO fault injector: under ADR-077 the port's file IO is
-//! `std::fs`, so write/sync fault injection is not mirrored here. The
-//! fixture owns its `Store<Fake>` (the store owns its rows tier), and
-//! `rows()`/`rows_mut()` reach the tier.
+//! Port of `zig/src/core/rows_async_fixture.zig` (148 lines), including the
+//! `Gate` file-IO fault injector. The fixture owns its `Store<Fake>` (the
+//! store owns its rows tier), and `rows()`/`rows_mut()` reach the tier.
+
+use std::ops::Deref;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use sha2::{Digest, Sha256};
 
@@ -15,6 +17,7 @@ use crate::rows_io::{nap, now_ns};
 use crate::rows_slice::IDLE_SLICE_NS;
 use crate::rows_store::{self as rows, Options, Spill};
 use crate::rows_test_wait as waits;
+use tensorfold_core::rows_file;
 
 /// The prompt of 1100 tokens `salt` makes: 7919 times the index plus salt.
 ///
@@ -237,6 +240,148 @@ impl Fixture {
         }
         Ok(())
     }
+}
+
+/// What a `Gate`'s write hook does past its release gate.
+///
+/// Upstream: `rows_async_fixture.zig:111` inline enum.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Good,
+    Full,
+    Short,
+    SyncFailure,
+    FirstFails,
+}
+
+/// The shared state of a `Gate`'s file hooks and the test holding them.
+pub struct GateState {
+    pub entered: AtomicBool,
+    pub release: AtomicBool,
+    pub left: AtomicBool,
+    pub mode: Mode,
+    pub calls: AtomicUsize,
+    pub sync_entered: AtomicBool,
+    pub sync_release: AtomicBool,
+}
+
+impl Default for GateState {
+    fn default() -> GateState {
+        GateState {
+            entered: AtomicBool::new(false),
+            release: AtomicBool::new(false),
+            left: AtomicBool::new(false),
+            mode: Mode::Good,
+            calls: AtomicUsize::new(0),
+            sync_entered: AtomicBool::new(false),
+            sync_release: AtomicBool::new(true),
+        }
+    }
+}
+
+/// A filesystem call held until the test releases it, with optional injected
+/// write, short-write and fsync faults.
+///
+/// Upstream: `rows_async_fixture.zig:107  pub const Gate`.
+#[derive(Default)]
+pub struct Gate {
+    state: Arc<GateState>,
+}
+
+impl Gate {
+    /// A gate starting in `mode`, its write release and sync release flags.
+    pub fn new(mode: Mode, release: bool, sync_release: bool) -> Gate {
+        Gate {
+            state: Arc::new(GateState {
+                mode,
+                release: AtomicBool::new(release),
+                sync_release: AtomicBool::new(sync_release),
+                ..GateState::default()
+            }),
+        }
+    }
+
+    /// The file IO calling this gate's hooks.
+    ///
+    /// Upstream: `rows_async_fixture.zig:116  pub fn io`.
+    pub fn io(&self) -> rows_file::IO {
+        let w = self.state.clone();
+        let s = self.state.clone();
+        let write: rows_file::WriteHook = Arc::new(move |file: &mut std::fs::File, bytes: &[u8]| {
+            write_hook(&w, file, bytes)
+        });
+        let sync: rows_file::SyncHook =
+            Arc::new(move |file: &std::fs::File| sync_hook(&s, file));
+        rows_file::IO {
+            write: Some(write),
+            sync: Some(sync),
+            ..rows_file::IO::default()
+        }
+    }
+
+    /// Waits until `flag` is set, or the test wait's deadline passes.
+    ///
+    /// Upstream: `rows_async_fixture.zig:141  pub fn wait`.
+    pub fn wait(flag: &AtomicBool) -> Result<(), &'static str> {
+        let end = waits::deadline();
+        while !flag.load(Ordering::Acquire) {
+            if now_ns() >= end {
+                return Err("GateTimedOut");
+            }
+            nap();
+        }
+        Ok(())
+    }
+}
+
+impl Deref for Gate {
+    type Target = GateState;
+    fn deref(&self) -> &GateState {
+        &self.state
+    }
+}
+
+fn write_hook(
+    gate: &GateState,
+    file: &mut std::fs::File,
+    bytes: &[u8],
+) -> std::io::Result<usize> {
+    use std::io::Write;
+    gate.entered.store(true, Ordering::Release);
+    while !gate.release.load(Ordering::Acquire) {
+        nap();
+    }
+    let out = (|| -> std::io::Result<usize> {
+        let call = gate.calls.fetch_add(1, Ordering::Relaxed) + 1;
+        if gate.mode == Mode::Full || (gate.mode == Mode::FirstFails && call == 1) {
+            return Err(std::io::Error::other("NoSpaceLeft"));
+        }
+        if gate.mode == Mode::Short && call > 1 {
+            return Ok(0);
+        }
+        let want = if gate.mode == Mode::Short {
+            bytes.len().min(7)
+        } else {
+            bytes.len()
+        };
+        file.write(&bytes[..want])
+            .map_err(|_| std::io::Error::other("RowsWrite"))
+    })();
+    gate.left.store(true, Ordering::Release);
+    out
+}
+
+fn sync_hook(gate: &GateState, file: &std::fs::File) -> std::io::Result<()> {
+    gate.sync_entered.store(true, Ordering::Release);
+    while !gate.sync_release.load(Ordering::Acquire) {
+        nap();
+    }
+    if gate.mode == Mode::SyncFailure {
+        return Err(std::io::Error::other("SyncFailed"));
+    }
+    file.sync_all()
+        .map_err(|_| std::io::Error::other("RowsWrite"))
 }
 
 #[cfg(test)]
