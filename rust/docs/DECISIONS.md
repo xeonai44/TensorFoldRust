@@ -1197,3 +1197,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the two row-store walks into `crates/lanes/src/rows_isolation_test.rs`. Leave the pooled-page walk unported until the port's `prompt_cache_fake` gains upstream's pooled storage model (`spare`, `reuses`, `trim`, row image) -- the rows store is not involved in that walk.
 
 **Consequences:** Spill isolation and retired-block reuse are gated now with no production changes. The pooled-page isolation property is tracked as an open gap tied to extending the test fake rather than to rows code.
+
+## ADR-091: `Store::keep` now enforces the checkpoint slot limit inside its room loop
+
+**Context:** Upstream `prompt_cache_keep.zig` computes `slots = s.most -| promised.slots` and keeps evicting until there is both byte room and a free slot, refusing (after the loop) when `entries.len() >= slots`; `--checkpoint-slots` relies on this to keep that many states in RAM and spill the oldest. The Rust `Store::keep` checked only byte room, so a store with `most = 2` grew its entry list past two even though the rows spill hooks evicted fine; `rows_spill_test`'s slot walk caught `entries.len() <= 2`.
+
+**Decision:** `Store::keep` refuses early when `bytes > budget || most == 0`, requires `entries.len() < most` to accept spare storage or reuse, evicts victims until both room and a slot are available, and after the loop returns `fail(at)` when no slot could be made (upstream's `slots == 0` post-check). The reservation-guard variants upstream carries are not present in the port, so the plain `most` limit is used.
+
+**Consequences:** Slot-bounded stores now obey `most` during keep as well as during disk recall, and the oldest conversation spills to disk first as upstream's walk expects. Stores with the default `most = usize::MAX` are unaffected; stores with `most = 0` refuse keeps outright.

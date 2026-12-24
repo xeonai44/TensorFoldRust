@@ -1203,18 +1203,18 @@ impl<F: Snapshots> Store<F> {
         }
         let decoded = cache_modes::prefix(spans, at);
         let bytes = self.family.bytes(at);
-        if bytes > self.budget {
+        if bytes > self.budget || self.most == 0 {
             self.counts.refused += 1;
             return false;
         }
-        // Room: spare storage this save can take, else new storage inside
-        // the budget
+        // Room: a slot and spare storage this save can take, else new
+        // storage inside the budget (upstream's `slots = s.most`)
         while !self.entries.is_empty() {
-            if self.family.reuses(at) {
+            if self.entries.len() < self.most && self.family.reuses(at) {
                 break;
             }
             let free_ = self.family_spare();
-            if self.held + free_ + bytes <= self.budget {
+            if self.entries.len() < self.most && self.held + free_ + bytes <= self.budget {
                 break;
             }
             if free_ > 0 {
@@ -1231,6 +1231,9 @@ impl<F: Snapshots> Store<F> {
             };
             self.remove(i);
             self.counts.evicted += 1;
+        }
+        if self.entries.len() >= self.most {
+            return self.fail(at);
         }
         if self.entries.is_empty() {
             let room = self.budget.saturating_sub(bytes);
