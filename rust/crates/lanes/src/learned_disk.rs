@@ -155,6 +155,12 @@ impl Admission {
         self.free = free;
     }
 
+    /// The test seam upstream reaches by field write: the admission clock.
+    #[doc(hidden)]
+    pub fn set_clock(&mut self, clock: fn() -> Option<u64>) {
+        self.clock = clock;
+    }
+
     /// Whether the backoff still holds, a growing free space aside.
     /// Upstream: `waiting` (learned_disk.zig:49).
     pub fn waiting(&self, dir: &str) -> bool {
