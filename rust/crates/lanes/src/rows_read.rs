@@ -373,6 +373,7 @@ fn attempt<F: Snapshots>(
     let id = s.next_id;
     let entry = crate::prompt_cache::Entry {
         id,
+        serial: 0,
         tokens: st.tokens,
         decode_spans: st.spans,
         at: st.at,

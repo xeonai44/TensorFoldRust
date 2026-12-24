@@ -1237,3 +1237,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Check `symlink_metadata` for existing components: a real directory is accepted, a symlink is accepted only when it is an ancestor of `std::env::temp_dir()` and canonicalizes to an ancestor of the canonical temp directory (the macOS `/var` harness link), and anything else returns `PageDiskDirectory`. The final component gets the same check.
 
 **Consequences:** Arbitrary symlink or regular-file identity components refuse startup as upstream, while existing tests and hosts under macOS's symlinked temp root keep working. Windows's `mkdir` already returns `PageDiskPlatform`. All five `page_disk_startup_test` walks are mirrored (`production_root_lock_apis_link...` references both lock functions; the Windows-only walk is a no-op on Unix).
+
+## ADR-096: Store entries carry a serial assigned at index insert so `reborrow` names only a live borrowed state
+
+**Context:** `prompt_cache.zig` numbers every entry the index holds (`serials` increments in `index.add`, `entry.serial = serial`) and exposes `reborrow(serial)` for a backend that holds a state across a call: it lends the live unexpired entry again (incrementing borrowers) and returns null for 0 or an evicted/expired serial. The port's `Entry` had only its stable id and no `reborrow`; the `rows_serial_test` walk caught that states recalled from disk need their own serials distinct from kept ones.
+
+**Decision:** Add `Entry.serial: u64` and `Store.serials: u64`, assign `serials += 1` and the entry's serial inside `Store::index_add` (called for kept, recalled and imprint-recovered entries), and port `Store::reborrow(&mut self, serial) -> Option<u64>` returning the entry id after incrementing `borrowers`. `release(id)` still decrements the borrower count. All `Entry` literals in tests start with `serial: 0` until inserted.
+
+**Consequences:** The serial walk passes for two disk-recalled states: distinct nonzero serials, `reborrow(0)` null, the lent id returned once and released, and a removed entry's serial resolving to null without touching the other's borrowers.

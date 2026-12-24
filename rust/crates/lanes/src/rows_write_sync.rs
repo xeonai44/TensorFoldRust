@@ -676,6 +676,7 @@ mod tests {
     fn entry(id: u64, tokens: Vec<u32>, at: u32) -> Entry {
         Entry {
             id,
+            serial: 0,
             tokens,
             decode_spans: Vec::new(),
             at,
