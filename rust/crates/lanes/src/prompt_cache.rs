@@ -203,6 +203,9 @@ pub struct Entry {
     /// The entry's identity: stable across evictions, the pointer upstream's
     /// lookups hand around.
     pub id: u64,
+    /// The store's count when it was kept: names it while no lookup borrows
+    /// it (reborrow). Upstream: `prompt_cache.zig:107  serial`.
+    pub serial: u64,
     /// The state's tokens and `lookahead` more.
     pub tokens: Vec<u32>,
     /// Canonical row arithmetic through at, excluding lookahead.
@@ -373,6 +376,9 @@ pub struct Store<F: Snapshots> {
     active_rewind_at: u32,
     /// The next entry's id.
     pub(crate) next_id: u64,
+    /// Entries kept so far: the next one's serial. Upstream:
+    /// `prompt_cache.zig:134  serials`.
+    pub(crate) serials: u64,
     /// States kept at most (a family's snapshot slots, one a state).
     pub(crate) most: usize,
     /// Monotonic request generation counter for cadence turn deduplication.
@@ -407,6 +413,7 @@ impl<F: Snapshots> Store<F> {
             hold: false,
             active_rewind_at: 0,
             next_id: 0,
+            serials: 0,
             most: usize::MAX,
             next_request: 0,
             request_gen: 0,
@@ -496,6 +503,11 @@ impl<F: Snapshots> Store<F> {
     ///
     /// Upstream: `prompt_cache_index.zig:20  fn add`.
     pub(crate) fn index_add(&mut self, id: u64) {
+        self.serials += 1;
+        let serial = self.serials;
+        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
+            e.serial = serial; // every entry the store holds is named, never 0
+        }
         let at = self.entry(id).at;
         let i = self.below(at);
         self.by_position.insert(i, id);
@@ -817,6 +829,21 @@ impl<F: Snapshots> Store<F> {
     /// A lookup's entry let go without a resume (the caller declined it).
     ///
     /// Upstream: `prompt_cache.zig:232  release`.
+    /// The live entry `serial` names, borrowed again (None when evicted or
+    /// expired, or for 0). Upstream: `prompt_cache.zig:221  pub fn reborrow`.
+    pub fn reborrow(&mut self, serial: u64) -> Option<u64> {
+        if serial == 0 {
+            return None;
+        }
+        for e in &mut self.entries {
+            if e.serial == serial && !e.expired {
+                e.borrowers += 1;
+                return Some(e.id);
+            }
+        }
+        None
+    }
+
     pub fn release(&mut self, id: u64) {
         let e = self.entry_mut(id);
         e.borrowers = e.borrowers.saturating_sub(1);
@@ -1128,6 +1155,7 @@ impl<F: Snapshots> Store<F> {
         let id = self.next_id;
         self.entries.push(Entry {
             id,
+            serial: 0,
             tokens,
             decode_spans: Vec::new(),
             at,
@@ -1248,6 +1276,7 @@ impl<F: Snapshots> Store<F> {
         let charged = self.family.charged(&saved, at);
         let entry = Entry {
             id,
+            serial: 0,
             tokens: prompt[..n].to_vec(),
             decode_spans: decoded,
             at,

@@ -174,6 +174,7 @@ mod tests {
     fn entry(id: u64, tokens: Vec<u32>, at: u32, img: Vec<u8>) -> crate::prompt_cache::Entry {
         crate::prompt_cache::Entry {
             id,
+            serial: 0,
             tokens,
             decode_spans: Vec::new(),
             at,

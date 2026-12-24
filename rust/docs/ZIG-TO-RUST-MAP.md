@@ -9491,3 +9491,9 @@ Gate: lanes 381 / 0, core 1087 / 0, workspace 3659 / 0, strict all-target clippy
 All five `page_disk_startup_test.zig` walks → `crates/lanes/src/page_disk_startup_test.rs`: regular and symlink identity components (direct or intermediate) refuse startup with `PageDiskDirectory`; restart removes only page-tier temporary files in every identity directory before the cap/read smoke; another startup cannot unlink an active unique writer temporary while the root lock is held; the root-lock APIs link; and the Windows refusal walk is a no-op on Unix. `page_disk_files::mkdir` now refuses arbitrary symlink components while still following the platform temp root's harness link (ADR-095).
 
 Gate: lanes 386 / 0, core 1087 / 0, workspace 3664 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-sixty-second tranche of the synced census -- entry serials and reborrow)
+
+`prompt_cache` gains **`Entry.serial`** and **`Store.serials`** assigned by **`index_add`** for every kept, recalled, or imprint-recovered entry, and **`Store::reborrow`** (returning the live unexpired entry's id after incrementing borrowers, null for 0 or a removed serial; ADR-096). `rows_serial_test.zig`'s walk → `crates/lanes/src/rows_serial_test.rs`: two states read back from disk carry distinct nonzero serials, a reborrow takes exactly the lent one, and evicting it leaves its serial unresolvable while the other entry stays unborrowed.
+
+Gate: lanes 387 / 0, core 1087 / 0, workspace 3665 / 0, strict all-target clippy clean, check clean, doc clean.
