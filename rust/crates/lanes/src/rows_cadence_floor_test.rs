@@ -363,4 +363,125 @@ mod tests {
         assert_eq!(2, h.rows().counts.writes);
         h.close();
     }
+    /// Mirrors `rows_cadence_floor_test.zig:221`.
+    #[test]
+    fn deferred_planned_starts_are_released_on_spill_failed_write_drop_clear_forget_all_and_deinit() {
+        let p = Policy {
+            min_tokens: 512,
+            min_new_tokens: 512,
+            min_turns: 0,
+        };
+        let seq = make_seq(30, 1200);
+        let starts = [0u32, 256, 512, 640, 768, 896, 1024];
+        // 1. Spill promotion succeeds (sync and async): cloned starts must not leak.
+        for sync in [true, false] {
+            let mut h = Harness::open(
+                if sync { "leak-spill-sync" } else { "leak-spill-async" },
+                Spill::Finish,
+                sync,
+                true,
+                Some(p),
+            );
+            h.keep_at(&seq, 1200, 512, &starts);
+            if sync {
+                h.drain_sync();
+            } else {
+                waits::published(&mut h.store).unwrap();
+            }
+            h.keep_at(&seq, 1200, 768, &starts);
+            assert_eq!(1, h.rows().cadence.deferred.len());
+            assert!(!h.rows().cadence.deferred[0].starts.is_empty());
+            h.store.remove(1);
+            if !sync {
+                waits::published(&mut h.store).unwrap();
+            }
+            assert_eq!(0, h.rows().cadence.deferred.len());
+            assert_eq!(2, h.rows().counts.writes);
+            h.close();
+        }
+        // 2. Spill promotion hits failed write: starts must not leak.
+        for sync in [true, false] {
+            let mut h = Harness::open(
+                if sync { "leak-fail-sync" } else { "leak-fail-async" },
+                Spill::Finish,
+                sync,
+                true,
+                Some(p),
+            );
+            h.keep_at(&seq, 1200, 512, &starts);
+            if sync {
+                h.drain_sync();
+            } else {
+                waits::published(&mut h.store).unwrap();
+            }
+            h.keep_at(&seq, 1200, 768, &starts);
+            assert_eq!(1, h.rows().cadence.deferred.len());
+            assert!(!h.rows().cadence.deferred[0].starts.is_empty());
+            h.f.with(|f| f.gathers = Some(0));
+            h.store.remove(1);
+            assert_eq!(0, h.rows().cadence.deferred.len());
+            let r = h.rows();
+            assert!(r.counts.failed > 0 || r.counts.skipped > 0);
+            h.close();
+        }
+        // 3. Failed async worker I/O after staging a promoted deferred entry
+        // on drain: zero leak.
+        {
+            let mut h = Harness::open("leak-drain-iofail", Spill::Off, false, true, Some(p));
+            h.keep_at(&seq, 1200, 512, &starts);
+            waits::published(&mut h.store).unwrap();
+            let gate = fx::Gate::new(fx::Mode::Full, true, true);
+            {
+                let r = h.rows_mut();
+                r.file_io = gate.io();
+                if let Some(w) = &r.worker {
+                    w.set_io(gate.io());
+                }
+            }
+            h.keep_at(&seq, 1200, 768, &starts);
+            assert_eq!(1, h.rows().cadence.deferred.len());
+            assert!(!h.rows().cadence.deferred[0].starts.is_empty());
+            let _ = h.store.rows_drain(waits::deadline());
+            assert_eq!(0, h.rows().cadence.deferred.len());
+            assert_eq!(1, h.rows().counts.failed);
+            h.close();
+        }
+        // 4. Drop (Spill.off eviction), Store.clear (including a borrowed
+        // entry), forgetAll(): zero leak.
+        {
+            let mut h = Harness::open("leak-drop-clear", Spill::Off, true, true, Some(p));
+            h.keep_at(&seq, 1200, 512, &starts);
+            h.drain_sync();
+            h.keep_at(&seq, 1200, 640, &starts);
+            h.keep_at(&seq, 1200, 768, &starts);
+            assert_eq!(2, h.rows().cadence.deferred.len());
+            h.store.remove(1);
+            assert_eq!(1, h.rows().cadence.deferred.len());
+            let _ = h.store.disk.as_mut().unwrap().forget_all();
+            assert_eq!(0, h.rows().cadence.deferred.len());
+            h.keep_at(&seq, 1200, 512, &starts);
+            h.drain_sync();
+            h.keep_at(&seq, 1200, 640, &starts);
+            let borrowed = h.store.entries.last().unwrap().id;
+            h.store.entries.last_mut().unwrap().borrowers += 1;
+            h.store.clear();
+            assert!(h.store.disk.is_none());
+            assert_eq!(1, h.store.entries.len());
+            assert!(h.store.entries[0].expired);
+            h.store.release(borrowed);
+            assert!(h.store.entries.is_empty());
+            h.close();
+        }
+        // 5. deinit() with pending deferred entries: zero leak.
+        {
+            let mut h = Harness::open("leak-deinit", Spill::Off, true, true, Some(p));
+            h.keep_at(&seq, 1200, 512, &starts);
+            h.drain_sync();
+            h.keep_at(&seq, 1200, 768, &starts);
+            assert_eq!(1, h.rows().cadence.deferred.len());
+            let rows = h.store.disk.take().unwrap();
+            drop(rows);
+            h.close();
+        }
+    }
 }

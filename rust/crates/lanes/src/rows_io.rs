@@ -222,7 +222,7 @@ struct Slots {
 /// `Arc<Worker>`, a `Mutex` slot table and a `JoinHandle`).
 pub struct Worker {
     dir: String,
-    io: rows_file::IO,
+    io: Mutex<rows_file::IO>,
     limit: AtomicU64,
     eviction_allowance: u64,
     slots: Mutex<Slots>,
@@ -245,7 +245,7 @@ impl Worker {
     ) -> std::io::Result<Arc<Worker>> {
         let w = Arc::new(Worker {
             dir: dir.to_string(),
-            io,
+            io: Mutex::new(io),
             limit: AtomicU64::new(limit),
             eviction_allowance,
             slots: Mutex::new(Slots {
@@ -270,6 +270,12 @@ impl Worker {
 
     fn lock_slots(&self) -> MutexGuard<'_, Slots> {
         self.slots.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The file IO calling this worker's writes (upstream tests write
+    /// `w.io` directly).
+    pub fn set_io(&self, io: rows_file::IO) {
+        *self.io.lock().unwrap_or_else(|e| e.into_inner()) = io;
     }
 
     /// The staging permit's byte limit (upstream tests write `w.limit`
@@ -704,7 +710,11 @@ impl Worker {
                     .map_err(|_| Error::Io("BadName".to_string()))?;
                 let mut writer = rows_file::Writer::open_unique(&self.dir, stem, ext, j.id)
                     .map_err(io_failure)?;
-                writer.io = self.io.clone();
+                writer.io = self
+                    .io
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
                 let written = (|| -> Result<u64, Error> {
                     let mut off: usize = 0;
                     while off < payload.len() {
@@ -969,7 +979,7 @@ mod tests {
     fn threadless() -> Worker {
         Worker {
             dir: String::new(),
-            io: rows_file::IO::default(),
+            io: Mutex::new(rows_file::IO::default()),
             limit: AtomicU64::new(1 << 20),
             eviction_allowance: 0,
             slots: Mutex::new(Slots {
