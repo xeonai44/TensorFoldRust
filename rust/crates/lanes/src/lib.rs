@@ -120,6 +120,10 @@ mod rows_spill_test;
 #[cfg(test)]
 mod rows_spill_safety_test;
 #[cfg(test)]
+pub(crate) mod rows_scale_fixture;
+#[cfg(test)]
+mod rows_startup_fault_test;
+#[cfg(test)]
 pub(crate) mod rows_test_wait;
 #[cfg(test)]
 mod rows_store_test;
