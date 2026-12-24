@@ -9715,3 +9715,9 @@ Gate: lanes 544 / 0, core 1272 / 0, workspace 4030 / 0, strict all-target clippy
 `dflash_checkpoint.zig` → `crates/core/src/dflash_checkpoint.rs`: `Source` trait/impl for `Checkpoint`, `floating`, `shape` (MAX_RANK/checked bytes), `validate`, `linear`, `Linear::{Dense,Quantized}`, named refusals over ported `dflash_affine`/checkpoint/safetensors; all 7 inline walks ported (packed/mixed scales, dense f16/bf16/f32, shape/format refusals, dtype/truncation, module override, borrowed shared source/used accounting, invalid affine spec/integer scale/rank) (ADR-139).
 
 Gate: lanes 544 / 0, core 1279 / 0, workspace 4037 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-ninety-eighth tranche of the synced census -- original-file snapshots and rollback)
+
+`originals.zig` + `originals_files.zig` → `crates/lanes/src/{originals,originals_files}.rs` (Unix-gated): learnable-name rule, serving/teach lock holds, `keep` hidden snapshot creation/hash preservation/single-link checks/copy-or-clone fallback, `rollback` restore/removal/fact-graph/user-file safety and damage detection, exact refusal text; filesystem helpers use safe syscalls with clone (`clonefile`/`FICLONE`) and SAFETY comments for libc calls. All 17 `originals_test.zig` walks → `originals_test.rs` (sequentially hashed, unique temp dirs); cross-process fork lock test not ported (ADR-138).
+
+Gate: lanes 561 / 0, core 1272 / 0, workspace 4047 / 0, strict all-target clippy clean, check clean, doc clean.
