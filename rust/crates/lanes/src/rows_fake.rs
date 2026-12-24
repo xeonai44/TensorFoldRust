@@ -61,6 +61,9 @@ pub struct Inner {
     /// hook swap); every blank call's position is recorded.
     pub blank_limit: Option<u32>,
     pub blank_calls: Vec<u32>,
+    /// A saved state the family reports as no longer whole (upstream's
+    /// `img.whole` hook swap in the cadence walk).
+    pub stale_saved: Option<usize>,
     /// A family whose states each take one of so many slots (past them, none).
     pub slots: Option<usize>,
     /// Copies out of kept states that succeed before every later one fails.
@@ -90,6 +93,7 @@ impl Default for Inner {
             blanks: 0,
             blank_limit: None,
             blank_calls: Vec::new(),
+            stale_saved: None,
             slots: None,
             gathers: None,
             scatters: None,
@@ -340,6 +344,13 @@ impl Snapshots for Fake {
 }
 
 impl RowsImage for Fake {
+    fn whole(&self, saved: &Saved) -> bool {
+        if let Some(stale) = self.0.borrow().stale_saved {
+            return Fake::saved_ptr(saved) as usize != stale;
+        }
+        true
+    }
+
     fn parts(&mut self, at: u32) -> Result<Vec<Part>, Error> {
         Ok(self.layout(at))
     }
