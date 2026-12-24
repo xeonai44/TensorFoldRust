@@ -1189,3 +1189,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Give the test-only `rows_fake::Fake` two fields on its shared inner: `blank_limit: Option<u32>` (refuse `blank` at or past it with `Error::RowsStage`, which triggers the same bounded fallback) and `blank_calls: Vec<u32>` (record every attempted position). The five upstream `rows_fallback_test.zig` walks are mirrored in `crates/lanes/src/rows_fallback_test.rs`; the size-refusal walk sets `blank_limit` per loop and asserts the two attempted positions and the resulting `plan.from`. Where upstream opens a `Rows` before assigning it to `s.disk` after keeping RAM entries (so keep stages nothing), the port opens `Rows` separately and assigns `store.disk` directly.
 
 **Consequences:** All five fallback walks pass without per-test image tables or unsafe pointers. The fake's new fields default off and do not change any other walk. The cost is that the port's blank refusal is `RowsStage` rather than a free-form `SnapshotSize`; fallback behaviour only keys on the error, not its name.
+
+## ADR-090: The isolation walks run over the rows fake; the pooled-page walk waits on the prompt-cache fake's rows/pool storage
+
+**Context:** `rows_isolation_test.zig` proves three things: a spilled-and-dropped state never resumes another conversation's rows, a retired state's blocks leave before a new conversation takes the directory, and a pooled-page store whose dropped state leaves spare storage that another state reuses never resumes the dropped prefix. The first two use `rows_fake.Fake` with the real rows tier; the third uses `prompt_cache_fake.Fake.pooled()`, whose storage is a spare-page accounting model (`spare()`/`reuses()`/`trim()` over one page) and drives `lookup`/`begin`/`pass` over live tokens.
+
+**Decision:** Port the two row-store walks into `crates/lanes/src/rows_isolation_test.rs`. Leave the pooled-page walk unported until the port's `prompt_cache_fake` gains upstream's pooled storage model (`spare`, `reuses`, `trim`, row image) -- the rows store is not involved in that walk.
+
+**Consequences:** Spill isolation and retired-block reuse are gated now with no production changes. The pooled-page isolation property is tracked as an open gap tied to extending the test fake rather than to rows code.

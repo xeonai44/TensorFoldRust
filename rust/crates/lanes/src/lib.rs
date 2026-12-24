@@ -114,6 +114,8 @@ mod rows_fallback_test;
 #[cfg(test)]
 mod rows_recall_select_test;
 #[cfg(test)]
+mod rows_isolation_test;
+#[cfg(test)]
 pub(crate) mod rows_test_wait;
 #[cfg(test)]
 mod rows_store_test;
