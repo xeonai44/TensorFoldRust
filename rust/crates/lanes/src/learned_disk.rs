@@ -216,11 +216,18 @@ impl Admission {
         Result_::Refused
     }
 
+    /// Give a reservation back without moving the brake: a cancel or a
+    /// missing dependency wrote nothing. Upstream: `release`
+    /// (learned_disk.zig:90).
+    pub fn release(&mut self, bytes: u64) {
+        debug_assert!(self.reserved >= bytes);
+        self.reserved -= bytes;
+    }
+
     /// A reserved write finished; success clears the backoff, a failure
     /// grows it. Upstream: `finish` (learned_disk.zig:94).
     pub fn finish(&mut self, dir: &str, bytes: u64, success: bool) {
-        debug_assert!(self.reserved >= bytes);
-        self.reserved -= bytes;
+        self.release(bytes);
         if success {
             self.failures = 0;
             self.retry_at = 0;
