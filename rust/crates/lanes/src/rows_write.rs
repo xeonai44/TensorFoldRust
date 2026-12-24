@@ -53,6 +53,48 @@ impl Failures {
     }
 }
 
+
+use crate::rows_store::Rows;
+use tensorfold_core::rows_chain as chain_rows;
+
+/// Invalidate old completions before an unlink or a change of model
+/// generation.
+///
+/// Upstream: `rows_write.zig:169  pub fn fence`.
+pub fn fence(r: &mut Rows) {
+    crate::rows_slice::abandon(r, "Cancelled");
+    if let Some(w) = &r.worker {
+        w.fence();
+    }
+}
+
+/// Whether a job under way names the block of stem `n` (collection keeps it
+/// while its state is written).
+///
+/// Upstream: `rows_write.zig:140  pub fn wanted`.
+pub fn wanted(r: &Rows, n: chain_rows::Stem) -> bool {
+    if r.sync_writes {
+        return r
+            .job
+            .as_ref()
+            .is_some_and(|j| j.wants.iter().any(|w| chain_rows::stem(w.name) == n));
+    }
+    r.worker.as_ref().is_some_and(|w| w.wanted(n))
+}
+
+/// A line on the engine's log; the lanes tests hear it through the core
+/// sink (upstream `prompt_cache.zig`'s `note`).
+pub(crate) fn note(args: std::fmt::Arguments<'_>) {
+    #[cfg(test)]
+    {
+        tensorfold_core::prompt_cache_note::hear(args);
+    }
+    #[cfg(not(test))]
+    {
+        tensorfold_core::prompt_cache_note::note(args);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

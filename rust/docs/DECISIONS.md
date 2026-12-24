@@ -1117,3 +1117,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** `rows_store` declares `RowsImage` (parts, gather, blank, optional blank_bytes, scatter, defaulted transient/whole) and `prompt_cache::Snapshots` gains a defaulted `rows_image(&mut self) -> Option<&mut dyn RowsImage>` returning None for families without a rows layout. `Rows` methods that touch images take `family: &mut F` and use that hook; `blank_bytes` falls back to `Snapshots::bytes(at)` when the hook has no answer, and `Rows::init` refuses `RowsUnsupported` when the hook is absent.
 
 **Consequences:** No raw family pointer and no cloned vtable lives in `Rows`; families opt in by implementing `RowsImage` and returning `Some(self)` (the test fake does), and every existing `Snapshots` impl keeps compiling by default. The cost is a family parameter on the image-touching methods, absorbed by the store's call sites when the write paths land.
+
+## ADR-081: Rows logs go through a lanes note seam so crate tests hear them
+
+**Context:** `prompt_cache_note::note` branches on `cfg!(test)` compiled in `tensorfold-core`. A test in `tensorfold-lanes` compiles core as a normal dependency, so core's `note` always takes the stderr branch and its thread-local sink is never fed; the earlier divergence note test worked by calling `hear` directly. The rows modules' `Dropped`/expiry lines need the same testable sink.
+
+**Decision:** `crate::rows_write::note` wraps the log: under `cfg!(test)` in lanes it calls `tensorfold_core::prompt_cache_note::hear`, and in normal builds it delegates to core's `note`. The rows modules call that wrapper (their upstream parent is `prompt_cache.zig`'s `note`). Tests install the core thread-local sink as before.
+
+**Consequences:** Rows log lines are quiet and assertable in lanes' walks, matching the rest of the cache's logs, while release builds still print through the core's stderr line. No production code path depends on the wrapper's test branch.
