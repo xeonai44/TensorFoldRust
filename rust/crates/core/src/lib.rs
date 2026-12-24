@@ -106,6 +106,7 @@ pub mod gguf_test_fixture;
 pub mod gguf_value;
 pub mod gguf_views;
 pub mod glp_container;
+pub mod glp;
 pub mod freeset;
 pub mod gpu_memory;
 pub mod handover_copy;

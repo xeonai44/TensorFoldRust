@@ -7,8 +7,10 @@
 //! them.
 
 use crate::event::{Event, Reason};
+use crate::image::{ImageInfo, ImageRequest, ImageSubmitError};
 use crate::learn::{LearnError, LearnRequest, LearnSink};
 use crate::request::Request;
+use crate::video::{VideoInfo, VideoRequest, VideoSubmitError};
 use crate::Id;
 
 /// What the engine serves, fixed once it has loaded.
@@ -28,6 +30,12 @@ pub struct Info {
     pub structures: bool,
     /// Requests may ask for `logprobs` (the engine's lanes give the target's rows).
     pub logprobs: bool,
+    /// The engine serves one picture a request through `submit_image`; None: no image
+    /// capability. Upstream: `engine_api.zig:136  image: ?ImageInfo = null`.
+    pub image: Option<ImageInfo>,
+    /// The engine serves one clip a request through `submit_video`; None: no video
+    /// capability. Upstream: `engine_api.zig:138  video: ?VideoInfo = null`.
+    pub video: Option<VideoInfo>,
     /// Prompt rows a prefill chunk at most, for the server's chunk starts (0: the engine
     /// cuts prompts itself).
     pub prefill_step: u32,
@@ -62,6 +70,8 @@ impl Default for Info {
             loop_guard: false,
             structures: false,
             logprobs: false,
+            image: None,
+            video: None,
             prefill_step: 0,
             prompt_cache: false,
             startup: String::new(),
@@ -204,6 +214,92 @@ pub trait Engine: Send + Sync {
     /// Queue `request` for the family's learner; stays valid until `done`.
     fn learn(&self, _request: &LearnRequest, _sink: &mut dyn LearnSink) -> Result<(), LearnError> {
         Err(LearnError::Unsupported)
+    }
+
+    /// Whether this engine provides the image entry (`submit_image_hook`); upstream's
+    /// `vtable.submit_image != null`. Default false.
+    fn serves_image(&self) -> bool {
+        false
+    }
+
+    /// The image hook; `Unsupported` when the engine serves no picture.
+    ///
+    /// Upstream: `engine_api.zig:312  vtable.submit_image` (the optional slot).
+    fn submit_image_hook(
+        &self,
+        _id: Id,
+        _request: &mut ImageRequest<'_>,
+        _sink: &mut dyn EventSink,
+    ) -> Result<(), ImageSubmitError> {
+        Err(ImageSubmitError::Unsupported)
+    }
+
+    /// The image entry, or `Unsupported` when this engine serves no picture.
+    ///
+    /// Upstream: `engine_api.zig:372  pub fn submitImage`.
+    fn submit_image(
+        &self,
+        id: Id,
+        request: &mut ImageRequest<'_>,
+        sink: &mut dyn EventSink,
+    ) -> Result<(), ImageSubmitError> {
+        if !self.serves_image() {
+            return Err(ImageSubmitError::Unsupported);
+        }
+        self.submit_image_hook(id, request, sink)
+    }
+
+    /// Whether this engine provides the video entry (`submit_video_hook`); upstream's
+    /// `vtable.submit_video != null`. Default false.
+    fn serves_video(&self) -> bool {
+        false
+    }
+
+    /// The video hook; `Unsupported` when the engine serves no video.
+    ///
+    /// Upstream: `engine_api.zig:314  vtable.submit_video` (the optional slot).
+    fn submit_video_hook(
+        &self,
+        _id: Id,
+        _request: &mut VideoRequest<'_>,
+        _sink: &mut dyn EventSink,
+    ) -> Result<(), VideoSubmitError> {
+        Err(VideoSubmitError::Unsupported)
+    }
+
+    /// The video hook with the engine's stated bounds enforced, or `Unsupported` when it
+    /// serves no usable video.
+    ///
+    /// Upstream: `engine_api.zig:377  pub fn submitVideo`.
+    fn submit_video(
+        &self,
+        id: Id,
+        request: &mut VideoRequest<'_>,
+        sink: &mut dyn EventSink,
+    ) -> Result<(), VideoSubmitError> {
+        if !self.serves_video() {
+            return Err(VideoSubmitError::Unsupported);
+        }
+        let bounds = self
+            .advertised_info()
+            .video
+            .ok_or(VideoSubmitError::Unsupported)?;
+        bounds
+            .admit(request)
+            .map_err(|_| VideoSubmitError::InvalidRequest)?;
+        self.submit_video_hook(id, request, sink)
+    }
+
+    /// `info()` as the server sees it: a video advertisement is real only for a serving
+    /// engine with usable bounds.
+    ///
+    /// Upstream: `engine_api.zig:345  pub fn info` (the filter on `out.video`).
+    fn advertised_info(&self) -> Info {
+        let mut out = self.info();
+        if let Some(video) = out.video {
+            out.video = video.advertised(self.serves_video());
+        }
+        out
     }
 }
 

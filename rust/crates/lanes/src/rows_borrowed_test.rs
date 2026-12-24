@@ -80,7 +80,7 @@ mod tests {
                 let next = if oversized { fixture::prompt(76) } else { tokens };
                 let heard = Rc::new(RefCell::new(Heard::default()));
                 SINK.with(|s| *s.borrow_mut() = Some(heard.clone()));
-                let releaser = release_after(hold.clone(), 300);
+                let releaser = release_after(hold.clone(), 2000);
                 x.keep(&next, 1000);
                 releaser.join().unwrap();
                 SINK.with(|s| *s.borrow_mut() = None);
@@ -214,7 +214,7 @@ mod tests {
         x.store.remove(0); // A leaves RAM; its write in flight will fail after release
         let heard = Rc::new(RefCell::new(Heard::default()));
         SINK.with(|s| *s.borrow_mut() = Some(heard.clone()));
-        let releaser = release_after(hold.clone(), 300);
+        let releaser = release_after(hold.clone(), 2000);
         x.keep(&tokens, 1000);
         releaser.join().unwrap();
         SINK.with(|s| *s.borrow_mut() = None);
