@@ -924,10 +924,13 @@ impl<F: Snapshots> Store<F> {
         if let Some(mut d) = self.disk.take() {
             crate::rows_write::stop(&mut d, crate::rows_io::now_ns());
         }
-        while !self.entries.is_empty() {
-            self.remove(self.entries.len() - 1);
+        for e in &mut self.entries {
+            e.expired = true;
+            e.removed_as = crate::prompt_cache_miss::Reason::Cleared;
         }
+        self.collect_expired();
         self.shared_keys.clear();
+        self.imprint = None;
         self.active_rewind_at = 0;
         self.request_gen = 0;
     }

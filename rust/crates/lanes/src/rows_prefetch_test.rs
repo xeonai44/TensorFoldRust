@@ -11,8 +11,10 @@ mod tests {
 
     use crate::prompt_cache::{Rules, Store};
     use crate::rows_fake::{Fake, fresh};
+    use crate::rows_async_fixture::Gate as SeedGate;
     use crate::rows_io::{nap, now_ns};
     use crate::rows_prefetch::{self, Limits, Phase, Prefetch, Read};
+    use crate::rows_slice::IDLE_SLICE_NS;
     use crate::rows_store::{self, Error, Options, Rows, Spill};
     use tensorfold_core::rows_chain;
     use tensorfold_core::rows_file::{self, Kind};
@@ -552,6 +554,36 @@ mod tests {
         let c = f.snapshot().counts;
         assert_eq!(1, c.made);
         assert_eq!(1, c.freed);
+        x.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// Mirrors `rows_prefetch_test.zig:173`.
+    #[test]
+    fn an_unfinished_async_seed_has_no_state_or_reader_after_reopen() {
+        let dir = root("seed-late");
+        let turn1 = prompt(1, 1500);
+        let mut next = turn1[..1401].to_vec();
+        next.extend_from_slice(&[9, 8, 7, 6]);
+        {
+            let mut x = Server::open(&dir);
+            let gate = SeedGate::default();
+            let _ = x.request(&turn1, 1400);
+            x.store.disk.as_mut().unwrap().file_io = gate.io();
+            assert!(x.store.rows_step(IDLE_SLICE_NS));
+            SeedGate::wait(&gate.entered).unwrap();
+            let left = x.store.rows_drain(now_ns() + 20_000_000);
+            gate.release.store(true, Ordering::Release);
+            SeedGate::wait(&gate.left).unwrap();
+            assert_eq!(1, left);
+            x.close();
+        }
+        let mut x = Server::open(&dir);
+        let f = {
+            let r = x.store.disk.as_mut().unwrap();
+            rows_prefetch::make(r, Limits::default()).expect("a prefetcher")
+        };
+        assert!(x.start(&f, &next).is_none());
+        assert!(!f.has_thread());
         x.close();
         let _ = std::fs::remove_dir_all(&dir);
     }

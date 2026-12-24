@@ -412,6 +412,9 @@ pub fn abort(r: &mut Rows, j: &mut Job) {
 ///
 /// Upstream: `rows_write.zig:175  pub fn stop`.
 pub fn stop(r: &mut Rows, deadline: i128) {
+    if let Some(f) = &r.fetch {
+        f.stop_at(deadline);
+    }
     if r.stopped {
         return;
     }
