@@ -9721,3 +9721,9 @@ Gate: lanes 544 / 0, core 1279 / 0, workspace 4037 / 0, strict all-target clippy
 `originals.zig` + `originals_files.zig` → `crates/lanes/src/{originals,originals_files}.rs` (Unix-gated): learnable-name rule, serving/teach lock holds, `keep` hidden snapshot creation/hash preservation/single-link checks/copy-or-clone fallback, `rollback` restore/removal/fact-graph/user-file safety and damage detection, exact refusal text; filesystem helpers use safe syscalls with clone (`clonefile`/`FICLONE`) and SAFETY comments for libc calls. All 17 `originals_test.zig` walks → `originals_test.rs` (sequentially hashed, unique temp dirs); cross-process fork lock test not ported (ADR-138).
 
 Gate: lanes 561 / 0, core 1272 / 0, workspace 4047 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundredth tranche of the synced census -- CLI pipeline admission and the full LoRA merge/quantizer)
+
+CLI `info`/`models`/`pull` now consult `pipeline_registry` (hub file-list admission without config.json, MOSS-Image/video reporting, cached pipeline listing with schema-1 JSON, refs/main fallback accepting model_index.json) and port all 6 `pipeline_admission_test.zig` walks into `pipeline_admission_test.rs` (ADR-140). Core `affine4_host` gains MLX group quantization; `lora_quant.rs` and `lora_merge.rs` are completed (owned Quant buffers/views, quantize/agreement/to_f32, parse_adapter_key, delta_row, merge_dense/recompute/fold_shipped/refold/off_grid, FP64 error reports/measure/rms sanity, named refusals) with all 6 + 10 `lora_quant_test`/`lora_merge_test` walks ported (ADR-141).
+
+Gate: lanes 561 / 0, core 1293 / 0, workspace 4074 / 0, strict all-target clippy clean, check clean, doc clean.

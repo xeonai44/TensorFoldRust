@@ -158,6 +158,7 @@ pub fn convert_factor(
     lora_quant::to_f32(t.dtype, t.data, out).map_err(|e| match e {
         lora_quant::Error::UnsupportedDType => Error::UnsupportedAdapterDType,
         lora_quant::Error::BadLength => Error::MismatchedTensorShape,
+        lora_quant::Error::BadGroup => Error::MismatchedTensorShape,
     })?;
     for value in out.iter() {
         if !value.is_finite() {

@@ -56,6 +56,49 @@ pub fn quantize(values: &[f32], words: &mut [u32], scales: &mut [u16], biases: &
     }
 }
 
+/// MLX's affine 4-bit quantizer, groups of `gs`; the first group with a
+/// non-finite range, scale or bias, else `None`. Upstream:
+/// `affine4_host.zig:41  pub fn quantizeMlx`.
+pub fn quantize_mlx<const GS: usize>(
+    values: &[f32],
+    words: &mut [u32],
+    scales: &mut [u16],
+    biases: &mut [u16],
+) -> Option<usize> {
+    words.fill(0);
+    for g in 0..values.len() / GS {
+        let v = &values[g * GS..g * GS + GS];
+        if v.iter().any(|x| !x.is_finite()) {
+            return Some(g);
+        }
+        let lo = v.iter().copied().fold(f32::INFINITY, f32::min);
+        let hi = v.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let step = ((hi - lo) / 15.0).max(1e-7);
+        if !step.is_finite() {
+            return Some(g);
+        }
+        let low_edge = lo.abs() > hi.abs();
+        let signed = if low_edge { step } else { -step };
+        let edge = if low_edge { lo } else { hi };
+        let q0 = (edge / signed).round();
+        let s: f32 = if q0 == 0.0 { signed } else { edge / q0 };
+        let b: f32 = if q0 == 0.0 { 0.0 } else { edge };
+        if !s.is_finite() || s == 0.0 || !b.is_finite() {
+            return Some(g);
+        }
+        scales[g] = bf16_of(s);
+        biases[g] = bf16_of(b);
+        if !f32_of(scales[g]).is_finite() || !f32_of(biases[g]).is_finite() {
+            return Some(g);
+        }
+        for (i, x) in v.iter().copied().enumerate() {
+            let q = ((x - b) / s).round().clamp(0.0, 15.0) as u32;
+            words[(g * GS + i) / 8] |= q << (4 * ((g * GS + i) % 8));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
