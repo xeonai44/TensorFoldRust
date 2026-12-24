@@ -1020,7 +1020,7 @@ impl std::fmt::Display for GroupsError {
 impl std::error::Error for GroupsError {}
 
 /// The core page contract as the tree's page trait.
-struct PagesAdapter<'a>(&'a mut dyn tensorfold_core::prompt_radix::Pages);
+pub(crate) struct PagesAdapter<'a>(pub(crate) &'a mut dyn tensorfold_core::prompt_radix::Pages);
 
 impl Pages for PagesAdapter<'_> {
     fn bytes(&self) -> u64 {
@@ -1139,6 +1139,14 @@ impl RadixTree {
 }
 
 impl Radix for RadixTree {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
     fn page(&self) -> usize {
         self.tree.page
     }

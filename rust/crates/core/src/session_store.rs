@@ -263,6 +263,24 @@ pub struct Limits {
     pub snaps: usize,
 }
 
+/// The exact page tier below a paged radix store.
+///
+/// Upstream: `prompt_radix.zig:122  disk: ?*prompt_page_disk.Tier` (the port's
+/// tree lives in `tensorfold-lanes`, so the store names only the hooks it
+/// calls into; ADR-074).
+pub trait PageDisk {
+    /// A native adapter hydrates before entering the store's prompt path.
+    fn external_restore(&self) -> bool;
+    /// Restores the longest checked cut for `q` into the tree.
+    fn restore(&self, store: &mut Store<'_>, q: &Query<'_>);
+    /// A kept page-edge state may be staged for write-behind.
+    fn kept(&self, store: &mut Store<'_>, q: &Query<'_>, node: u32);
+    /// Memory pressure abandons pinned staging (upstream `Tier::pressure`).
+    fn pressure(&self, store: &mut Store<'_>);
+    /// Closes the tier (upstream `Tier::close`).
+    fn close(&self, store: &mut Store<'_>);
+}
+
 /// The prompt-session store: RAM entries and their NVMe park.
 ///
 /// Upstream: `store.zig:94  pub const Store` (the disk, runner and pending
@@ -309,6 +327,9 @@ pub struct Store<'a> {
     /// The tokens of recently planned shared cuts, hashed (at most
     /// `SHARED_KEYS`).
     pub shared_keys: Vec<u64>,
+    /// The exact page tier attached below the radix tree, when one is
+    /// (upstream `prompt_radix.zig:122  disk`).
+    pub page_disk: Option<std::rc::Rc<dyn PageDisk>>,
 }
 
 impl<'a> Store<'a> {
@@ -341,6 +362,7 @@ impl<'a> Store<'a> {
             tree: None,
             radix_pages: None,
             shared_keys: Vec::new(),
+            page_disk: None,
         }
     }
 
@@ -363,6 +385,9 @@ impl<'a> Store<'a> {
     ///
     /// Upstream: `prompt_radix.zig:206  pub fn deinit`.
     pub fn deinit(&mut self) {
+        if let Some(d) = self.page_disk.take() {
+            d.close(self);
+        }
         if let Some(mut t) = self.tree.take() {
             let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
             t.deinit(at.get());
@@ -1335,7 +1360,11 @@ impl<'a> Store<'a> {
             ));
             return Ok(Plan::default());
         }
-        // the tier's restore before a lookup waits on prompt_page_disk.zig
+        if let Some(d) = self.page_disk.clone()
+            && !d.external_restore()
+        {
+            d.restore(self, q);
+        }
         if self.page_only {
             return self.begin_pages(q, history_len, shared, owner, adopt);
         }
@@ -1519,7 +1548,11 @@ impl<'a> Store<'a> {
     ///
     /// Upstream: `prompt_radix.zig:568  pub fn reclaim`.
     pub fn reclaim(&mut self, want: usize) -> bool {
-        // the tier's pressure waits on prompt_page_disk.zig
+        if self.available_pages() < want
+            && let Some(d) = self.page_disk.clone()
+        {
+            d.pressure(self);
+        }
         let parts = self.tree.as_ref().is_some_and(|t| t.prefix_group() > 0) || self.tails;
         if parts {
             loop {
@@ -1932,6 +1965,9 @@ impl<'a> Store<'a> {
                 .insert(q.key_of(tokens.len()), &mine[..whole], path, at.get())
         };
         if !entry_kept {
+            if let Some(d) = self.page_disk.clone() {
+                d.kept(self, q, node);
+            }
             self.tree.as_mut().unwrap().note_kept();
             return Kept { held: r == 0, shared: whole };
         }
@@ -1954,7 +1990,14 @@ impl<'a> Store<'a> {
             self.tree.as_mut().unwrap().keep_state(state, at.get())
         };
         match out {
-            Ok(()) => Kept { held: true, shared: whole },
+            Ok(()) => {
+                if !tailed
+                    && let Some(d) = self.page_disk.clone()
+                {
+                    d.kept(self, q, node);
+                }
+                Kept { held: true, shared: whole }
+            }
             Err(e) => self.fail(at, e, whole),
         }
     }
@@ -2061,13 +2104,13 @@ fn book_pages<'a>(pool: &'a mut crate::session_pool::Pool<'_>) -> prompt_radix::
 
 /// The pages a radix-side call drives: the family's KV pool when installed,
 /// else the store's own pool book.
-enum PagesAt<'a> {
+pub enum PagesAt<'a> {
     Book(prompt_radix::BookPages<'a>),
     External(&'a mut (dyn prompt_radix::Pages + 'a)),
 }
 
 impl PagesAt<'_> {
-    fn get(&mut self) -> &mut dyn prompt_radix::Pages {
+    pub fn get(&mut self) -> &mut dyn prompt_radix::Pages {
         match self {
             PagesAt::Book(b) => b,
             PagesAt::External(e) => *e,
@@ -2075,7 +2118,7 @@ impl PagesAt<'_> {
     }
 }
 
-fn pages_at<'a>(
+pub fn pages_at<'a>(
     external: &'a mut Option<Box<dyn prompt_radix::Pages>>,
     pool: &'a mut crate::session_pool::Pool<'_>,
 ) -> PagesAt<'a> {

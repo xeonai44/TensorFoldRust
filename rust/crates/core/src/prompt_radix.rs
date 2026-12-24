@@ -289,6 +289,11 @@ pub trait Pages {
     fn available(&self) -> usize;
     /// `out.len` free pages the store holds itself; false: none.
     fn hold(&mut self, out: &mut [u32]) -> bool;
+    /// Whether this owner has a free-page hold of its own (upstream's non-null
+    /// `hold` vtable slot). Default: none, like the session pool's book.
+    fn holdable(&self) -> bool {
+        false
+    }
 }
 
 /// The core KV pool is the tree's page owner.
@@ -312,6 +317,9 @@ impl Pages for kv_pool::Pool {
     }
     fn hold(&mut self, out: &mut [u32]) -> bool {
         kv_pool::Pool::hold(self, out)
+    }
+    fn holdable(&self) -> bool {
+        true
     }
 }
 
@@ -374,6 +382,9 @@ impl Pages for SharedPool {
     }
     fn hold(&mut self, out: &mut [u32]) -> bool {
         self.0.borrow_mut().hold(out)
+    }
+    fn holdable(&self) -> bool {
+        true
     }
 }
 
@@ -457,6 +468,12 @@ impl std::error::Error for RadixError {}
 /// The tree's surface the session store drives (ADR-074): exactly what its
 /// keep and limits call.
 pub trait Radix {
+    /// The concrete tree, for the page-disk tier's checked import/export
+    /// (upstream's `s.tree` accesses in `prompt_page_disk.zig`). A safe seam:
+    /// only the lanes tree implements this contract today.
+    fn as_any(&self) -> &dyn std::any::Any;
+    /// The concrete tree, mutable.
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
     /// Tokens a page holds.
     fn page(&self) -> usize;
     /// Prefix groups: page ids a logical page.
