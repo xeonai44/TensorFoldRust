@@ -2037,6 +2037,7 @@ dependencies = [
  "bumpalo",
  "criterion",
  "libc",
+ "serde_json",
  "sha2",
  "tensorfold-core",
  "tensorfold-engine",

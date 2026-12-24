@@ -76,6 +76,12 @@ pub mod grammar;
 pub mod plan_lanes;
 pub mod learned_dirs;
 pub mod learned_disk;
+#[cfg(unix)]
+pub mod originals;
+#[cfg(unix)]
+pub mod originals_files;
+#[cfg(all(unix, test))]
+mod originals_test;
 pub mod learned_plan;
 pub mod page_disk_files;
 pub mod page_disk_worker;

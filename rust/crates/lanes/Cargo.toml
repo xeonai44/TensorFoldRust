@@ -10,6 +10,7 @@ rust-version.workspace = true
 tensorfold-core = { path = "../core" }
 tensorfold-engine = { path = "../engine" }
 bumpalo = "3"
+serde_json.workspace = true
 # std.hash.Wyhash's own algorithm (Zig's Wyhash is the wyhash final v4
 # reference; the keys the learned states are filed under must match
 # upstream's byte for byte, files the two servers share)
