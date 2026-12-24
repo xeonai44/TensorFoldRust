@@ -42,11 +42,22 @@ pub fn read<F: Snapshots>(
     let result = (|| -> Result<(), Error> {
         if let Some(a) = &ahead {
             for p in &plan.pieces {
-                a.with_payload(*p, |payload| -> Result<(), Error> {
-                    scatter(family, &saved, plan.ranges_of(*p), payload)?;
+                let ext = rows_prefetch::ext(p.kind);
+                // The read's payload lock is held only for the copy, never
+                // across `bad` (which forgets the read in the prefetcher).
+                let scattered = a.with_payload(*p, |payload| {
+                    scatter_raw(family, &saved, plan.ranges_of(*p), payload)
+                });
+                if let Err(err) = scattered {
+                    return Err(if refused(&err) {
+                        bad(r, family, p.name, ext, err)
+                    } else {
+                        err
+                    });
+                }
+                a.with_payload(*p, |payload| {
                     r.read_cache.remember(p.name, p.kind, payload);
-                    Ok(())
-                })?;
+                });
             }
             bytes = a.disk();
             ns = a.ns();
@@ -106,17 +117,11 @@ fn one<F: Snapshots>(
     saved: &Saved,
 ) -> Result<u64, Error> {
     let n = rows_image::total(ranges);
-    if let Some(cached_len) = r.read_cache.get(name, kind).map(|c| c.len()) {
-        if cached_len != n as usize {
+    if let Some(cached) = r.read_cache.get(name, kind).map(|c| c.to_vec()) {
+        if cached.len() != n as usize {
             return Err(bad(r, family, name, ext, Error::RowsRead));
         }
-        let scattered = {
-            let cached = r.read_cache.get(name, kind).expect("cached");
-            scatter(family, saved, ranges, cached)
-        };
-        if let Err(err) = scattered {
-            return Err(bad(r, family, name, ext, err));
-        }
+        scatter(r, family, name, ext, saved, ranges, &cached)?;
         r.read_cache.enforce();
         return Ok(0);
     }
@@ -137,18 +142,37 @@ fn one<F: Snapshots>(
     let res = (|| -> Result<u64, Error> {
         let got = match o.payload(&mut stage) {
             Ok(g) => g,
-            Err(e) => return Err(Error::from(e)),
+            Err(e) => return Err(bad(r, family, name, ext, Error::from(e))),
         };
-        scatter(family, saved, ranges, got)?;
+        scatter(r, family, name, ext, saved, ranges, got)?;
         r.read_cache.remember(name, kind, got);
         Ok(o.trailer.payload + o.trailer.meta
             + std::mem::size_of::<rows_file::Trailer>() as u64)
     })();
     r.stage = stage;
-    res.map_err(|e| bad(r, family, name, ext, e))
+    res
 }
 
-fn scatter<F: Snapshots>(
+/// Whether a family refused what a file holds (words that differ, of another
+/// world or layout; a size or range unfit).
+///
+/// Upstream: `rows_read.zig:64  fn refused`.
+fn refused(err: &Error) -> bool {
+    matches!(
+        err,
+        Error::SnapshotSize
+            | Error::BadKeptRange
+            | Error::DiskWords
+            | Error::KeptWordsDiffer
+            | Error::DiskWorld
+            | Error::DiskLayout
+    )
+}
+
+/// A file's payload copied into `ranges` of `saved`; a refusal of its words
+/// is a failed check of the file, any other scatter failure is a latent link
+/// failure the caller keeps the state for.
+fn scatter_raw<F: Snapshots>(
     family: &mut F,
     saved: &Saved,
     ranges: &[Range],
@@ -158,6 +182,22 @@ fn scatter<F: Snapshots>(
         return Err(Error::RowsUnsupported);
     };
     h.scatter(saved, ranges, input)
+}
+
+fn scatter<F: Snapshots>(
+    r: &mut Rows,
+    family: &mut F,
+    name: Name,
+    ext: &str,
+    saved: &Saved,
+    ranges: &[Range],
+    input: &[u8],
+) -> Result<(), Error> {
+    match scatter_raw(family, saved, ranges, input) {
+        Ok(()) => Ok(()),
+        Err(err) if refused(&err) => Err(bad(r, family, name, ext, err)),
+        Err(err) => Err(err),
+    }
 }
 
 /// A file that failed its checks deleted, with every state that names it; the
@@ -196,6 +236,9 @@ fn bad<F: Snapshots>(
         if !names {
             i += 1;
             continue;
+        }
+        if let Some(f) = &r.fetch {
+            f.forget(r.states[i].name);
         }
         r.remove(family, i);
     }
