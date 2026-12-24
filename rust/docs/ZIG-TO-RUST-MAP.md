@@ -9551,3 +9551,9 @@ Gate: lanes 409 / 0, core 1087 / 0, workspace 3687 / 0, strict all-target clippy
 Four of `rows_prefetch_test.zig`'s walks → `crates/lanes/src/rows_prefetch_test.rs` (ADR-105): a state read ahead restores equal to a synchronous read and a fresh pass after every file is deleted at admission (one read, unchanged disk bytes, used count one); two queued restores sharing immutable blocks read only the unshared bytes on the second restore and restore equal; a garbled block makes the read-ahead fail and the synchronous fallback forget the state (`failed` one, no best state); and the `TENSORFOLD_RESTORE_PREFETCH*` limits parser matches upstream (defaults on malformed, whole numbers otherwise). Reader-injection/cancellation/late/joining/bounds walks wait on the prefetch reader/limits/thread test seams.
 
 Gate: lanes 413 / 0, core 1087 / 0, workspace 3691 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-seventy-second tranche of the synced census -- the prefetch seams and remaining walks)
+
+`rows_prefetch` gains mutexed **`limits`** with `set_limits`, a **`TestReader`** hook with `set_reader`, and `has_thread` (ADR-106). Nine of `rows_prefetch_test.zig`'s ten walks are now mirrored in `crates/lanes/src/rows_prefetch_test.rs` (ten Rust tests, splitting the failure walk): seed-not-written reporting, cancellation before/during/after freeing each read once, failed-reader fallback, two requests reading one state once, a late read timing out once and falling back, bounds/zero-reads stopping the thread, plus the earlier equality/shared-block/garbled/limits walks. The unfinished async seed walk still waits on the file-IO Gate seam.
+
+Gate: lanes 419 / 0, core 1087 / 0, workspace 3697 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -330,8 +330,12 @@ struct PState {
 /// The prefetcher: bounded read-ahead on a thread, checked into host memory.
 ///
 /// Upstream: `rows_prefetch.zig:137  pub const Prefetch`.
+/// A test's reader in place of `read_files` (upstream's `f.reader` slot).
+pub type TestReader = fn(&Prefetch, &Read) -> Result<(Vec<u8>, u64), Error>;
+
 pub struct Prefetch {
-    limits: Limits,
+    limits: std::sync::Mutex<Limits>,
+    reader: std::sync::Mutex<Option<TestReader>>,
     dir: String,
     block: u32,
     state: std::sync::Mutex<PState>,
@@ -346,11 +350,36 @@ impl Prefetch {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn current_limits(&self) -> Limits {
+        *self.limits.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The test seam for upstream's `f.limits = ...` write.
+    pub fn set_limits(&self, limits: Limits) {
+        *self.limits.lock().unwrap_or_else(|e| e.into_inner()) = limits;
+    }
+
+    /// The test seam for upstream's `f.reader = ...` injection.
+    pub fn set_reader(
+        &self,
+        reader: Option<TestReader>,
+    ) {
+        *self.reader.lock().unwrap_or_else(|e| e.into_inner()) = reader;
+    }
+
+    /// Whether the I/O thread is running (upstream's `f.thread != null`).
+    pub fn has_thread(&self) -> bool {
+        self.thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
     /// Whether reads may start (reads above 0).
     ///
     /// Upstream: `rows_prefetch.zig:159  pub fn on`.
     pub fn on(&self) -> bool {
-        self.limits.reads > 0
+        self.current_limits().reads > 0
     }
 
     /// Counters, held reads and their bytes.
@@ -390,7 +419,8 @@ impl Prefetch {
         if Self::find(&st, sname).is_some() {
             return Some(sname);
         }
-        if st.held_reads >= self.limits.reads {
+        let limits = self.current_limits();
+        if st.held_reads >= limits.reads {
             return None;
         }
         let plan = match Plan::of(r, family, &r.states[i]) {
@@ -408,7 +438,7 @@ impl Prefetch {
             return None;
         }
         let now = crate::rows_io::now_ns();
-        if plan.bytes > self.limits.bytes.saturating_sub(st.held_bytes) {
+        if plan.bytes > limits.bytes.saturating_sub(st.held_bytes) {
             return None;
         }
         if !self.spawn() {
@@ -484,7 +514,7 @@ impl Prefetch {
             return false;
         }
         let now = crate::rows_io::now_ns();
-        if now - since.unwrap_or(rd.since) < self.limits.wait_ns {
+        if now - since.unwrap_or(rd.since) < self.current_limits().wait_ns {
             return true;
         }
         if !inner.late {
@@ -726,7 +756,11 @@ fn run(f: Arc<Prefetch>) {
         rd.lock().phase = Phase::Reading;
         drop(st);
         let t0 = crate::rows_io::now_ns();
-        let res = f.read_files(&rd);
+        let test_reader = *f.reader.lock().unwrap_or_else(|e| e.into_inner());
+        let res = match test_reader {
+            Some(read) => read(&f, &rd),
+            None => f.read_files(&rd),
+        };
         let ns = crate::rows_io::now_ns() - t0;
         st = f.lock();
         {
@@ -792,7 +826,8 @@ pub fn ensure(
 /// Upstream: `rows_prefetch.zig:425  pub fn make`.
 pub fn make(r: &mut Rows, limits: Limits) -> Option<Arc<Prefetch>> {
     let f = Arc::new(Prefetch {
-        limits,
+        limits: std::sync::Mutex::new(limits),
+        reader: std::sync::Mutex::new(None),
         dir: r.dir.clone(),
         block: r.keying.block,
         state: std::sync::Mutex::new(PState {
@@ -945,7 +980,8 @@ mod thread_tests {
             off: 0,
         };
         let f = Arc::new(Prefetch {
-            limits: Limits::default(),
+            limits: std::sync::Mutex::new(Limits::default()),
+            reader: std::sync::Mutex::new(None),
             dir: String::new(),
             block: 512,
             state: std::sync::Mutex::new(PState {
