@@ -136,6 +136,8 @@ mod rows_tier_test;
 #[cfg(test)]
 mod rows_cadence_floor_test;
 #[cfg(test)]
+mod rows_cadence_audit_test;
+#[cfg(test)]
 pub(crate) mod rows_scale_fixture;
 #[cfg(test)]
 mod rows_startup_fault_test;

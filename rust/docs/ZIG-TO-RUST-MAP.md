@@ -9527,3 +9527,9 @@ Gate: lanes 394 / 0, core 1087 / 0, workspace 3672 / 0, strict all-target clippy
 Six of `rows_cadence_floor_test.zig`'s nine walks → `crates/lanes/src/rows_cadence_floor_test.rs` (ADR-101): default-off against env-unset produces identical counts, queue, spill outcomes and byte-identical `.st`/`.blk` files; the `min_tokens` floor checks `Entry.at` strictly (born 900 / at 599 / 600 tokens stays unwritten, 600 seeds); `Spill::Off`/`Evicted`/`Finish` handle below-floor and deferred entries (deferred drops, promotes on eviction, spills); default-off transient keeps still flush a prior sync job when second sight refuses; second sight and cadence compose without leaking planned starts; and a non-cadence refusal preserves the prior sync job while 300 below-floor keeps leave the second-sight ledger intact. The leak walk (Gate/borrowed clear), environment walk (parallel env mutation) and failing-allocator sweep wait on their seams.
 
 Gate: lanes 400 / 0, core 1087 / 0, workspace 3678 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-sixty-eighth tranche of the synced census -- the cadence audit regressions)
+
+Three of `rows_cadence_audit_test.zig`'s seven walks → `crates/lanes/src/rows_cadence_audit_test.rs` (ADR-102): 70 interleaved conversations with RAM capped at four entries hit exactly 280 writes (seed plus three cadence writes each) and stay at most 70 chains; 20 multi-mark evicted conversations hit 80 writes, prune to at most 40 chain slots and then 20 after one more deferred turn; and a deferred spill-persisted tip at 580 resets the turn count so turns at 620/660 defer and 700 writes the third state. The salt-tenant, Gate failure-fallback, LaneHost-warm and handover-export walks wait on their seams.
+
+Gate: lanes 403 / 0, core 1087 / 0, workspace 3681 / 0, strict all-target clippy clean, check clean, doc clean.
