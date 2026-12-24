@@ -220,6 +220,13 @@ pub mod rows_starts;
 pub mod rows_second_sight;
 pub mod rows_read_cache;
 pub mod runtime_lora_target;
+pub mod runtime_lora_identity;
+pub mod runtime_lora_overlay;
+pub mod runtime_lora;
+pub mod lora_merge;
+pub mod lora_quant;
+#[cfg(test)]
+pub mod runtime_lora_test;
 #[cfg(target_os = "macos")]
 pub mod segments;
 #[cfg(target_os = "macos")]

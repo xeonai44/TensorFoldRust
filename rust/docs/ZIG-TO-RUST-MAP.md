@@ -9685,3 +9685,9 @@ Gate: lanes 524 / 0, core 1233 / 0, workspace 3971 / 0, strict all-target clippy
 `prompt_cache_policy.zig` → `crates/lanes/src/prompt_cache_policy.rs` (`victim_but`/`victim_in`/`victim_main`/`main_in`, `redundant`, `own`, `extended`/`extended_scan`, `continued_later`, `link`/`unlink`) and `prompt_cache_others.zig` → `prompt_cache_others.rs` (`NAME`, `wanted`, `from_env`, `fits`, `victim`, `refuse`) wired into `prompt_cache` (`Entry.rewind`/`intermediate`/`ext`, `Store.active_rewind_key`/`links_lost`/`keep_others`, link/unlink on keep/recall/remove, rewind/branch tagging, reserve/keep-room victim selection and refusal notes). All 7 `prompt_cache_others_test.zig` walks + 4 policy walks ported; `decayed_resume` stays on default order and reservation guard omitted (ADR-132).
 
 Gate: lanes 535 / 0, core 1233 / 0, workspace 3982 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-ninety-fourth tranche of the synced census -- runtime LoRA overlays)
+
+`runtime_lora.zig`, `runtime_lora_identity.zig`, `runtime_lora_overlay.zig` → `crates/core/src/{runtime_lora,runtime_lora_identity,runtime_lora_overlay}.rs` (PEFT config/load, safetensors payload validation, detached owned factors/overlays, exact f32/f16/BF16 conversion, cache base/adapter/canonical identity namespaces, named refusals) with minimal `lora_merge::parse_adapter_key` and `lora_quant::to_f32` subsets; all 13 `runtime_lora_test.zig` walks + 2 subset tests ported (allocation-failure walks adapted to observable ownership invariants) (ADR-133). Broader lora merge/quantizer modules remain unported.
+
+Gate: lanes 535 / 0, core 1248 / 0, workspace 3997 / 0, strict all-target clippy clean, check clean, doc clean.
