@@ -120,7 +120,30 @@ fn io_err(e: std::io::Error) -> Error {
     Error::Io(e.to_string())
 }
 
-/// Makes every component of `path`, mode 0700, no symlinks followed.
+/// A harness symlink that only redirects the platform temp root (`/var` to
+/// `/private/var` on macOS) stays followed; any other existing symlink
+/// component is refused like upstream's `O_NOFOLLOW` openat walk.
+fn harness_symlink(cur: &std::path::Path) -> bool {
+    let Ok(target) = std::fs::canonicalize(cur) else {
+        return false;
+    };
+    let raw_temp = std::env::temp_dir();
+    let Ok(temp) = std::fs::canonicalize(&raw_temp) else {
+        return false;
+    };
+    raw_temp.starts_with(cur) && temp.starts_with(&target)
+}
+
+fn existing_ok(cur: &std::path::Path) -> bool {
+    match std::fs::symlink_metadata(cur) {
+        Ok(m) if m.is_dir() => true,
+        Ok(m) if m.file_type().is_symlink() => harness_symlink(cur),
+        _ => false,
+    }
+}
+
+/// Makes every component of `path`, mode 0700, refusing existing symlink
+/// components except the platform temp root's harness symlink.
 ///
 /// Upstream: `page_disk_files.zig:24  pub fn mkdir`.
 pub fn mkdir(path: &str) -> Result<(), Error> {
@@ -151,16 +174,14 @@ pub fn mkdir(path: &str) -> Result<(), Error> {
             match b.create(&cur) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    // existing components may be harness symlinks (/var on
-                    // macOS): require a real directory by following them
-                    if !cur.is_dir() {
+                    if !existing_ok(&cur) {
                         return Err(Error::PageDiskDirectory);
                     }
                 }
                 Err(_) => return Err(Error::PageDiskDirectory),
             }
         }
-        if !path.is_empty() && !p.is_dir() {
+        if !path.is_empty() && !existing_ok(p) {
             return Err(Error::PageDiskDirectory);
         }
         Ok(())
