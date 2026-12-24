@@ -1445,3 +1445,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add `crates/core/src/handover_bundle.rs` porting constants, `File`, `Manifest`, named refusal `Error`, `Source`, `Synced`, `OsTag`, `SyncAccess`, `Checked`, `safe_name`, `part_path`, `prepare`, `write`, `seal`, `sync_access`, `verify` and `verify_proven` with upstream wording and exact manifest JSON order/escaping. Refactor `handover_copy` to add `file_in(&File, name, &File, most)` using `openat` + `O_NOFOLLOW` and exclusive destination create (`0o600`); `file` opens both directory descriptors and delegates. Keep the `AFTER_OPEN` swap hook thread-local so parallel tests cannot interfere. Port all 13 handover bundle walks (upstream inline + `handover_bundle_test.zig`, which includes a pinned exact-manifest/bookkeeping walk) into the module; Windows-only sync test keeps upstream's early return.
 
 **Consequences:** Bundle write/verify and owner-only import are gated end to end with descriptor-relative copies, symlink/ownership/size/cap/traversal refusals, swap-after-open protection and crash/part cleanup; the existing `handover_copy` test stays green.
+
+## ADR-122: DFloat11 groups borrow their Huffman tables and bytes, with explicit per-thread defaults and fixture-copy adaptation
+
+**Context:** `dfloat11.zig` checks DFloat11 group tables and decodes Huffman-coded BF16 exponents block by block. Zig `Group` struct literals use defaults for `bytes_per_thread`/`threads_per_block`, the inline tests mutate a `Buf` slice in place to test in-place split edits, and random mutation uses Zig's std PRNG.
+
+**Decision:** Port `Error` (17 upstream-named variants), borrowed `Group`, `check`/`check_tree`/`decode`/`decode_block`/`position`/`gap`/`byte_at`/`member` (named `Bounds`) into `crates/core/src/dfloat11.rs`; spell out the two defaulted fields at construction, return a `Vec<u8>` for split bytes to avoid aliasing a mutated buffer, use `crate::contract::zig_random::Random` (DefaultPrng, seed 1117) for mutation tests, and use `div_ceil` for the `(x + 7) / 8` forms. Port all 14 inline tests.
+
+**Consequences:** DFloat11 table/shape/depth checks and block decoding are gated with no allocator arguments or unsafe code; existing `dfloat11_config`/`dfloat11_fixtures` stay green.
+
+## ADR-123: Pipeline registry admission reports exact upstream refusals while taking Rust-owned strings and a request-flag trait
+
+**Context:** `pipeline_registry.zig` admits Diffusers pipelines by exact `model_index.json` class, required component folders/markers, hub file lists and canonical containment inside checkpoints and HF snapshot `blobs/`. Upstream uses `anytype` flags and alloc/free scratch strings; Rust has no allocator seams and the CLI's pipeline admission/output paths are not yet wired to the registry.
+
+**Decision:** Port `LIMIT`, `MOSS_IMAGE_CLASS`, `Kind`, `Component`, `Pipeline`, `PIPELINES` (six classes, exact component/marker tables, const count check), `find`/`is_moss_image`/`detect`/`recognize_moss`/`admit_dir`/`admit_remote`/`admit_text`/`not_served`/`unknown_class`/`first_text_flag`/`pipeline_flag_refusal`/`moss_image_refusal`, containment helpers and exact refusal wording into `crates/core/src/pipeline_registry.rs`. Replace `anytype` flags with a `TextFlags` trait (presence booleans matching null/off checks), use `&[u8]` for index bytes and generic `AsRef<str>` remote paths, and return owned error/problem strings. Map serde_json/filesystem error categories to Zig-like names while keeping refusal sentences exact. Mirror all 17 walks; adapt the non-arena allocation walk to owned-string drop checks. CLI `pipeline_admission_test.zig` stays unported until the CLI commands use the registry.
+
+**Consequences:** All 17 pipeline-registry admission/refusal/containment walks are gated; backend and CLI wiring can consume the registry next.

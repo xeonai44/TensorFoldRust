@@ -31,6 +31,7 @@ pub mod cuda_pool_sizing;
 #[cfg(target_os = "macos")]
 pub mod dfloat11_config;
 pub mod dfloat11_fixtures;
+pub mod dfloat11;
 pub mod day0_admit;
 pub mod day0_loader;
 pub mod deltanet_kernels;
@@ -314,3 +315,4 @@ pub mod proposal_vocab;
 pub mod proposal_legacy;
 pub mod checkpoint_prefetch;
 pub mod checkpoint_read_ahead;
+pub mod pipeline_registry;
