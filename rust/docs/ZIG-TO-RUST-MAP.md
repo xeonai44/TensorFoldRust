@@ -9823,3 +9823,9 @@ Gate: lanes 599 / 0, core 1462 / 0, workspace 4286 / 0, strict all-target clippy
 `lane_host_score.zig` → `lane_host_score.rs` + engine `Decision`/`Engine::{score,decide}` + backend/fake hooks and server/cli caller updates (safe owned Ask/Queue handshake, engine-thread answers/close/failure/type gating; 7 walks). `lane_host_recall.zig` behavior wired into `lane_host`/`engine`/`windows` (reader on admission, copy proposals, observed/head-note, reply recorded before stream removal, finalization on all finish/cancel/lone/fail paths; 5 walks). `lane_host_lone.zig` behavior wired into `lane_host` (driver options, resume/prefill-yield hooks, takes/reclaim/detach, handover direction, errors/cancel, stats/recall/events; 6 walks); fixed plain-stream pipeline mode and step-error mutex deadlock. Skipped walks documented in ADR-159.
 
 Gate: lanes 617 / 0, core 1462 / 0, workspace 4304 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-seventeenth tranche of the synced census -- file-cache release and engine capabilities)
+
+`checkpoint_file_cache.zig` → `crates/core/src/checkpoint_file_cache.rs` (macOS mmap/msync release with SAFETY-commented libc, no-op elsewhere/on errors; 2 walks). `engine_capabilities.zig` → `crates/engine/src/capabilities.rs` + `engine.rs` capability bool/optional presence fields (`Capability` 30 variants, exhaustive `read`, `Info::capability`, `Feature`/`Rerank`/`SpeechInfo`/`vision`; 2 walks) (ADR-160).
+
+Gate: lanes 617 / 0, core 1464 / 0, workspace 4308 / 0, strict all-target clippy clean, check clean, doc clean.
