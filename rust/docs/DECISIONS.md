@@ -1365,3 +1365,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** In `rust/crates/cli/src/pull.rs`'s test `serve` helper, call `stream.set_nonblocking(false)` (and `set_nodelay(true)`) immediately after accept, and write response head plus body in one `write_all` buffer. Production code is unchanged.
 
 **Consequences:** The CLI pull test servers block on request reads on macOS and Linux, eliminating the rare no-response race; the T1375 suite is re-gated green on `main`.
+
+## ADR-112: Missing-block failures get upstream's name, admission exposes remaining test seams, and one stage walk adapts the paused payload free
+
+**Context:** `rows_stage_test.zig` expects failure records named `MissingBlock` for a state whose dependency block was never written, distinct from a store's dropped-state cause, and reads `Admission`'s failure backoff fields (`failures`, `retry_at`, `failed_free`). It also has one walk that pauses a slice's payload free via `PausedFree`; in Rust `rows_slice` payloads are owned `Vec` bytes with no per-store payload allocator, so that exact pause point does not exist.
+
+**Decision:** Add `rows_store::Error::MissingBlock` (`"MissingBlock"`) and use it for missing-dependency publish/reap failures, keeping `RowsBlockMissing` for dropped-state causes. Add hidden `Admission` test seams `set_clock`, `set_failures`, `set_failed_free`, `failures_count`, `retry_at_value`. Port all 18 `rows_stage_test.zig` walks into `crates/lanes/src/rows_stage_test.rs` (registered under `#[cfg(test)]`); adapt the paused-free stop walk to hold the worker in its first write hook with a `Gate`, mark the unfinished job failed, and verify `stop` records `Cancelled` without arming the brake, returns the reservation, and leaves no `.part` file.
+
+**Consequences:** Stage sharing, permit waits, same-name retry, failure brakes, cancellation and reap paths are all gated; missing-block failures now report upstream's name everywhere. The single adapted walk checks the same neutral-cancellation invariants at the available blocking point.

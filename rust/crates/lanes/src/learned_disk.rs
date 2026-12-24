@@ -155,10 +155,35 @@ impl Admission {
         self.free = free;
     }
 
-    /// The test seam upstream reaches by field write: the admission clock.
+    /// The test seam upstream reaches by field write: the monotonic clock.
     #[doc(hidden)]
     pub fn set_clock(&mut self, clock: fn() -> Option<u64>) {
         self.clock = clock;
+    }
+
+    /// The test seam upstream reaches by field write: the failure backoff.
+    #[doc(hidden)]
+    pub fn set_failures(&mut self, failures: u8) {
+        self.failures = failures;
+    }
+
+    /// The test seam upstream reaches by field write: the free space the
+    /// brake was armed at.
+    #[doc(hidden)]
+    pub fn set_failed_free(&mut self, failed_free: Option<u64>) {
+        self.failed_free = failed_free;
+    }
+
+    /// The failure backoff counter for the tests that read it.
+    #[doc(hidden)]
+    pub fn failures_count(&self) -> u8 {
+        self.failures
+    }
+
+    /// The earliest retry tick for the tests that read it.
+    #[doc(hidden)]
+    pub fn retry_at_value(&self) -> u64 {
+        self.retry_at
     }
 
     /// Whether the backoff still holds, a growing free space aside.

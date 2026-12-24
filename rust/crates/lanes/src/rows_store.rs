@@ -218,6 +218,10 @@ pub enum Error {
     RowsStage,
     RowsHash,
     RowsBlockMissing,
+    /// A dependency block of a state was never written by its earlier job
+    /// (upstream `error.MissingBlock`), distinct from a store's dropped
+    /// state cause `RowsBlockMissing`.
+    MissingBlock,
     InvalidEnvironment,
     PooledRing,
     TooManyGroups,
@@ -265,6 +269,7 @@ impl Error {
             Error::RowsStage => "RowsStage",
             Error::RowsHash => "RowsHash",
             Error::RowsBlockMissing => "RowsBlockMissing",
+            Error::MissingBlock => "MissingBlock",
             Error::InvalidEnvironment => "InvalidEnvironment",
             Error::PooledRing => "PooledRing",
             Error::TooManyGroups => "TooManyGroups",
