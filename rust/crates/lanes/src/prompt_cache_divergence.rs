@@ -22,13 +22,12 @@ pub struct Difference {
 /// frame and images match the query.
 ///
 /// Upstream: `prompt_cache_divergence.zig:8  pub fn find`.
-pub fn find<F: Snapshots>(
+fn find_with<F: Snapshots>(
     s: &Store<F>,
     prompt: &[u32],
     spans: &[Span],
     from: Option<&Entry>,
-    images: &[Image<'_>],
-    frame: u32,
+    matches: impl Fn(&Entry) -> bool,
 ) -> Option<Difference> {
     let resumed = from?;
     for id in &s.by_position {
@@ -40,7 +39,7 @@ pub fn find<F: Snapshots>(
             || e.shared
             || e.born == 0
             || e.born as usize > resumed.tokens.len()
-            || !crate::cache_images::matches(e, images, frame)
+            || !matches(e)
         {
             continue;
         }
@@ -59,9 +58,53 @@ pub fn find<F: Snapshots>(
     None
 }
 
+pub fn find<F: Snapshots>(
+    s: &Store<F>,
+    prompt: &[u32],
+    spans: &[Span],
+    from: Option<&Entry>,
+    images: &[Image<'_>],
+    frame: u32,
+) -> Option<Difference> {
+    find_with(s, prompt, spans, from, |e| {
+        crate::cache_images::matches(e, images, frame)
+    })
+}
+
+/// `find` under the store's scoped image query and frame (the lookup path).
+///
+/// Upstream: `prompt_cache_divergence.zig:8  pub fn find` over
+/// `images.matches(s, e)`.
+pub fn find_store<F: Snapshots>(
+    s: &Store<F>,
+    prompt: &[u32],
+    spans: &[Span],
+    from: Option<&Entry>,
+) -> Option<Difference> {
+    find_with(s, prompt, spans, from, |e| {
+        crate::cache_images::matches_ids(
+            e,
+            s.image_query.as_deref().unwrap_or(&[]),
+            s.image_frame,
+        )
+    })
+}
+
 /// One line on the engine's log (a test hears it through the note sink).
 ///
 /// Upstream: `prompt_cache_divergence.zig:22  pub fn report`.
+fn emit(d: Difference, resuming: u32) {
+    let line = format!(
+        "prompt cache: saved reply diverges at {}: kept token {}, request token {}; resuming at {}",
+        d.at, d.kept, d.request, resuming
+    );
+    if cfg!(test) {
+        tensorfold_core::prompt_cache_note::hear(format_args!("{line}"));
+    } else {
+        eprintln!("{line}");
+    }
+}
+
 pub fn report<F: Snapshots>(
     s: &Store<F>,
     prompt: &[u32],
@@ -71,18 +114,21 @@ pub fn report<F: Snapshots>(
     frame: u32,
 ) {
     let Some(d) = find(s, prompt, spans, from, images, frame) else { return };
-    let line = format!(
-        "prompt cache: saved reply diverges at {}: kept token {}, request token {}; resuming at {}",
-        d.at,
-        d.kept,
-        d.request,
-        from.unwrap().at
-    );
-    if cfg!(test) {
-        tensorfold_core::prompt_cache_note::hear(format_args!("{line}"));
-    } else {
-        eprintln!("{line}");
-    }
+    emit(d, from.unwrap().at);
+}
+
+/// `report` under the store's scoped image query and frame (lookupUserAt's
+/// call).
+///
+/// Upstream: `prompt_cache_divergence.zig:22  pub fn report`.
+pub fn report_store<F: Snapshots>(
+    s: &Store<F>,
+    prompt: &[u32],
+    spans: &[Span],
+    from: Option<&Entry>,
+) {
+    let Some(d) = find_store(s, prompt, spans, from) else { return };
+    emit(d, from.unwrap().at);
 }
 
 #[cfg(test)]

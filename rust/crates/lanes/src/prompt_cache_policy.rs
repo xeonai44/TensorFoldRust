@@ -65,6 +65,11 @@ fn main_in<F: Snapshots>(
         if e.borrowers > 0 || Some(e.id) == skip {
             continue;
         }
+        if let Some(g) = s.reservation_guard.as_ref()
+            && g.protects(s, e)
+        {
+            continue;
+        }
         if own_only && !own(e, skip, prompt) {
             continue;
         }

@@ -83,6 +83,7 @@ pub mod prompt_page_disk;
 pub mod prompt_cache;
 pub mod prompt_cache_others;
 pub mod prompt_cache_policy;
+pub mod prompt_cache_reserve;
 pub mod prompt_cache_divergence;
 pub mod prompt_cache_lookup_log;
 pub mod prompt_cache_status;

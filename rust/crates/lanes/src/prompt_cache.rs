@@ -337,6 +337,8 @@ pub struct Counts {
     pub evicted: u64,
     pub refused: u64,
     pub failed: u64,
+    /// Marks the reservation guard trimmed (upstream `trimmed`).
+    pub trimmed: u64,
     /// Lookups that failed (prompt_cache_lookup_log.zig).
     pub lookup_failed: u64,
 }
@@ -408,6 +410,17 @@ pub struct Store<F: Snapshots> {
     /// The selected rewind prefix, so interleaved keeps tag only its token
     /// path. Upstream: `prompt_cache.zig:144  active_rewind_key`.
     active_rewind_key: u64,
+    /// The last lookup's rewind prefix was a recent one (a repeating
+    /// client). Upstream: `prompt_cache.zig:145  active_rewind_repeat`.
+    pub(crate) active_rewind_repeat: bool,
+    /// The last 16 rewind prefixes; a repeat leaves a hole and moves to the
+    /// cursor. Upstream: `prompt_cache.zig:146  recent_rewinds`.
+    recent_rewinds: [u64; 16],
+    recent_next: u8,
+    /// Scoped to an admission lookup: protects the states other passes
+    /// resume and promises the room this pass's endpoint and rewind need.
+    /// Upstream: `prompt_cache.zig:149  reservation_guard`.
+    pub(crate) reservation_guard: Option<crate::prompt_cache_reserve::Guard>,
     /// An allocation failure left the extension links incomplete: `extended`
     /// scans. Upstream: `prompt_cache.zig:148  links_lost`.
     pub(crate) links_lost: bool,
@@ -456,6 +469,10 @@ impl<F: Snapshots> Store<F> {
             hold: false,
             active_rewind_at: 0,
             active_rewind_key: 0,
+            active_rewind_repeat: false,
+            recent_rewinds: [0; 16],
+            recent_next: 0,
+            reservation_guard: None,
             links_lost: false,
             keep_others: false,
             next_id: 0,
@@ -525,6 +542,25 @@ impl<F: Snapshots> Store<F> {
     /// The rules, mutable for the tests' flips.
     pub fn rules_mut(&mut self) -> &mut Rules {
         &mut self.rules
+    }
+
+    /// Set or clear the reservation guard (the admission lookup scopes it).
+    #[cfg(test)]
+    pub(crate) fn set_reservation_guard(
+        &mut self,
+        guard: Option<crate::prompt_cache_reserve::Guard>,
+    ) {
+        self.reservation_guard = guard;
+    }
+
+    /// Whether a reservation guard is active.
+    pub fn reservation_guard_active(&self) -> bool {
+        self.reservation_guard.is_some()
+    }
+
+    /// The active reservation guard.
+    pub fn reservation_guard(&self) -> Option<&crate::prompt_cache_reserve::Guard> {
+        self.reservation_guard.as_ref()
     }
 
     /// Turn the keep-others rule on or off (the hidden test setter; the
@@ -690,9 +726,9 @@ impl<F: Snapshots> Store<F> {
         best
     }
 
-    /// Whether the entry's images are this store's scoped query under its
+    /// The entry's images are this store's scoped query under its
     /// frame (upstream `images.matches(s, e)`).
-    fn images_match(&self, e: &Entry) -> bool {
+    pub(crate) fn images_match(&self, e: &Entry) -> bool {
         crate::cache_images::matches_ids(
             e,
             self.image_query.as_deref().unwrap_or(&[]),
@@ -747,9 +783,13 @@ impl<F: Snapshots> Store<F> {
         let ok = self.family.restore(owner, saved).is_ok();
         let from = if ok { at } else { 0 };
         self.resumed(id, prompt, ok);
-        // Restored: the state it resumed may go too (a peer restores before
-        // it drops)
-        self.reserve(prompt, prompt.len() as u32, Some(id), &l.marks, spans);
+        // Restored: the state it resumed may go too; a peer restores before
+        // it drops. The primary endpoint follows the restored position
+        // (warm families: the lookahead before the end).
+        let endpoint = crate::prompt_cache_reserve::endpoint_for(
+            self, prompt, from, history_len, starts, spans,
+        );
+        self.reserve(prompt, prompt.len() as u32, None, &l.marks, spans, endpoint);
         // A refused restore drops the state; the retry's account names the
         // removed state via the gone ring (upstream begin's second lookup).
         let why = if ok {
@@ -906,6 +946,14 @@ impl<F: Snapshots> Store<F> {
                 };
             }
         }
+        // The ring records the key the store holds, once, after the adoption.
+        self.note_rewind();
+        crate::prompt_cache_divergence::report_store(
+            self,
+            prompt,
+            spans,
+            e.map(|id| self.entry(id)),
+        );
         // Why the lookup resumed no deeper, read before marks or reserve
         // change the store (upstream lookupUserAt's `why.diagnose`).
         let why = crate::prompt_cache_why::diagnose(
@@ -952,7 +1000,28 @@ impl<F: Snapshots> Store<F> {
                 self.note_shared(&prompt[..n]);
             }
         }
-        self.reserve(prompt, prompt.len() as u32, e, &marks_, spans);
+        // The primary endpoint follows the warm/lookahead and planned cuts
+        // (upstream lookupUserAt's `endpointFor`); with no history the
+        // deepest planned mark stands in.
+        let mut primary =
+            crate::prompt_cache_reserve::endpoint_for(self, prompt, from, history_len, starts, spans);
+        if history_len == 0 && primary == 0 {
+            for &at in &marks_ {
+                if at != self.active_rewind_at {
+                    primary = primary.max(at);
+                }
+            }
+        }
+        self.reserve(prompt, prompt.len() as u32, e, &marks_, spans, primary);
+        let marks_ = crate::prompt_cache_reserve::fitting(
+            self,
+            prompt,
+            marks_,
+            spans,
+            e,
+            prompt.len() as u32,
+            primary,
+        );
         if let Some(id) = e {
             self.entry_mut(id).borrowers += 1; // an outstanding lookup, released by resumed or release
         }
@@ -1083,6 +1152,7 @@ impl<F: Snapshots> Store<F> {
 
     /// Room for every state the pass keeps, made before it. Upstream:
     /// `reserve` (prompt_cache.zig:416, `prompt_cache_reserve.zig:97`).
+    #[allow(clippy::too_many_arguments)]
     fn reserve(
         &mut self,
         prompt: &[u32],
@@ -1090,40 +1160,28 @@ impl<F: Snapshots> Store<F> {
         from: Option<u64>,
         marks: &[u32],
         spans: &[Span],
+        endpoint: u32,
     ) {
-        let mut need: u64 = 0;
-        let mut new: usize = 0;
-        for &at in marks {
-            let n = at as usize + self.rules.lookahead as usize;
-            let exists = self.entries.iter().any(|e| {
-                e.at == at
-                    && e.tokens.len() == n
-                    && n <= prompt.len()
-                    && e.tokens[..] == prompt[..n]
-                    && cache_modes::equal(&e.decode_spans, spans, at)
-                    && self.images_match(e)
-            });
-            if !exists {
-                need += self.family.bytes(at);
-                new += 1;
-            }
+        crate::prompt_cache_reserve::reserve(self, prompt, born, from, marks, spans, endpoint);
+    }
+
+    /// Whether this lookup's rewind prefix came up recently, then remember it
+    /// as the newest (a repeat moves up). Upstream:
+    /// `prompt_cache.zig:419  noteRewind`.
+    pub(crate) fn note_rewind(&mut self) {
+        let key = self.active_rewind_key;
+        self.active_rewind_repeat = false;
+        if key == 0 {
+            return;
         }
-        while self.held.saturating_add(need) > self.budget
-            || self.entries.len() + new.min(self.most) > self.most
-        {
-            let Some(i) = crate::prompt_cache_others::victim(
-                self,
-                from,
-                prompt,
-                born,
-                need,
-                new.min(self.most),
-            ) else {
-                return;
-            };
-            self.remove(i);
-            self.counts.evicted += 1;
+        let seen = self.recent_rewinds.iter().position(|&k| k == key);
+        self.active_rewind_repeat = seen.is_some();
+        if let Some(i) = seen {
+            self.recent_rewinds[i] = 0;
         }
+        self.recent_rewinds[self.recent_next as usize] = key;
+        self.recent_next =
+            ((self.recent_next as usize + 1) % self.recent_rewinds.len()) as u8;
     }
 
     /// Every kept state goes after a weight change. Upstream: `clear`.
@@ -1140,6 +1198,8 @@ impl<F: Snapshots> Store<F> {
         self.shared_keys.clear();
         self.imprint = None;
         self.active_rewind_at = 0;
+        self.active_rewind_repeat = false;
+        self.recent_rewinds = [0; 16];
         self.request_gen = 0;
     }
 
@@ -1296,7 +1356,18 @@ impl<F: Snapshots> Store<F> {
         }
         let mut out: Vec<u32> = Vec::new();
         let mut want: Vec<u32> = Vec::new();
-        want.push(history_len);
+        // A warm pass (its history the whole prompt) keeps where a state can
+        // be keyed, its lookahead before the end
+        // (prompt_cache.zig:493-496).
+        let warm_pass = self.rules.warm != Warm::Off
+            && history_len as usize == prompt.len()
+            && self.rules.lookahead > 0;
+        let history: u32 = if warm_pass {
+            (prompt.len() - self.rules.lookahead as usize) as u32
+        } else {
+            history_len
+        };
+        want.push(history);
         if rewind > 0 && self.active_rewind_at == rewind {
             want.push(rewind);
         }
@@ -1327,6 +1398,7 @@ impl<F: Snapshots> Store<F> {
             }
             let is_rewind = rewind > 0 && k == 1 && at == rewind;
             if !is_rewind
+                && !(k == 0 && warm_pass)
                 && at.saturating_sub(from) < self.rules.min_gap
                 && (k > 0 || (from > 0 && self.rules.warm == Warm::On))
             {
@@ -1597,21 +1669,53 @@ impl<F: Snapshots> Store<F> {
         if bytes > self.budget || self.most == 0 {
             self.counts.refused += 1;
             self.ring.note(&prompt[..n], at, crate::prompt_cache_miss::Reason::NotKept);
+            note(format!(
+                "kept nothing at {at} tokens: {} MiB passes the {} MiB budget",
+                bytes >> 20,
+                self.budget >> 20
+            ));
             return false;
         }
+        let promised = self
+            .reservation_guard
+            .as_ref()
+            .map(|g| g.promised)
+            .unwrap_or_default();
+        let limit = self.budget.saturating_sub(promised.bytes);
+        let slots = self.most.saturating_sub(promised.slots);
+        if self.reservation_guard.is_some() {
+            let can = crate::prompt_cache_reserve::evictable(self, None, prompt);
+            // Only a charged-state family can use reusable storage for less
+            // than its conservative byte estimate.
+            let reuse = promised.bytes == 0 && self.family.has_reuses();
+            if bytes > limit
+                || slots == 0
+                || (!reuse
+                    && self.held.saturating_sub(can.bytes).saturating_add(bytes) > limit)
+                || self.entries.len().saturating_sub(can.slots) >= slots
+            {
+                self.ring.note(&prompt[..n], at, crate::prompt_cache_miss::Reason::NotKept);
+                return self.fail(at);
+            }
+        }
         // Room: a slot and spare storage this save can take, else new
-        // storage inside the budget (upstream's `slots = s.most`)
+        // storage inside the unpromised budget (upstream prompt_cache_keep).
         while !self.entries.is_empty() {
-            if self.entries.len() < self.most && self.family.reuses(at) {
+            if self.family.reuses(at)
+                && self.entries.len() < slots
+                && (promised.bytes == 0 || self.held.saturating_add(bytes) <= limit)
+            {
                 break;
             }
             let free_ = self.family_spare();
-            if self.entries.len() < self.most && self.held + free_ + bytes <= self.budget {
+            if self.held.saturating_add(free_).saturating_add(bytes) <= limit
+                && self.entries.len() < slots
+            {
                 break;
             }
             if free_ > 0 {
                 // Spare that cannot take this state goes before any state
-                let room = self.budget.saturating_sub(self.held).saturating_sub(bytes);
+                let room = limit.saturating_sub(self.held).saturating_sub(bytes);
                 self.family.trim(room);
                 if self.family_spare() < free_ {
                     continue;
@@ -1631,7 +1735,8 @@ impl<F: Snapshots> Store<F> {
             self.remove(i);
             self.counts.evicted += 1;
         }
-        if self.entries.len() >= self.most {
+        if bytes > limit || slots == 0 {
+            self.ring.note(&prompt[..n], at, crate::prompt_cache_miss::Reason::NotKept);
             return self.fail(at);
         }
         if self.entries.is_empty() {
@@ -1901,7 +2006,7 @@ impl<F: Snapshots> Store<F> {
 /// spacing, under the prompt's history. Upstream:
 /// `prompt_intermediate.zig:9  pub fn is` (the ladder module itself is not
 /// ported; the policy's rung flag only needs this predicate).
-fn is_intermediate(rules: Rules, prompt_len: usize, at: u32) -> bool {
+pub(crate) fn is_intermediate(rules: Rules, prompt_len: usize, at: u32) -> bool {
     if rules.intermediate == 0
         || rules.intermediate_most == 0
         || prompt_len < rules.intermediate_min as usize
