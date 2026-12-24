@@ -208,6 +208,9 @@ pub struct Entry {
     pub serial: u64,
     /// The state's tokens and `lookahead` more.
     pub tokens: Vec<u32>,
+    /// The request salt under which the state was kept; masked key words
+    /// alone are not a tenant identity. Upstream: `prompt_cache.zig:89`.
+    pub salt: Option<u64>,
     /// Canonical row arithmetic through at, excluding lookahead.
     pub decode_spans: Vec<Span>,
     pub at: u32,
@@ -344,6 +347,9 @@ pub struct Store<F: Snapshots> {
     pub(crate) family: F,
     pub(crate) rules: Rules,
     pub(crate) budget: u64,
+    /// The current request identity, scoped around lookup and keep.
+    /// Upstream: `prompt_cache.zig:123  salt`.
+    pub salt: Option<u64>,
     pub(crate) held: u64,
     pub(crate) clock: u64,
     pub(crate) entries: Vec<Entry>,
@@ -399,6 +405,7 @@ impl<F: Snapshots> Store<F> {
             family,
             rules,
             budget,
+            salt: None,
             held: 0,
             clock: 0,
             entries: Vec::new(),
@@ -577,7 +584,9 @@ impl<F: Snapshots> Store<F> {
     ) -> Option<u32> {
         let mut best: Option<u32> = None;
         for e in &self.entries {
-            if e.at > at
+            if e.expired
+                || e.salt != self.salt
+                || e.at > at
                 || at.saturating_sub(e.at) >= self.rules.min_gap
                 || e.tokens.len() > prompt.len()
                 || !self.usable(e.at, starts)
@@ -601,7 +610,9 @@ impl<F: Snapshots> Store<F> {
     pub fn find(&self, prompt: &[u32], starts: &[u32], spans: &[Span]) -> Option<u64> {
         let mut best: Option<u64> = None;
         for e in self.entries.iter() {
-            if e.tokens.len() > prompt.len()
+            if e.expired
+                || e.salt != self.salt
+                || e.tokens.len() > prompt.len()
                 || e.at >= prompt.len() as u32
                 || !self.usable(e.at, starts)
             {
@@ -940,7 +951,9 @@ impl<F: Snapshots> Store<F> {
     pub fn forget(&mut self, prompt: &[u32], at: u32, spans: &[Span]) {
         for i in 0..self.entries.len() {
             let e = &self.entries[i];
-            if e.at == at
+            if !e.expired
+                && e.salt == self.salt
+                && e.at == at
                 && e.tokens.len() <= prompt.len()
                 && e.tokens[..] == prompt[..e.tokens.len()]
                 && cache_modes::equal(&e.decode_spans, spans, at)
@@ -1198,6 +1211,7 @@ impl<F: Snapshots> Store<F> {
             id,
             serial: 0,
             tokens,
+            salt: None,
             decode_spans: Vec::new(),
             at,
             saved,
@@ -1283,7 +1297,9 @@ impl<F: Snapshots> Store<F> {
             .shared_keys
             .contains(&Self::shared_key(&prompt[..n]));
         let same = self.entries.iter().position(|e| {
-            e.at == at
+            !e.expired
+                && e.salt == self.salt
+                && e.at == at
                 && e.tokens[..] == prompt[..n]
                 && cache_modes::equal(&e.decode_spans, spans, at)
                 && crate::cache_images::matches(e, images, frame)
@@ -1365,6 +1381,7 @@ impl<F: Snapshots> Store<F> {
             id,
             serial: 0,
             tokens: prompt[..n].to_vec(),
+            salt: self.salt,
             decode_spans: decoded,
             at,
             saved,

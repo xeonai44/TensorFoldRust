@@ -1208,6 +1208,7 @@ mod async_tests {
             id,
             serial: 0,
             tokens,
+            salt: None,
             decode_spans: Vec::new(),
             at,
             saved: Box::new(()),
