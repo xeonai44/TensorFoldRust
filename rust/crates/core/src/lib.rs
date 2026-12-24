@@ -282,6 +282,7 @@ pub mod tfq3_format;
 pub mod tfq4_format;
 pub mod tfq6_format;
 pub mod torch_zip;
+pub mod torch_pth;
 pub mod tfq5_format;
 #[cfg(test)]
 pub mod chunked_write_test_file;
