@@ -9835,3 +9835,7 @@ Gate: lanes 617 / 0, core 1464 / 0, workspace 4308 / 0, strict all-target clippy
 `explain.zig` → `crates/core/src/explain.rs` (TF_EXPLAIN switch/dedup/Group/Shape/2048-byte lines; 1 walk). `prompt_cache_report.zig` → `crates/lanes/src/prompt_cache_report.rs` (Level/Line/State, reminders/warnings/1024-byte lines, Store/CacheStore report wiring in prefilled scope-0 paths; 1 walk). `draft_sources.zig` → `crates/lanes/src/draft_sources.rs` with config `copy_drafts`/`lone_copies` and ordering (1 walk). `rows_startup_corpus.zig` → `crates/lanes/src/rows_startup_corpus.rs` (pure in-memory deterministic corpus builders; 2 walks) (ADR-161).
 
 Gate: lanes 621 / 0, core 1465 / 0, workspace 4313 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Gate follow-up to the three-thousand-one-hundred-and-eighteenth tranche
+
+`crates/glm/src/backend.rs::facts` now sets `copy_drafts: true`/`lone_copies: true` for the new `lanes::Model` fields (ADR-162); the re-gate restores the T1428 expected counts (**4313 / 0**, core 1465, lanes 621).
