@@ -110,6 +110,8 @@ mod memory_pressure;
 #[cfg(test)]
 mod prompt_cache_others_test;
 #[cfg(test)]
+mod prompt_cache_index_test;
+#[cfg(test)]
 mod prompt_cache_lifetime_test;
 #[cfg(test)]
 mod prompt_radix_test;

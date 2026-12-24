@@ -67,6 +67,14 @@ pub struct State {
     sum: Cell<u64>,
 }
 
+impl State {
+    /// The saved state's position and running sum (the snapshot-index
+    /// duplicate walk copies a kept state's saved sum into a fresh save).
+    pub fn at_sum(&self) -> (u32, u64) {
+        (self.at.get(), self.sum.get())
+    }
+}
+
 impl Snapshots for Fake {
     fn bytes(&self, _at: u32) -> u64 {
         100 + _at as u64
