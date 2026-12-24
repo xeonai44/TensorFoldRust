@@ -9691,3 +9691,9 @@ Gate: lanes 535 / 0, core 1233 / 0, workspace 3982 / 0, strict all-target clippy
 `runtime_lora.zig`, `runtime_lora_identity.zig`, `runtime_lora_overlay.zig` → `crates/core/src/{runtime_lora,runtime_lora_identity,runtime_lora_overlay}.rs` (PEFT config/load, safetensors payload validation, detached owned factors/overlays, exact f32/f16/BF16 conversion, cache base/adapter/canonical identity namespaces, named refusals) with minimal `lora_merge::parse_adapter_key` and `lora_quant::to_f32` subsets; all 13 `runtime_lora_test.zig` walks + 2 subset tests ported (allocation-failure walks adapted to observable ownership invariants) (ADR-133). Broader lora merge/quantizer modules remain unported.
 
 Gate: lanes 535 / 0, core 1248 / 0, workspace 3997 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-ninety-fifth tranche of the synced census -- sliding-window KV pages)
+
+`kv_window.zig` → `crates/core/src/kv_window.rs` (`Geometry`/`geometry`/`first`/`promise`, `Tables` trait, `Band`, `Window::{step,parts,resume_at,finish}`, named errors) and `crates/core/tests/kv_window.rs` with all 9 walks (Gemma/Kolibri geometry, key rounding, chunked prefill/decode promise, keep/resume, step failure/retry/retire/settle, withheld retired pages, full-pool kept-store reclaim). `kv_reclaim` gains `Reclaim::call_releasing`/`Chain::reclaim_releasing`; `Pool::reclaim_for` releases collected pages after the callback, keeping reentrant reclaim safe (ADR-134).
+
+Gate: lanes 535 / 0, core 1257 / 0, workspace 4006 / 0, strict all-target clippy clean, check clean, doc clean.

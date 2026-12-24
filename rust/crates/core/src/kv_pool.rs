@@ -654,7 +654,12 @@ impl Pool {
         if self.available() >= want {
             return;
         }
-        let _ = self.reclaims.reclaim(want);
+        let mut release = Vec::new();
+        let _ = self.reclaims.reclaim_releasing(want, &mut release);
+        // a store names its pool pages; the pool gives them back after the call
+        for id in release {
+            self.release(id);
+        }
     }
 
     /// The part of `l`'s promise it has not taken goes back

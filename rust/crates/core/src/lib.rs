@@ -160,6 +160,7 @@ pub mod kv_pool;
 pub mod kv_prompts;
 pub mod kv_pool_retire;
 pub mod kv_tier;
+pub mod kv_window;
 pub mod metal_kv_pages;
 #[cfg(target_os = "macos")]
 pub mod lane_projection;
