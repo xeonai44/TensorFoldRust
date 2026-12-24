@@ -1352,6 +1352,58 @@ impl<F: Snapshots> Store<F> {
             && e.tokens[..] == prompt[..e.tokens.len()]
     }
 
+    /// Every state except the newest `retain` complete states dropped; the
+    /// plans reset. Returns the states dropped and the RAM bytes freed.
+    ///
+    /// Upstream: `rows_ask.zig:160  fn flush` (the entry-side half).
+    pub(crate) fn flush_states_retain(&mut self, retain: usize) -> (usize, u64) {
+        let n = self.entries.len();
+        let bytes = self.held;
+        let newer = |a: &Entry, b: &Entry| {
+            a.used > b.used || (a.used == b.used && a.id > b.id)
+        };
+        let mut cutoff: Option<(u64, u64)> = None;
+        for _ in 0..retain {
+            let mut best: Option<&Entry> = None;
+            for e in &self.entries {
+                if e.expired
+                    || cutoff.is_some_and(|(u, i)| {
+                        !(u > e.used || (u == e.used && i > e.id))
+                    })
+                {
+                    continue;
+                }
+                if best.is_none_or(|b| newer(e, b)) {
+                    best = Some(e);
+                }
+            }
+            match best {
+                Some(e) => cutoff = Some((e.used, e.id)),
+                None => break,
+            }
+        }
+        for e in &mut self.entries {
+            let drop = if retain == 0 {
+                true
+            } else {
+                cutoff.is_some_and(|(u, i)| {
+                    u > e.used || (u == e.used && i > e.id)
+                })
+            };
+            if drop {
+                e.expired = true;
+            }
+        }
+        while let Some(i) = self.entries.iter().position(|e| e.expired) {
+            self.remove(i);
+        }
+        let dropped = n - self.entries.len();
+        let ram_freed = bytes.saturating_sub(self.held);
+        self.shared_keys.clear();
+        self.active_rewind_at = 0;
+        (dropped, ram_freed)
+    }
+
     /// One rows write step over the store's disk and entries.
     pub fn rows_step(&mut self, budget_ns: i128) -> bool {
         let Store { disk, family, entries, .. } = self;
