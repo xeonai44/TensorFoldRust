@@ -9597,3 +9597,9 @@ Gate: lanes 458 / 0, core 1088 / 0, workspace 3737 / 0, strict all-target clippy
 All two `rows_slice_floor_test.zig` walks → `crates/lanes/src/rows_slice_floor_test.rs` (ADR-113): a floor refusal or retry wait preserves disk states and skips before making room, and a pending write is reserved once when the next save fits the free disk floor (prepared job bytes from `new_bytes` set the free-space reader; `slice.start` reserves `reserved + bytes`; both saves land with no skipped/evicted counts or `.part`).
 
 Gate: lanes 460 / 0, core 1088 / 0, workspace 3739 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-seventy-ninth tranche of the synced census -- the sliced-gather walks)
+
+All 15 `rows_slice_test.zig` walks → `crates/lanes/src/rows_slice_test.rs` (ADR-114): cold saves larger than the per-file permit hash equal to whole staging and restore; one step gathers one slice under the permit while the worker is held; a single file larger than the whole permit goes alone; mid-job drop abandons with no files/`.part`; gather OOM abandons without touching the brake/daily budget (`Fake::gather_error`); a state losing pages abandons cleanly; clear/forgetAll/deinit under a running sliced job leave nothing; eviction beside/sharing/overlapping a sliced job publishes correctly; host bytes and startup plan name the sliced cap plus allowances; write failures after drop or cancel still arm the brake; a final rename failure spends only published blocks; and a dependent `MissingBlock` leaves the earlier brake armed. Peak-allocator assertions are replaced by worker `sliced_used`/`bytes`, empty `stage`, staging bounds, file digests and restore checks; the trailing `refAllDecls` block is omitted.
+
+Gate: lanes 475 / 0, core 1088 / 0, workspace 3754 / 0, strict all-target clippy clean, check clean, doc clean.
