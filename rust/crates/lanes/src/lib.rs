@@ -91,6 +91,7 @@ pub(crate) mod prompt_cache_fake;
 #[cfg(test)]
 mod prompt_radix_test;
 pub mod prompt_learn;
+pub mod rows_ask;
 pub mod rows_cadence;
 pub mod rows_dropped;
 pub mod rows_expiry;
