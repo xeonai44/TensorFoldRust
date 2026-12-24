@@ -13,6 +13,8 @@ mod info;
 mod models;
 mod pull;
 mod pull_parts;
+#[cfg(test)]
+mod pipeline_admission_test;
 #[allow(dead_code)] // the `rm` command is its caller
 mod rm_plan;
 mod serve;
@@ -48,7 +50,11 @@ enum Command {
     Capabilities { #[arg(long)] json: bool },
 
     /// List the cached checkpoints this build can serve.
-    Models,
+    Models {
+        /// Print the machine-readable listing.
+        #[arg(long)]
+        json: bool,
+    },
 
     /// Show one checkpoint's family, format, context and memory floor.
     Info { model: String },
@@ -71,7 +77,11 @@ fn main() {
     let cli = Cli::parse();
     let code = match cli.command {
         Command::Capabilities { json } => capabilities::run(json),
-        Command::Models => models::run(&mut std::io::stdout(), None),
+        Command::Models { json } => models::run_with(
+            &mut std::io::stdout(),
+            None,
+            models::Options { json },
+        ),
         Command::Info { model } => info::run(&mut std::io::stdout(), None, &model),
         Command::Pull { repo } => pull::run(&mut std::io::stdout(), &repo) as i32,
         Command::Serve { model, flags } => serve::run(&model, &flags),

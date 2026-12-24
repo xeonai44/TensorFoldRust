@@ -88,12 +88,12 @@ pub fn cached_snapshot(hub: &Path, repo: &str) -> Option<PathBuf> {
             }
         }
     }
-    // Else the newest snapshot with a config.json.
+    // Else the newest snapshot with a config.json or a Diffusers model_index.json.
     let snapshots = root.join("snapshots");
     let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
     for entry in std::fs::read_dir(&snapshots).ok()?.flatten() {
         let snapshot = entry.path();
-        if !snapshot.is_dir() || !snapshot.join("config.json").is_file() {
+        if !snapshot.is_dir() || !snapshot_has_index(&snapshot) {
             continue;
         }
         let Ok(meta) = entry.metadata() else { continue };
@@ -104,6 +104,20 @@ pub fn cached_snapshot(hub: &Path, repo: &str) -> Option<PathBuf> {
         }
     }
     newest.map(|(_, p)| p)
+}
+
+/// A cached snapshot that carries either a token model's config.json or a
+/// Diffusers model_index.json. Upstream: `snapshotHasIndex` (hub.zig:159).
+fn snapshot_has_index(snapshot: &Path) -> bool {
+    ["config.json", "model_index.json"].iter().any(|name| {
+        let path = snapshot.join(name);
+        if path.is_file() {
+            return true;
+        }
+        std::fs::symlink_metadata(&path)
+            .map(|meta| meta.file_type().is_symlink())
+            .unwrap_or(false)
+    })
 }
 
 /// `owner/name` shape, without consulting the filesystem.

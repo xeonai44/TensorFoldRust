@@ -6,6 +6,7 @@
 use crate::hub;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use tensorfold_core::pipeline_registry as registry;
 
 /// Kept back for kernels, activations and buffers that grow with long prompts.
 /// Upstream: info.zig:8  pub const runtime_margin = 2 * GiB.
@@ -37,6 +38,9 @@ pub fn run(out: &mut dyn Write, override_cache: Option<&std::path::Path>, model:
         );
         return 1;
     };
+    if let Some(code) = pipeline_info(out, model, &dir.to_string_lossy()) {
+        return code;
+    }
     let model_type = hub::model_type(&dir);
     let Some(family) = hub::family(&model_type) else {
         let _ = writeln!(
@@ -72,6 +76,30 @@ pub fn run(out: &mut dyn Write, override_cache: Option<&std::path::Path>, model:
         RUNTIME_MARGIN as f64 / hub::GIB as f64
     );
     0
+}
+
+/// Prints a registered Diffusers pipeline's class, modality, subcomponents and
+/// backend; None without model_index.json. Upstream: `pipelineInfo`
+/// (info.zig:126).
+pub fn pipeline_info(out: &mut dyn Write, model: &str, dir: &str) -> Option<i32> {
+    let mut problem = String::new();
+    let admitted = match registry::admit_dir(dir, &mut problem) {
+        Ok(admitted) => admitted,
+        Err(_) => {
+            let _ = writeln!(out, "{}: {}", model, problem);
+            return Some(1);
+        }
+    }?;
+    let _ = writeln!(
+        out,
+        "pipeline: {} ({}, Diffusers model_index.json)",
+        admitted.class_name,
+        admitted.spec.kind.tag_name()
+    );
+    let names: Vec<&str> = admitted.spec.components.iter().map(|c| c.name).collect();
+    let _ = writeln!(out, "subcomponents: {}", names.join(", "));
+    let _ = writeln!(out, "backend: {}", admitted.spec.backend_note);
+    Some(0)
 }
 
 #[cfg(test)]

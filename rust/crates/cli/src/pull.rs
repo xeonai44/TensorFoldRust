@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
+use tensorfold_core::pipeline_registry as registry;
 
 /// The error lines the route prints; the shape mirrors upstream's own error
 /// paths (pull.zig:30-77).
@@ -55,25 +56,39 @@ fn try_run(out: &mut dyn Write, spec: &str) -> Result<u8, PullError> {
         .map_err(err)?;
     let entries = list_tree(&endpoint, repo, &sha).map_err(err)?;
 
-    // The family check runs on config.json before any weight moves (pull.zig:59).
-    let Some(_config) = entries.iter().find(|e| e.path == "config.json") else {
-        return Err(err(format!("{}: the hub tree has no config.json; refusing", repo)));
-    };
-    let config_bytes = fetch_bytes(&endpoint, repo, &sha, "config.json")
-        .map_err(|message| err(format!("{}: {}", repo, message)))?;
-    let config: serde_json::Value = serde_json::from_slice(&config_bytes)
-        .map_err(|_| err(format!("{}: config.json is not JSON; refusing", repo)))?;
-    let model_type = config
-        .get("model_type")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("unknown");
-    if let Some(family) = hub::family(model_type) {
-        let _ = writeln!(out, "{}: {} ({})", repo, family.title, family.model_type);
+    // The family check runs on model_index.json for a Diffusers pipeline, else
+    // config.json, before any weight moves (pull.zig:126).
+    let index = entries.iter().find(|e| e.path == "model_index.json");
+    let config = entries.iter().find(|e| e.path == "config.json");
+    if index.is_some() {
+        let index_bytes = fetch_bytes(&endpoint, repo, &sha, "model_index.json")
+            .map_err(|message| err(format!("{}: {}", repo, message)))?;
+        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        let mut refused = Vec::new();
+        if !admit_pipeline_index(out, &mut refused, repo, &index_bytes, &paths) {
+            let message = String::from_utf8_lossy(&refused).trim_end().to_string();
+            return Err(err(message));
+        }
     } else {
-        return Err(err(format!(
-            "{}: no registered Zig family serves model_type {}; the 0.6 line may: tensorfold@0.6",
-            repo, model_type
-        )));
+        let Some(_config) = config else {
+            return Err(err(format!("{}: the hub tree has no config.json; refusing", repo)));
+        };
+        let config_bytes = fetch_bytes(&endpoint, repo, &sha, "config.json")
+            .map_err(|message| err(format!("{}: {}", repo, message)))?;
+        let config: serde_json::Value = serde_json::from_slice(&config_bytes)
+            .map_err(|_| err(format!("{}: config.json is not JSON; refusing", repo)))?;
+        let model_type = config
+            .get("model_type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("unknown");
+        if let Some(family) = hub::family(model_type) {
+            let _ = writeln!(out, "{}: {} ({})", repo, family.title, family.model_type);
+        } else {
+            return Err(err(format!(
+                "{}: no registered Zig family serves model_type {}; the 0.6 line may: tensorfold@0.6",
+                repo, model_type
+            )));
+        }
     }
 
     let repo_dir = root.join(hub::repo_dir_name(repo).ok_or_else(|| {
@@ -580,6 +595,46 @@ fn http_get_into(url: &str, sink: &mut dyn FnMut(&[u8]) -> Result<(), String>) -
         sink(&buffer[..n])?;
     }
     Ok(())
+}
+
+/// Server-controlled model text made safe for output. Upstream:
+/// `safeModelType` (pull.zig:421), without the auth redaction (this CLI has no
+/// credential-bearing path yet).
+fn safe_model_type(text: &str) -> String {
+    if text.bytes().all(|ch| ch > 0x20 && ch < 0x7f) {
+        text.to_string()
+    } else {
+        "[unprintable model_type]".to_string()
+    }
+}
+
+/// Admits a hub tree's model_index.json and every subcomponent it names before
+/// any weight moves. Upstream: `admitPipelineIndex` (pull.zig:229).
+pub fn admit_pipeline_index<P: AsRef<str>>(
+    out: &mut dyn Write,
+    err_out: &mut dyn Write,
+    repo: &str,
+    bytes: &[u8],
+    paths: &[P],
+) -> bool {
+    let mut problem = String::new();
+    match registry::admit_remote(bytes, paths, &mut problem) {
+        Ok(admitted) => {
+            let _ = writeln!(
+                out,
+                "{}: {} ({} Diffusers pipeline, {})",
+                repo,
+                safe_model_type(&admitted.class_name),
+                admitted.spec.kind.tag_name(),
+                admitted.spec.backend_note
+            );
+            true
+        }
+        Err(_) => {
+            let _ = writeln!(err_out, "{}: {}", repo, problem);
+            false
+        }
+    }
 }
 
 #[cfg(test)]
