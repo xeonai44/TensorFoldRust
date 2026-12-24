@@ -299,6 +299,7 @@ pub mod draft_ops;
 pub mod drafter_layout;
 pub mod drafter_published;
 pub mod drafter_release;
+pub mod dspine;
 pub mod eaq_container;
 pub mod exl3_format;
 pub mod exl3_load;
