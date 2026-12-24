@@ -8,12 +8,20 @@
 
 use crate::accept;
 use crate::backend::{
-    Backend, DraftRequest, Features, Dtype, Feed, Space, Verified, Window,
+    Backend, DecideError, DraftRequest, Dtype, Features, Feed, Space, Verified, Window,
 };
 use crate::stream::Stream;
 use crate::Error;
 use std::collections::HashMap;
 use tensorfold_engine::{key_bits, LogprobRow, Sampling};
+
+/// A test backend's score hook (upstream's vtable score override).
+pub type ScoreHook =
+    Box<dyn FnMut(&[u32], &[u32], &mut [f64], bool) -> Result<f64, Error> + Send>;
+/// A test backend's decide hook (upstream's vtable decide override).
+pub type DecideHook = Box<
+    dyn FnMut(&[u32], &[&[u32]], &[usize], &[u32], &mut [f64]) -> Result<(), DecideError> + Send,
+>;
 
 /// Upstream: `fake.zig:12  pub const vocab = 97`.
 pub const VOCAB: u32 = 97;
@@ -128,6 +136,10 @@ pub struct Fake {
     pub prefill_hook: Option<Box<dyn FnMut(usize)>>,
     /// Prefill refuses a sampled stream (Error::Backend("sampling refused")).
     pub refuse_sampled: bool,
+    /// A test backend's score hook (upstream's vtable score override).
+    pub score_hook: Option<ScoreHook>,
+    /// A test backend's decide hook (upstream's vtable decide override).
+    pub decide_hook: Option<DecideHook>,
 }
 
 impl Fake {
@@ -487,6 +499,43 @@ impl Backend for Fake {
 
     fn release(&mut self, s: *mut Stream<'_>) {
         self.lanes.remove(&(s as usize));
+    }
+
+    fn score(
+        &mut self,
+        prompt: &[u32],
+        labels: &[u32],
+        logits: &mut [f64],
+        mass: bool,
+    ) -> Result<f64, Error> {
+        let hook = self
+            .score_hook
+            .as_mut()
+            .ok_or_else(|| Error::Backend("this backend does not score".into()))?;
+        hook(prompt, labels, logits, mass)
+    }
+
+    fn decide(
+        &mut self,
+        trunk: &[u32],
+        branches: &[&[u32]],
+        counts: &[usize],
+        labels: &[u32],
+        logits: &mut [f64],
+    ) -> Result<(), DecideError> {
+        let hook = self
+            .decide_hook
+            .as_mut()
+            .ok_or_else(|| DecideError::Failed("this backend does not decide".into()))?;
+        hook(trunk, branches, counts, labels, logits)
+    }
+
+    fn has_score(&self) -> bool {
+        self.score_hook.is_some()
+    }
+
+    fn has_decide(&self) -> bool {
+        self.decide_hook.is_some()
     }
 }
 

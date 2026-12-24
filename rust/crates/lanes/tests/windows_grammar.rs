@@ -141,6 +141,7 @@ fn a_tree_shaped_as_a_chain_takes_the_grammars_own_drafts_as_chain_rows() {
             parents: Some(parents),
             branch_from: 0,
             tried: false,
+            recalled: false,
             lanes: None,
             masks: &[],
         };

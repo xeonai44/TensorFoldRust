@@ -9,6 +9,7 @@
 //! lanes types it re-exports.
 
 pub mod backend;
+pub mod decision;
 pub mod engine;
 pub mod event;
 pub mod image;
@@ -20,9 +21,10 @@ pub mod video;
 pub mod vision;
 
 pub use backend::{Backend, NoneBackend, Open, Opened};
+pub use decision::Decision;
 pub use engine::{
-    Engine, EventSink, Info, Memory, PromptCachePlan, PromptCacheSource, ScoreError, Status,
-    SubmitError,
+    DecideError, Engine, EventSink, Info, Memory, PromptCachePlan, PromptCacheSource, ScoreError,
+    Status, SubmitError,
 };
 pub use event::{Event, Finished, Reason, Stats};
 pub use image::{

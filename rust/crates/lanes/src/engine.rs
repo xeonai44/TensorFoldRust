@@ -350,6 +350,26 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// Give a live stream to another driver between rounds, its round state
+    /// dropped (adopt takes it back). Upstream: `handover.detach`.
+    ///
+    /// # Safety
+    ///
+    /// `s` is a live, boxed stream this engine adopted.
+    pub unsafe fn detach(&mut self, s: *mut Stream<'a>) -> bool {
+        // Safety: the stream pointer.
+        let stream = unsafe { &mut *s };
+        if stream.inflight.is_some() || stream.finished || stream.paused {
+            return false;
+        }
+        let Some(i) = self.live.iter().position(|&x| x == s) else {
+            return false;
+        };
+        self.live.remove(i);
+        stream.drop_round_state();
+        true
+    }
+
     /// Release a cancelled stream between rounds: no pending draws or drafts.
     /// Upstream: `discard` (engine.zig:160).
     ///
@@ -518,7 +538,7 @@ impl<'a> Engine<'a> {
     fn family_round(
         &mut self,
         s: *mut Stream<'a>,
-        copied: Option<&'static [u32]>,
+        copied: Option<windows::Copy>,
     ) -> Result<Result_, Error> {
         self.clock.start();
         // Safety: the stream pointer.
@@ -531,6 +551,7 @@ impl<'a> Engine<'a> {
         // (engine.zig:214's `win.constrain` after the plan and its allocation).
         windows::constrain(self, &mut plans[0])?;
         let plan_kind = plans[0].kind;
+        let plan_recalled = plans[0].recalled;
         let plan_parents = plans[0].parents.is_some();
         let plan_lanes = plans[0].lanes.is_some();
         let plan_position = plans[0].position;
@@ -573,6 +594,7 @@ impl<'a> Engine<'a> {
         let o = self.conclude(
             s,
             plan_kind,
+            plan_recalled,
             plan_parents,
             plan_lanes,
             plan_position,
@@ -726,6 +748,7 @@ impl<'a> Engine<'a> {
             let outcome = self.conclude(
                 p.stream,
                 p.kind,
+                p.recalled,
                 p.parents.is_some(),
                 p.lanes.is_some(),
                 p.position,
@@ -835,6 +858,7 @@ impl<'a> Engine<'a> {
         &mut self,
         s: *mut Stream<'a>,
         kind: Kind,
+        recalled: bool,
         parents_present: bool,
         lanes_present: bool,
         _position: u64,
@@ -876,10 +900,20 @@ impl<'a> Engine<'a> {
                     x.accepted += kept as u64;
                 }
                 if kind == Kind::Copy {
-                    // Safety: the proposer observation.
-                    unsafe {
-                        if let Some(p) = (*s).proposer.as_mut() {
-                            p.observe((rows - 1) as i64, kept as i64);
+                    // Safety: the stream's recall reader or proposer observation.
+                    if recalled {
+                        unsafe {
+                            if let Some(r) = (*s).recall.as_mut() {
+                                let r: &mut crate::recall::Reader = &mut **r;
+                                r.observe((rows - 1) as i64, kept as i64, (*s).rounds);
+                            }
+                        }
+                    } else {
+                        // Safety: the proposer observation.
+                        unsafe {
+                            if let Some(p) = (*s).proposer.as_mut() {
+                                p.observe((rows - 1) as i64, kept as i64);
+                            }
                         }
                     }
                     if self.alone {
@@ -943,6 +977,15 @@ impl<'a> Engine<'a> {
                             x.graft_hit = 0.75 * x.graft_hit
                                 + 0.25 * kept_branch as f64 / tried_f;
                         }
+                    }
+                }
+            }
+            // Safety: its own rounds set the bar a Recall copy must beat.
+            if kind != Kind::Copy {
+                unsafe {
+                    if let Some(r) = (*s).recall.as_mut() {
+                        let r: &mut crate::recall::Reader = &mut **r;
+                        r.note_head(path.len());
                     }
                 }
             }
@@ -1232,16 +1275,24 @@ impl<'a> Engine<'a> {
     fn pipelined_round(&mut self, s: *mut Stream<'a>) -> Result<Result_, Error> {
         // Safety: the stream's pipe state, phase by phase.
         let before = unsafe { (*s).mode };
-        let mode = unsafe { (*s).mode }.unwrap_or(Mode::Pipe);
+        // an adopted stream holds neither a mode nor a queued step: it starts
+        // where a drain step leaves one (engine.zig:450)
+        let mode = unsafe {
+            (*s).mode.unwrap_or(if (*s).inflight.is_none() {
+                Mode::Verify
+            } else {
+                Mode::Pipe
+            })
+        };
         let mut result = Result_ { rows: 1, keep: 1 };
         if mode == Mode::Verify || mode == Mode::Exit {
             // Safety: a copy proposal ahead.
-            let proposal: &'static [u32] = if mode == Mode::Verify && self.cfg.family_width >= 2 {
+            let proposal = if mode == Mode::Verify && self.cfg.family_width >= 2 {
                 windows::copy_proposal(self, s)?
             } else {
-                &[]
+                windows::Copy::default()
             };
-            if !proposal.is_empty() {
+            if !proposal.tokens.is_empty() {
                 let got = self.family_round(s, Some(proposal))?;
                 // Safety: the mode switch.
                 unsafe {
@@ -1283,6 +1334,13 @@ impl<'a> Engine<'a> {
         }
         let landed = unsafe { (*s).commit(&[token], &[])? };
         unsafe { (*s).pending = Some(token) };
+        // Safety: the stream's Recall reader, its step's own rounds set the bar.
+        unsafe {
+            if let Some(r) = (*s).recall.as_mut() {
+                let r: &mut crate::recall::Reader = &mut **r;
+                r.note_head(1);
+            }
+        }
         unsafe {
             let x = &mut *s;
             if self.cfg.family_width >= 2
@@ -1291,7 +1349,7 @@ impl<'a> Engine<'a> {
                 && x.drafts
             {
                 let ahead = windows::copy_proposal(self, s)?;
-                if !ahead.is_empty() {
+                if !ahead.tokens.is_empty() {
                     // A copy window is ahead: land the queued step.
                     x.mode = Some(Mode::Drain);
                 }
@@ -1397,7 +1455,7 @@ impl<'a> Engine<'a> {
     fn plan_one(
         &mut self,
         s: *mut Stream<'a>,
-        copied: Option<&'static [u32]>,
+        copied: Option<windows::Copy>,
     ) -> Result<Plan<'a>, Error> {
         windows::plan(self, s, copied)
     }

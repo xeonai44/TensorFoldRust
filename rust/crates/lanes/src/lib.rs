@@ -59,6 +59,7 @@ pub mod cache_modes;
 pub mod cost_cache;
 pub mod cost_rule;
 pub mod lane_host;
+pub mod lane_host_score;
 pub mod lane_activity;
 pub mod lane_host_backlog;
 pub mod lane_host_fetch;

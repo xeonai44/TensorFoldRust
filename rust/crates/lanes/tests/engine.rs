@@ -547,6 +547,9 @@ fn the_lone_driver_walks_until_its_handover() {
         // (loneFits' gate).
         let stream = unsafe { &mut *s };
         stream.commit(&[token], &[]).unwrap();
+        // a hand-over leaves its pending token and cache length at the prompt's end
+        stream.pending = Some(token);
+        stream.cache_len = stream.prompt_len as u64;
         (hooks.committed)();
         Ok(true) // the hand-over
     }
@@ -564,6 +567,12 @@ fn the_lone_driver_walks_until_its_handover() {
     // a non-eos token keeps the reply going after the hand-over
     let lone = LoneDriver {
         sampled: false,
+        plain: false,
+        logprobs: false,
+        structures: false,
+        images: true,
+        min_budget: 0,
+        resumes: false,
         run: Box::new(move |s, hooks| driver(s, hooks, 42)),
     };
     let host = LaneHost::new(core, info).with_lone(lone).start();

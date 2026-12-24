@@ -48,15 +48,35 @@ pub type LoneRun =
 pub struct LoneDriver {
     /// it drives sampled streams too (upstream's `sampled`)
     pub sampled: bool,
+    /// it drives streams with drafts off too
+    pub plain: bool,
+    /// it gives each token its logprob row too
+    pub logprobs: bool,
+    /// it masks each window's rows by the stream's grammar too
+    pub structures: bool,
+    /// it takes image requests too (false: they stay in the lane core)
+    pub images: bool,
+    /// thinking budgets above this and loop guards: it hands the stream over
+    /// before a forced close (0: never)
+    pub min_budget: u32,
+    /// it takes the lane core's stream back between rounds (`LoneHooks.resumed`);
+    /// else only opens
+    pub resumes: bool,
     pub run: LoneRun,
 }
 
 /// What a lone driver tells the host between rounds: tokens landed; and
 /// asks: hand the stream over now? (upstream engine_api.zig:332
-/// LoneHooks — the port's pair of callback objects, no ctx pointer).
+/// LoneHooks — the port's callback objects, no ctx pointer).
 pub struct LoneHooks<'h> {
     pub committed: &'h mut dyn FnMut(),
     pub yield_now: &'h mut dyn FnMut() -> bool,
+    /// the stream comes from the lane core between rounds: no prompt pass, its
+    /// drafts the core's
+    pub resumed: bool,
+    /// after a completed nonfinal prompt call, true transfers the unfinished
+    /// pass to the shared fill queue
+    pub prefill_yield: Option<&'h mut dyn FnMut() -> bool>,
 }
 
 /// The lone run's failures (upstream's `error.Cancelled` apart from the
@@ -128,7 +148,7 @@ pub(crate) struct Shared {
 /// Upstream: lane_host.zig:19  pub const LaneHost.
 pub struct LaneHost {
     shared: Arc<(Mutex<Shared>, Condvar)>,
-    core: Mutex<Core<'static>>,
+    pub(crate) core: Mutex<Core<'static>>,
     info: Info,
     /// The published status counts (the port's mutex, ADR-076).
     st: StatusState,
@@ -182,6 +202,12 @@ pub struct LaneHost {
     pub(crate) kv: Mutex<Option<crate::lane_host_ledger::ByteLedger>>,
     /// The engine thread, joined by `stop` (upstream joins its thread there).
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Decisions' label scores waiting for the engine thread (upstream
+    /// lane_host_score.zig's Queue).
+    pub(crate) scores: Mutex<crate::lane_host_score::Queue>,
+    /// The host is closing (upstream's atomic closing flag): new score asks
+    /// fail and queued ones are answered without running.
+    pub(crate) closing: std::sync::atomic::AtomicBool,
 }
 
 impl LaneHost {
@@ -219,6 +245,8 @@ impl LaneHost {
             failure: None,
             kv: Mutex::new(None),
             thread: Mutex::new(None),
+            scores: Mutex::new(crate::lane_host_score::Queue::default()),
+            closing: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -456,6 +484,12 @@ impl LaneHost {
         &self.unread_limits
     }
 
+    /// Restore weights before work that reads them (upstream
+    /// `lane_activity.restoreWork`): a refusal logs and refuses admission.
+    pub(crate) fn restore_work(&self) -> Result<(), crate::lane_activity::Busy> {
+        crate::lane_activity::restore_work(self.weight_release.as_ref())
+    }
+
     /// Restore weights before queueing; a refusal is Busy (upstream
     /// `lane_activity.restore`).
     fn restore_weights(&self) -> Result<(), SubmitError> {
@@ -482,7 +516,7 @@ impl LaneHost {
             filling: 0,
             cancels: shared.cancels.len(),
             active,
-            scores: 0,
+            scores: crate::lane_host_score::pending(self),
             mem_ops: 0,
             lesson_open: self
                 .lesson_open
@@ -513,11 +547,13 @@ impl LaneHost {
     /// queued lessons still waiting finish with the close's done
     /// (lane_host.zig:104).
     pub fn stop(&self) {
+        self.closing.store(true, std::sync::atomic::Ordering::Release);
         {
             let (shared, wake) = &*self.shared;
             shared.lock().unwrap().closing = true;
             wake.notify_all();
         }
+        crate::lane_host_score::close(self);
         let closed = "the engine closed";
         for l in self.lessons.lock().unwrap().drain(..) {
             unsafe {
@@ -677,6 +713,43 @@ impl Engine for LaneHost {
     fn memory(&self, reset_peak: bool) -> Option<Memory> {
         (self.memory_fn.as_ref()?)(reset_peak)
     }
+
+    /// Upstream: `lane_host_score.zig:31  pub fn score` — only when the
+    /// backend gives scores.
+    fn score(
+        &self,
+        prompt: &[u32],
+        labels: &[u32],
+        logits: &mut [f64],
+        mass: bool,
+    ) -> Result<f64, tensorfold_engine::ScoreError> {
+        let supported = self
+            .core
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .backend
+            .has_score();
+        if !supported {
+            return Err(tensorfold_engine::ScoreError::Unsupported);
+        }
+        crate::lane_host_score::score(self, prompt, labels, logits, mass)
+    }
+
+    /// Upstream: `lane_host_score.zig:39  pub fn decide` — a backend with both
+    /// score and decide gets the packed path.
+    fn decide(&self, d: &mut tensorfold_engine::Decision<'_>) -> Result<(), tensorfold_engine::DecideError> {
+        let (has_score, has_decide) = {
+            let core = self
+                .core
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            (core.backend.has_score(), core.backend.has_decide())
+        };
+        if !(has_score && has_decide) {
+            return Err(tensorfold_engine::DecideError::Unsupported);
+        }
+        crate::lane_host_score::decide(self, d)
+    }
 }
 
 /// The engine thread. Upstream: `run` (lane_host.zig:480).
@@ -687,6 +760,7 @@ fn run(h: Arc<LaneHost>) {
         let mut activity = h.activity.as_ref().map(|a| a.enter());
         take_cancels(&h);
         crate::lane_host_pressure::step(&h);
+        crate::lane_host_score::answer(&h);
         tick_rows(&h);
         while admit_one(&h) {}
         note_live(&h);
@@ -713,6 +787,7 @@ fn run(h: Arc<LaneHost>) {
                     // Upstream lane_host_run.zig:55 returns rows_host.flush(h):
                     // the waited writes finish under the stop budget.
                     flush_rows(&h);
+                    crate::lane_host_score::close(&h);
                     return;
                 }
                 drop(shared);
@@ -773,7 +848,8 @@ fn run(h: Arc<LaneHost>) {
             }
             drop(shared);
         }
-        match h.core.lock().unwrap().step() {
+        let stepped = h.core.lock().unwrap().step();
+        match stepped {
             Ok(()) => {}
             Err(e) => fail_all(&h, &e.to_string()),
         }
@@ -787,6 +863,7 @@ fn run(h: Arc<LaneHost>) {
                 }
             }
         }
+        lone_reclaim(&h);
     }
 }
 
@@ -877,69 +954,177 @@ fn learn_step(h: &Arc<LaneHost>) {
         .store(!s.done, std::sync::atomic::Ordering::Release);
 }
 
-/// An idle backend driver takes a lone drafted request, sampled when
-/// supported; never one with logprobs (upstream lane_host.zig:390
-/// loneFits).
-fn lone_fits(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
-    let r_facts = {
-        let j = job.lock().unwrap();
-        let r: &Request<'static> = &j.request;
-        (
-            r.sampling,
-            r.drafts,
-            r.think_budget,
-            r.loop_guard,
-            r.call.is_some(),
-            r.structure.is_some(),
-            r.logprobs,
-        )
-    };
-    let (sampling, drafts, think_budget, loop_guard, call, structure, logprobs) = r_facts;
-    let lone_slot = h.lone.lock().unwrap();
+/// Whether the lone driver takes `j`'s request: a scoped job's restore must
+/// be checked before its first token (the fill path does); plain, sampled,
+/// logprobs, a budget or a grammar when supported.
+/// Upstream: `lane_host_lone.zig:15  fn takes`.
+fn lone_takes(h: &LaneHost, j: &Job) -> bool {
+    let r: &Request<'static> = &j.request;
+    let lone_slot = h.lone.lock().unwrap_or_else(|e| e.into_inner());
     let Some(lone) = lone_slot.as_ref() else {
         return false;
     };
-    if (sampling.is_some() && !lone.sampled)
-        || !drafts
-        || think_budget > 0
-        || loop_guard
-        || call
-        || structure
-        || logprobs.is_some()
-    {
+    if r.scope != 0 {
+        return false;
+    }
+    let think = lone.min_budget > 0 && (r.think_budget == 0 || r.think_budget > lone.min_budget);
+    !((r.sampling.is_some() && !lone.sampled)
+        || (!r.drafts && !lone.plain)
+        || ((r.think_budget > 0 || r.loop_guard) && !think)
+        || r.call.is_some()
+        || (r.structure.is_some() && !lone.structures)
+        || (r.logprobs.is_some() && !lone.logprobs))
+}
+
+/// A foreground request is queued ahead of background ones (the caller holds
+/// the lock when passing `shared`).
+fn lone_foreground_waiting(shared: &Shared) -> bool {
+    shared.queued.first().is_some_and(|job| {
+        !job.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .request
+            .background
+    })
+}
+
+/// An idle backend driver takes a lone drafted request.
+/// Upstream: `lane_host_lone.zig:8  pub fn fits`.
+fn lone_fits(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
+    let takes = {
+        let j = job.lock().unwrap_or_else(|e| e.into_inner());
+        lone_takes(h, &j)
+    };
+    if !takes {
         return false;
     }
     let shared = h.lock();
     shared.admitted.len() == 1
-        && shared.queued.is_empty()
+        && !lone_foreground_waiting(&shared)
         && shared.cancels.is_empty()
         && h.core.lock().unwrap().active_count() == 0
 }
 
-/// Send lone-driver tokens as they land; arrivals and cancellation
-/// return its stream to the lane core (upstream lane_host.zig:401
-/// runLone — the hooks built per run, the hand-over through the core's
-/// adopt).
-fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
-    let mut driver_slot = h.lone.lock().unwrap();
+/// After a round: the lane core's last live stream goes back to the driver
+/// when nothing else waits or is due.
+/// Upstream: `lane_host_lone.zig:24  pub fn reclaim`.
+fn lone_reclaim(h: &Arc<LaneHost>) {
+    let (resumes, min_budget) = {
+        let slot = h.lone.lock().unwrap_or_else(|e| e.into_inner());
+        match slot.as_ref() {
+            Some(lone) => (lone.resumes, lone.min_budget),
+            None => return,
+        }
+    };
+    if !resumes {
+        return; // a driver that only opens streams would prefill this one again
+    }
+    let job = {
+        let shared = h.lock();
+        let idle = shared.admitted.len() == 1
+            && shared.queued.is_empty()
+            && !lone_foreground_waiting(&shared)
+            && shared.cancels.is_empty()
+            && !shared.closing;
+        if idle {
+            Some(Arc::clone(&shared.admitted[0]))
+        } else {
+            None
+        }
+    };
+    let Some(job) = job else { return };
+    let detached = {
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        let (paused, forced, within) = match j.stream.as_ref() {
+            Some(s) => (s.paused, !s.force.is_empty(), s.budget_within(min_budget as usize)),
+            None => return,
+        };
+        // a forced close, or a reader behind, the driver would hand straight
+        // back stays in the lane core
+        if paused
+            || forced
+            || within
+            || crate::lane_host_backlog::behind(h, &j)
+            || !lone_takes(h, &j)
+        {
+            return;
+        }
+        let ptr: *mut Stream<'static> = match j.stream.as_mut() {
+            Some(s) => &mut **s as *mut Stream<'static>,
+            None => return,
+        };
+        // Safety: the job owns its boxed stream and keeps it alive; detach only
+        // removes the core's live-list entry and drops its round state.
+        let ok = unsafe { h.core.lock().unwrap().detach(ptr) };
+        if ok {
+            j.lone_prefill_sent = true; // the lane core sent it
+        }
+        ok
+    };
+    if !detached {
+        return;
+    }
+    let _ = run_lone(h, &job, true);
+}
+
+/// The hooks a lone run shares: tokens landed (the prefilled event once, then
+/// the sends); and the hand-over question (arrivals, cancels, closing).
+fn lone_yield(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
+    {
+        let j = job.lock().unwrap_or_else(|e| e.into_inner());
+        if crate::lane_host_backlog::behind(h, &j) {
+            return true;
+        }
+    }
+    let shared = h.lock();
+    lone_foreground_waiting(&shared) || !shared.cancels.is_empty() || shared.closing
+}
+
+fn lone_prefill_yield(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
+    {
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        let (done, total, cached) = match j.stream.as_ref() {
+            Some(s) => (
+                s.fill_at
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .max(s.cached)
+                    .min(s.prompt_len as u32),
+                s.prompt_len as u32,
+                s.cached,
+            ),
+            None => (0, 0, 0),
+        };
+        crate::lane_host_progress::chunk(&mut j, done, total, cached);
+    }
+    lone_yield(h, job)
+}
+
+/// Send lone-driver tokens as they land; arrivals and cancellation return its
+/// stream to the lane core (upstream lane_host_lone.zig:41  pub fn run).
+fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
+    let mut driver_slot = h.lone.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut driver) = driver_slot.take() else {
         return false;
     };
     drop(driver_slot);
-    // the caller's delivered count resets: the driver's tokens send whole
+    // a fresh run resets its delivered count; a reclaimed stream continues
+    // from where the lane core left it
     {
-        let mut j = job.lock().unwrap();
-        j.delivered = 0;
-        j.lone_prefill_sent = false;
-        h.recall_reader(&mut j); // its reads of the record, until its stream is torn down
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        if !resumed {
+            j.delivered = 0;
+            j.lone_prefill_sent = false;
+        }
+        // its reads of the record, until its stream is torn down
+        let ptr = j.recall.reader.as_mut().map(|r| r as *mut recall::Reader);
+        if let Some(s) = j.stream.as_mut() {
+            s.recall = ptr;
+        }
     }
-    // the hooks: tokens landed (the prefilled event once, then the
-    // sends); and the hand-over question (arrivals, cancels, closing)
     let committed = {
         let h = Arc::clone(h);
         let job = Arc::clone(job);
         move || {
-            let mut j = job.lock().unwrap();
+            let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
             if !j.lone_prefill_sent {
                 j.lone_prefill_sent = true;
                 lone_prefilled(&h, &mut j);
@@ -952,94 +1137,112 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
     let yield_now = {
         let h = Arc::clone(h);
         let job = Arc::clone(job);
+        move || lone_yield(&h, &job)
+    };
+    let partial = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let prefill_yield = {
+        let h = Arc::clone(h);
+        let job = Arc::clone(job);
+        let partial = Arc::clone(&partial);
         move || {
-            // a reader `limit` behind hands its stream back: the host holds it
-            // until its client reads (lane_host_lone.zig's yield hook)
-            {
-                let j = job.lock().unwrap_or_else(|e| e.into_inner());
-                if crate::lane_host_backlog::behind(&h, &j) {
-                    return true;
-                }
+            let yielded = lone_prefill_yield(&h, &job);
+            if yielded {
+                partial.store(true, std::sync::atomic::Ordering::Release);
             }
-            let shared = h.lock();
-            !shared.queued.is_empty() || !shared.cancels.is_empty() || shared.closing
+            yielded
         }
     };
     let stream_ptr: *mut Stream<'static> = {
-        let mut j = job.lock().unwrap();
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
         match j.stream.as_mut() {
             Some(s) => &mut **s as *mut Stream<'static>,
             None => {
-                *h.lone.lock().unwrap() = Some(driver);
+                *h.lone.lock().unwrap_or_else(|e| e.into_inner()) = Some(driver);
                 return false;
             }
         }
     };
     let mut committed = committed;
     let mut yield_now = yield_now;
+    let mut prefill_yield = prefill_yield;
     let hooks = LoneHooks {
         committed: &mut committed,
         yield_now: &mut yield_now,
+        resumed,
+        prefill_yield: Some(&mut prefill_yield),
     };
     let outcome = (driver.run)(stream_ptr, hooks);
-    *h.lone.lock().unwrap() = Some(driver);
-    let mut j = job.lock().unwrap();
+    *h.lone.lock().unwrap_or_else(|e| e.into_inner()) = Some(driver);
+    let was_partial = partial.load(std::sync::atomic::Ordering::Acquire);
+    let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
     match outcome {
         Err(LoneFailure::Cancelled) => {
             if !j.lone_prefill_sent {
-                lone_prefilled(h, &mut j);
+                j.lone_prefill_sent = true;
+                emit(&mut j, Event::Prefilled(0));
             }
+            let mut stats = Stats::default();
+            if let Some(stream) = j.stream.as_ref() {
+                take_stats(stream, &mut stats);
+            }
+            let stats = stats_with_prefill(stats, &j);
+            let stats = h.recall_finished(&mut j, Reason::Cancelled, stats);
             let mut shared = h.lock();
             if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
                 shared.admitted.remove(at);
             }
             drop(shared);
             h.release_lease(&mut j);
-            emit_finished(&mut j, Reason::Cancelled, Stats::default(), "");
+            emit_finished(&mut j, Reason::Cancelled, stats, "");
             true
         }
         Err(LoneFailure::Failed(message)) => {
             if !j.lone_prefill_sent {
-                lone_prefilled(h, &mut j);
+                j.lone_prefill_sent = true;
+                emit(&mut j, Event::Prefilled(0));
             }
+            let mut stats = Stats::default();
+            if let Some(stream) = j.stream.as_ref() {
+                take_stats(stream, &mut stats);
+            }
+            let stats = stats_with_prefill(stats, &j);
+            let stats = h.recall_finished(&mut j, Reason::Failed, stats);
             let mut shared = h.lock();
             if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
                 shared.admitted.remove(at);
             }
             drop(shared);
-            let stats = Stats::default();
-            let stats = stats_with_prefill(stats, &j);
             h.release_lease(&mut j);
+            h.failure_hook(&message);
             emit_finished(&mut j, Reason::Failed, stats, &message);
             true
         }
-        Ok(finished) => {
+        Ok(paused) => {
             if !j.lone_prefill_sent {
+                j.lone_prefill_sent = true;
                 lone_prefilled(h, &mut j);
             }
-            if finished {
-                // the stream finished under the driver: deliver and free
-                send(&mut j);
+            if was_partial {
+                // The backend hands an unfinished prompt to the shared fill
+                // queue; this host has no such queue, so it drops the job
+                // (upstream lane_host_lone.zig:89's !h.core.fills()).
+                let _ = paused;
+                let message = "the backend cannot hand off an unfinished prompt";
                 let mut stats = Stats::default();
-                let reason = j
-                    .stream
-                    .as_ref()
-                    .map(|s| stream_reason(s.reason))
-                    .unwrap_or(Reason::Stop);
-                if let Some(stream) = j.stream.take() {
-                    take_stats(&stream, &mut stats);
+                if let Some(stream) = j.stream.as_ref() {
+                    take_stats(stream, &mut stats);
                 }
+                let stats = stats_with_prefill(stats, &j);
+                let stats = h.recall_finished(&mut j, Reason::Failed, stats);
+                h.release_lease(&mut j);
+                emit_finished(&mut j, Reason::Failed, stats, message);
                 let mut shared = h.lock();
                 if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
                     shared.admitted.remove(at);
                 }
-                drop(shared);
-                let stats = stats_with_prefill(stats, &j);
-                let stats = h.recall_finished(&mut j, reason, stats);
-                h.release_lease(&mut j);
-                emit_finished(&mut j, reason, stats, "");
-                true
-            } else {
+                return true;
+            }
+            if paused {
                 // handed over: the lane core adopts the settled stream
                 drop(j);
                 let adopted = {
@@ -1048,21 +1251,48 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
                     // pointer until the stream finishes.
                     unsafe { core.adopt(stream_ptr) }
                 };
-                let mut j = job.lock().unwrap();
+                let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
                 if let Err(e) = adopted {
                     let message = e.to_string();
+                    let mut stats = Stats::default();
+                    if let Some(stream) = j.stream.as_ref() {
+                        take_stats(stream, &mut stats);
+                    }
+                    let stats = stats_with_prefill(stats, &j);
+                    let stats = h.recall_finished(&mut j, Reason::Failed, stats);
                     let mut shared = h.lock();
                     if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
                         shared.admitted.remove(at);
                     }
                     drop(shared);
-                    let stats = Stats::default();
-                    let stats = stats_with_prefill(stats, &j);
                     h.release_lease(&mut j);
                     emit_finished(&mut j, Reason::Failed, stats, &message);
                     return true;
                 }
                 send(&mut j);
+                true
+            } else {
+                // the stream finished under the driver: deliver and free
+                send(&mut j);
+                let mut stats = Stats::default();
+                let reason = j
+                    .stream
+                    .as_ref()
+                    .map(|s| stream_reason(s.reason))
+                    .unwrap_or(Reason::Stop);
+                if let Some(stream) = j.stream.as_ref() {
+                    take_stats(stream, &mut stats);
+                }
+                let mut shared = h.lock();
+                if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
+                    shared.admitted.remove(at);
+                }
+                drop(shared);
+                let stats = stats_with_prefill(stats, &j);
+                let stats = h.recall_finished(&mut j, reason, stats);
+                j.stream.take();
+                h.release_lease(&mut j);
+                emit_finished(&mut j, reason, stats, "");
                 true
             }
         }
@@ -1120,6 +1350,12 @@ fn take_cancels(h: &Arc<LaneHost>) {
             let mut j = job.lock().unwrap();
             finish_reported(h, &mut j);
             let mut stats = Stats::default();
+            if let Some(stream) = j.stream.as_ref() {
+                take_stats(stream, &mut stats);
+            }
+            let began = j.began;
+            let stats = stats_with_prefill(stats, &j);
+            let stats = h.recall_finished(&mut j, Reason::Cancelled, stats);
             if let Some(stream) = j.stream.take() {
                 let ptr: *mut Stream<'static> = Box::into_raw(stream);
                 // Safety: the job's own stream, live; the core owns its live-list
@@ -1128,12 +1364,9 @@ fn take_cancels(h: &Arc<LaneHost>) {
                     if !(*ptr).finished {
                         h.core.lock().unwrap().discard(ptr);
                     }
-                    let stream = Box::from_raw(ptr);
-                    take_stats(&stream, &mut stats);
+                    drop(Box::from_raw(ptr));
                 }
             }
-            let began = j.began;
-            let stats = stats_with_prefill(stats, &j);
             h.release_lease(&mut j);
             emit_finished(&mut j, Reason::Cancelled, stats, "");
             let _ = began;
@@ -1364,9 +1597,19 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
         host: Arc::clone(h),
         id: job_id,
     };
+    // Its Recall reader of the record while it drafts (upstream lane_stream.zig:89).
+    let recall_ptr = {
+        let mut j = job.lock().unwrap();
+        if h.recall_reader(&mut j) {
+            j.recall.reader.as_mut().map(|r| r as *mut recall::Reader)
+        } else {
+            None
+        }
+    };
     let mut stream = Box::new(Stream::init(Spec {
         id: ID,
         prompt: r_facts.prompt,
+        recall: recall_ptr,
         max_new: r_facts.max_tokens,
         eos: r_facts.eos,
         sampling: r_facts.sampling,
@@ -1408,7 +1651,7 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
     // An idle backend driver takes a lone drafted request (upstream
     // lane_host.zig:370's loneFits → runLone); the rest go to the core.
     if lone_fits(h, &job) {
-        return run_lone(h, &job);
+        return run_lone(h, &job, false);
     }
     let result = {
         let mut core = h.core.lock().unwrap();
@@ -1443,6 +1686,7 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
             }
             let prefilled = j.stream.as_ref().map(|s| s.cached).unwrap_or(0);
             emit(&mut j, Event::Prefilled(prefilled));
+            h.recall_prompted(&j);
             let finished_now = j.stream.as_ref().map(|s| s.finished).unwrap_or(true);
             drop(j);
             if finished_now {
@@ -1451,11 +1695,13 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
                 let mut j = job.lock().unwrap();
                 send(&mut j);
                 let mut stats = Stats::default();
-                if let Some(stream) = j.stream.take() {
-                    take_stats(&stream, &mut stats);
+                if let Some(stream) = j.stream.as_ref() {
+                    take_stats(stream, &mut stats);
                 }
                 let reason = Reason::Stop;
                 let stats = stats_with_prefill(stats, &j);
+                let stats = h.recall_finished(&mut j, reason, stats);
+                j.stream.take();
                 h.release_lease(&mut j);
                 emit_finished(&mut j, reason, stats, "");
                 let mut shared = h.lock();
@@ -1476,8 +1722,9 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
             if reason == Reason::Failed {
                 h.failure_hook(&e.to_string());
             }
+            let stats = h.recall_finished(&mut j, reason, Stats::default());
             h.release_lease(&mut j);
-            emit_finished(&mut j, reason, Stats::default(), &e.to_string());
+            emit_finished(&mut j, reason, stats, &e.to_string());
             let mut shared = h.lock();
             if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, &job)) {
                 shared.admitted.remove(at);
@@ -1639,17 +1886,19 @@ fn deliver(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
     }
     finish_reported(h, &mut j);
     let mut stats = Stats::default();
-    let reason = {
-        let stream = j.stream.take();
-        match stream {
-            Some(stream) => {
-                take_stats(&stream, &mut stats);
-                stream_reason(stream.reason)
-            }
-            None => Reason::Stop,
+    let reason = match j.stream.as_ref() {
+        Some(stream) => {
+            take_stats(stream, &mut stats);
+            stream_reason(stream.reason)
         }
+        None => Reason::Stop,
     };
     let stats = stats_with_prefill(stats, &j);
+    // Upstream finish (lane_host.zig:327): its reply goes into Recall and its
+    // stats carry the reader's counters. The stream is still present here so
+    // its emitted tokens are the reply.
+    let stats = h.recall_finished(&mut j, reason, stats);
+    j.stream.take();
     h.release_lease(&mut j);
     emit_finished(&mut j, reason, stats, "");
     true
@@ -1741,9 +1990,20 @@ fn fail_all(h: &Arc<LaneHost>, message: &str) {
                 drop(Box::from_raw(ptr));
             }
         }
+        let stats = h.recall_finished(&mut j, Reason::Failed, stats);
         emit_finished(&mut j, Reason::Failed, stats, message);
     }
 }
+
+#[cfg(test)]
+#[path = "lane_host_recall_test.rs"]
+mod lane_host_recall_test;
+#[cfg(test)]
+#[path = "lane_host_lone_test.rs"]
+mod lane_host_lone_test;
+#[cfg(test)]
+#[path = "lane_host_score_test.rs"]
+mod lane_host_score_test;
 
 #[cfg(test)]
 mod engine_tests {
@@ -2040,6 +2300,12 @@ mod engine_tests {
         let fp = FakePtr(fake);
         host.set_lone(LoneDriver {
             sampled: false,
+            plain: false,
+            logprobs: false,
+            structures: false,
+            images: true,
+            min_budget: 0,
+            resumes: false,
             run: Box::new(move |s, hooks| lone_walk(fp, s, hooks)),
         });
         let lone_request = leaky_request(&chunked_prompt, 1, None);
