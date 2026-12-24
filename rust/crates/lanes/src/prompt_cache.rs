@@ -129,6 +129,11 @@ pub trait Snapshots {
     fn reads_learned(&self) -> bool {
         false
     }
+    /// The rows tier's image hooks, when the family lays out kept states as
+    /// parts (upstream `vtable.rows`; None: the rows store refuses).
+    fn rows_image(&mut self) -> Option<&mut dyn crate::rows_store::RowsImage> {
+        None
+    }
 }
 
 /// The single-rank learned helpers every family shares: the state's own
