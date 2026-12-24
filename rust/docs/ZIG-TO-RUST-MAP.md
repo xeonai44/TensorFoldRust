@@ -9679,3 +9679,9 @@ Gate: lanes 524 / 0, core 1223 / 0, workspace 3961 / 0, strict all-target clippy
 `torch_pth.zig` → `crates/core/src/torch_pth.rs`: `DType`/element bytes, `Tensor`/`Archive` (`open`, `open_nested`, `close`, `tensor`, `read_raw`, `read_f32`), storage/ZIP member mapping, restricted pickle VM (allow-list globals, opcode/stack/memo/container budgets incl. OrderedDict REDUCE replacements), `_rebuild_tensor_v2` parsing, nested collection/depth/duplicate rules, overflow-safe shape/byte checks and damaged-archive refusals; owning values and `&mut` raw reads over ported `torch_zip`. All 10 walks (5 file, 4 inline, 1 reduce-budget) ported with temp zip/pickle builders (ADR-131).
 
 Gate: lanes 524 / 0, core 1233 / 0, workspace 3971 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-ninety-third tranche of the synced census -- snapshot eviction policy and keep-others)
+
+`prompt_cache_policy.zig` → `crates/lanes/src/prompt_cache_policy.rs` (`victim_but`/`victim_in`/`victim_main`/`main_in`, `redundant`, `own`, `extended`/`extended_scan`, `continued_later`, `link`/`unlink`) and `prompt_cache_others.zig` → `prompt_cache_others.rs` (`NAME`, `wanted`, `from_env`, `fits`, `victim`, `refuse`) wired into `prompt_cache` (`Entry.rewind`/`intermediate`/`ext`, `Store.active_rewind_key`/`links_lost`/`keep_others`, link/unlink on keep/recall/remove, rewind/branch tagging, reserve/keep-room victim selection and refusal notes). All 7 `prompt_cache_others_test.zig` walks + 4 policy walks ported; `decayed_resume` stays on default order and reservation guard omitted (ADR-132).
+
+Gate: lanes 535 / 0, core 1233 / 0, workspace 3982 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -383,7 +383,7 @@ fn attempt<F: Snapshots>(
                 continue;
             }
         }
-        let Some(i) = s.victim_but(have, prompt) else {
+        let Some(i) = crate::prompt_cache_others::victim(s, have, prompt, born, bytes, 1) else {
             return Ok(have);
         };
         s.remove(i);
@@ -429,6 +429,9 @@ fn attempt<F: Snapshots>(
         shared: st.shared,
         seen: crate::prompt_cache::Seen::now(),
         branched: false,
+        rewind: false,
+        intermediate: false,
+        ext: Vec::new(),
         borrowers: 0,
         images: Vec::new(),
         image_frame: 0,
@@ -439,6 +442,7 @@ fn attempt<F: Snapshots>(
     };
     s.entries.push(entry);
     s.index_add(id);
+    crate::prompt_cache_policy::link(s, id);
     s.held += charged;
     Ok(Some(id))
 }

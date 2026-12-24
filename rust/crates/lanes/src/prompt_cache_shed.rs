@@ -13,7 +13,7 @@ pub fn shed<F: Snapshots>(s: &mut Store<F>, mark: u64) -> bool {
     s.collect_expired();
     let mut went = false;
     if s.held > mark {
-        if let Some(i) = s.victim_but(None, &[]) {
+        if let Some(i) = s.victim_but(None, &[], 0) {
             s.entries[i].removed_as = crate::prompt_cache_miss::Reason::Shed;
             s.entries[i].gone = crate::why::Reason::Shed;
             s.remove(i);

@@ -81,6 +81,8 @@ pub mod page_disk_files;
 pub mod page_disk_worker;
 pub mod prompt_page_disk;
 pub mod prompt_cache;
+pub mod prompt_cache_others;
+pub mod prompt_cache_policy;
 pub mod prompt_cache_divergence;
 pub mod prompt_cache_lookup_log;
 pub mod prompt_cache_status;
@@ -92,6 +94,8 @@ pub mod prompt_cuts;
 pub mod prompt_imprint;
 #[cfg(test)]
 pub(crate) mod prompt_cache_fake;
+#[cfg(test)]
+mod prompt_cache_others_test;
 #[cfg(test)]
 mod prompt_radix_test;
 #[cfg(test)]
