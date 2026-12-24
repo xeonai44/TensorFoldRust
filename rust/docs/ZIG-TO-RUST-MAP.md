@@ -9657,3 +9657,13 @@ Gate: lanes 508 / 0, core 1132 / 0, workspace 3831 / 0, strict all-target clippy
 `digest_cache.zig` → `crates/core/src/digest_cache.rs`: bounded 1024-record/128-byte SHA256 cache with descriptor identity, write-only descriptor metadata lookup, mtime/size and same-size restore checks, stale inode/key refusal with valid checksum, corruption refusal, file-changed-while-hashing refusal, atomic locked publication, eviction and projection sharing; explicit upstream-named errors, `Loader` trait and `Lookup` result type. All 10 `digest_cache_test.zig` and 3 `digest_parallel_test.zig` walks → 13 passing tests (one ignored probe helper backs the concurrent-process walk) (ADR-124). `digest_fixture.zig` awaits `checkpoint_identity`/parallel checkpoint tests.
 
 Gate: lanes 508 / 0, core 1145 / 0, workspace 3844 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-eighty-ninth tranche of the synced census -- GLP control vectors and the image/video API types)
+
+`glp.zig` → `crates/core/src/glp.rs`: `Why`, named errors, `Layer`/`Publication`/`Vector`/`Glp`/`WriteSpec`, read/write/write_vector over the ported `glp_container`, model/revision/repo-id checks, base line and exact refusal sentences; all 30 `glp_test.zig` + 6 `glp_publication_test.zig` walks mirrored (36) (ADR-125). `image_api.zig`/`video_api.zig` → `crates/engine/src/{image,video}.rs`: owned image/video requests/results, limits, previews, LoRAs, observers, progress/cancel, exact video admission/refusals; `Engine` gains image/video info + advertisement/submission hooks and `advertised_info()`; all 6 image + 13 video walks mirrored plus 4 supplementary walks (23 engine tests) (ADR-126). Server image/video routes and MOSS-Image host limit admission remain unported.
+
+Gate: lanes 508 / 0, core 1181 / 0, workspace 3903 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Test-harness reliability follow-up (with the GLP/image-video tranche)
+
+`rows_borrowed_test.rs`'s gate-releaser delay is widened from 300 ms to 2 s (ADR-128) after a rare parallel-load failure in the same-name keep wait; assertions and production behavior are unchanged.

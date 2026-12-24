@@ -1469,3 +1469,27 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the cache into `crates/core/src/digest_cache.rs` using the existing `digest_key::Key` and `digest_lock`, exposing explicit upstream-named errors (`BadDigestCacheLimit`, `CacheHomeMissing`, `CorruptDigestCache`, `DigestCacheUnsupported`, `DigestFileChanged`, `DigestProjectionMissing` plus wrapped causes), a `Loader` trait for `anytype`, and `Lookup` for upstream's `Result` (to avoid shadowing Rust's `Result`). Mirror all 10 `digest_cache_test.zig` and 3 `digest_parallel_test.zig` walks (13 passing); the concurrent-process walk spawns `current_exe()` with `--exact ...::digest_cache_writer_probe --ignored` and env-supplied output paths so two child processes and the in-process index scanner preserve the 16-reads/atomic-index/corruption assertions. The probe helper is `#[test] #[ignore]`; `digest_fixture.zig` is not ported (its consumers await `checkpoint_identity`/checkpoint parallel tests).
 
 **Consequences:** Lookup, invalidation, corruption, bounded eviction, projection sharing, atomic publication and concurrent rank processes are gated on Unix; non-persistent hosts keep upstream early returns. One ignored probe helper exists solely as a test child entry point.
+
+## ADR-125: GLP vectors use `glp_container` for container I/O, owned base-line strings and an owned `Why` sentence
+
+**Context:** `glp.zig` reads/writes GLP control vectors (layer directions, base model/revision checks, `add` mode, publication metadata, exact refused sentences) over `glp_container.zig`, which is already ported. Zig's `Why` writes into a fixed 320-byte buffer, `baseLine` writes a caller buffer, and `checkRevision`/`baseLine` use Zig format strings.
+
+**Decision:** Port `Why`, named `Error`, `Layer`, `Publication`, `Vector`, `Glp`, `WriteSpec`, `read`/`write`/`write_vector`, `check_model`, `repo_id`, `check_revision`, `base_line` into `crates/core/src/glp.rs` using the ported `glp_container` reader/writer. `base_line` returns an owned `String`; `Why` keeps the formatted sentence with Zig-equivalent escaping for revision/base-line messages; validation/layout/mode/digest/publication ordering follows upstream. Port all 30 `glp_test.zig` and 6 `glp_publication_test.zig` walks; publication walks write no files.
+
+**Consequences:** GLP read/write, validation and publication behavior are gated by 36 mirrored walks with no allocator arguments or unsafe code; the existing 6 `glp_container` walks stay green.
+
+## ADR-126: Image and video request types live in the engine crate with owned results and trait observers; submission hooks are split from engine advertisement
+
+**Context:** `image_api.zig` and `video_api.zig` define request/reply types, image/video limits, previews, runtime LoRAs, progress/cancel observers and video admission budgets beside `engine_api.zig`. Rust's `Engine` trait had no image/video info or submit entry points; Zig's C-style ctx pointers and borrowed buffers do not map directly to Rust ownership, and the server image/video routes are not present in the port.
+
+**Decision:** Add `crates/engine/src/image.rs` and `video.rs` porting `ImageResult`/`ImageInfo`/`LoraPick`/`ImagePreview`/`ImageObserver`/`ImageRequest` and `VideoResult`/`VideoError`/`VideoInfo`/`VideoProgress`/`VideoObserver`/`VideoRequest` with owned `png`/`clip` buffers and owned `result`, trait observers, preview/report-step logic, exact limits/lattice/pixel budget/token/observer/LoRA/image-to-video admission and refusal names. Extend `Engine` with `image`/`video` info (defaults `None`), `serves_image`/`submit_image_hook`/`submit_image`, `serves_video`/`submit_video_hook`/`submit_video` and `advertised_info()` (video hidden when unserved); re-export from engine lib. Port all 6 image and 13 video upstream walks (19) plus 4 supplementary walks; do not invent upstream's unported MOSS-Image host limit validation or server HTTP routes.
+
+**Consequences:** 23 engine walks are gated over safe owned buffers and trait observers; server consumers compile and its 309 lib tests stay green. Threaded hosts needing to retain requests past submission should move to an owned/shared handle, and the server image/video routes plus MOSS-Image host admission remain follow-up wiring.
+
+## ADR-128: The borrowed-spill gate releaser waits 2 s so parallel gate load cannot beat the keep into its permit wait
+
+**Context:** T1392's temp-worktree gate failed `rows_borrowed_test`'s same-name walk once: the helper thread released the file-IO gate after its 300 ms delay before the test thread's keep had reached the earlier-write wait under heavy parallel build/test load (the lanes suite took 116 s). The test's log assertions then missed `waiting for the earlier write`.
+
+**Decision:** Widen `release_after`'s delay in `rows_borrowed_test.rs` from 300 ms to 2000 ms for the borrowed permit and same-name waits. Behavior and assertions are unchanged; the helper still accompanies the synchronous keep on the test thread.
+
+**Consequences:** The borrowed-spill walks spend a few extra seconds under the full gate but no longer race the helper's release against scheduling load.

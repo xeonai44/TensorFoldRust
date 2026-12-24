@@ -11,10 +11,12 @@
 pub mod backend;
 pub mod engine;
 pub mod event;
+pub mod image;
 pub mod learn;
 pub mod logprob;
 pub mod request;
 pub mod sampling;
+pub mod video;
 pub mod vision;
 
 pub use backend::{Backend, NoneBackend, Open, Opened};
@@ -23,6 +25,9 @@ pub use engine::{
     SubmitError,
 };
 pub use event::{Event, Finished, Reason, Stats};
+pub use image::{
+    ImageInfo, ImageObserver, ImagePreview, ImageRequest, ImageResult, ImageSubmitError, LoraPick,
+};
 pub use learn::{
     LearnError, LearnEvent, LearnReport, LearnRequest, LearnSink, Learner, LearnerStep,
     OwnedExample, OwnedLesson, QueuedLesson, SinkRef,
@@ -32,6 +37,10 @@ pub use request::{CallGate, Request, Span, StopCheck, Structure, StructureKind};
 pub use sampling::{
     ChooseScratch, Sampling, choose, choose_with_scratch, key_bits, mix, pairwise_sum,
     sample_seed_for, uniform,
+};
+pub use video::{
+    VideoError, VideoInfo, VideoObserver, VideoProgress, VideoRequest, VideoResult,
+    VideoSubmitError,
 };
 
 /// The server's name for one request, unique while the process lives.
