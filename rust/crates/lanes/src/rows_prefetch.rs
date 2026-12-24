@@ -430,10 +430,8 @@ impl Prefetch {
         if !self.exited.load(std::sync::atomic::Ordering::Acquire) {
             return false;
         }
-        {
-            let mut st = self.lock();
-            st.stopping = false;
-        }
+        // `start` holds the state lock and already refused a stopping
+        // prefetcher; spawning must not re-lock it.
         let Some(me) = self.me.lock().unwrap_or_else(|e| e.into_inner()).upgrade()
         else {
             return false;
@@ -452,6 +450,14 @@ impl Prefetch {
                 false
             }
         }
+    }
+
+    /// `name`'s read phase, when the read is still listed (for the refusal
+    /// walks' settled check).
+    pub fn phase_of(&self, name: Name) -> Option<Phase> {
+        let st = self.lock();
+        let i = Self::find(&st, name)?;
+        Some(st.reads[i].phase())
     }
 
     /// Whether a request still waits for `name`'s read: queued or reading,
