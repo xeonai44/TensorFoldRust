@@ -234,6 +234,10 @@ pub struct Snapshot {
     pub counts: Counts,
     pub held_reads: usize,
     pub held_bytes: u64,
+    /// Bytes of buffers in settled (ready or failed) reads.
+    pub allocated: u64,
+    /// Settled (ready or failed) reads listed.
+    pub settled: usize,
 }
 
 /// One state read ahead: its files, the buffer the I/O thread filled, and
@@ -387,11 +391,27 @@ impl Prefetch {
     /// Upstream: `rows_prefetch.zig:164  pub fn snapshot`.
     pub fn snapshot(&self) -> Snapshot {
         let s = self.lock();
+        let mut allocated: u64 = 0;
+        let mut settled: usize = 0;
+        for rd in &s.reads {
+            let inner = rd.lock();
+            if matches!(inner.phase, Phase::Ready | Phase::Failed) {
+                allocated += inner.buf.len() as u64;
+                settled += 1;
+            }
+        }
         Snapshot {
             counts: s.counts,
             held_reads: s.held_reads,
             held_bytes: s.held_bytes,
+            allocated,
+            settled,
         }
+    }
+
+    /// The test seam for upstream's `f.notify` write.
+    pub fn set_notify(&self, notify: Notify) {
+        self.lock().notify = Some(notify);
     }
 
     fn find(s: &PState, name: Name) -> Option<usize> {
@@ -779,6 +799,10 @@ fn run(f: Arc<Prefetch>) {
                     inner.phase = Phase::Ready;
                 }
                 Err(err) => {
+                    // upstream's fill allocates the read's staged buffer
+                    // before the reader runs, so a failed read keeps its
+                    // charge until it is freed
+                    inner.buf = vec![0u8; rd.plan.bytes as usize];
                     inner.err = Some(err);
                     inner.phase = Phase::Failed;
                     st.counts.failed += 1;

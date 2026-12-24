@@ -9557,3 +9557,9 @@ Gate: lanes 413 / 0, core 1087 / 0, workspace 3691 / 0, strict all-target clippy
 `rows_prefetch` gains mutexed **`limits`** with `set_limits`, a **`TestReader`** hook with `set_reader`, and `has_thread` (ADR-106). Nine of `rows_prefetch_test.zig`'s ten walks are now mirrored in `crates/lanes/src/rows_prefetch_test.rs` (ten Rust tests, splitting the failure walk): seed-not-written reporting, cancellation before/during/after freeing each read once, failed-reader fallback, two requests reading one state once, a late read timing out once and falling back, bounds/zero-reads stopping the thread, plus the earlier equality/shared-block/garbled/limits walks. The unfinished async seed walk still waits on the file-IO Gate seam.
 
 Gate: lanes 419 / 0, core 1087 / 0, workspace 3697 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-seventy-third tranche of the synced census -- the restore-burst walk)
+
+`rows_prefetch::Snapshot` gains `allocated`/`settled` over ready/failed reads and `Prefetch::set_notify`; the I/O loop retains a staged buffer of `plan.bytes` for a failed read before marking it failed (ADR-107). `rows_restore_burst_test.zig` → `crates/lanes/src/rows_restore_burst_test.rs`: for read slots 0/2/8 and a good or failing reader, eight bursts of 32 candidate states admit the expected reads, stay within allocated/charged bytes, keep peak staging at `(expected+1) * ALIGNMENT`, restore a settled state byte-equal to the fake's fresh build, forget every read with zero held reads/bytes, fire the notify callback once per settled read, and finish with `made == freed`, the expected failed count and no live saved state.
+
+Gate: lanes 420 / 0, core 1087 / 0, workspace 3698 / 0, strict all-target clippy clean, check clean, doc clean.

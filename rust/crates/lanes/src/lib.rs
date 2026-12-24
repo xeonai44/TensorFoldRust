@@ -144,6 +144,8 @@ mod rows_refusal_test;
 #[cfg(test)]
 mod rows_prefetch_test;
 #[cfg(test)]
+mod rows_restore_burst_test;
+#[cfg(test)]
 pub(crate) mod rows_scale_fixture;
 #[cfg(test)]
 mod rows_startup_fault_test;
