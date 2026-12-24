@@ -9775,3 +9775,9 @@ Gate: lanes 561 / 0, core 1422 / 0, workspace 4208 / 0, strict all-target clippy
 `dspine.zig` → `crates/core/src/dspine.rs`: `HEAD_TOPK`/`MOST_WINDOW`, `Shape` defaults/taps/tap_ids, `declared`/`parse`/`narrowed`/`sender`/`chain`, named errors (`BadDraftConfig`/`UnsupportedDraftConfig`/`DSpineWindowOutOfRange`), strict f32 tie-to-earlier table walk; all 6 `dspine_test.zig` walks ported with serde_json fixtures (ADR-150).
 
 Gate: lanes 561 / 0, core 1428 / 0, workspace 4214 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-ninth tranche of the synced census -- NVFP4 byte-window4 CSF planes)
+
+`nvfp4_csf.zig` → `crates/core/src/nvfp4_csf.rs`: `CODEC`, named errors, borrowed `Plane::{init,decode}` (geometry/size/base/exception validation, nibble order, row/column slices, exception lower bounds, slice/overlap refusal via predicate); all 6 `nvfp4_csf_test.zig` walks ported, aliasing walk adapted to predicate assertions (ADR-151).
+
+Gate: lanes 561 / 0, core 1434 / 0, workspace 4220 / 0, strict all-target clippy clean, check clean, doc clean.
