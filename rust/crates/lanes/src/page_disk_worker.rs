@@ -197,6 +197,7 @@ pub struct Worker {
     failure: Mutex<Option<fs::Error>>,
     nonce: AtomicU64,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    io_thread: Mutex<Option<std::thread::ThreadId>>,
     /// The test seam (None in production).
     pub read_gate: Option<Arc<ReadGate>>,
 }
@@ -231,6 +232,7 @@ impl Worker {
             failure: Mutex::new(None),
             nonce: AtomicU64::new(clock::now_ns() as u64),
             thread: Mutex::new(None),
+            io_thread: Mutex::new(None),
             read_gate: None,
         });
         let worker = w.clone();
@@ -374,7 +376,7 @@ impl Worker {
         let mut inner = self.lock();
         for i in 0..inner.slots.len() {
             let Some(j) = inner.slots[i].clone() else { continue };
-            if j.tag != Tag::Read || (!j.is_discard() && !named(j.name)) {
+            if j.tag != Tag::Read || (!j.is_discard() && named(j.name)) {
                 continue;
             }
             j.mark_discard();
@@ -582,6 +584,27 @@ impl Worker {
     pub fn writes(&self) -> u64 {
         self.writes.load(Ordering::Relaxed)
     }
+
+    /// Its identity directory (upstream's public `dir`).
+    pub fn dir(&self) -> &str {
+        &self.dir
+    }
+
+    /// Its bounds (upstream's public `limits`).
+    pub fn limits(&self) -> fs::Limits {
+        self.limits
+    }
+
+    /// Bytes read-ahead results currently hold against the read bound
+    /// (upstream's public `read_used`).
+    pub fn read_used(&self) -> u64 {
+        self.lock().read_used
+    }
+
+    /// The id of the worker thread, once it has started.
+    pub fn io_thread(&self) -> Option<std::thread::ThreadId> {
+        *self.io_thread.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 fn reason_index(r: fs::Reason) -> usize {
@@ -604,6 +627,7 @@ fn refs_of(meta: &[u8]) -> Vec<Ref> {
 }
 
 fn run(w: Arc<Worker>) {
+    *w.io_thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current().id());
     if let Err(err) = fs::mkdir(&w.dir) {
         *w.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(err);
         w.ready.store(true, Ordering::Release);
@@ -726,6 +750,7 @@ mod tests {
             failure: Mutex::new(None),
             nonce: AtomicU64::new(0),
             thread: Mutex::new(None),
+            io_thread: Mutex::new(None),
             read_gate: None,
         }
     }
