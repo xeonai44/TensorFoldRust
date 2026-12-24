@@ -91,6 +91,7 @@ mod prompt_radix_test;
 pub mod prompt_learn;
 pub mod rows_cadence;
 pub mod rows_io;
+pub mod rows_slice;
 pub mod rows_store;
 pub mod rows_write;
 pub mod prompt_radix_evict;
