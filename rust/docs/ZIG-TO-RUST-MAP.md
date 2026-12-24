@@ -9769,3 +9769,9 @@ Gate: lanes 561 / 0, core 1412 / 0, workspace 4198 / 0, strict all-target clippy
 `direct_gather.zig` → `crates/core/src/direct_gather.rs` (`enabled`, `Source`, named errors, aligned `Gather`/`Pair` read/join/cut/reorder, read-ahead views/hooks, worker errors) and `checkpoint_direct.zig` → `checkpoint_direct.rs` (`Layers` enter/mapped/layer_at/repoint/moved/init gate, `Repoint` trait) with `Checkpoint.copies`/`mapped_tensor`/`stored` overlay; 4 + 5 walks mirrored plus an env-grammar test (ADR-149).
 
 Gate: lanes 561 / 0, core 1422 / 0, workspace 4208 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eighth tranche of the synced census -- DSpine config and table walk)
+
+`dspine.zig` → `crates/core/src/dspine.rs`: `HEAD_TOPK`/`MOST_WINDOW`, `Shape` defaults/taps/tap_ids, `declared`/`parse`/`narrowed`/`sender`/`chain`, named errors (`BadDraftConfig`/`UnsupportedDraftConfig`/`DSpineWindowOutOfRange`), strict f32 tie-to-earlier table walk; all 6 `dspine_test.zig` walks ported with serde_json fixtures (ADR-150).
+
+Gate: lanes 561 / 0, core 1428 / 0, workspace 4214 / 0, strict all-target clippy clean, check clean, doc clean.
