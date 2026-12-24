@@ -273,7 +273,7 @@ fn begin<F: Snapshots>(
 /// state already.
 ///
 /// Upstream: `rows_write_sync.zig:180  pub fn prepare`.
-fn prepare<F: Snapshots>(
+pub(crate) fn prepare<F: Snapshots>(
     r: &mut Rows,
     family: &mut F,
     e: &Entry,
@@ -688,6 +688,7 @@ mod tests {
             borrowers: 0,
             images: Vec::new(),
             image_frame: 0,
+            image_noted: false,
             expired: false,
             removed_as: Reason::default(),
         }

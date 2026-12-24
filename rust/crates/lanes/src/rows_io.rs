@@ -598,6 +598,11 @@ impl Worker {
             .sum()
     }
 
+    /// The current generation number a new job carries.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
     /// No old job can publish after this returns; publication belongs only to
     /// the engine.
     ///

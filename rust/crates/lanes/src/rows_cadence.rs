@@ -956,6 +956,7 @@ mod admit_tests {
             borrowers: 0,
             images: Vec::new(),
             image_frame: 0,
+            image_noted: false,
             expired: false,
             removed_as: Reason::default(),
         }

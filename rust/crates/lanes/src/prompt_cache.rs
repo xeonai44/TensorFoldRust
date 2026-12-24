@@ -220,6 +220,8 @@ pub struct Entry {
     pub images: Vec<crate::cache_images::Identity>,
     /// The image frame its rows were computed under.
     pub image_frame: u32,
+    /// This conversation prefix already named its image-only RAM retention.
+    pub image_noted: bool,
     /// Dropped (a failed restore, a peer's refusal): a later lookup says so.
     pub expired: bool,
     /// Why it left the cache, for the miss ring.
@@ -1077,6 +1079,7 @@ impl<F: Snapshots> Store<F> {
             borrowers: 0,
             images: Vec::new(),
             image_frame: 0,
+            image_noted: false,
             expired: false,
             removed_as: crate::prompt_cache_miss::Reason::None,
         });
@@ -1179,6 +1182,7 @@ impl<F: Snapshots> Store<F> {
             borrowers: 0,
             images: Vec::new(),
             image_frame: 0,
+            image_noted: false,
             expired: false,
             removed_as: crate::prompt_cache_miss::Reason::None,
         };
