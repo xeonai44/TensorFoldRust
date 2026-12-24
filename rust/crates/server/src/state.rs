@@ -147,6 +147,10 @@ pub struct AppState {
     pub text: Option<Arc<Text>>,
     /// The request counters and histograms the /metrics scrape reads.
     pub metrics: crate::metrics::Metrics,
+    /// Scheduler load published by an attached host, and this server's own
+    /// identity/activity (upstream server.zig:85's `load`). Read it through
+    /// [`crate::load_ledger::Ledger::read`] for /metrics and /v1/load.
+    pub load: crate::load_ledger::Ledger,
     /// Where a prompt's prefill chunks start (server.zig:113's srv.chunks):
     /// the message markers read once at open when the engine prefill-steps.
     pub chunk_plan: crate::chunk_plan::Plan,
@@ -195,6 +199,7 @@ impl AppState {
             engine: None,
             text: None,
             metrics: crate::metrics::Metrics::new(),
+            load: crate::load_ledger::Ledger::new(),
             chunk_plan: crate::chunk_plan::Plan::default(),
             responses: crate::responses::Store::default(),
             next_request_id: std::sync::atomic::AtomicU64::new(0),

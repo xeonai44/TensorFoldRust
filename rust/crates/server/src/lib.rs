@@ -87,6 +87,7 @@ pub mod reply_text;
 pub mod routes;
 pub mod warm;
 pub mod startup;
+pub mod load_ledger;
 pub mod state;
 
 pub use auth::Auth;
