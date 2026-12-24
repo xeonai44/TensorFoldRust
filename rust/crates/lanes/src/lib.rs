@@ -97,6 +97,8 @@ pub mod rows_dropped;
 pub mod rows_expiry;
 #[cfg(test)]
 pub(crate) mod rows_fake;
+#[cfg(test)]
+mod rows_store_test;
 pub mod rows_io;
 pub mod rows_prefetch;
 pub mod rows_read;
