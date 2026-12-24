@@ -28,6 +28,28 @@ pub struct Log {
     pub details: Option<fn(*mut c_void, &Details)>,
 }
 
+/// A safe store sink for restore failures: `details` takes the whole
+/// record, its default falling back to the plain kept-count and error report
+/// (upstream `Log`'s optional details callback as one object).
+pub trait RestoreSink: Send {
+    /// The plain report: kept tokens and the error.
+    fn write(&mut self, kept: u32, err: &StoreError);
+    /// The detailed report, when the sink takes one.
+    fn details(&mut self, detail: &Details) {
+        self.write(detail.kept, &detail.err);
+    }
+}
+
+/// Report one failure through a safe sink when given, else the cache's log
+/// (prompt_cache_restore.zig:8).
+pub fn report_sink(log: Option<&mut (dyn RestoreSink + 'static)>, detail: &Details) {
+    if let Some(sink) = log {
+        sink.details(detail);
+        return;
+    }
+    report(None, detail);
+}
+
 /// Report one failure: the sink when given, else the cache's log
 /// (prompt_cache_restore.zig:8).
 pub fn report(log: Option<Log>, detail: &Details) {
