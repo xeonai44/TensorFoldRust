@@ -1,9 +1,9 @@
 //! KV isolation across sessions: a spilled and dropped state, a retired page,
 //! and a disjoint session admitted between.
 //!
-//! Port of `zig/src/core/rows_isolation_test.zig` (151 lines): its two
-//! row-store walks are mirrored; the pooled-page walk waits on the
-//! prompt-cache fake's rows/pooled storage (not yet in the port).
+//! Port of `zig/src/core/rows_isolation_test.zig` (151 lines): all three
+//! walks are mirrored, the pooled-page one over the prompt-cache fake's
+//! rows/pooled storage model.
 
 #[cfg(test)]
 mod tests {
@@ -147,5 +147,54 @@ mod tests {
         assert!(f.0.borrow().restored_ok);
         assert_eq!(fresh(&a_next), got.1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// Mirrors `rows_isolation_test.zig:126`.
+    #[test]
+    fn storage_as_dropped_state_left_spare_and_bs_save_reused_is_never_resumed_for_as_prefix() {
+        use crate::prompt_cache::Plan;
+        use crate::prompt_cache_fake::Fake as Pooled;
+        use crate::prompt_cache_fake::fresh as pooled_fresh;
+        let f = Pooled::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules {
+                min_prompt: 0,
+                ..Rules::default()
+            },
+            1 << 20,
+        );
+        let sa = [11u32, 12, 13, 14, 15, 16, 17, 18];
+        let sb = [21u32, 22, 23, 24, 25, 26, 27, 28];
+        {
+            let mut inner = f.0.borrow_mut();
+            inner.at = 4;
+            inner.sum = pooled_fresh(&sa[..4]);
+            inner.pooled = true;
+        }
+        assert!(s.keep(&sa, 4, std::ptr::null_mut(), &[], &[]));
+        s.remove(0); // A's page retired: its storage stays spare
+        assert_eq!(94, s.spare());
+        {
+            let mut inner = f.0.borrow_mut();
+            inner.at = 4;
+            inner.sum = pooled_fresh(&sb[..4]);
+        }
+        assert!(s.keep(&sb, 4, std::ptr::null_mut(), &[], &[])); // B reuses that page
+        assert_eq!(0, s.spare());
+        // (3) the lookup for A's prefix compares tokens first: B's entry at
+        // the same position is not restored
+        let l = s.lookup(&sa, 4, &[], &[], &[]);
+        assert!(l.entry.is_none());
+        {
+            let mut inner = f.0.borrow_mut();
+            inner.at = 999;
+            inner.sum = 0;
+        }
+        let plan = s.begin(&sa, 4, &[], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(0, plan.from);
+        assert_eq!(999, f.0.borrow().at);
+        let mut fam = f.clone();
+        let sum = fam.pass(&mut s, &sa, &Plan { from: 0, marks: Vec::new() });
+        assert_eq!(pooled_fresh(&sa), sum);
     }
 }

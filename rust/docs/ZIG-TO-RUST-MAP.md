@@ -9533,3 +9533,9 @@ Gate: lanes 400 / 0, core 1087 / 0, workspace 3678 / 0, strict all-target clippy
 Three of `rows_cadence_audit_test.zig`'s seven walks → `crates/lanes/src/rows_cadence_audit_test.rs` (ADR-102): 70 interleaved conversations with RAM capped at four entries hit exactly 280 writes (seed plus three cadence writes each) and stay at most 70 chains; 20 multi-mark evicted conversations hit 80 writes, prune to at most 40 chain slots and then 20 after one more deferred turn; and a deferred spill-persisted tip at 580 resets the turn count so turns at 620/660 defer and 700 writes the third state. The salt-tenant, Gate failure-fallback, LaneHost-warm and handover-export walks wait on their seams.
 
 Gate: lanes 403 / 0, core 1087 / 0, workspace 3681 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-sixty-ninth tranche of the synced census -- the pooled fake, pool selection and pooled isolation)
+
+`prompt_cache_fake` gains upstream's pooled storage model (ADR-103): `State` with `Cell` interior mutability, `pooled`/`trim_removed`/`fresh_blank`/`spare_bytes`, pooled `charged`/`save`/`drop`/`spare`/`trim`/`reuses` and capability flags, a rows image over the fake's 16-byte state part, and pass-reset preservation of the pool. All three `rows_pool_select_test.zig` walks → `crates/lanes/src/rows_pool_select_test.rs`: trim capability and borrowed protection, reading into spare storage left by an eviction without trim, and the Fresh blank reading only within its budget while reusing trimmed storage. The third `rows_isolation_test.zig` walk is now mirrored in `rows_isolation_test.rs`: A's dropped state leaves 94 bytes spare, B's save reuses them, and A's lookup/begin never restore B's state.
+
+Gate: lanes 407 / 0, core 1087 / 0, workspace 3685 / 0, strict all-target clippy clean, check clean, doc clean.
