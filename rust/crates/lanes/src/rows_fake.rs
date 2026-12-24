@@ -77,6 +77,9 @@ pub struct Inner {
     pub slots: Option<usize>,
     /// Copies out of kept states that succeed before every later one fails.
     pub gathers: Option<usize>,
+    /// A test's gather refusal (the port's stand-in for upstream's failing
+    /// payload allocator): returned once the copy would start.
+    pub gather_error: Option<Error>,
     /// Copies into new states that succeed before every later one fails.
     pub scatters: Option<Fault>,
     /// Copies out of kept states made so far.
@@ -109,6 +112,7 @@ impl Default for Inner {
             blank_bytes_actual: false,
             slots: None,
             gathers: None,
+            gather_error: None,
             scatters: None,
             gathered: 0,
             has_spare: false,
@@ -409,6 +413,9 @@ impl RowsImage for Fake {
     ) -> Result<(), Error> {
         self.with(|f| {
             f.gathered += 1;
+            if let Some(err) = &f.gather_error {
+                return Err(err.clone());
+            }
             if let Some(n) = &mut f.gathers {
                 if *n == 0 {
                     return Err(Error::GatherFailed);
