@@ -296,6 +296,8 @@ pub mod draft_depth;
 pub mod draft_ops;
 pub mod eaq_container;
 pub mod exl3_format;
+pub mod exl3_load;
+pub mod exl3_projection_decode;
 pub mod heat;
 pub mod ids_json;
 pub mod keepalive;

@@ -9745,3 +9745,9 @@ Gate: lanes 561 / 0, core 1322 / 0, workspace 4108 / 0, strict all-target clippy
 `lora_merge_dir.zig` + `lora_plan.zig` + `lora_shards.zig` + `lora_gate.zig` → `crates/core/src/` (arg parsing, source/dest validation, shard index/containment, layout/plan/adapter-config validation, merge/recompute/fold/refold/off-grid 4-gate reporting, staged publish refusing non-empty destinations, cleanup, exact output) with `shard_edit` overwrite/create additions; all 50 walks (26+11+7+6) ported, two allocation sweeps adapted (ADR-144). `nvfp4.zig` + `modelopt_part.zig` → `crates/core/src/{nvfp4,modelopt_part}.rs` (checkpoint NVFP4 Meta/dims/stored/Linear; part Kind/Act/Scalars/Want/Part, Meta trait, weight_dims/check_blocks/scalar/read/read_why, exact refusals/Why), re-exported as `modelopt::part`; all 10 + 2 walks ported (ADR-145).
 
 Gate: lanes 561 / 0, core 1384 / 0, workspace 4170 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fourth tranche of the synced census -- EXL3 load scan and decode references)
+
+`exl3_load.zig` → `crates/core/src/exl3_load.rs` (`Codebook` re-export, markers, `Group`/`Summary`/`Parts`, `Scan::{find,parts}`, `scan`/`admit`, scales, `kept_ranges`, checked arithmetic and named refusals; 6 inline walks, allocation walk adapted, wrapped-K in-process) (ADR-146). `exl3_projection_decode.zig` → `crates/core/src/exl3_projection_decode.rs` (`word`/`state`/`value`/`placement`/`hadamard`, 4 walks).
+
+Gate: lanes 561 / 0, core 1394 / 0, workspace 4180 / 0, strict all-target clippy clean, check clean, doc clean.
