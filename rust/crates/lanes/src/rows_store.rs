@@ -1043,6 +1043,26 @@ struct Day {
     bytes: u64,
 }
 
+/// The store under `o`, the RAM store's disk: `o.slots` bounds what it keeps
+/// in RAM.
+///
+/// Upstream: `rows_store.zig:82  pub fn attach`.
+pub fn attach<F: Snapshots>(
+    store: &mut crate::prompt_cache::Store<F>,
+    o: Options,
+) -> Result<(), Error> {
+    let mut r = Rows::open(&mut store.family, o.clone())?;
+    let cold = crate::rows_write_sync::cold_charge(&r, &mut store.family, o.longest)
+        .unwrap_or(0);
+    r.sliced.eviction_bytes = std::cmp::min(cold, store.budget);
+    crate::rows_slice::note_host_plan(&r, &mut store.family);
+    if let Some(n) = o.slots {
+        store.most = n;
+    }
+    store.disk = Some(r);
+    Ok(())
+}
+
 /// Where `--spill-gib`'s states live: `$HOME/.cache/tensorfold/spilled`.
 ///
 /// Upstream: `rows_store.zig:92  pub fn spillRoot`.

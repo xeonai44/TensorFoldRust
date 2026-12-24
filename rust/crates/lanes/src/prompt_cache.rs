@@ -88,6 +88,18 @@ pub trait Snapshots {
     fn reuses(&mut self, _at: u32) -> bool {
         false
     }
+    /// Whether the family supplies `spare` (upstream vtable slot non-null).
+    fn has_spare(&self) -> bool {
+        false
+    }
+    /// Whether the family supplies `trim` (upstream vtable slot non-null).
+    fn has_trim(&self) -> bool {
+        false
+    }
+    /// Whether the family supplies `reuses` (upstream vtable slot non-null).
+    fn has_reuses(&self) -> bool {
+        false
+    }
     /// Write `saved` as learned state `key`, in files of the family's own
     /// under `dir` (None: the family keeps nothing on disk — upstream's
     /// null `write` slot). Upstream: `write` (prompt_cache.zig:41).
@@ -360,7 +372,16 @@ pub struct Store<F: Snapshots> {
     /// before the next lookup.
     active_rewind_at: u32,
     /// The next entry's id.
-    next_id: u64,
+    pub(crate) next_id: u64,
+    /// States kept at most (a family's snapshot slots, one a state).
+    pub(crate) most: usize,
+    /// Monotonic request generation counter for cadence turn deduplication.
+    pub(crate) next_request: u64,
+    /// Current request generation scoped around keeps (0: mint per standalone
+    /// keep).
+    pub(crate) request_gen: u64,
+    /// The rows disk tier, when attached (`--learn-conversations`).
+    pub(crate) disk: Option<crate::rows_store::Rows>,
 }
 
 const SHARED_KEYS: usize = 64;
@@ -386,6 +407,10 @@ impl<F: Snapshots> Store<F> {
             hold: false,
             active_rewind_at: 0,
             next_id: 0,
+            most: usize::MAX,
+            next_request: 0,
+            request_gen: 0,
+            disk: None,
         }
     }
 
@@ -470,22 +495,40 @@ impl<F: Snapshots> Store<F> {
     /// The entry `id` in the position index, after every state as long.
     ///
     /// Upstream: `prompt_cache_index.zig:20  fn add`.
-    fn index_add(&mut self, id: u64) {
+    pub(crate) fn index_add(&mut self, id: u64) {
         let at = self.entry(id).at;
         let i = self.below(at);
         self.by_position.insert(i, id);
     }
 
-    fn remove(&mut self, i: usize) {
+    pub(crate) fn remove(&mut self, i: usize) {
         debug_assert_eq!(self.entries[i].borrowers, 0, "an evicted entry is not borrowed");
         let id = self.entries[i].id;
         if let Some(at) = self.by_position.iter().position(|x| *x == id) {
             self.by_position.remove(at);
         }
         self.ring.note(&self.entries[i].tokens, self.entries[i].at, self.entries[i].removed_as);
+        // Clear and failed restores must not publish invalid state; backend
+        // expiry is still spillable.
+        let evict = !self.entries[i].expired
+            || self.entries[i].removed_as == crate::prompt_cache_miss::Reason::Expired;
+        if evict && self.disk.is_some() {
+            let Store { disk, family, entries, .. } = self;
+            if let Some(r) = disk.as_mut() {
+                crate::rows_write::evicted(r, family, entries, &entries[i]);
+            }
+        }
         let e = self.entries.remove(i);
         self.held = self.held.saturating_sub(e.bytes);
+        if let Some(r) = self.disk.as_mut() {
+            crate::rows_write::dropped(r, &e);
+        }
         self.family.drop_saved(e.saved);
+    }
+
+    /// The family's free storage kept for later saves.
+    pub fn spare(&mut self) -> u64 {
+        self.family_spare()
     }
 
     /// What the budget leaves past the kept states and the spare storage.
@@ -647,6 +690,10 @@ impl<F: Snapshots> Store<F> {
         starts: &[u32],
         spans: &[Span],
     ) -> Lookup {
+        if self.disk.is_some() {
+            self.next_request += 1;
+            self.request_gen = self.next_request;
+        }
         let endpoint = if self.rules.planned {
             self.start_at(starts, history_len)
         } else {
@@ -698,8 +745,20 @@ impl<F: Snapshots> Store<F> {
         }
         let found = self.find(prompt, starts, spans);
         // A learned state on disk, longer than what memory holds
-        // (prompt_cache.zig:427's recall)
-        let e = self.recall(prompt, starts, spans, found);
+        // (prompt_cache.zig:427's recall), then the rows disk tier's recall.
+        let via_imprint = self.recall_imprint(prompt, starts, spans, found);
+        let e = if self.disk.is_some() {
+            crate::rows_read::recall(
+                self,
+                prompt,
+                prompt.len() as u32,
+                starts,
+                spans,
+                via_imprint,
+            )
+        } else {
+            via_imprint
+        };
         if e.is_none() {
             self.counts.misses += 1;
         }
@@ -797,11 +856,15 @@ impl<F: Snapshots> Store<F> {
 
     /// Every kept state goes after a weight change. Upstream: `clear`.
     pub fn clear(&mut self) {
+        if let Some(mut d) = self.disk.take() {
+            crate::rows_write::stop(&mut d, crate::rows_io::now_ns());
+        }
         while !self.entries.is_empty() {
             self.remove(self.entries.len() - 1);
         }
         self.shared_keys.clear();
         self.active_rewind_at = 0;
+        self.request_gen = 0;
     }
 
     /// Forget a failed state matching the token prefix and canonical spans
@@ -1008,7 +1071,7 @@ impl<F: Snapshots> Store<F> {
     /// A learned state on disk longer than `have`, read back as a shared
     /// entry; else `have` (none, or reading failed). Upstream: `recall`
     /// (prompt_cache.zig:427).
-    fn recall(
+    fn recall_imprint(
         &mut self,
         prompt: &[u32],
         starts: &[u32],
@@ -1114,13 +1177,27 @@ impl<F: Snapshots> Store<F> {
                 && cache_modes::equal(&e.decode_spans, spans, at)
         });
         if let Some(i) = same {
-            let e = &mut self.entries[i];
-            e.used = self.clock; // the same state again: no copy
-            e.seen.touch(self.clock);
-            e.shared = e.shared || shared;
+            {
+                let e = &mut self.entries[i];
+                e.used = self.clock; // the same state again: no copy
+                e.seen.touch(self.clock);
+                e.shared = e.shared || shared;
+            }
             if shared {
-                let id = e.id;
+                let id = self.entries[i].id;
                 self.learn(id, starts);
+            }
+            let generation = if self.request_gen != 0 {
+                self.request_gen
+            } else {
+                self.next_request += 1;
+                self.next_request
+            };
+            let Store { disk, family, entries, .. } = self;
+            if let Some(r) = disk.as_mut()
+                && r.second_sight.enabled_now()
+            {
+                let _ = crate::rows_write::queued_gen(r, family, entries, i, starts, generation);
             }
             return true;
         }
@@ -1193,6 +1270,19 @@ impl<F: Snapshots> Store<F> {
         if shared {
             self.learn(id, starts);
         }
+        let generation = if self.request_gen != 0 {
+            self.request_gen
+        } else {
+            self.next_request += 1;
+            self.next_request
+        };
+        let idx = self.entries.len() - 1;
+        {
+            let Store { disk, family, entries, .. } = self;
+            if let Some(r) = disk.as_mut() {
+                let _ = crate::rows_write::queued_gen(r, family, entries, idx, starts, generation);
+            }
+        }
         // Spare storage only inside what the budget leaves
         let room = self.budget.saturating_sub(self.held);
         self.family.trim(room);
@@ -1207,7 +1297,7 @@ impl<F: Snapshots> Store<F> {
     /// The entry to free first, never `skip`: a superseded one, oldest
     /// first; else the oldest, the turn's rewind last. Upstream:
     /// `victimBut` (prompt_cache.zig:483).
-    fn victim_but(&self, skip: Option<u64>, prompt: &[u32]) -> Option<usize> {
+    pub(crate) fn victim_but(&self, skip: Option<u64>, prompt: &[u32]) -> Option<usize> {
         let mut best: Option<usize> = None;
         for (i, e) in self.entries.iter().enumerate() {
             if e.shared || Some(e.id) == skip || self.is_active_rewind(e, prompt) {
@@ -1260,6 +1350,16 @@ impl<F: Snapshots> Store<F> {
         e.at == self.active_rewind_at
             && e.tokens.len() <= prompt.len()
             && e.tokens[..] == prompt[..e.tokens.len()]
+    }
+
+    /// One rows write step over the store's disk and entries.
+    pub fn rows_step(&mut self, budget_ns: i128) -> bool {
+        let Store { disk, family, entries, .. } = self;
+        if let Some(r) = disk.as_mut() {
+            crate::rows_write::step_budget(r, family, entries, budget_ns)
+        } else {
+            false
+        }
     }
 }
 

@@ -125,6 +125,15 @@ impl<F: SnapFamily> Snapshots for Snaps<F> {
     fn charged(&mut self, saved: &Saved, at: u32) -> u64 {
         self.0.snap_charged(saved, at)
     }
+    fn has_spare(&self) -> bool {
+        true
+    }
+    fn has_trim(&self) -> bool {
+        true
+    }
+    fn has_reuses(&self) -> bool {
+        true
+    }
     fn spare(&mut self) -> u64 {
         self.0.snap_spare()
     }
