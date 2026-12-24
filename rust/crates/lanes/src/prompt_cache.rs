@@ -11,6 +11,7 @@ use crate::learned_dirs;
 use crate::prompt_learn::note;
 use crate::prompt_imprint::Imprint;
 use std::any::Any;
+use std::sync::Arc;
 use tensorfold_core::prompt_rules::Warm;
 
 /// A family's copy of one state. Upstream: `Saved` (prompt_cache.zig:6) —
@@ -1581,6 +1582,80 @@ impl<F: Snapshots> Store<F> {
             false
         }
     }
+
+    /// Whether the store has a rows disk tier (upstream `store.disk != null`).
+    pub(crate) fn fetch_disk_present(&self) -> bool {
+        self.disk.is_some()
+    }
+
+    /// Drops prefetched reads no queued request names (`lane_host_fetch.zig:30`
+    /// `f.sweep(h, named)`).
+    pub(crate) fn fetch_sweep_ops(&mut self, named: &dyn Fn(tensorfold_core::rows_chain::Name) -> bool) {
+        if let Some(r) = self.disk.as_mut()
+            && let Some(f) = r.fetch.as_ref()
+        {
+            f.sweep(named);
+        }
+    }
+
+    /// The disk prefetcher, made with the environment's limits when missing
+    /// (`lane_host_fetch.zig:35` `prefetch.ensure(r, h.io, wake)`).
+    pub(crate) fn fetch_ensure_ops(
+        &mut self,
+        notify: crate::rows_prefetch::Notify,
+    ) -> Option<Arc<crate::rows_prefetch::Prefetch>> {
+        let r = self.disk.as_mut()?;
+        crate::rows_prefetch::ensure(r, Some(notify))
+    }
+
+    /// Reaps completed writes (`lane_host_fetch.zig:38` `write.reap(r)`).
+    pub(crate) fn fetch_reap_ops(&mut self) {
+        let Store { disk, family, entries, .. } = self;
+        if let Some(r) = disk.as_mut() {
+            crate::rows_write::reap(r, family, entries);
+        }
+    }
+
+    /// A staged save publishing this request's state (`lane_host_fetch.zig:48`
+    /// `prefetch.writing(store, ...)`).
+    pub(crate) fn fetch_writing_ops(
+        &mut self,
+        prompt: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+    ) -> Option<tensorfold_core::rows_chain::Name> {
+        crate::rows_prefetch::writing(self, prompt, starts, spans)
+    }
+
+    /// Starts reading the disk state a lookup would restore
+    /// (`lane_host_fetch.zig:54` `f.start(r, prefetch.choose(store, ...) orelse continue)`).
+    pub(crate) fn fetch_start_ops(
+        &mut self,
+        f: &crate::rows_prefetch::Prefetch,
+        prompt: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+    ) -> Option<tensorfold_core::rows_chain::Name> {
+        let i = crate::rows_prefetch::choose(self, prompt, starts, spans)?;
+        let Store { disk, family, .. } = self;
+        let r = disk.as_mut()?;
+        f.start(r, family, i)
+    }
+
+    /// Whether a staged write in flight names `name` (`lane_host_fetch.zig:41`
+    /// `w.names(name)`).
+    pub(crate) fn fetch_worker_names_ops(&self, name: tensorfold_core::rows_chain::Name) -> bool {
+        self.disk
+            .as_ref()
+            .and_then(|r| r.worker.as_ref())
+            .is_some_and(|w| w.names(name))
+    }
+
+    /// The disk prefetcher, when one was made (`lane_host_fetch.zig:61`'s
+    /// `r.fetch`).
+    pub(crate) fn fetch_prefetch_ops(&self) -> Option<Arc<crate::rows_prefetch::Prefetch>> {
+        self.disk.as_ref().and_then(|r| r.fetch.clone())
+    }
 }
 
 /// The chunk start at or before `at` (0 when none). Upstream:
@@ -1625,6 +1700,56 @@ pub trait CacheStore: Send {
     fn clear(&mut self);
     /// The kept count, for the report line.
     fn counts_kept(&self) -> u64;
+    /// Whether the store has a rows disk tier (`lane_host_fetch.zig:29`).
+    fn fetch_disk_present(&self) -> bool {
+        false
+    }
+    /// Drops prefetched reads no queued request names (`lane_host_fetch.zig:30`).
+    fn fetch_sweep(&mut self, _named: &dyn Fn(tensorfold_core::rows_chain::Name) -> bool) {}
+    /// The disk prefetcher with its wake callback (`lane_host_fetch.zig:35`).
+    fn fetch_ensure(
+        &mut self,
+        _notify: crate::rows_prefetch::Notify,
+    ) -> Option<Arc<crate::rows_prefetch::Prefetch>> {
+        None
+    }
+    /// Reaps completed writes (`lane_host_fetch.zig:38`).
+    fn fetch_reap(&mut self) {}
+    /// A staged save publishing this request's state (`lane_host_fetch.zig:48`).
+    fn fetch_writing(
+        &mut self,
+        _prompt: &[u32],
+        _starts: &[u32],
+        _spans: &[Span],
+    ) -> Option<tensorfold_core::rows_chain::Name> {
+        None
+    }
+    /// Starts reading the state a lookup would restore (`lane_host_fetch.zig:54`).
+    fn fetch_start(
+        &mut self,
+        _f: &crate::rows_prefetch::Prefetch,
+        _prompt: &[u32],
+        _starts: &[u32],
+        _spans: &[Span],
+    ) -> Option<tensorfold_core::rows_chain::Name> {
+        None
+    }
+    /// Whether a staged write in flight names `name` (`lane_host_fetch.zig:41`).
+    fn fetch_worker_names(&self, _name: tensorfold_core::rows_chain::Name) -> bool {
+        false
+    }
+    /// The disk prefetcher, when one was made (`lane_host_fetch.zig:61`).
+    fn fetch_prefetch(&self) -> Option<Arc<crate::rows_prefetch::Prefetch>> {
+        None
+    }
+    /// One rows write step (`lane_host_rows.answer`, `lane_host_rows.idle`).
+    fn rows_step(&mut self, _budget_ns: i128) -> bool {
+        false
+    }
+    /// Drains the rows writer on close (`lane_host_rows.flush`).
+    fn rows_drain(&mut self, _deadline: i128) -> usize {
+        0
+    }
 }
 
 impl<F: Snapshots + Send> CacheStore for Store<F> {
@@ -1666,6 +1791,50 @@ impl<F: Snapshots + Send> CacheStore for Store<F> {
     }
     fn counts_kept(&self) -> u64 {
         self.counts.kept
+    }
+    fn fetch_disk_present(&self) -> bool {
+        Store::fetch_disk_present(self)
+    }
+    fn fetch_sweep(&mut self, named: &dyn Fn(tensorfold_core::rows_chain::Name) -> bool) {
+        Store::fetch_sweep_ops(self, named)
+    }
+    fn fetch_ensure(
+        &mut self,
+        notify: crate::rows_prefetch::Notify,
+    ) -> Option<Arc<crate::rows_prefetch::Prefetch>> {
+        Store::fetch_ensure_ops(self, notify)
+    }
+    fn fetch_reap(&mut self) {
+        Store::fetch_reap_ops(self)
+    }
+    fn fetch_writing(
+        &mut self,
+        prompt: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+    ) -> Option<tensorfold_core::rows_chain::Name> {
+        Store::fetch_writing_ops(self, prompt, starts, spans)
+    }
+    fn fetch_start(
+        &mut self,
+        f: &crate::rows_prefetch::Prefetch,
+        prompt: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+    ) -> Option<tensorfold_core::rows_chain::Name> {
+        Store::fetch_start_ops(self, f, prompt, starts, spans)
+    }
+    fn fetch_worker_names(&self, name: tensorfold_core::rows_chain::Name) -> bool {
+        Store::fetch_worker_names_ops(self, name)
+    }
+    fn fetch_prefetch(&self) -> Option<Arc<crate::rows_prefetch::Prefetch>> {
+        Store::fetch_prefetch_ops(self)
+    }
+    fn rows_step(&mut self, budget_ns: i128) -> bool {
+        Store::rows_step(self, budget_ns)
+    }
+    fn rows_drain(&mut self, deadline: i128) -> usize {
+        Store::rows_drain(self, deadline)
     }
 }
 

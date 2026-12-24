@@ -59,6 +59,7 @@ pub mod cache_modes;
 pub mod cost_cache;
 pub mod cost_rule;
 pub mod lane_host;
+pub mod lane_host_fetch;
 pub mod lane_host_status;
 pub mod lane_host_progress;
 pub mod comb;
@@ -93,6 +94,10 @@ pub(crate) mod prompt_cache_fake;
 mod prompt_radix_test;
 #[cfg(test)]
 mod prompt_page_disk_test;
+#[cfg(test)]
+mod lane_host_fetch_test;
+#[cfg(test)]
+mod rows_prefetch_stack_test;
 pub mod prompt_learn;
 pub mod rows_ask;
 pub mod rows_cadence;

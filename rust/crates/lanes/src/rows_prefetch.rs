@@ -386,6 +386,12 @@ impl Prefetch {
         self.current_limits().reads > 0
     }
 
+    /// The current limits (upstream's direct `f.limits` read in
+    /// `lane_host_fetch.zig:42`).
+    pub fn limits(&self) -> Limits {
+        self.current_limits()
+    }
+
     /// Counters, held reads and their bytes.
     ///
     /// Upstream: `rows_prefetch.zig:164  pub fn snapshot`.

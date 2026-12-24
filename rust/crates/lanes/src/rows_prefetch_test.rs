@@ -160,6 +160,8 @@ mod tests {
     static OPEN: AtomicBool = AtomicBool::new(false);
     static ENTERED: AtomicU32 = AtomicU32::new(0);
     static FAIL: AtomicBool = AtomicBool::new(false);
+    /// The walks using the shared `Gate` reader run one at a time.
+    static GATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     struct Gate;
 
@@ -378,6 +380,7 @@ mod tests {
     /// Mirrors `rows_prefetch_test.zig:286`.
     #[test]
     fn cancellation_before_during_and_after_the_read_frees_each_read_exactly_once() {
+        let _gate_lock = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = root("cancel");
         let one = written(&dir, 1);
         let two = written(&dir, 2);
@@ -420,6 +423,7 @@ mod tests {
     /// falls back to the synchronous read.
     #[test]
     fn a_failed_read_falls_back_to_the_synchronous_read() {
+        let _gate_lock = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = root("failed");
         let again = written(&dir, 1);
         let mut x = Server::open(&dir);
@@ -448,6 +452,7 @@ mod tests {
     /// Mirrors `rows_prefetch_test.zig:374`.
     #[test]
     fn two_requests_for_one_state_read_it_once_and_the_second_resumes_the_firsts_restore() {
+        let _gate_lock = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = root("twice");
         let again = written(&dir, 1);
         let mut other = again[..1401].to_vec();
@@ -484,6 +489,7 @@ mod tests {
     /// Mirrors `rows_prefetch_test.zig:410`.
     #[test]
     fn a_read_not_finished_at_admission_goes_and_the_state_is_read_there_as_before() {
+        let _gate_lock = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = root("late");
         let again = written(&dir, 1);
         let mut x = Server::open(&dir);
