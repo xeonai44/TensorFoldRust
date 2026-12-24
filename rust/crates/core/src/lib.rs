@@ -294,6 +294,7 @@ pub mod bf16_topk_gpu;
 pub mod checkpoint;
 pub mod checkpoint_cache;
 pub mod checkpoint_drop;
+pub mod checkpoint_file_cache;
 pub mod config;
 pub mod contract;
 pub mod copy_index;

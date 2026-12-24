@@ -12,15 +12,66 @@ use crate::image::{ImageInfo, ImageRequest, ImageSubmitError};
 use crate::learn::{LearnError, LearnRequest, LearnSink};
 use crate::request::Request;
 use crate::video::{VideoInfo, VideoRequest, VideoSubmitError};
+use crate::vision::Vision;
 use crate::Id;
+use std::fmt;
+use std::sync::Arc;
+
+pub use crate::capabilities::Capability;
+
+/// A reranker's label tokens: a prompt's relevance score is sigmoid(yes - no)
+/// of their last-row logits.
+///
+/// Upstream: `engine_api.zig:119  pub const Rerank = struct { yes, no }`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rerank {
+    pub yes: u32,
+    pub no: u32,
+}
+
+/// A speech engine's audio format and limits (`Info.speech`).
+///
+/// Upstream: `speech_api.zig:28  pub const SpeechInfo`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SpeechInfo {
+    pub sample_rate: u32,
+    pub frame_length: u32,
+    pub max_frames: u32,
+    pub max_prompt_tokens: u32,
+}
+
+/// An opaque capability payload seam (`Info.embeddings` and `Info.readouts`)
+/// until those lanes types are ported into this crate; capability readers ask
+/// only whether it is present.
+#[derive(Clone)]
+pub struct Feature(Arc<dyn std::any::Any + Send + Sync>);
+
+impl Feature {
+    /// Wrap a payload the capability reader never inspects.
+    pub fn new<T: std::any::Any + Send + Sync>(value: T) -> Feature {
+        Feature(Arc::new(value))
+    }
+
+    /// The wrapped payload, for a consumer that knows its type.
+    pub fn downcast_ref<T: std::any::Any>(&self) -> Option<&T> {
+        self.0.downcast_ref()
+    }
+}
+
+impl fmt::Debug for Feature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Feature(..)")
+    }
+}
 
 /// What the engine serves, fixed once it has loaded.
 ///
 /// Upstream: `engine_api.zig:118  pub const Info = struct { ... }`.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Info {
     pub name: String,
     pub lanes: u32,
+    pub text_generation: bool,
     /// Prompt plus reply tokens one request may use (0: no limit).
     pub context_window: u32,
     pub context_fitted: bool,
@@ -28,58 +79,180 @@ pub struct Info {
     pub call_gates: bool,
     /// The engine observes loop_guard requests in its lane stream.
     pub loop_guard: bool,
+    /// The engine enforces a token budget while the think block is open.
+    pub thinking_budget: bool,
+    /// The model can emit a reasoning block; false: all reply text is answer content.
+    pub reasoning: bool,
+    /// The reply opens its own think block or answers without one: text that does not open a
+    /// block is all answer.
+    pub reasoning_optional: bool,
+    /// Server-set from the chat template: an explicit thinking off is honoured.
+    pub thinking_switch: bool,
+    /// Server-set from the tokenizer: the thinking close marker is one token.
+    pub thinking_applicable: bool,
+    /// The engine stops the reply after the think block at `think_budget` (every lane engine).
+    pub answer_limit: bool,
+    /// Accepted-path pocket activity is reported once per completed external request, with no
+    /// extra forward.
+    pub pocket_usage: bool,
     pub structures: bool,
     /// Requests may ask for `logprobs` (the engine's lanes give the target's rows).
     pub logprobs: bool,
-    /// The engine serves one picture a request through `submit_image`; None: no image
-    /// capability. Upstream: `engine_api.zig:136  image: ?ImageInfo = null`.
-    pub image: Option<ImageInfo>,
-    /// The engine serves one clip a request through `submit_video`; None: no video
-    /// capability. Upstream: `engine_api.zig:138  video: ?VideoInfo = null`.
-    pub video: Option<VideoInfo>,
-    /// Prompt rows a prefill chunk at most, for the server's chunk starts (0: the engine
-    /// cuts prompts itself).
-    pub prefill_step: u32,
+    /// Requests' presence_penalty and frequency_penalty change the draws (false: nonzero is
+    /// refused).
+    pub penalties: bool,
+    /// Requests may ask for `prompt_logprobs` (a prompt pass from 0 that reads every row).
+    pub prompt_logprobs: bool,
     /// The engine keeps prompt states between requests, so `prefilled` counts the tokens
     /// it restored.
     pub prompt_cache: bool,
-    /// A line the server prints once at startup (the engine's memory plan); empty: none.
-    pub startup: String,
+    /// Requests may carry cache_salt: their prompt cache key is apart per salt.
+    pub cache_salt: bool,
     /// A prompt-only request (max_tokens 0) keeps its end state: the server prefills each
     /// reply for the next turn.
     pub warm_turns: bool,
     /// The engine decodes plain whatever a request asks: no drafter loaded, or this chip
     /// is faster plain.
     pub plain_only: bool,
-    /// The immutable retained-prefix plan applied at startup, not a process memory limit
-    /// or current cache occupancy.
-    pub prompt_cache_plan: Option<PromptCachePlan>,
+    /// The engine scores decisions and writes no text: the server refuses text requests.
+    pub decides: bool,
+    /// Decisions may carry pictures.
+    pub pictures: bool,
     /// The engine decodes greedily only: the server refuses a request with a temperature
     /// before admitting it.
     pub greedy_only: bool,
+    /// The learner reads conversation prompts at any length through taps.
+    pub slide_conversations: bool,
+    /// Folded Memory Weights v3 is active for `--slide`.
+    pub folded_memory: bool,
+    /// The embedding surface, when the engine serves one. Upstream:
+    /// `engine_api.zig:133  embeddings: ?lanes.embedding.Info = null`.
+    pub embeddings: Option<Feature>,
+    /// The readout surface, when the engine answers readout requests. Upstream:
+    /// `engine_api.zig:134  readouts: ?lanes.readout.Info = null`.
+    pub readouts: Option<Feature>,
+    /// The speech surface, when the engine serves one. Upstream:
+    /// `engine_api.zig:135  speech: ?SpeechInfo = null`.
+    pub speech: Option<SpeechInfo>,
+    /// The engine is a reranker (it scores decisions): upstream
+    /// `engine_api.zig:202  rerank: ?Rerank = null`.
+    pub rerank: Option<Rerank>,
+    /// The engine serves one picture a request through `submit_image`; None: no image
+    /// capability. Upstream: `engine_api.zig:137  image: ?ImageInfo = null`.
+    pub image: Option<ImageInfo>,
+    /// The engine serves one clip a request through `submit_video`; None: no video
+    /// capability. Upstream: `engine_api.zig:139  video: ?VideoInfo = null`.
+    pub video: Option<VideoInfo>,
+    /// Image input (`--vision`); None: text only. Upstream:
+    /// `engine_api.zig:206  vision: ?Vision = null`.
+    pub vision: Option<Arc<dyn Vision>>,
+    /// Prompt rows a prefill chunk at most, for the server's chunk starts (0: the engine
+    /// cuts prompts itself).
+    pub prefill_step: u32,
+    /// A line the server prints once at startup (the engine's memory plan); empty: none.
+    pub startup: String,
+    /// The immutable retained-prefix plan applied at startup, not a process memory limit
+    /// or current cache occupancy.
+    pub prompt_cache_plan: Option<PromptCachePlan>,
+}
+
+impl fmt::Debug for Info {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let vision = self.vision.as_ref().map(|_| "<dyn Vision>");
+        f.debug_struct("Info")
+            .field("name", &self.name)
+            .field("lanes", &self.lanes)
+            .field("text_generation", &self.text_generation)
+            .field("context_window", &self.context_window)
+            .field("context_fitted", &self.context_fitted)
+            .field("call_gates", &self.call_gates)
+            .field("loop_guard", &self.loop_guard)
+            .field("thinking_budget", &self.thinking_budget)
+            .field("reasoning", &self.reasoning)
+            .field("reasoning_optional", &self.reasoning_optional)
+            .field("thinking_switch", &self.thinking_switch)
+            .field("thinking_applicable", &self.thinking_applicable)
+            .field("answer_limit", &self.answer_limit)
+            .field("pocket_usage", &self.pocket_usage)
+            .field("structures", &self.structures)
+            .field("logprobs", &self.logprobs)
+            .field("penalties", &self.penalties)
+            .field("prompt_logprobs", &self.prompt_logprobs)
+            .field("prompt_cache", &self.prompt_cache)
+            .field("cache_salt", &self.cache_salt)
+            .field("warm_turns", &self.warm_turns)
+            .field("plain_only", &self.plain_only)
+            .field("decides", &self.decides)
+            .field("pictures", &self.pictures)
+            .field("greedy_only", &self.greedy_only)
+            .field("slide_conversations", &self.slide_conversations)
+            .field("folded_memory", &self.folded_memory)
+            .field("embeddings", &self.embeddings)
+            .field("readouts", &self.readouts)
+            .field("speech", &self.speech)
+            .field("rerank", &self.rerank)
+            .field("image", &self.image)
+            .field("video", &self.video)
+            .field("vision", &vision)
+            .field("prefill_step", &self.prefill_step)
+            .field("startup", &self.startup)
+            .field("prompt_cache_plan", &self.prompt_cache_plan)
+            .finish()
+    }
+}
+
+impl Info {
+    /// One loaded flag for both discovery and request checks; optional user features report
+    /// presence.
+    ///
+    /// Upstream: `engine_api.zig:226  pub inline fn capability`.
+    pub fn capability(&self, key: Capability) -> bool {
+        crate::capabilities::read(self, key)
+    }
 }
 
 impl Default for Info {
-    /// Mirrors the Zig defaults at `engine_api.zig:118` (`lanes = 1`, zeros and false).
+    /// Mirrors the Zig defaults at `engine_api.zig:118` (`lanes = 1`, `text_generation`,
+    /// `thinking_budget` and `reasoning` true, the rest false, zeros and None).
     fn default() -> Self {
         Info {
             name: "lanes".to_string(),
             lanes: 1,
+            text_generation: true,
             context_window: 0,
             context_fitted: false,
             call_gates: false,
             loop_guard: false,
+            thinking_budget: true,
+            reasoning: true,
+            reasoning_optional: false,
+            thinking_switch: false,
+            thinking_applicable: false,
+            answer_limit: false,
+            pocket_usage: false,
             structures: false,
             logprobs: false,
-            image: None,
-            video: None,
-            prefill_step: 0,
+            penalties: false,
+            prompt_logprobs: false,
             prompt_cache: false,
-            startup: String::new(),
+            cache_salt: false,
             warm_turns: false,
             plain_only: false,
-            prompt_cache_plan: None,
+            decides: false,
+            pictures: false,
             greedy_only: false,
+            slide_conversations: false,
+            folded_memory: false,
+            embeddings: None,
+            readouts: None,
+            speech: None,
+            rerank: None,
+            image: None,
+            video: None,
+            vision: None,
+            prefill_step: 0,
+            startup: String::new(),
+            prompt_cache_plan: None,
         }
     }
 }
