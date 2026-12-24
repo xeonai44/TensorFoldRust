@@ -39,6 +39,13 @@ impl Default for SecondSight {
 }
 
 impl SecondSight {
+    /// The test seam for upstream's field write: configured and enabled.
+    #[doc(hidden)]
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.configured = true;
+        self.enabled = enabled;
+    }
+
     /// The default returns false before any key accounting or allocation.
     ///
     /// Upstream: `rows_second_sight.zig:15  pub fn enabledNow`.
