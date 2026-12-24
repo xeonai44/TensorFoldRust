@@ -356,3 +356,4 @@ pub mod checkpoint_read_ahead;
 pub mod pipeline_registry;
 pub mod sparse_index;
 pub mod sparse_topology;
+pub mod benchmark_group;

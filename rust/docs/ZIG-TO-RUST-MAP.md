@@ -9751,3 +9751,9 @@ Gate: lanes 561 / 0, core 1384 / 0, workspace 4170 / 0, strict all-target clippy
 `exl3_load.zig` → `crates/core/src/exl3_load.rs` (`Codebook` re-export, markers, `Group`/`Summary`/`Parts`, `Scan::{find,parts}`, `scan`/`admit`, scales, `kept_ranges`, checked arithmetic and named refusals; 6 inline walks, allocation walk adapted, wrapped-K in-process) (ADR-146). `exl3_projection_decode.zig` → `crates/core/src/exl3_projection_decode.rs` (`word`/`state`/`value`/`placement`/`hadamard`, 4 walks).
 
 Gate: lanes 561 / 0, core 1394 / 0, workspace 4180 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fifth tranche of the synced census -- benchmark group inventory)
+
+`benchmark_group.zig` → `crates/core/src/benchmark_group.rs`: `MAX_RANKS`, `#[repr(C)] Wire` (320-byte asserts, safe byte codecs), `Gpu`/`Hardware`, node/device grouping, fail-closed `assemble`/JSON order/nulls, safe `HostProbe`/`SystemHost`, `CudaContext`/`CudaGroup`, `MetalDevice`/`MetalLink` handshake/probe and delayed-peer wait; all 5 `benchmark_group_test.zig` walks ported with safe fakes and a real thread (ADR-147). Backend runtime adapters remain follow-up.
+
+Gate: lanes 561 / 0, core 1399 / 0, workspace 4185 / 0, strict all-target clippy clean, check clean, doc clean.
