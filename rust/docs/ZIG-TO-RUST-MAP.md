@@ -9503,3 +9503,9 @@ Gate: lanes 387 / 0, core 1087 / 0, workspace 3665 / 0, strict all-target clippy
 `prompt_cache` gains its lifetime half (ADR-097): **`expired`**/**`expired_ptr`** (mark the saved state expired with `Reason::Expired` and one eviction counted, no frees), **`collect_expired`** (remove expired zero-borrower entries), `release` collecting after decrement and `keep` collecting before placement. `rows_store::Error::GatherFailed` and the fake family's `transient_from` gate (`RowsImage::transient`/`has_transient`) join the rows test seam. `rows_expiry_test.zig`'s first two walks → `crates/lanes/src/rows_expiry_test.rs`: the latest family-expired 900-token depth restores its complete image and deterministic 32-token reply across sync/async and evicted/finish/off spill modes; an unreadable image with no gathers reports one refusal naming `GatherFailed` and leaves no state. The failing-allocator walk waits on an allocator fault seam.
 
 Gate: lanes 389 / 0, core 1087 / 0, workspace 3667 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-sixty-fourth tranche of the synced census -- the actual-blank-size charge walk)
+
+`rows_charge_test.zig`'s walk → `crates/lanes/src/rows_charge_test.rs`: with `Fake`'s new `small_bytes`/`actual_charged`/`blank_bytes_actual` gates (ADR-098), selection rejects a restore when the budget is one byte short of the actual blank size (no blanks, nothing held) and accepts it when it fits (one blank, held equals needed, entry charged the real image length, fresh pass equal), then removal leaves no live state and nothing held.
+
+Gate: lanes 390 / 0, core 1087 / 0, workspace 3668 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -1253,3 +1253,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add `Store::expired(&Saved)` and `expired_ptr(usize)` (the latter for a caller that cannot hold an `&Saved` borrow of the entry it just read, comparing `Snapshots::saved_ptr` identities), `Store::collect_expired` (remove expired entries with `borrowers == 0`), call `collect_expired` at the end of `release` and at the start of `keep`, and set `removed_as = Reason::Expired` when marking. Add `rows_store::Error::GatherFailed` and have the fake's gather fault gate return it. Add `Fake.transient_from: Option<u32>` driving `RowsImage::transient`/`has_transient` (states at or past the position are transient).
 
 **Consequences:** The mutable-image expiry walks pass in both writer modes and all three spill modes, including the unreadable-image refusal naming `GatherFailed`; expiry itself performs no gather. The failing-allocator walk of `rows_expiry_test` stays unported. Existing lifetime paths (release/flush) still behave, now collecting expired zero-borrower entries consistently.
+
+## ADR-098: Charge and blank-size test overrides live as fields on the rows fake
+
+**Context:** `rows_charge_test.zig` swaps a copy of the family vtable to report a 16-byte resident record (`bytes`), charge the saved image's real length (`charged`), and report the whole image as the blank size (`rows.blank_bytes`) so restore selection gates on the actual allocation. The Rust `Snapshots` already has a defaulted `charged` hook and `RowsImage` a defaulted `blank_bytes` hook, but the fake family exposes neither override.
+
+**Decision:** Add `Fake.small_bytes: Option<u64>`, `Fake.actual_charged: bool` and `Fake.blank_bytes_actual: bool`, defaulting off. `Snapshots::bytes` returns `small_bytes` when set; `Snapshots::charged` returns the saved `Kept` image's length when `actual_charged` is set (else `bytes`); `RowsImage::blank_bytes` returns `Some(image_bytes(at))` when `blank_bytes_actual` is set. Port the walk into `crates/lanes/src/rows_charge_test.rs`.
+
+**Consequences:** Selection rejects a restore before allocating blank storage when the budget is one byte short, accepts it when the budget fits, charges the actual image length, and releases the state on removal. Existing walks are unaffected because all three fields default off.
