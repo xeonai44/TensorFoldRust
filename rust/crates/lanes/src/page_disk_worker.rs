@@ -147,6 +147,25 @@ impl Job {
     pub fn charge(&self) -> u64 {
         self.charge.load(Ordering::Acquire)
     }
+
+    /// Marks a fixture job taken (upstream's `Job.taken` is public).
+    #[cfg(test)]
+    pub(crate) fn set_taken(&self, taken: bool) {
+        self.taken.store(taken, Ordering::Release);
+    }
+
+    /// Forces a fixture job's completion flag (upstream writes `Job.done`
+    /// directly in the faults walk).
+    #[cfg(test)]
+    pub(crate) fn set_done(&self, done: bool) {
+        self.done.store(done, Ordering::Release);
+    }
+
+    /// The job's completion flag (upstream waits on `job.done` directly).
+    #[cfg(test)]
+    pub(crate) fn done_flag(&self) -> &AtomicBool {
+        &self.done
+    }
 }
 
 impl std::fmt::Debug for Job {
@@ -199,7 +218,8 @@ pub struct Worker {
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     io_thread: Mutex<Option<std::thread::ThreadId>>,
     /// The test seam (None in production).
-    pub read_gate: Option<Arc<ReadGate>>,
+    #[cfg(test)]
+    read_gate: Mutex<Option<Arc<ReadGate>>>,
 }
 
 impl Worker {
@@ -233,7 +253,8 @@ impl Worker {
             nonce: AtomicU64::new(clock::now_ns() as u64),
             thread: Mutex::new(None),
             io_thread: Mutex::new(None),
-            read_gate: None,
+            #[cfg(test)]
+            read_gate: Mutex::new(None),
         });
         let worker = w.clone();
         let handle = std::thread::Builder::new()
@@ -382,7 +403,7 @@ impl Worker {
             j.mark_discard();
             if j.is_done() {
                 inner.read_used = inner.read_used.saturating_sub(j.charge());
-                if let Some(b) = j.bundle.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                if let Some(mut b) = j.bundle.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     b.deinit();
                 }
                 inner.slots[i] = None;
@@ -605,6 +626,26 @@ impl Worker {
     pub fn io_thread(&self) -> Option<std::thread::ThreadId> {
         *self.io_thread.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// Installs the test read gate (upstream's test-only `worker.read_gate`).
+    #[cfg(test)]
+    pub(crate) fn set_read_gate(&self, gate: Option<Arc<ReadGate>>) {
+        *self.read_gate.lock().unwrap_or_else(|e| e.into_inner()) = gate;
+    }
+
+    /// Reads a job's `taken` flag under the worker's slot mutex (upstream
+    /// locks `worker.mutex` around the probe check).
+    #[cfg(test)]
+    pub(crate) fn taken_locked(&self, j: &Job) -> bool {
+        let _inner = self.lock();
+        j.taken.load(Ordering::Acquire)
+    }
+
+    /// The number of occupied slots (upstream iterates `worker.slots`).
+    #[cfg(test)]
+    pub(crate) fn slot_count(&self) -> usize {
+        self.lock().slots.iter().flatten().count()
+    }
 }
 
 fn reason_index(r: fs::Reason) -> usize {
@@ -667,24 +708,32 @@ fn run(w: Arc<Worker>) {
             }
         } else {
             let skip = j.is_discard();
-            if !skip {
-                if let Some(g) = &w.read_gate {
+            #[cfg(test)]
+            {
+                let gate = w
+                    .read_gate
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                if let Some(g) = &gate {
                     g.entered.store(true, Ordering::Release);
                     while !g.proceed.load(Ordering::Acquire) {
                         clock::nap();
                     }
                 }
+            }
+            if !skip {
                 w.read(&j);
             }
         }
         {
             let mut inner = w.lock();
             if j.is_discard() {
-                if let Some(b) = j
+                if let Some(mut b) = j
                     .bundle
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .as_mut()
+                    .take()
                 {
                     b.deinit();
                 }
@@ -751,7 +800,8 @@ mod tests {
             nonce: AtomicU64::new(0),
             thread: Mutex::new(None),
             io_thread: Mutex::new(None),
-            read_gate: None,
+            #[cfg(test)]
+            read_gate: Mutex::new(None),
         }
     }
 

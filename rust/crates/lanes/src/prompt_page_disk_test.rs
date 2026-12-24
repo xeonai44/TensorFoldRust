@@ -7,7 +7,7 @@
 //! end of the file.
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::lane_host::LaneHost;
     use super::super::lane_host_fetch::PageDiskQueue;
     use super::super::page_disk_files as fs;
@@ -30,10 +30,10 @@ mod tests {
 
     /// Upstream `State` (`prompt_page_disk_test.zig:8`): 16 bytes.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    struct State {
-        at: u32,
-        reserved: u32,
-        hash: u64,
+    pub(crate) struct State {
+        pub(crate) at: u32,
+        pub(crate) reserved: u32,
+        pub(crate) hash: u64,
     }
 
     const STATE_BYTES: usize = 16;
@@ -54,14 +54,14 @@ mod tests {
         }
     }
 
-    struct Fake {
+    pub(crate) struct Fake {
         data: [[u8; 16]; 64],
-        live: State,
-        imports: usize,
-        fail_page: Option<usize>,
-        fail_state: bool,
-        blanks: usize,
-        drops: usize,
+        pub(crate) live: State,
+        pub(crate) imports: usize,
+        pub(crate) fail_page: Option<usize>,
+        pub(crate) fail_state: bool,
+        pub(crate) blanks: usize,
+        pub(crate) drops: usize,
     }
 
     impl Default for Fake {
@@ -201,14 +201,14 @@ mod tests {
     }
 
     /// Upstream `Rig` (`prompt_page_disk_test.zig:77`).
-    struct Rig {
-        fake: Rc<RefCell<Fake>>,
+    pub(crate) struct Rig {
+        pub(crate) fake: Rc<RefCell<Fake>>,
         kv: Rc<RefCell<kv_pool::Pool>>,
-        s: Store<'static>,
-        tier: Tier,
+        pub(crate) s: Store<'static>,
+        pub(crate) tier: Tier,
     }
 
-    fn identity_base() -> Identity {
+    pub(crate) fn identity_base() -> Identity {
         Identity { checkpoint: [1u8; 32], profile: [2u8; 32] }
     }
 
@@ -217,7 +217,7 @@ mod tests {
     }
 
     impl Rig {
-        fn open(root: &str, id: Identity) -> Result<Rig, Error> {
+        pub(crate) fn open(root: &str, id: Identity) -> Result<Rig, Error> {
             Self::open_with(root, id, limits(1 << 26, 1 << 27, 1 << 20, 1 << 20))
         }
 
@@ -244,11 +244,11 @@ mod tests {
             Ok(Rig { fake, kv, s, tier })
         }
 
-        fn close(mut self) {
+        pub(crate) fn close(mut self) {
             self.s.deinit();
         }
 
-        fn keep(&mut self, q: &Query<'_>, at: u32) {
+        pub(crate) fn keep(&mut self, q: &Query<'_>, at: u32) {
             let n = (at / 4) as usize;
             let mut ids = vec![0u32; n];
             assert!(self.kv.borrow_mut().hold(&mut ids));
@@ -272,7 +272,7 @@ mod tests {
             assert!(kept.held);
         }
 
-        fn flush(&mut self) -> Result<(), Error> {
+        pub(crate) fn flush(&mut self) -> Result<(), Error> {
             let until = clock::now_ns() + 5 * 1_000_000_000;
             loop {
                 self.tier.flush(&mut self.s);
@@ -288,7 +288,7 @@ mod tests {
             Ok(())
         }
 
-        fn evict(&mut self, q: &Query<'_>) -> Result<(), Error> {
+        pub(crate) fn evict(&mut self, q: &Query<'_>) -> Result<(), Error> {
             let f = self.s.find_prompt(q).ok_or(Error::Corrupt)?;
             let Store { tree, radix_pages, pool, .. } = &mut self.s;
             let mut at = pages_at(radix_pages, pool);
@@ -296,7 +296,7 @@ mod tests {
             Ok(())
         }
 
-        fn begin(&mut self, q: &Query<'_>) -> Result<u32, Error> {
+        pub(crate) fn begin(&mut self, q: &Query<'_>) -> Result<u32, Error> {
             let mut adopt: Vec<u32> = Vec::new();
             let p = self
                 .s
@@ -319,7 +319,7 @@ mod tests {
             Ok(p.from)
         }
 
-        fn pool_available(&self) -> usize {
+        pub(crate) fn pool_available(&self) -> usize {
             self.kv.borrow().available()
         }
     }
@@ -334,7 +334,7 @@ mod tests {
 
     const PROMPT_A: [u32; 17] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 
-    fn tmp_root(tag: &str) -> String {
+    pub(crate) fn tmp_root(tag: &str) -> String {
         let root = std::env::temp_dir().join(format!(
             "tf-prompt-page-disk-{tag}-{}-{:?}",
             std::process::id(),
