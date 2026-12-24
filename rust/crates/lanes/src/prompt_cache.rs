@@ -32,6 +32,12 @@ pub enum StoreError {
     ReadFailed,
     /// A learned state's deletion failed.
     DeleteFailed,
+    /// The restore was refused without a family error (upstream
+    /// `error.RestoreRejected`).
+    RestoreRejected,
+    /// The family's snapshot no longer matches the kept state (upstream
+    /// GLM's `error.SnapshotStale`).
+    SnapshotStale,
 }
 
 impl std::fmt::Display for StoreError {
@@ -42,9 +48,21 @@ impl std::fmt::Display for StoreError {
             StoreError::WriteFailed => write!(f, "WriteFailed"),
             StoreError::ReadFailed => write!(f, "ReadFailed"),
             StoreError::DeleteFailed => write!(f, "DeleteFailed"),
+            StoreError::RestoreRejected => write!(f, "RestoreRejected"),
+            StoreError::SnapshotStale => write!(f, "SnapshotStale"),
         }
     }
 }
+
+/// A restore failure's facts. Upstream: `RestoreDetails`
+/// (prompt_cache.zig:112).
+pub use crate::prompt_cache_restore::Details as RestoreDetails;
+/// Where restore failures go. Upstream: `RestoreLog` (prompt_cache.zig:113);
+/// here a safe sink object rather than a raw context and function pointers.
+pub use crate::prompt_cache_restore::RestoreSink;
+/// The store's restore log: a boxed sink taking the details or the plain
+/// report (upstream's optional `Log`).
+pub type RestoreLog = Box<dyn RestoreSink>;
 
 /// What a family gives the cache: copies of its state while the prompt pass
 /// stands at a chunk end. Upstream: `Snapshots` (prompt_cache.zig:9) — the
@@ -371,6 +389,10 @@ pub struct Store<F: Snapshots> {
     /// The current request identity, scoped around lookup and keep.
     /// Upstream: `prompt_cache.zig:123  salt`.
     pub salt: Option<u64>,
+    /// One sink for restore failures, with their classification captured
+    /// before releasing the final borrow. Upstream: `prompt_cache.zig:125
+    /// restore_log`.
+    pub restore_log: Option<RestoreLog>,
     pub(crate) held: u64,
     pub(crate) clock: u64,
     pub(crate) entries: Vec<Entry>,
@@ -453,6 +475,7 @@ impl<F: Snapshots> Store<F> {
             rules,
             budget,
             salt: None,
+            restore_log: None,
             held: 0,
             clock: 0,
             entries: Vec::new(),
@@ -1112,6 +1135,30 @@ impl<F: Snapshots> Store<F> {
         self.collect_expired();
     }
 
+    /// Whether an outstanding lookup still borrows `saved`'s state: the
+    /// family spares it while restoring. Expired states are never borrowed.
+    /// Upstream: `prompt_cache.zig:231  pub fn borrowed`.
+    pub fn borrowed(&self, saved: &Saved) -> bool {
+        self.borrowed_ptr(F::saved_ptr(saved) as usize)
+    }
+
+    /// `borrowed` keyed by the state's opaque pointer value, for a caller
+    /// that cannot hold an `&Saved` borrow of its own entry.
+    pub fn borrowed_ptr(&self, target: usize) -> bool {
+        self.entries.iter().any(|e| {
+            !e.expired
+                && e.borrowers > 0
+                && F::saved_ptr(&e.saved) as usize == target
+        })
+    }
+
+    /// `borrowed` keyed by the entry's id (the port's lookup handle).
+    pub fn borrowed_id(&self, id: u64) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.id == id && !e.expired && e.borrowers > 0)
+    }
+
     /// A backend operation invalidated the state `saved` names (immediate,
     /// no destruction or allocation): an outstanding lookup keeps the entry
     /// alive until it releases. Upstream: `prompt_cache_lifetime.zig:5
@@ -1214,9 +1261,13 @@ impl<F: Snapshots> Store<F> {
                 && e.tokens.len() <= prompt.len()
                 && e.tokens[..] == prompt[..e.tokens.len()]
                 && cache_modes::equal(&e.decode_spans, spans, at)
+                && self.images_match(e)
             {
                 self.counts.failed += 1;
-                self.remove(i);
+                self.entries[i].expired = true;
+                self.entries[i].gone = crate::why::Reason::Expired;
+                // An outstanding lookup keeps the entry alive until it releases.
+                self.collect_expired();
                 return;
             }
         }
@@ -1306,24 +1357,49 @@ impl<F: Snapshots> Store<F> {
     /// A looked-up entry's restore went through (it is now the prompt's),
     /// or failed (dropped: the pass ran from 0). Upstream: `resumed`.
     pub fn resumed(&mut self, id: u64, prompt: &[u32], ok: bool) {
+        let failure = (!ok).then_some(StoreError::RestoreRejected);
+        self.resumed_with_reason(id, prompt, failure);
+    }
+
+    /// `resumed` preserving the failure's reason, reporting whether the
+    /// state was already expired on arrival before releasing its borrow.
+    /// Upstream: `resumedWithReason` (prompt_cache_lifetime.zig:32).
+    pub fn resumed_with_reason(
+        &mut self,
+        id: u64,
+        prompt: &[u32],
+        failure: Option<StoreError>,
+    ) {
         let Some(i) = self.entries.iter().position(|e| e.id == id) else {
             return;
         };
-        self.entries[i].borrowers = self.entries[i].borrowers.saturating_sub(1);
-        if !ok {
+        if let Some(err) = failure {
+            let detail = RestoreDetails {
+                kept: self.entries[i].at,
+                prompt: prompt.len(),
+                expired: self.entries[i].expired,
+                err,
+            };
+            crate::prompt_cache_restore::report_sink(
+                self.restore_log.as_deref_mut(),
+                &detail,
+            );
             self.counts.failed += 1;
+            self.entries[i].expired = true;
+            self.entries[i].removed_as = crate::prompt_cache_miss::Reason::RestoreFailed;
             self.entries[i].gone = crate::why::Reason::RestoreFailed;
-            self.remove(i);
+            self.release(id);
             return;
         }
         self.clock += 1;
         self.entries[i].used = self.clock;
         self.entries[i].seen.hit(self.clock);
-        self.counts.hits += 1;
         let branch = crate::prompt_cache_policy::continued_later(self, &self.entries[i])
             && prompt != self.entries[i].last.as_slice();
         self.entries[i].branched = self.entries[i].branched || branch;
         self.entries[i].last = prompt.to_vec();
+        self.counts.hits += 1;
+        self.release(id);
     }
 
     /// Where a pass from `from` keeps states: the history, then min_gap
