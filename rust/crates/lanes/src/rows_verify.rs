@@ -176,6 +176,7 @@ mod tests {
             id,
             serial: 0,
             tokens,
+            salt: None,
             decode_spans: Vec::new(),
             at,
             saved: Box::new(Img(std::cell::RefCell::new(img))),

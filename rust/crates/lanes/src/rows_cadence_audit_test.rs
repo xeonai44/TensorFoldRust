@@ -2,9 +2,9 @@
 //! reset, failure fallback, and LaneHost warm.
 //!
 //! Port of `zig/src/core/rows_cadence_audit_test.zig` (467 lines): its first
-//! three chain/spill-reset walks are mirrored; the salt-tenant walk needs the
-//! store's salt field, the in-flight failure walk the file-IO Gate, and the
-//! LaneHost-warm/handover walks their host and bundle modules.
+//! three chain/spill-reset walks and the salt-tenant walk are mirrored; the
+//! in-flight failure walk needs the file-IO Gate, and the
+//! LaneHost-warm/handover walks need their host and bundle modules.
 
 #[cfg(test)]
 mod tests {
@@ -13,6 +13,7 @@ mod tests {
     use crate::rows_fake::Fake;
     use crate::rows_slice::IDLE_SLICE_NS;
     use crate::rows_store::{self, Options, Rows, Spill};
+    use crate::rows_test_wait as waits;
 
     struct Harness {
         root: String,
@@ -204,6 +205,34 @@ mod tests {
         h.keep_at(&seq, 700, 6);
         h.drain_sync();
         assert_eq!(3, h.rows().counts.writes);
+        h.close();
+    }
+
+    /// Mirrors `rows_cadence_audit_test.zig:152`.
+    #[test]
+    fn equal_length_keep_while_first_copy_is_queued_survives_if_first_copy_drops() {
+        let p = Policy {
+            min_tokens: 200,
+            min_new_tokens: 0,
+            min_turns: 5,
+        };
+        let mut h = Harness::open("equal-queued", Spill::Off, true, false, 64, p);
+        let seq = make_seq(400, 900);
+        // Tenant 1 cold-seeds @600 and stays queued (not yet written).
+        h.store.salt = Some(1);
+        h.keep_at(&seq, 600, 1);
+        assert_eq!(1, h.rows().queue.len());
+        // Tenant 2 keeps identical @600 while tenant 1 is only queued: stays
+        // tracked in deferred.
+        h.store.salt = Some(2);
+        h.keep_at(&seq, 600, 2);
+        assert_eq!(1, h.rows().cadence.deferred.len());
+        // Tenant 1 is evicted unwritten (spill off): drops from queue; tenant 2
+        // flushes on drain.
+        h.store.remove(0);
+        assert_eq!(0, h.rows().queue.len());
+        assert_eq!(0, h.store.rows_drain(waits::deadline()));
+        assert_eq!(1, h.rows().counts.writes);
         h.close();
     }
 }

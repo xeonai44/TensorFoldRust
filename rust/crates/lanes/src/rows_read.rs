@@ -418,6 +418,7 @@ fn attempt<F: Snapshots>(
         id,
         serial: 0,
         tokens: st.tokens,
+        salt: None,
         decode_spans: st.spans,
         at: st.at,
         saved,

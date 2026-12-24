@@ -154,6 +154,8 @@ mod rows_stage_test;
 #[cfg(test)]
 mod rows_slice_test;
 #[cfg(test)]
+mod rows_cadence_slice_test;
+#[cfg(test)]
 mod rows_slice_floor_test;
 #[cfg(test)]
 pub(crate) mod rows_scale_fixture;
