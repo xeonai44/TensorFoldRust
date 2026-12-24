@@ -9621,3 +9621,9 @@ Gate: lanes 487 / 0, core 1088 / 0, workspace 3766 / 0, strict all-target clippy
 `crates/lanes/src/prompt_page_disk.rs` ports `prompt_page_disk.zig`'s production `Tier` (`open`, `request_name`, `kept`, `flush`, `prefetch`, `sweep`, `restore`, `pressure`, `close`) with codecs/identity/counts, staging and pin accounting, manifest/header/ref codecs, checked read-ahead and corruption-tolerant restore; no allocator args or new unsafe blocks. Core seams: `Pages::holdable`, object-safe `Radix::as_any`/`as_any_mut`, `session_store::PageDisk` hook (`page_disk` on `Store`, wired into `begin`/`keep`/`reclaim`/`deinit`), public `PagesAt`/`pages_at`; worker accessors and the upstream-matching `sweep` predicate fix. 11 of 13 `prompt_page_disk_test.zig` walks → `crates/lanes/src/prompt_page_disk_test.rs` (ADR-117); the LaneHost salt-keyed prefetch walk awaits host page-disk/fetch hooks, the Windows refusal is covered by `page_disk_startup_test`, and `pg_disk_faults_test.zig` awaits a worker read-gate seam.
 
 Gate: lanes 498 / 0, core 1088 / 0, workspace 3777 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-eighty-third tranche of the synced census -- the startup-scale walk)
+
+The one `rows_startup_scale_test.zig` walk → `crates/lanes/src/rows_startup_scale_test.rs` (ADR-118): seeds 1,000 / 10,000 / 100,000 state corpora, opens the rows tier, checks the state count, restores states `[0, count/2, count-1]` with matching fake restore and live-zero cleanup, and prints upstream-style timing without the Peak metadata byte columns. The failing-allocator startup-fault walk remains skipped (no per-call allocator seam); the wrapped-position startup-fault walk remains ported.
+
+Gate: lanes 499 / 0, core 1088 / 0, workspace 3778 / 0, strict all-target clippy clean, check clean, doc clean.
