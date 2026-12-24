@@ -9727,3 +9727,9 @@ Gate: lanes 561 / 0, core 1272 / 0, workspace 4047 / 0, strict all-target clippy
 CLI `info`/`models`/`pull` now consult `pipeline_registry` (hub file-list admission without config.json, MOSS-Image/video reporting, cached pipeline listing with schema-1 JSON, refs/main fallback accepting model_index.json) and port all 6 `pipeline_admission_test.zig` walks into `pipeline_admission_test.rs` (ADR-140). Core `affine4_host` gains MLX group quantization; `lora_quant.rs` and `lora_merge.rs` are completed (owned Quant buffers/views, quantize/agreement/to_f32, parse_adapter_key, delta_row, merge_dense/recompute/fold_shipped/refold/off_grid, FP64 error reports/measure/rms sanity, named refusals) with all 6 + 10 `lora_quant_test`/`lora_merge_test` walks ported (ADR-141).
 
 Gate: lanes 561 / 0, core 1293 / 0, workspace 4074 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-first tranche of the synced census -- the server load ledger)
+
+`load_ledger.zig` → `crates/server/src/load_ledger.rs`: route groups, requests/work/pool/capacity snapshots, reason/failure/wait counters, epoch `Producer` publish/pool publish, host `LoadHost` attachment, detach/park/enter/leave/refused/failed/read and `AppState.load`; all 5 `load_ledger_test.zig` walks ported with safe trait/Arc hosts (ADR-142).
+
+Gate: lanes 561 / 0, core 1293 / 0, workspace 4079 / 0, strict all-target clippy clean, check clean, doc clean.
