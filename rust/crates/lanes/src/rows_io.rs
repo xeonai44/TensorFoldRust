@@ -682,53 +682,77 @@ impl Worker {
             self.check_abandoned(j)?;
 
             let mut freed: u64 = 0;
+            self.in_io.store(true, Ordering::Release);
             let result = (|| -> Result<(), Error> {
-                let mut files = j.files.lock().unwrap_or_else(|e| e.into_inner());
-                let f = &mut files[i];
-                let kind = Kind::of(f.trailer.kind);
+                // Take the payload and copy the metadata under a short lock so
+                // the worker holds no job lock across a filesystem call: the
+                // engine's promises and gathers keep running while a hook is
+                // blocked.
+                let (trailer, payload, meta_data) = {
+                    let mut files = j.files.lock().unwrap_or_else(|e| e.into_inner());
+                    let f = &mut files[i];
+                    (
+                        f.trailer,
+                        std::mem::take(&mut f.payload),
+                        f.meta.clone(),
+                    )
+                };
+                let kind = Kind::of(trailer.kind);
                 let ext = if kind == Kind::State { ".st" } else { ".blk" };
-                let hex = rows_chain::hex(&f.trailer.name);
+                let hex = rows_chain::hex(&trailer.name);
                 let stem = std::str::from_utf8(&hex)
                     .map_err(|_| Error::Io("BadName".to_string()))?;
                 let mut writer = rows_file::Writer::open_unique(&self.dir, stem, ext, j.id)
-                    .map_err(|e| Error::Io(e.to_string()))?;
+                    .map_err(io_failure)?;
                 writer.io = self.io.clone();
-                f.writer = Some(writer);
-                let mut off: usize = 0;
-                while off < f.payload.len() {
+                let written = (|| -> Result<u64, Error> {
+                    let mut off: usize = 0;
+                    while off < payload.len() {
+                        if !self.valid(j) {
+                            return Err(Error::Cancelled);
+                        }
+                        self.check_abandoned(j)?;
+                        let end = std::cmp::min(payload.len(), off + (4 << 20));
+                        writer
+                            .append(&payload[off..end])
+                            .map_err(io_failure)?;
+                        off = end;
+                    }
                     if !self.valid(j) {
                         return Err(Error::Cancelled);
                     }
                     self.check_abandoned(j)?;
-                    let end = std::cmp::min(f.payload.len(), off + (4 << 20));
-                    f.writer
-                        .as_mut()
-                        .expect("an open writer")
-                        .append(&f.payload[off..end])
-                        .map_err(|e| Error::Io(e.to_string()))?;
-                    off = end;
-                }
-                if !self.valid(j) {
-                    return Err(Error::Cancelled);
-                }
-                self.check_abandoned(j)?;
-                let meta: Vec<&[u8]> = f.meta.iter().map(|m| m.as_slice()).collect();
-                f.bytes = f
-                    .writer
-                    .as_mut()
-                    .expect("an open writer")
-                    .seal(f.trailer, &meta, true)
-                    .map_err(|e| Error::Io(e.to_string()))?;
-                if j.verify {
-                    verify_file(f)?;
-                }
-                if j.sliced {
-                    f.payload = Vec::new();
-                    freed = f.charge;
-                    f.charge = 0;
+                    let meta: Vec<&[u8]> =
+                        meta_data.iter().map(|m| m.as_slice()).collect();
+                    let bytes = writer
+                        .seal(trailer, &meta, true)
+                        .map_err(io_failure)?;
+                    if j.verify {
+                        verify_file(&writer, trailer, &payload, &meta_data)?;
+                    }
+                    Ok(bytes)
+                })();
+                let bytes = match written {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        writer.abort();
+                        return Err(e);
+                    }
+                };
+                {
+                    let mut files = j.files.lock().unwrap_or_else(|e| e.into_inner());
+                    let f = &mut files[i];
+                    f.writer = Some(writer);
+                    f.bytes = bytes;
+                    if j.sliced {
+                        f.payload = Vec::new();
+                        freed = f.charge;
+                        f.charge = 0;
+                    }
                 }
                 Ok(())
             })();
+            self.in_io.store(false, Ordering::Release);
             if result.is_err() && j.sliced {
                 let charge = {
                     let mut files = j.files.lock().unwrap_or_else(|e| e.into_inner());
@@ -804,6 +828,17 @@ fn lists(j: &Job, stem: rows_chain::Stem) -> bool {
         .any(|want| rows_chain::stem(want.name) == stem)
 }
 
+/// A file IO error as a worker failure: injected hook names stay, a plain
+/// filesystem error is `RowsWrite`.
+fn io_failure(e: std::io::Error) -> Error {
+    match e.to_string().as_str() {
+        "NoSpaceLeft" => Error::Io("NoSpaceLeft".to_string()),
+        "SyncFailed" => Error::Io("SyncFailed".to_string()),
+        "Cancelled" => Error::Cancelled,
+        _ => Error::Io("RowsWrite".to_string()),
+    }
+}
+
 /// The worker's loop: take, write, finish, until stopped.
 fn run(w: Arc<Worker>) {
     while !w.stopped.load(Ordering::Acquire) {
@@ -839,19 +874,23 @@ fn abort_writers(j: &Job) {
     }
 }
 
-fn verify_file(f: &File) -> Result<(), Error> {
-    let w = f.writer.as_ref().ok_or(Error::VerifyFailed)?;
-    let kind = Kind::of(f.trailer.kind);
-    let o = rows_file::open(w.tmp_path(), kind, Some(f.trailer.name))
+fn verify_file(
+    w: &rows_file::Writer,
+    trailer: rows_file::Trailer,
+    payload: &[u8],
+    meta: &[Vec<u8>],
+) -> Result<(), Error> {
+    let kind = Kind::of(trailer.kind);
+    let o = rows_file::open(w.tmp_path(), kind, Some(trailer.name))
         .map_err(|_| Error::VerifyFailed)?;
-    let mut expected = f.trailer;
-    expected.payload = f.payload.len() as u64;
+    let mut expected = trailer;
+    expected.payload = payload.len() as u64;
     let mut h = tensorfold_core::wyhash::Wyhash::init(0);
-    h.update(&f.payload);
+    h.update(payload);
     expected.payload_hash = h.final_();
     let mut mh = tensorfold_core::wyhash::Wyhash::init(1);
     let mut meta_len = 0u64;
-    for m in &f.meta {
+    for m in meta {
         meta_len += m.len() as u64;
         mh.update(m);
     }
@@ -862,8 +901,8 @@ fn verify_file(f: &File) -> Result<(), Error> {
     }
     let file = std::fs::File::open(w.tmp_path()).map_err(|_| Error::VerifyFailed)?;
     let mut reader = std::io::BufReader::new(file);
-    compare(&mut reader, &f.payload)?;
-    for m in &f.meta {
+    compare(&mut reader, payload)?;
+    for m in meta {
         compare(&mut reader, m)?;
     }
     Ok(())

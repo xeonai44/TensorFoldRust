@@ -683,7 +683,7 @@ fn publish<F: Snapshots>(
             .as_mut()
             .ok_or(Error::RowsWrite)?
             .publish()
-            .map_err(|_| Error::RowsWrite)?;
+            .map_err(|e| Error::from_io(&e))?;
         let bytes = f.bytes;
         r.blocks.insert(n, rows_store::Block { bytes, refs: 0 });
         r.spent(bytes);
@@ -693,7 +693,7 @@ fn publish<F: Snapshots>(
         .as_mut()
         .ok_or(Error::RowsWrite)?
         .publish()
-        .map_err(|_| Error::RowsWrite)?;
+        .map_err(|e| Error::from_io(&e))?;
     r.spent(s.own);
     for want in &j.wants {
         s.rows += want.bytes;

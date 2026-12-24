@@ -391,17 +391,17 @@ fn unit<F: Snapshots>(
         let hex = rows_chain::hex(&w.name);
         let stem = std::str::from_utf8(&hex).map_err(|_| Error::RowsWrite)?;
         let mut wr = rows_file::Writer::open(&r.dir, stem, ".blk")
-            .map_err(|_| Error::RowsWrite)?;
+            .map_err(|e| Error::from_io(&e))?;
         wr.io = r.file_io.clone();
         let written = (|| -> Result<u64, Error> {
-            wr.append(&r.stage[..n]).map_err(|_| Error::RowsWrite)?;
+            wr.append(&r.stage[..n]).map_err(|e| Error::from_io(&e))?;
             let trailer = Trailer {
                 kind: Kind::Block.code(),
                 name: w.name,
                 block: r.keying.block,
                 ..Trailer::default()
             };
-            wr.finish(trailer, &[], false).map_err(|_| Error::RowsWrite)
+            wr.finish(trailer, &[], false).map_err(|e| Error::from_io(&e))
         })();
         let bytes = match written {
             Ok(b) => b,
@@ -423,7 +423,7 @@ fn unit<F: Snapshots>(
         let hex = rows_chain::hex(&j.name);
         let stem = std::str::from_utf8(&hex).map_err(|_| Error::RowsWrite)?;
         let mut w = rows_file::Writer::open(&r.dir, stem, ".st")
-            .map_err(|_| Error::RowsWrite)?;
+            .map_err(|e| Error::from_io(&e))?;
         w.io = r.file_io.clone();
         j.writer = Some(w);
     }
@@ -457,7 +457,7 @@ fn unit<F: Snapshots>(
             .as_mut()
             .expect("an open writer")
             .append(&r.stage[..n as usize])
-            .map_err(|_| Error::RowsWrite)?;
+            .map_err(|e| Error::from_io(&e))?;
         return Ok(UnitOutcome::Continue);
     }
     let counts = [
@@ -502,7 +502,7 @@ fn unit<F: Snapshots>(
         .as_mut()
         .expect("an open writer")
         .finish(trailer, &pieces, true)
-        .map_err(|_| Error::RowsWrite)?;
+        .map_err(|e| Error::from_io(&e))?;
     j.writer = None;
     r.spent(bytes);
     let mut s = State {

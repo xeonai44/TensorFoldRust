@@ -136,12 +136,22 @@ impl Trailer {
     }
 }
 
+/// A file's write hook: writes a chunk to `file`, returning the bytes written
+/// (short writes continue the loop; zero is `RowsWrite`) or its own error.
+pub type WriteHook =
+    std::sync::Arc<dyn Fn(&mut std::fs::File, &[u8]) -> std::io::Result<usize> + Send + Sync>;
+
+/// A file's sync hook, replacing `File::sync_all`.
+pub type SyncHook =
+    std::sync::Arc<dyn Fn(&std::fs::File) -> std::io::Result<()> + Send + Sync>;
+
 /// The file IO's counters: last and smoothed read/write milliseconds, their
 /// histograms, and the wall-clock time of the last of each.
 ///
 /// Upstream: `rows_file.zig:72  pub const IO` (its write/sync function
-/// pointers are `std::fs` here, ADR-077).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// pointers and ctx are the optional hooks here; `None` is `std::fs`,
+/// ADR-077).
+#[derive(Clone, Default)]
 pub struct IO {
     pub read_ms_last: f64,
     pub read_ms_ema: f64,
@@ -152,9 +162,85 @@ pub struct IO {
     /// Wall-clock ms since the epoch of the last read/write (0: none).
     pub last_read_ms: i64,
     pub last_write_ms: i64,
+    /// Tests supply per-store filesystem faults without a process-wide hook.
+    pub write: Option<WriteHook>,
+    pub sync: Option<SyncHook>,
 }
 
-/// `bytes` written whole.
+impl std::fmt::Debug for IO {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IO")
+            .field("read_ms_last", &self.read_ms_last)
+            .field("read_ms_ema", &self.read_ms_ema)
+            .field("write_ms_last", &self.write_ms_last)
+            .field("write_ms_ema", &self.write_ms_ema)
+            .field("read_lat", &self.read_lat)
+            .field("write_lat", &self.write_lat)
+            .field("last_read_ms", &self.last_read_ms)
+            .field("last_write_ms", &self.last_write_ms)
+            .field("write", &self.write.is_some())
+            .field("sync", &self.sync.is_some())
+            .finish()
+    }
+}
+
+impl PartialEq for IO {
+    fn eq(&self, other: &Self) -> bool {
+        let hook_eq = |a: &Option<WriteHook>, b: &Option<WriteHook>| match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        let sync_eq = |a: &Option<SyncHook>, b: &Option<SyncHook>| match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        self.read_ms_last == other.read_ms_last
+            && self.read_ms_ema == other.read_ms_ema
+            && self.write_ms_last == other.write_ms_last
+            && self.write_ms_ema == other.write_ms_ema
+            && self.read_lat == other.read_lat
+            && self.write_lat == other.write_lat
+            && self.last_read_ms == other.last_read_ms
+            && self.last_write_ms == other.last_write_ms
+            && hook_eq(&self.write, &other.write)
+            && sync_eq(&self.sync, &other.sync)
+    }
+}
+
+impl IO {
+    /// `bytes` written whole, through the write hook when one is set; short
+    /// writes continue the loop and a zero write is `RowsWrite`.
+    ///
+    /// Upstream: `rows_file.zig:189  fn put`.
+    pub fn write_all(&self, file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+        let Some(hook) = &self.write else {
+            use std::io::Write;
+            return file.write_all(bytes);
+        };
+        let mut done = 0usize;
+        while done < bytes.len() {
+            let n = std::cmp::min(bytes.len() - done, 1 << 30);
+            let wrote = hook(file, &bytes[done..done + n])?;
+            if wrote == 0 || wrote > n {
+                return Err(std::io::Error::other("RowsWrite"));
+            }
+            done += wrote;
+        }
+        Ok(())
+    }
+
+    /// `file` synced, through the sync hook when one is set.
+    pub fn sync(&self, file: &std::fs::File) -> std::io::Result<()> {
+        match &self.sync {
+            Some(hook) => hook(file),
+            None => file.sync_all(),
+        }
+    }
+}
+
+/// `bytes` written whole through the default file IO.
 ///
 /// Upstream: `rows_file.zig:189  fn put`.
 pub fn put(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
@@ -375,7 +461,8 @@ impl Writer {
     /// Upstream: `rows_file.zig:140  pub fn append`.
     pub fn append(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         self.hash.update(bytes);
-        put(self.file.as_mut().expect("an open writer"), bytes)?;
+        let file = self.file.as_mut().expect("an open writer");
+        self.io.write_all(file, bytes)?;
         self.payload += bytes.len() as u64;
         Ok(())
     }
@@ -401,14 +488,18 @@ impl Writer {
         let mut mh = crate::wyhash::Wyhash::init(1);
         for m in pieces {
             mh.update(m);
-            put(self.file.as_mut().expect("an open writer"), m)?;
+            let file = self.file.as_mut().expect("an open writer");
+            self.io.write_all(file, m)?;
             trailer.meta += m.len() as u64;
         }
         trailer.meta_hash = mh.final_();
-        put(self.file.as_mut().expect("an open writer"), &trailer.to_bytes())?;
+        {
+            let file = self.file.as_mut().expect("an open writer");
+            self.io.write_all(file, &trailer.to_bytes())?;
+        }
         let file = self.file.take().expect("an open writer");
         if sync {
-            file.sync_all()?;
+            self.io.sync(&file)?;
         }
         drop(file);
         Ok(trailer.payload + trailer.meta + 96)
@@ -606,5 +697,57 @@ mod tests {
         let mut top = Latency::default();
         top.observe(9000.0);
         assert_eq!(top.percentile(1.0), 5000.0);
+    }
+
+    /// A writer's write hook sees short writes continued, a zero write as
+    /// `RowsWrite`, and its errors preserved; the sync hook replaces fsync.
+    #[test]
+    fn the_writer_hooks_short_writes_faults_and_sync() {
+        use std::io::Write;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = std::env::temp_dir().join(format!("tf-rows-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy();
+        // a short write hook two bytes at a time still writes the whole file
+        let mut w = Writer::open(&d, "short", ".blk").unwrap();
+        w.io.write = Some(Arc::new(|file: &mut std::fs::File, bytes: &[u8]| {
+            let n = bytes.len().min(2);
+            file.write(&bytes[..n])
+        }));
+        w.append(&[1, 2, 3, 4, 5]).unwrap();
+        w.finish(Trailer::default(), &[&[9, 9]], false).unwrap();
+        let got = std::fs::read(dir.join("short.blk")).unwrap();
+        assert_eq!(&got[..7], &[1, 2, 3, 4, 5, 9, 9]);
+        assert_eq!(got.len(), 7 + 96);
+
+        // an injected error keeps its message; zero writes become RowsWrite
+        let mut w = Writer::open(&d, "full", ".blk").unwrap();
+        w.io.write = Some(Arc::new(|_: &mut std::fs::File, _: &[u8]| {
+            Err(std::io::Error::other("NoSpaceLeft"))
+        }));
+        assert_eq!(w.append(&[1]).unwrap_err().to_string(), "NoSpaceLeft");
+        w.abort();
+        let mut w = Writer::open(&d, "zero", ".blk").unwrap();
+        w.io.write = Some(Arc::new(|_: &mut std::fs::File, _: &[u8]| Ok(0)));
+        assert_eq!(w.append(&[1]).unwrap_err().to_string(), "RowsWrite");
+        w.abort();
+
+        // the sync hook runs instead of fsync and its error is returned
+        let syncs = Arc::new(AtomicUsize::new(0));
+        let seen = syncs.clone();
+        let mut w = Writer::open(&d, "sync", ".st").unwrap();
+        w.io.sync = Some(Arc::new(move |_: &std::fs::File| {
+            seen.fetch_add(1, Ordering::Relaxed);
+            Err(std::io::Error::other("SyncFailed"))
+        }));
+        assert_eq!(
+            w.seal(Trailer::default(), &[], true).unwrap_err().to_string(),
+            "SyncFailed"
+        );
+        assert_eq!(syncs.load(Ordering::Relaxed), 1);
+        w.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -229,9 +229,22 @@ pub enum Error {
     StagingBusy,
     StagingFull,
     Cancelled,
+    NoSpaceLeft,
+    SyncFailed,
 }
 
 impl Error {
+    /// A writer's `io::Error` as the rows store names it: injected fault hooks
+    /// keep their names, every other filesystem error is `RowsWrite`.
+    pub fn from_io(e: &std::io::Error) -> Error {
+        match e.to_string().as_str() {
+            "NoSpaceLeft" => Error::NoSpaceLeft,
+            "SyncFailed" => Error::SyncFailed,
+            "Cancelled" => Error::Cancelled,
+            _ => Error::RowsWrite,
+        }
+    }
+
     /// The error's name as the log lines print it.
     pub fn name(&self) -> &'static str {
         match self {
@@ -263,6 +276,8 @@ impl Error {
             Error::StagingBusy => "StagingBusy",
             Error::StagingFull => "StagingFull",
             Error::Cancelled => "Cancelled",
+            Error::NoSpaceLeft => "NoSpaceLeft",
+            Error::SyncFailed => "SyncFailed",
         }
     }
 }
