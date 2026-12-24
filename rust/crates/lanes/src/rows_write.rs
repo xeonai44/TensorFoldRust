@@ -597,8 +597,11 @@ pub fn reap<F: Snapshots>(
             continue;
         }
         match publish(r, family, &j) {
-            Ok(()) => {
+            Ok(_) => {
                 r.admission.finish(&r.dir, j.bytes, true);
+                if j.verify {
+                    r.counts.verified += 1;
+                }
             }
             Err(e) => {
                 failed(r, &j, e.name());
@@ -618,10 +621,10 @@ fn publish<F: Snapshots>(
     r: &mut Rows,
     family: &mut F,
     j: &rows_io::Job,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let _ = family;
     if r.find(j.name).is_some() {
-        return Ok(());
+        return Ok(false);
     }
     if !complete(r, j) {
         return Err(Error::RowsBlockMissing);
@@ -677,10 +680,7 @@ fn publish<F: Snapshots>(
     r.touch(idx);
     note_write_latency(r, rows_io::now_ns() - j.began);
     r.counts.writes += 1;
-    if j.verify {
-        r.counts.verified += 1;
-    }
-    Ok(())
+    Ok(true)
 }
 
 fn complete(r: &Rows, j: &rows_io::Job) -> bool {

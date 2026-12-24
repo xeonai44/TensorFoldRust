@@ -9400,3 +9400,10 @@ Gate: lanes 307 / 0, core 1087 / 0, workspace 3585 / 0, strict all-target clippy
 `prompt_cache::Store` gains **`rows_pending`**, **`rows_ready`**, **`rows_drain`** and **`rows_stop`** (split-borrowed disk/family/entries around the rows writer). The first three upstream `rows_test.zig` walks are mirrored in `crates/lanes/src/rows_store_test.rs` over the attach → begin/pass → write/drain → reopen path: a conversation's states outlive the server and a restart resumes at 1400 equal to a fresh pass (6 blocks, one read), a disk read takes a snapshot slot (zero slots read nothing, one slot evicts the other conversation's state and reads once), and ten conversations with one 2048-token head store the head's seven blocks once and each tail's five.
 
 Gate: lanes 310 / 0, core 1087 / 0, workspace 3588 / 0, strict all-target clippy clean, check clean, doc clean.
+
+
+## Ported (Phase 3, three-thousand-and-forty-seventh tranche of the synced census -- the remaining rows store walks)
+
+`rows_write_sync::step` now calls `rows_verify::state` for a published state when `Rows.verify` is set; the async writer increments its verified counter on a verified publish (matching upstream). Twelve more upstream `rows_test.zig` walks are mirrored in `crates/lanes/src/rows_store_test.rs` (root prefix `tf-rows-store-` to stay clear of the verify walk's directory): a bad block forgotten with its states, decoded spans and planned chunk starts matching for resume, grid round-trips through both the sync writer and the I/O worker, an entry evicted mid-write leaving the queue and an already-written state costing nothing, one-block-at-most step counting (nine steps for six blocks plus the state pieces), cap eviction by value plus the daily-budget skip, a read more expensive than prefill not being made, ring-window states read back equal, verify read-back byte equality on every written state, a regular file as the root refused, and grid states passing between named and unnamed chunk starts.
+
+Gate: lanes 322 / 0, core 1087 / 0, workspace 3600 / 0, strict all-target clippy clean, check clean, doc clean.

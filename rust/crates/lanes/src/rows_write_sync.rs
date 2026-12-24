@@ -166,11 +166,13 @@ pub fn step<F: Snapshots>(r: &mut Rows, family: &mut F, entries: &[Entry]) -> bo
             r.refs(&j.wants, 1);
             r.touch(idx);
             r.counts.writes += 1;
-            if r.verify {
-                r.counts.verified += 1;
-            }
             note_write_latency(r, rows_io::now_ns() - j.began);
             finish_job(r, &mut j, Outcome::Published);
+            if r.verify
+                && let Some(e) = entry
+            {
+                crate::rows_verify::state(r, family, idx, &e.saved);
+            }
         }
         Err(err) => {
             let at = entry.map(|e| e.at).unwrap_or(0);
