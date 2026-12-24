@@ -244,7 +244,9 @@ pub fn load(
     // checkpoint outlives the graph by the caller's contract
     load_with(
         &|name| {
-            let t = ck.get(name)?;
+            let t = ck
+                .get(name)
+                .map_err(tensorfold_core::checkpoint::MissingTensor::from)?;
             // Safety: the caller keeps `ck` open as long as the graph.
             Ok(unsafe { std::mem::transmute::<Tensor<'_>, Tensor<'static>>(t) })
         },

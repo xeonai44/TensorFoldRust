@@ -43,8 +43,8 @@ impl std::fmt::Display for OpenError {
 
 impl std::error::Error for OpenError {}
 
-/// Upstream: `get`'s refusal (checkpoint.zig:93-100).
-#[derive(Debug)]
+/// `get`'s refusal (checkpoint.zig's `error.MissingTensor`).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MissingTensor(pub String);
 
 impl std::fmt::Display for MissingTensor {
@@ -55,8 +55,8 @@ impl std::fmt::Display for MissingTensor {
 
 impl std::error::Error for MissingTensor {}
 
-/// Upstream: `expect`'s refusal (checkpoint.zig:103-110).
-#[derive(Debug)]
+/// `expect`'s refusal (checkpoint.zig's `error.UnexpectedTensor`).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnexpectedTensor(pub String);
 
 impl std::fmt::Display for UnexpectedTensor {
@@ -66,6 +66,56 @@ impl std::fmt::Display for UnexpectedTensor {
 }
 
 impl std::error::Error for UnexpectedTensor {}
+
+/// `get` and `expect`'s refusals: a name no shard or coded group answers, a
+/// tensor at another dtype or shape, or a DFloat11-coded refusal.
+///
+/// Upstream: `checkpoint.zig`'s `get` and `expect` error unions (Zig's
+/// `anyerror` carries the coded errors through unchanged).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckpointError {
+    /// No header or coded group holds the name.
+    MissingTensor(String),
+    /// The tensor's dtype or shape differs from what was asked.
+    UnexpectedTensor(String),
+    /// A DFloat11-coded lookup or decoder refusal
+    /// (`checkpoint_coded.zig`'s named errors).
+    Coded(crate::checkpoint_coded::Error),
+}
+
+impl std::fmt::Display for CheckpointError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CheckpointError::MissingTensor(name) => write!(f, "checkpoint has no tensor {name}"),
+            CheckpointError::UnexpectedTensor(name) => {
+                write!(f, "{name}: the dtype or shape differs from the expected")
+            }
+            CheckpointError::Coded(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for CheckpointError {}
+
+impl From<CheckpointError> for MissingTensor {
+    fn from(e: CheckpointError) -> MissingTensor {
+        match e {
+            CheckpointError::MissingTensor(name) => MissingTensor(name),
+            CheckpointError::UnexpectedTensor(name) => MissingTensor(name),
+            CheckpointError::Coded(e) => MissingTensor(e.to_string()),
+        }
+    }
+}
+
+impl From<CheckpointError> for UnexpectedTensor {
+    fn from(e: CheckpointError) -> UnexpectedTensor {
+        match e {
+            CheckpointError::MissingTensor(name) => UnexpectedTensor(name),
+            CheckpointError::UnexpectedTensor(name) => UnexpectedTensor(name),
+            CheckpointError::Coded(e) => UnexpectedTensor(e.to_string()),
+        }
+    }
+}
 
 /// One shard: its path, its mmap, and its parsed header. The mmap is kept so the
 /// parsed borrows stay valid; it is never read directly.
@@ -141,6 +191,14 @@ pub struct Checkpoint {
     /// upstream's get takes no exclusivity a reader can observe, and
     /// several mapped tensors read at once.
     used: RefCell<HashSet<String>>,
+    /// Prepended to the names `get`, `expect`, `has` and `skip` take
+    /// ("model." for a model part opened under a prefix). Upstream:
+    /// `Checkpoint.scope` (checkpoint.zig:73).
+    pub scope: String,
+    /// DFloat11-coded groups answered under their members' weight names;
+    /// `None` until `checkpoint_coded::attach`. Upstream: `Checkpoint.coded`
+    /// (checkpoint.zig:76).
+    pub coded: Option<crate::checkpoint_coded::Coded>,
 }
 
 /// One mapped shard as the read-ahead walk sees it.
@@ -169,6 +227,8 @@ impl Checkpoint {
             dir: PathBuf::new(),
             shards: Vec::new(),
             used: RefCell::new(HashSet::new()),
+            scope: String::new(),
+            coded: None,
         }
     }
 
@@ -182,6 +242,8 @@ impl Checkpoint {
             dir: dir.to_path_buf(),
             shards,
             used: RefCell::new(HashSet::new()),
+            scope: String::new(),
+            coded: None,
         })
     }
 
@@ -197,6 +259,8 @@ impl Checkpoint {
             dir: dir.to_path_buf(),
             shards,
             used: RefCell::new(HashSet::new()),
+            scope: String::new(),
+            coded: None,
         })
     }
 
@@ -224,42 +288,123 @@ impl Checkpoint {
         self.shards.iter().flat_map(|s| s.st.names())
     }
 
-    /// The tensor named `name`, marked as used; a missing name is an
-    /// error naming it. Upstream: `get` (checkpoint.zig:93).
-    pub fn get(&self, name: &str) -> Result<Tensor<'_>, MissingTensor> {
+    /// `name` under the checkpoint's scope (checkpoint.zig:79 `scoped`).
+    fn scoped(&self, name: &str) -> String {
+        if self.scope.is_empty() {
+            return name.to_string();
+        }
+        let mut out = String::with_capacity(self.scope.len() + name.len());
+        out.push_str(&self.scope);
+        out.push_str(name);
+        out
+    }
+
+    /// The tensor a header names `name` (full name), marked as used, or
+    /// `None` when no file holds it. Upstream: `stored` (checkpoint.zig:128).
+    pub fn stored(&self, name: &str) -> Option<Tensor<'_>> {
         for s in &self.shards {
             if let Some(t) = s.st.get(name) {
                 self.used.borrow_mut().insert(name.to_string());
-                return Ok(t);
+                return Some(t);
             }
         }
+        None
+    }
+
+    /// A header entry by full name, without marking it used. Upstream:
+    /// `checkpoint_coded.zig:154  fn entry`.
+    pub fn entry(&self, name: &str) -> Option<&Entry> {
+        for s in &self.shards {
+            if let Some((_, e)) = s.st.entries().iter().find(|(k, _)| k == name) {
+                return Some(e);
+            }
+        }
+        None
+    }
+
+    /// A header's tensor, else a coded one under `want`'s shape (its
+    /// family's without one). Upstream: `find` (checkpoint.zig:135).
+    fn find<'a>(
+        &'a self,
+        name: &str,
+        want: Option<&[usize]>,
+    ) -> Result<Tensor<'a>, CheckpointError> {
+        if let Some(t) = self.stored(name) {
+            return Ok(t);
+        }
+        if let Some(c) = &self.coded {
+            match c.get(self, name, want) {
+                Ok(Some(t)) => return Ok(t),
+                Ok(None) => {}
+                Err(crate::checkpoint_coded::Error::MissingTensor) => {
+                    return Err(CheckpointError::MissingTensor(name.to_string()));
+                }
+                Err(crate::checkpoint_coded::Error::UnexpectedTensor) => {
+                    return Err(CheckpointError::UnexpectedTensor(name.to_string()));
+                }
+                Err(e) => return Err(CheckpointError::Coded(e)),
+            }
+        }
+        #[cfg(not(test))]
         eprintln!("checkpoint has no tensor {name}");
-        Err(MissingTensor(name.to_string()))
+        Err(CheckpointError::MissingTensor(name.to_string()))
+    }
+
+    /// The tensor named `short` (under the scope), marked as used; a missing
+    /// name is an error naming it. Upstream: `get` (checkpoint.zig:93).
+    pub fn get(&self, short: &str) -> Result<Tensor<'_>, CheckpointError> {
+        let name = self.scoped(short);
+        self.find(&name, None)
     }
 
     /// `get` with the dtype and shape checked. Upstream: `expect`
     /// (checkpoint.zig:103).
     pub fn expect(
         &self,
-        name: &str,
+        short: &str,
         dtype: DType,
         shape: &[usize],
-    ) -> Result<Tensor<'_>, UnexpectedTensor> {
-        let t = match self.get(name) {
-            Ok(t) => t,
-            Err(e) => {
-                return Err(UnexpectedTensor(e.0));
-            }
-        };
+    ) -> Result<Tensor<'_>, CheckpointError> {
+        let name = self.scoped(short);
+        let t = self.find(&name, Some(shape))?;
         if !t.is(dtype, shape) {
+            #[cfg(not(test))]
             eprintln!(
-                "{name}: {:?} {:?}, expected {dtype:?} {shape:?}",
+                "{short}: {:?} {:?}, expected {dtype:?} {shape:?}",
                 t.dtype,
                 t.shape
             );
-            return Err(UnexpectedTensor(name.to_string()));
+            return Err(CheckpointError::UnexpectedTensor(short.to_string()));
         }
         Ok(t)
+    }
+
+    /// Whether any file or coded group holds `short` (under the scope); it
+    /// is not marked as used. Upstream: `has` (checkpoint.zig:159).
+    pub fn has(&self, short: &str) -> bool {
+        let name = self.scoped(short);
+        if self
+            .shards
+            .iter()
+            .any(|s| s.st.names().any(|n| n == name))
+        {
+            return true;
+        }
+        self.coded.as_ref().is_some_and(|c| c.has(&name))
+    }
+
+    /// Marks every name starting with `short` (under the scope) as used: a
+    /// part the loader leaves out on purpose. Upstream: `skip`
+    /// (checkpoint.zig:168).
+    pub fn skip(&self, short: &str) {
+        let prefix = self.scoped(short);
+        for s in &self.shards {
+            for k in s.st.names() {
+                if k.starts_with(&prefix) {
+                    self.used.borrow_mut().insert(k.to_string());
+                }
+            }
+        }
     }
 
     /// One more file (an MTP head beside the model's files). Upstream:
@@ -287,6 +432,21 @@ impl Checkpoint {
             }
         }
         n
+    }
+
+    /// Frees every decoded coded group; tensors `get` returned from them are
+    /// gone, and the next `get` decodes again. Upstream: `release`
+    /// (checkpoint.zig:178) for the coded half.
+    pub fn release(&mut self) {
+        if let Some(c) = &mut self.coded {
+            c.release();
+        }
+    }
+
+    /// Releases every decoded group and drops the checkpoint (its mappings
+    /// and coded state). Upstream: `close` (checkpoint.zig:113).
+    pub fn close(mut self) {
+        self.release();
     }
 
     /// The shard files with their mapped bytes, for readers that stage

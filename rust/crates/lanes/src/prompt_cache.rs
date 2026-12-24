@@ -1253,6 +1253,9 @@ impl<F: Snapshots> Store<F> {
     fn fitting(&mut self, marks: Vec<u32>) -> Vec<u32> {
         let mut out = Vec::new();
         for at in marks {
+            if self.hold {
+                break; // memory pressure: the pass keeps nothing new, so none is planned
+            }
             let bytes = self.family.bytes(at);
             if bytes <= self.budget {
                 out.push(at);

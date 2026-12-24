@@ -237,6 +237,12 @@ impl From<tensorfold_core::checkpoint::UnexpectedTensor> for Error {
     }
 }
 
+impl From<tensorfold_core::checkpoint::CheckpointError> for Error {
+    fn from(e: tensorfold_core::checkpoint::CheckpointError) -> Error {
+        Error::MissingTensor(tensorfold_core::checkpoint::MissingTensor::from(e).0)
+    }
+}
+
 /// The Linux carveout's own refusals; off Linux the host-only
 /// Carveout refuses with the driver's error (carried by `Cuda`).
 #[cfg(target_os = "linux")]

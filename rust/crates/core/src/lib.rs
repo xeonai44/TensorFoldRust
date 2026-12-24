@@ -30,6 +30,8 @@ pub mod chunked_write;
 pub mod cuda_pool_sizing;
 #[cfg(target_os = "macos")]
 pub mod dfloat11_config;
+#[cfg(target_os = "macos")]
+pub mod checkpoint_coded;
 pub mod dfloat11_fixtures;
 pub mod dfloat11;
 pub mod day0_admit;
@@ -115,6 +117,7 @@ pub mod hybrid_offload;
 pub mod index_rows;
 pub mod memory_api;
 pub mod memory_policy;
+pub mod memory_pressure;
 pub mod memory_pressure_linux;
 #[cfg(unix)]
 pub mod folder_lock;

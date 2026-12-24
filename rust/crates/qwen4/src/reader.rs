@@ -148,7 +148,9 @@ impl Reader {
     pub fn close(self) {}
 
     pub fn get(&self, name: &str) -> Result<Tensor<'_>, tensorfold_core::checkpoint::MissingTensor> {
-        self.checkpoint.get(name)
+        self.checkpoint
+            .get(name)
+            .map_err(tensorfold_core::checkpoint::MissingTensor::from)
     }
 
     /// Every scale and calibration constant finite, and every PLE layer's n-gram
