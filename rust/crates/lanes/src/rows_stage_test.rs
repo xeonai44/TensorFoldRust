@@ -307,6 +307,7 @@ fn rows_stage_longest_sizes_the_eviction_allowance_while_keeping_the_sliced_perm
         let plan = Plan {
             from: 1000,
             marks: Vec::new(),
+            why: Default::default(),
         };
         let sum = x.family.pass(&mut x.store, &plan);
         assert_eq!(rows_fake::fresh(&p), sum);

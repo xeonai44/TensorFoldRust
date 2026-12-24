@@ -194,7 +194,7 @@ mod tests {
         assert_eq!(0, plan.from);
         assert_eq!(999, f.0.borrow().at);
         let mut fam = f.clone();
-        let sum = fam.pass(&mut s, &sa, &Plan { from: 0, marks: Vec::new() });
+        let sum = fam.pass(&mut s, &sa, &Plan { from: 0, marks: Vec::new(), why: Default::default() });
         assert_eq!(pooled_fresh(&sa), sum);
     }
 }

@@ -9667,3 +9667,9 @@ Gate: lanes 508 / 0, core 1181 / 0, workspace 3903 / 0, strict all-target clippy
 ## Test-harness reliability follow-up (with the GLP/image-video tranche)
 
 `rows_borrowed_test.rs`'s gate-releaser delay is widened from 300 ms to 2 s (ADR-128) after a rare parallel-load failure in the same-name keep wait; assertions and production behavior are unchanged.
+
+## Ported (Phase 3, three-thousand-and-ninety-first tranche of the synced census -- the EAQ pack container, prompt-cache why diagnosis, and the host KV tier)
+
+`eaq_container.zig` → `crates/core/src/eaq_container.rs`: pack open/verify (`Why`, explicit named errors + inferred `Io(ErrorKind)`), header/manifest/shard hashes, layout/version/family/features/dictionary/trellis gates, codebook hashes, entry inventory/placement/duplicates, symlink/snapshot-blob containment and a private test-only hash-buffer allocation seam; all 20 `eaq_container_test.zig` walks with inline fixture ported (ADR-127). `prompt_cache_why.zig` → `crates/lanes/src/prompt_cache_why.rs` plus minimal `prompt_cache_shed.rs` (`Gone` 64-record ring and Wyhash namespace keys, `entry_key`/`query_key`/`refused`/`diagnose`, `Entry.gone`, `Store.image_query`/`image_frame`, `Plan.why`/`Lookup.why`, cache image identity helpers): all 16 walks ported (ADR-129). `kv_tier.zig` → `crates/core/src/kv_tier.rs` + `crates/core/tests/kv_tier.rs` (22 walks): host RAM pages with device-frame cache, geometry, two-currency promises, leases, pins, dirty/generations, lent runs, rank digests/lockstep, audits and fault mutants (ADR-130).
+
+Gate: lanes 524 / 0, core 1223 / 0, workspace 3961 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -116,7 +116,7 @@ mod tests {
 
             let saved = &store.entry(restored).saved;
             Snapshots::restore(&mut f, std::ptr::null_mut(), saved).unwrap();
-            let plan = Plan { from: restored_at, marks: Vec::new() };
+            let plan = Plan { from: restored_at, marks: Vec::new(), why: Default::default() };
             assert_eq!(f.pass(&mut store, &prompt, &plan), fresh(&prompt));
             store.release(borrowed);
             let _ = std::fs::remove_dir_all(&dir);
@@ -173,7 +173,7 @@ mod tests {
 
         let saved = &store.entry(restored).saved;
         Snapshots::restore(&mut f, std::ptr::null_mut(), saved).unwrap();
-        let plan = Plan { from: restored_at, marks: Vec::new() };
+        let plan = Plan { from: restored_at, marks: Vec::new(), why: Default::default() };
         assert_eq!(f.pass(&mut store, &prompt, &plan), fresh(&prompt));
         store.release(borrowed);
         let _ = std::fs::remove_dir_all(&dir);
@@ -232,7 +232,7 @@ mod tests {
 
         let saved = &store.entry(restored).saved;
         Snapshots::restore(&mut f, std::ptr::null_mut(), saved).unwrap();
-        let plan = Plan { from: restored_at, marks: Vec::new() };
+        let plan = Plan { from: restored_at, marks: Vec::new(), why: Default::default() };
         assert_eq!(f.pass(&mut store, &prompt, &plan), fresh(&prompt));
         store.release(borrowed);
         let _ = std::fs::remove_dir_all(&dir);

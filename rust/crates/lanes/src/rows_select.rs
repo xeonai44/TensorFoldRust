@@ -528,7 +528,7 @@ mod selection_tests {
     fn the_fake_family_pass_keeps_at_its_marks_and_sums_like_fresh() {
         let mut x = Rig::new();
         let prompt = x.prompt.clone();
-        let plan = crate::prompt_cache::Plan { from: 0, marks: vec![8, 16] };
+        let plan = crate::prompt_cache::Plan { from: 0, marks: vec![8, 16], why: Default::default() };
         let sum = x.family.pass(&mut x.store, &plan);
         assert_eq!(sum, crate::rows_fake::fresh(&prompt));
         assert_eq!(x.store.entries.len(), 2);

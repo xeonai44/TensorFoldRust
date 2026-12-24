@@ -1224,6 +1224,7 @@ mod async_tests {
             image_frame: 0,
             expired: false,
             removed_as: Reason::default(),
+            gone: crate::why::Reason::Evicted,
             image_noted: false,
         }
     }
