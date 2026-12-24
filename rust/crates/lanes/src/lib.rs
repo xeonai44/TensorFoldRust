@@ -96,6 +96,7 @@ pub mod rows_io;
 pub mod rows_slice;
 pub mod rows_store;
 pub mod rows_write;
+pub mod rows_write_sync;
 pub mod prompt_radix_evict;
 pub mod prompt_radix_make;
 pub mod prompt_radix_parts;

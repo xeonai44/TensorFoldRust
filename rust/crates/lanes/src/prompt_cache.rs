@@ -159,6 +159,10 @@ fn state_file(dir: &str, key: u64) -> String {
 /// (prompt_cache.zig:59 re-exports `prompt_rules.zig`).
 pub use tensorfold_core::prompt_rules::Rules;
 
+/// The request-generation bit marking a continuation turn (upstream
+/// `prompt_cache.zig:160  Store.continuation_bit`).
+pub const CONTINUATION_BIT: u64 = 1 << 62;
+
 /// What a paged store asks of the backend's pages: who holds each, and how
 /// many are free.
 ///

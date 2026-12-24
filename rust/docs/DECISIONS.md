@@ -1125,3 +1125,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** `crate::rows_write::note` wraps the log: under `cfg!(test)` in lanes it calls `tensorfold_core::prompt_cache_note::hear`, and in normal builds it delegates to core's `note`. The rows modules call that wrapper (their upstream parent is `prompt_cache.zig`'s `note`). Tests install the core thread-local sink as before.
 
 **Consequences:** Rows log lines are quiet and assertable in lanes' walks, matching the rest of the cache's logs, while release builds still print through the core's stderr line. No production code path depends on the wrapper's test branch.
+
+## ADR-082: The write queue and cadence resolve entry ids against the store's entries slice
+
+**Context:** Upstream rows code carries `*pc.Entry` pointers in `Queued`, `Deferred`, `io.Active` and the synchronous `Job`, so the queue, cadence and writer read the entry's tokens, spans, position, born length, saved image and flags straight through the pointer. The port's prompt-cache entries are values in a `Vec<Entry>` (ids are their stable handles, ADR/prompt_cache port), and the landed `rows_write_sync` records already store the entry's `u64` id. A `Rows` value therefore cannot re-borrow the entry it names.
+
+**Decision:** The cadence functions and the synchronous writer take `entries: &[Entry]` beside `Rows` and resolve an id with a linear `entry_of` lookup at the points upstream dereferences the pointer. `queued_gen` and `admit` carry the same slice; a missing id is treated as a removed entry (the job is not continued, a deferred tip is not eligible). The prompt cache's `CONTINUATION_BIT` becomes a module constant and `learned_disk::Admission` gains `release` so a neutral abort returns a reservation without moving the brake.
+
+**Consequences:** No `unsafe`, no self-referential pointer from `Rows` into the store's `Vec`, and the queue records stay the small id-and-starts values already landed. The cost is a lookup on each step/save; the store's entry counts are small and the lookups are on the idle write path, and the store's later wiring can split-borrow `Store` into entries/family/disk directly.
