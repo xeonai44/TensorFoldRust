@@ -7,7 +7,7 @@
 
 use std::ops::Deref;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 use sha2::{Digest, Sha256};
 
@@ -246,13 +246,26 @@ impl Fixture {
 ///
 /// Upstream: `rows_async_fixture.zig:111` inline enum.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
 pub enum Mode {
     #[default]
-    Good,
-    Full,
-    Short,
-    SyncFailure,
-    FirstFails,
+    Good = 0,
+    Full = 1,
+    Short = 2,
+    SyncFailure = 3,
+    FirstFails = 4,
+}
+
+impl Mode {
+    fn from_code(code: u8) -> Mode {
+        match code {
+            1 => Mode::Full,
+            2 => Mode::Short,
+            3 => Mode::SyncFailure,
+            4 => Mode::FirstFails,
+            _ => Mode::Good,
+        }
+    }
 }
 
 /// The shared state of a `Gate`'s file hooks and the test holding them.
@@ -260,7 +273,7 @@ pub struct GateState {
     pub entered: AtomicBool,
     pub release: AtomicBool,
     pub left: AtomicBool,
-    pub mode: Mode,
+    pub mode: AtomicU8,
     pub calls: AtomicUsize,
     pub sync_entered: AtomicBool,
     pub sync_release: AtomicBool,
@@ -272,7 +285,7 @@ impl Default for GateState {
             entered: AtomicBool::new(false),
             release: AtomicBool::new(false),
             left: AtomicBool::new(false),
-            mode: Mode::Good,
+            mode: AtomicU8::new(Mode::Good as u8),
             calls: AtomicUsize::new(0),
             sync_entered: AtomicBool::new(false),
             sync_release: AtomicBool::new(true),
@@ -294,12 +307,23 @@ impl Gate {
     pub fn new(mode: Mode, release: bool, sync_release: bool) -> Gate {
         Gate {
             state: Arc::new(GateState {
-                mode,
+                mode: AtomicU8::new(mode as u8),
                 release: AtomicBool::new(release),
                 sync_release: AtomicBool::new(sync_release),
                 ..GateState::default()
             }),
         }
+    }
+
+    /// Re-arms the gate for another write, as upstream tests do by writing
+    /// `calls`, `entered`, `left`, `release` and `mode` directly.
+    #[doc(hidden)]
+    pub fn reset(&self, mode: Mode, release: bool) {
+        self.state.calls.store(0, Ordering::Relaxed);
+        self.state.entered.store(false, Ordering::Release);
+        self.state.left.store(false, Ordering::Release);
+        self.state.mode.store(mode as u8, Ordering::Release);
+        self.state.release.store(release, Ordering::Release);
     }
 
     /// The file IO calling this gate's hooks.
@@ -354,13 +378,14 @@ fn write_hook(
     }
     let out = (|| -> std::io::Result<usize> {
         let call = gate.calls.fetch_add(1, Ordering::Relaxed) + 1;
-        if gate.mode == Mode::Full || (gate.mode == Mode::FirstFails && call == 1) {
+        let mode = Mode::from_code(gate.mode.load(Ordering::Acquire));
+        if mode == Mode::Full || (mode == Mode::FirstFails && call == 1) {
             return Err(std::io::Error::other("NoSpaceLeft"));
         }
-        if gate.mode == Mode::Short && call > 1 {
+        if mode == Mode::Short && call > 1 {
             return Ok(0);
         }
-        let want = if gate.mode == Mode::Short {
+        let want = if mode == Mode::Short {
             bytes.len().min(7)
         } else {
             bytes.len()
@@ -377,7 +402,7 @@ fn sync_hook(gate: &GateState, file: &std::fs::File) -> std::io::Result<()> {
     while !gate.sync_release.load(Ordering::Acquire) {
         nap();
     }
-    if gate.mode == Mode::SyncFailure {
+    if Mode::from_code(gate.mode.load(Ordering::Acquire)) == Mode::SyncFailure {
         return Err(std::io::Error::other("SyncFailed"));
     }
     file.sync_all()
