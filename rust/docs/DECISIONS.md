@@ -1205,3 +1205,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** `Store::keep` refuses early when `bytes > budget || most == 0`, requires `entries.len() < most` to accept spare storage or reuse, evicts victims until both room and a slot are available, and after the loop returns `fail(at)` when no slot could be made (upstream's `slots == 0` post-check). The reservation-guard variants upstream carries are not present in the port, so the plain `most` limit is used.
 
 **Consequences:** Slot-bounded stores now obey `most` during keep as well as during disk recall, and the oldest conversation spills to disk first as upstream's walk expects. Stores with the default `most = usize::MAX` are unaffected; stores with `most = 0` refuse keeps outright.
+
+## ADR-092: `Admission::set_free` mirrors upstream's field-write free-disk test seam
+
+**Context:** `rows_spill_safety_test.zig` sets `x.r.admission.free = noSpace` to prove the free-disk floor refuses a write before the cap evicts a state. The port's `learned_disk::Admission` keeps its `free` reader private and already exposes `set_retry_at` for the same Zig field-write reason.
+
+**Decision:** Add `Admission::set_free(fn(&str) -> Option<u64>)`, hidden from docs like `set_retry_at`, and port all nine `rows_spill_safety_test.zig` walks into `crates/lanes/src/rows_spill_safety_test.rs`. The directory-timestamp walk uses `File::set_modified` on the opened directory instead of Zig's `setTimestamps`.
+
+**Consequences:** Floor refusal, future/unknown timestamp expiry, forget-all sibling preservation and clock-warning paths are gated. No production behavior changes outside the new setter.

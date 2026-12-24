@@ -149,6 +149,12 @@ impl Admission {
         self.retry_at = at;
     }
 
+    /// The test seam upstream reaches by field write: the free-disk reader.
+    #[doc(hidden)]
+    pub fn set_free(&mut self, free: fn(&str) -> Option<u64>) {
+        self.free = free;
+    }
+
     /// Whether the backoff still holds, a growing free space aside.
     /// Upstream: `waiting` (learned_disk.zig:49).
     pub fn waiting(&self, dir: &str) -> bool {
