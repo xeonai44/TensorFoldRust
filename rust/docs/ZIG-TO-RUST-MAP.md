@@ -9497,3 +9497,9 @@ Gate: lanes 386 / 0, core 1087 / 0, workspace 3664 / 0, strict all-target clippy
 `prompt_cache` gains **`Entry.serial`** and **`Store.serials`** assigned by **`index_add`** for every kept, recalled, or imprint-recovered entry, and **`Store::reborrow`** (returning the live unexpired entry's id after incrementing borrowers, null for 0 or a removed serial; ADR-096). `rows_serial_test.zig`'s walk → `crates/lanes/src/rows_serial_test.rs`: two states read back from disk carry distinct nonzero serials, a reborrow takes exactly the lent one, and evicting it leaves its serial unresolvable while the other entry stays unborrowed.
 
 Gate: lanes 387 / 0, core 1087 / 0, workspace 3665 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-sixty-third tranche of the synced census -- mutable-image expiry)
+
+`prompt_cache` gains its lifetime half (ADR-097): **`expired`**/**`expired_ptr`** (mark the saved state expired with `Reason::Expired` and one eviction counted, no frees), **`collect_expired`** (remove expired zero-borrower entries), `release` collecting after decrement and `keep` collecting before placement. `rows_store::Error::GatherFailed` and the fake family's `transient_from` gate (`RowsImage::transient`/`has_transient`) join the rows test seam. `rows_expiry_test.zig`'s first two walks → `crates/lanes/src/rows_expiry_test.rs`: the latest family-expired 900-token depth restores its complete image and deterministic 32-token reply across sync/async and evicted/finish/off spill modes; an unreadable image with no gathers reports one refusal naming `GatherFailed` and leaves no state. The failing-allocator walk waits on an allocator fault seam.
+
+Gate: lanes 389 / 0, core 1087 / 0, workspace 3667 / 0, strict all-target clippy clean, check clean, doc clean.

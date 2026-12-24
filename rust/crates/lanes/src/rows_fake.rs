@@ -64,6 +64,9 @@ pub struct Inner {
     /// A saved state the family reports as no longer whole (upstream's
     /// `img.whole` hook swap in the cadence walk).
     pub stale_saved: Option<usize>,
+    /// States at or past this position are transient (mutable rows), as the
+    /// expiry walks' swapped `img.transient` hook reports.
+    pub transient_from: Option<u32>,
     /// A family whose states each take one of so many slots (past them, none).
     pub slots: Option<usize>,
     /// Copies out of kept states that succeed before every later one fails.
@@ -94,6 +97,7 @@ impl Default for Inner {
             blank_limit: None,
             blank_calls: Vec::new(),
             stale_saved: None,
+            transient_from: None,
             slots: None,
             gathers: None,
             scatters: None,
@@ -344,6 +348,19 @@ impl Snapshots for Fake {
 }
 
 impl RowsImage for Fake {
+    fn transient(&self, saved: &Saved) -> bool {
+        let Some(from) = self.0.borrow().transient_from else {
+            return false;
+        };
+        saved
+            .downcast_ref::<Kept>()
+            .is_some_and(|k| k.at >= from)
+    }
+
+    fn has_transient(&self) -> bool {
+        self.0.borrow().transient_from.is_some()
+    }
+
     fn whole(&self, saved: &Saved) -> bool {
         if let Some(stale) = self.0.borrow().stale_saved {
             return Fake::saved_ptr(saved) as usize != stale;
@@ -365,7 +382,7 @@ impl RowsImage for Fake {
             f.gathered += 1;
             if let Some(n) = &mut f.gathers {
                 if *n == 0 {
-                    return Err(Error::RowsWrite);
+                    return Err(Error::GatherFailed);
                 }
                 *n -= 1;
             }
