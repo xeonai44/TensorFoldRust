@@ -9639,3 +9639,9 @@ Gate: lanes 505 / 0, core 1088 / 0, workspace 3784 / 0, strict all-target clippy
 All three `page_disk_faults_test.zig` walks → `crates/lanes/src/page_disk_faults_test.rs`: a gated cancellation retries an identical request before its first read completes (first bundle/charge clean, named sweep keeps only the retry, restore lands expected pages, all slots/usage free), a completed read without a bundle is a clean miss (`no_page` one, probe claimed, no tree state), and codec faults after one page or a blank snapshot release holds without tree publication (imports/blanks/drops counts, pool restored, no snapshot, `restored` zero, `io` one, slots empty). Worker read gate is test-only and discard paths take the bundle before deinit; `Rig`/`Fake` fixtures are crate-visible (ADR-120).
 
 Gate: lanes 508 / 0, core 1088 / 0, workspace 3787 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-eighty-sixth tranche of the synced census -- the handover bundle)
+
+`handover_bundle.zig` → `crates/core/src/handover_bundle.rs`: manifest constants and codecs (`File`, `Manifest`, exact JSON field order/escaping), named refusal `Error`, `safe_name`/`part_path`/`prepare`/`write`/`seal`, `Synced`/`OsTag`/`SyncAccess`, `verify`/`verify_proven`, owner-only no-symlink import, file/size caps, token/expiry/provenance checks and atomic part cleanup. `handover_copy` gains descriptor-relative `file_in` (`openat` + `O_NOFOLLOW`, exclusive `0o600` create) with `file` delegating. All 13 handover bundle walks (inline + `handover_bundle_test.zig`, including an exact-manifest/bookkeeping walk) → module tests; the existing `handover_copy` walk stays green (ADR-121).
+
+Gate: lanes 508 / 0, core 1101 / 0, workspace 3800 / 0, strict all-target clippy clean, check clean, doc clean.

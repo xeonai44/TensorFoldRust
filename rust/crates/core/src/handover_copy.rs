@@ -6,9 +6,11 @@
 //! the random directory name comes from /dev/urandom, as `rank_key` reads it.
 //! ADR-064 records the semantics the port keeps.
 
-use std::fs::{File, OpenOptions};
+use std::ffi::CString;
+use std::fs::File;
 use std::io::Read;
-use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -146,17 +148,72 @@ pub fn leftovers(parent: &Path) -> std::io::Result<usize> {
 /// [`Error::HandoverCorrupt`] for a link or non-private source, an existing
 /// destination name, a failed read or write, or more than `most` bytes.
 pub fn file(src: &Path, name: &str, dest: &Path, most: u64) -> Result<Hashed, Error> {
-    let mut f = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(src.join(name))
-        .map_err(|_| Error::HandoverCorrupt)?;
+    let src_dir = File::open(src).map_err(|_| Error::HandoverCorrupt)?;
+    let dest_dir = File::open(dest).map_err(|_| Error::HandoverCorrupt)?;
+    file_in(&src_dir, name, &dest_dir, most)
+}
+
+/// A directory name as a C string, refusing an interior NUL.
+fn c_name(name: &str) -> Result<CString, Error> {
+    CString::new(name).map_err(|_| Error::HandoverCorrupt)
+}
+
+/// `name` in `dir` opened with no follow.
+fn open_nofollow_at(dir: &File, name: &str) -> Result<File, Error> {
+    let c = c_name(name)?;
+    // Safety: `dir` is an open descriptor and `c` is NUL-terminated for the
+    // duration of the call; the returned descriptor is owned by the File.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(Error::HandoverCorrupt);
+    }
+    // Safety: `fd` is a fresh non-negative descriptor from openat.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// `name` in `dir` created exclusively (never replacing an existing name).
+fn create_exclusive_at(dir: &File, name: &str) -> Result<File, Error> {
+    let c = c_name(name)?;
+    // Safety: `dir` is an open descriptor and `c` is NUL-terminated; the
+    // returned descriptor is owned by the File.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC,
+            0o600,
+        )
+    };
+    if fd < 0 {
+        return Err(Error::HandoverCorrupt);
+    }
+    // Safety: `fd` is a fresh non-negative descriptor from openat.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// [`file`] from already-open directory descriptors: the source and
+/// destination trees cannot be swapped by path between the open and the copy.
+///
+/// Upstream: `handover_copy.zig:67  pub fn file`.
+///
+/// # Errors
+/// [`Error::HandoverCorrupt`] for a link or non-private source, an existing
+/// destination name, a failed read or write, or more than `most` bytes.
+pub fn file_in(
+    src_dir: &File,
+    name: &str,
+    dest_dir: &File,
+    most: u64,
+) -> Result<Hashed, Error> {
+    let mut f = open_nofollow_at(src_dir, name)?;
     owned(&f)?;
-    let mut out = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dest.join(name))
-        .map_err(|_| Error::HandoverCorrupt)?;
+    let mut out = create_exclusive_at(dest_dir, name)?;
     out.set_permissions(std::fs::Permissions::from_mode(0o600))
         .map_err(|_| Error::HandoverCorrupt)?;
     hash_write(&mut f, &mut out, most)
