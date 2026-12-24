@@ -294,6 +294,9 @@ pub mod disk_namespace;
 pub mod draft_depth;
 #[cfg(target_os = "macos")]
 pub mod draft_ops;
+pub mod drafter_layout;
+pub mod drafter_published;
+pub mod drafter_release;
 pub mod eaq_container;
 pub mod exl3_format;
 pub mod exl3_load;

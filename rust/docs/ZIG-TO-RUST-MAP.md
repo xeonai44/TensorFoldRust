@@ -9757,3 +9757,9 @@ Gate: lanes 561 / 0, core 1394 / 0, workspace 4180 / 0, strict all-target clippy
 `benchmark_group.zig` → `crates/core/src/benchmark_group.rs`: `MAX_RANKS`, `#[repr(C)] Wire` (320-byte asserts, safe byte codecs), `Gpu`/`Hardware`, node/device grouping, fail-closed `assemble`/JSON order/nulls, safe `HostProbe`/`SystemHost`, `CudaContext`/`CudaGroup`, `MetalDevice`/`MetalLink` handshake/probe and delayed-peer wait; all 5 `benchmark_group_test.zig` walks ported with safe fakes and a real thread (ADR-147). Backend runtime adapters remain follow-up.
 
 Gate: lanes 561 / 0, core 1399 / 0, workspace 4185 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixth tranche of the synced census -- drafter releases, layouts, and published configs)
+
+`drafter_release.zig`, `drafter_layout.zig`, `drafter_published.zig` → `crates/core/src/{drafter_release,drafter_layout,drafter_published}.rs`: format/version/Why, config/architecture/target/adapter/taps/recording/safetensors validation and exact refusals, layout name resolution, published pre-v1 mappings/window/weights/architecture table/v1 conversion; all 13 walks ported (ADR-148).
+
+Gate: lanes 561 / 0, core 1412 / 0, workspace 4198 / 0, strict all-target clippy clean, check clean, doc clean.
