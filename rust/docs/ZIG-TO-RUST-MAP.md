@@ -9585,3 +9585,9 @@ Gate: lanes 440 / 0, core 1088 / 0, workspace 3719 / 0, strict all-target clippy
 ## Ported (Phase 3, follow-up to the three-thousand-and-seventy-sixth tranche -- the pull test-server readiness fix)
 
 The full gate for T1375 exposed a rare harness race in the CLI pull test server (3718 passed / 1 failed, `pull::tests::a_short_body_refuses`): the listener is non-blocking and macOS inherits that flag on accepted sockets, so `serve` could see `WouldBlock` and close before answering. `serve` now clears non-blocking mode on the accepted stream and writes head+body together (ADR-111). Production code unchanged; re-gate expected to restore the T1375 numbers (workspace 3719 / 0).
+
+## Ported (Phase 3, three-thousand-and-seventy-seventh tranche of the synced census -- the stage walks)
+
+`rows_store::Error` gains upstream-named `MissingBlock` for missing dependency blocks (keeping `RowsBlockMissing` for dropped-state causes), and `Admission` gains hidden failure-backoff seams (`set_clock`, `set_failures`, `set_failed_free`, `failures_count`, `retry_at_value`) (ADR-112). All 18 `rows_stage_test.zig` walks → `crates/lanes/src/rows_stage_test.rs`: shared-block charging/gathering, permit waits, same-name re-keep surviving an older failure, staging-full/cancelled/neutral stop outcomes, missing-block dependency failures, and write-braking. One walk (`rows_stage_test.zig:473`, paused payload free) is adapted to a Gate-held write hook with the same neutral-cancellation invariants.
+
+Gate: lanes 458 / 0, core 1088 / 0, workspace 3737 / 0, strict all-target clippy clean, check clean, doc clean.

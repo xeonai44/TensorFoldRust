@@ -632,7 +632,7 @@ pub fn reap<F: Snapshots>(
             }
             Err(e) => {
                 failed(r, &j, e.name());
-                if e == Error::RowsBlockMissing {
+                if e == Error::MissingBlock {
                     r.admission.release(j.bytes);
                 } else {
                     r.admission.finish(&r.dir, j.bytes, false);
@@ -654,7 +654,7 @@ fn publish<F: Snapshots>(
         return Ok(false);
     }
     if !complete(r, j) {
-        return Err(Error::RowsBlockMissing);
+        return Err(Error::MissingBlock);
     }
     let mut files = j.files.lock().unwrap_or_else(|e| e.into_inner());
     let last = files.len() - 1;
