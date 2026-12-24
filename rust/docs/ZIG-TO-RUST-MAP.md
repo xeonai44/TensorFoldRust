@@ -9787,3 +9787,9 @@ Gate: lanes 561 / 0, core 1434 / 0, workspace 4220 / 0, strict all-target clippy
 `checkpoint_identity.zig` → `crates/core/src/checkpoint_identity.rs` (identity, shard discovery, Content workers/cancellation/stats, split manifests/HF blob checks, cached/full identity, named refusals); `runtime_sha256.zig` → `runtime_sha256.rs` (Mode/Backend/select/Hash over workspace sha2 dispatch; sha256_blocks not separately ported); `digest_fixture.zig` → test-only `digest_fixture.rs`. All 8 identity/parallel walks + 1 runtime-sha256 walk ported (persistent-cache walks early-return as upstream) (ADR-152).
 
 Gate: lanes 561 / 0, core 1443 / 0, workspace 4229 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eleventh tranche of the synced census -- NVFP4 slice materialization)
+
+`nvfp4_slice.zig` → `crates/core/src/nvfp4_slice.rs`: `Scales`/`Source`/`Dims`/`Linear`, shapes/dimensions/slice/stored/read/scalar/name, plain/CSF scale decoding through ported `nvfp4_csf`, packed code nibbles, unchanged FP32 global bits, named refusals; all 4 `nvfp4_slice_test.zig` walks ported (allocation walk adapted to owned linear drop invariants) (ADR-153).
+
+Gate: lanes 561 / 0, core 1447 / 0, workspace 4233 / 0, strict all-target clippy clean, check clean, doc clean.
