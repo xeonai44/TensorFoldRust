@@ -655,6 +655,11 @@ mod tests {
         range_ok: bool,
     ) {
         use std::io::Write as _;
+        // macOS inherits the listener's non-blocking flag through accept; the
+        // request may not have arrived yet, so blocking reads must be restored
+        // or the server can return before it has answered.
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_nodelay(true);
         let mut reader = BufReader::new(&mut stream);
         let mut request_line = String::new();
         if reader.read_line(&mut request_line).is_err() {
@@ -707,8 +712,12 @@ mod tests {
                 slice.len()
             )
         };
-        let _ = stream.write_all(head.as_bytes());
-        let _ = stream.write_all(slice);
+        // Write headers and body together so a short-body client sees the
+        // complete response head and the declared length in one flush.
+        let mut response = Vec::with_capacity(head.len() + slice.len());
+        response.extend_from_slice(head.as_bytes());
+        response.extend_from_slice(slice);
+        let _ = stream.write_all(&response);
     }
 
     fn scratch(tag: &str) -> std::path::PathBuf {

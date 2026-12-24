@@ -9581,3 +9581,7 @@ Gate: lanes 435 / 0, core 1088 / 0, workspace 3714 / 0, strict all-target clippy
 `Admission::set_clock` is added as a hidden test seam. All five `rows_borrowed_test.zig` walks → `crates/lanes/src/rows_borrowed_test.rs` (ADR-110): a newest keep waits for the earlier write across spill modes and restores after its rows expire (sharing a prefix waits for a permit; a cold oversized image streams bounded pieces), an image larger than the whole permit streams before expiry in sync/async and all spill modes while staying inside the host ceiling, the startup plan names the borrowed whole-image allowance and a spill-off borrow's held bytes stay within it, a nontransient family still defers an eviction-only save, and a same-name keep waits for the older write, whose `NoSpaceLeft` failure arms the brake and records the retry's `UnderFreeDiskFloor` skip.
 
 Gate: lanes 440 / 0, core 1088 / 0, workspace 3719 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, follow-up to the three-thousand-and-seventy-sixth tranche -- the pull test-server readiness fix)
+
+The full gate for T1375 exposed a rare harness race in the CLI pull test server (3718 passed / 1 failed, `pull::tests::a_short_body_refuses`): the listener is non-blocking and macOS inherits that flag on accepted sockets, so `serve` could see `WouldBlock` and close before answering. `serve` now clears non-blocking mode on the accepted stream and writes head+body together (ADR-111). Production code unchanged; re-gate expected to restore the T1375 numbers (workspace 3719 / 0).

@@ -1357,3 +1357,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Run the waiting keep on the test thread and release the Gate from a small helper thread after a short delay (300 ms), ensuring the keep reaches its permit/earlier-write wait before the hook is released; assert the captioned `Heard` text (`StagingBusy`/`StagingFull`, `waiting for staging permit`/`streaming bounded pieces`, `waiting for the earlier write`) and the resulting write/failure counters. Port all five walks into `crates/lanes/src/rows_borrowed_test.rs`, using the `Fake.transient_from` gate for the transient hook and the new `Admission::set_clock` seam for the same-name walk's fixed disk tick/free.
 
 **Consequences:** Borrowed keep waits, oversized images streaming before expiry, startup ceiling allowance, nontransient deferral and same-name waiting are gated without sending non-`Send` fixture state across threads. The delay is modest (under 4 s in total) and deterministic in the tested paths; the log assertions replace the signal-flag ordering check.
+
+## ADR-111: The pull test server clears the listener's non-blocking mode on accepted sockets
+
+**Context:** The full T1375 gate caught `pull::tests::a_short_body_refuses` failing once with `Network Error: Unexpected EOF` from `request.call()` even though the test passes alone and in repeated loops. The test `server` helper sets its `TcpListener` non-blocking, and macOS `accept` inherits that flag on the accepted socket. If the server's `serve` thread runs before the client's request bytes arrive (a rare scheduling window under workspace-wide test load), `read_line` returns `WouldBlock`, `serve` returns without responding, and the client reports an unexpected EOF.
+
+**Decision:** In `rust/crates/cli/src/pull.rs`'s test `serve` helper, call `stream.set_nonblocking(false)` (and `set_nodelay(true)`) immediately after accept, and write response head plus body in one `write_all` buffer. Production code is unchanged.
+
+**Consequences:** The CLI pull test servers block on request reads on macOS and Linux, eliminating the rare no-response race; the T1375 suite is re-gated green on `main`.
