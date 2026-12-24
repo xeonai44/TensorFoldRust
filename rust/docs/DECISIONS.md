@@ -1373,3 +1373,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add `rows_store::Error::MissingBlock` (`"MissingBlock"`) and use it for missing-dependency publish/reap failures, keeping `RowsBlockMissing` for dropped-state causes. Add hidden `Admission` test seams `set_clock`, `set_failures`, `set_failed_free`, `failures_count`, `retry_at_value`. Port all 18 `rows_stage_test.zig` walks into `crates/lanes/src/rows_stage_test.rs` (registered under `#[cfg(test)]`); adapt the paused-free stop walk to hold the worker in its first write hook with a `Gate`, mark the unfinished job failed, and verify `stop` records `Cancelled` without arming the brake, returns the reservation, and leaves no `.part` file.
 
 **Consequences:** Stage sharing, permit waits, same-name retry, failure brakes, cancellation and reap paths are all gated; missing-block failures now report upstream's name everywhere. The single adapted walk checks the same neutral-cancellation invariants at the available blocking point.
+
+## ADR-113: The slice-floor walks run queued keeps without an engine step and reserve the second save after `prepare`
+
+**Context:** `rows_slice_floor_test.zig` drives the writer one budget step at a time and inspects the queue before stepping, so its `keepQueued` helper writes the fake family's prompt/position and calls `Store.keep` directly rather than the fixture's stepping `keep`. Upstream's second walk also reads `admission.floor`, `reserved` and the prepared job's projected bytes before calling `slice.start` with a free-space reader fixed at `floor + reserved + bytes`.
+
+**Decision:** Port both walks into `crates/lanes/src/rows_slice_floor_test.rs` using the hidden `Admission::set_clock`/`set_free`/`set_retry_at` seams (added for the borrowed and stage walks) and a static atomic free-space reader for the reservation walk. Keep `prepare` and `slice.start` on split `Store` borrows; abort the prepared job after idling so the engine owns the live copy during the run, matching upstream's deferred abort.
+
+**Consequences:** The free-disk floor refusal/retry-wait preservation of disk states and the single reservation of an in-flight write when the next save fits are gated (2 walks). No production code changes are needed.

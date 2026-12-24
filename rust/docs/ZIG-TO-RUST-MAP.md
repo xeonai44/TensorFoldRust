@@ -9591,3 +9591,9 @@ The full gate for T1375 exposed a rare harness race in the CLI pull test server 
 `rows_store::Error` gains upstream-named `MissingBlock` for missing dependency blocks (keeping `RowsBlockMissing` for dropped-state causes), and `Admission` gains hidden failure-backoff seams (`set_clock`, `set_failures`, `set_failed_free`, `failures_count`, `retry_at_value`) (ADR-112). All 18 `rows_stage_test.zig` walks → `crates/lanes/src/rows_stage_test.rs`: shared-block charging/gathering, permit waits, same-name re-keep surviving an older failure, staging-full/cancelled/neutral stop outcomes, missing-block dependency failures, and write-braking. One walk (`rows_stage_test.zig:473`, paused payload free) is adapted to a Gate-held write hook with the same neutral-cancellation invariants.
 
 Gate: lanes 458 / 0, core 1088 / 0, workspace 3737 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-seventy-eighth tranche of the synced census -- the slice-floor walks)
+
+All two `rows_slice_floor_test.zig` walks → `crates/lanes/src/rows_slice_floor_test.rs` (ADR-113): a floor refusal or retry wait preserves disk states and skips before making room, and a pending write is reserved once when the next save fits the free disk floor (prepared job bytes from `new_bytes` set the free-space reader; `slice.start` reserves `reserved + bytes`; both saves land with no skipped/evicted counts or `.part`).
+
+Gate: lanes 460 / 0, core 1088 / 0, workspace 3739 / 0, strict all-target clippy clean, check clean, doc clean.
