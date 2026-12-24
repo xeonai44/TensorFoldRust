@@ -9431,3 +9431,9 @@ Gate: lanes 336 / 0, core 1087 / 0, workspace 3614 / 0, strict all-target clippy
 `learned_dirs` refusals now carry upstream's named tags as their Display text (ADR-087): `LearnedDirectoryRead` for listing/metadata/read failures, `LearnedDirectoryType` for malformed identity entries and non-regular/non-directory entries, `LearnedUnlink` for unlink/rmdir failures and `Overflow` for byte-sum overflow (NotFound keeps its kind where callers check for it). All three `rows_over_test.zig` walks are mirrored in `crates/lanes/src/rows_over_test.rs`: a read-only sibling identity's file cannot be removed, so the OverCap line names the 128 MiB other identity, the 0 MiB held and MiB new over the 64 MiB cap, `LearnedUnlink` and the empty own identity (the read-only-directory walk skips as root, as upstream); a directory inside a sibling refuses sizing with `LearnedDirectoryType`; and a save larger than the cap alone still prints the weighed sums through `Over::format`.
 
 Gate: lanes 339 / 0, core 1087 / 0, workspace 3617 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-fifty-second tranche of the synced census -- the reclaim walks)
+
+All three `rows_reclaim_test.zig` walks are mirrored in `crates/lanes/src/rows_reclaim_test.rs` over a fake-family store at identity 7: a sibling identity's 200-byte directory does not charge the cap without `reclaim_others` and is never swept; with reclaim it counts and goes for room (50 + 200 over cap 100); and with reclaim an unsizable sibling (a directory inside it) refuses the write and keeps the sibling rather than evicting the store's own state.
+
+Gate: lanes 342 / 0, core 1087 / 0, workspace 3620 / 0, strict all-target clippy clean, check clean, doc clean.
