@@ -86,6 +86,8 @@ pub mod prompt_cache_lookup_log;
 pub mod prompt_cache_status;
 pub mod prompt_cache_miss;
 pub mod prompt_cache_restore;
+pub mod prompt_cache_shed;
+pub mod prompt_cache_why;
 pub mod prompt_cuts;
 pub mod prompt_imprint;
 #[cfg(test)]

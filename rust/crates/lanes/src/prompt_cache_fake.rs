@@ -37,6 +37,9 @@ pub struct FakeInner {
     pub sum: u64,
     pub fail_save: bool,
     pub fail_restore: bool,
+    /// A test's restore refusal for the state kept at this position
+    /// (upstream `refuse_at`).
+    pub refuse_at: Option<u32>,
     pub live: usize,
     pub fail_write: bool,
     pub fail_delete: bool,
@@ -107,6 +110,9 @@ impl Snapshots for Fake {
             return Err(StoreError::CopyFailed);
         }
         let st = saved.downcast_ref::<State>().expect("the fake's state");
+        if f.refuse_at == Some(st.at.get()) {
+            return Err(StoreError::CopyFailed);
+        }
         f.at = st.at.get();
         f.sum = st.sum.get();
         Ok(())

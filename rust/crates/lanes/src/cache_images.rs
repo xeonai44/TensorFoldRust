@@ -18,6 +18,16 @@ fn identity(i: &Image<'_>) -> Identity {
     Identity { at: i.at, tokens: i.tokens, gh: i.gh, gw: i.gw, hash: i.hash }
 }
 
+/// The identity of a stream image (upstream `cache_images.zig  identity`).
+pub fn identity_of(i: &Image<'_>) -> Identity {
+    identity(i)
+}
+
+/// The identities of query images, owned for a scoped lookup or keep.
+pub fn identities(images: &[Image<'_>]) -> Vec<Identity> {
+    images.iter().map(identity).collect()
+}
+
 /// Include the image when its first row enters the keyed prefix, including any
 /// required lookahead.
 ///
@@ -42,6 +52,28 @@ pub fn equal(kept: &[Identity], images: &[Image<'_>], at: u32) -> bool {
         }
     }
     n == kept.len()
+}
+
+/// Whether `kept` is exactly the identities before `at` (the owned form of
+/// `equal`, for a store's scoped image query).
+#[must_use]
+pub fn equal_ids(kept: &[Identity], images: &[Identity], at: u32) -> bool {
+    let mut n = 0;
+    for i in images {
+        if i.at < at {
+            if n == kept.len() || kept[n] != *i {
+                return false;
+            }
+            n += 1;
+        }
+    }
+    n == kept.len()
+}
+
+/// Whether the entry's images are the query identities' under the same frame.
+#[must_use]
+pub fn matches_ids(e: &crate::prompt_cache::Entry, query: &[Identity], frame: u32) -> bool {
+    e.image_frame == frame && equal_ids(&e.images, query, e.tokens.len() as u32)
 }
 
 /// Whether the entry's images are the query's, under the same frame.

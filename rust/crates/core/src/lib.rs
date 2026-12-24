@@ -159,6 +159,7 @@ pub mod kv_reclaim;
 pub mod kv_pool;
 pub mod kv_prompts;
 pub mod kv_pool_retire;
+pub mod kv_tier;
 pub mod metal_kv_pages;
 #[cfg(target_os = "macos")]
 pub mod lane_projection;
@@ -262,6 +263,7 @@ pub mod disk_namespace;
 pub mod draft_depth;
 #[cfg(target_os = "macos")]
 pub mod draft_ops;
+pub mod eaq_container;
 pub mod exl3_format;
 pub mod heat;
 pub mod ids_json;

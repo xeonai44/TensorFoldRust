@@ -1493,3 +1493,27 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Widen `release_after`'s delay in `rows_borrowed_test.rs` from 300 ms to 2000 ms for the borrowed permit and same-name waits. Behavior and assertions are unchanged; the helper still accompanies the synchronous keep on the test thread.
 
 **Consequences:** The borrowed-spill walks spend a few extra seconds under the full gate but no longer race the helper's release against scheduling load.
+
+## ADR-127: EAQ pack opening uses path-based options and a private test-only buffer-allocation seam instead of a Zig arena
+
+**Context:** `eaq_container.zig` proves an EXL3 checkpoint plus manifest is the complete publishable EAQ pack: header/manifest/shard hashes, layout/version/family/feature/dictionary/trellis checks, codebook hash derivation, entry inventories and refusal `Why` text. Zig takes an arena allocator and tests inject hash-buffer allocation failures through a failing allocator; Rust core uses owned data with no allocator argument.
+
+**Decision:** Port `eaq_container.zig` into `crates/core/src/eaq_container.rs` over `exl3_format.rs`, `checkpoint_names::plain_name` and `tensorfold-safetensors`, using path + `Options`, owned `String`/`Vec`, explicit upstream-named errors plus `Error::Io(ErrorKind)` for inferred read/length failures, exact `Why` sentences, and a 4 MiB `try_reserve_exact` hash buffer in public `open`. A private `open_with` allocation hook mirrors the two buffer-allocation walks without adding allocator arguments. Port the 20 `eaq_container_test.zig` walks with a test-only inline fixture (32 tamper cases via `serde_json::json!`); symlink tests keep upstream's Windows skip.
+
+**Consequences:** All 20 EAQ container walks are gated with exact refusals and fixture hashes; the allocation seam is private/test-only and public API stays allocator-free.
+
+## ADR-129: Prompt cache misses carry upstream's recorded reasons through a Gone ring, shed helper and store image-query identity
+
+**Context:** `prompt_cache_why.zig` reports why a prompt resumed no further (`cold`, `too_short`, `bypass`, `between_marks`, `prompt_changed`, `reply_changed`, `ends_inside`, `off_grid`, `rows_changed`, `frame_changed`, `image_changed`, `evicted`, `shed`, `expired`, `cleared`, `not_kept`, `restore_failed`) using a 64-record `Gone` ring keyed by a Wyhash namespace over tokens/spans/frame/salt/image identities, and consults the store without mutating it. Rust's prompt cache lacked the ring, shed helper, image-query identity on the store and per-entry `gone` reason.
+
+**Decision:** Add `crates/lanes/src/prompt_cache_why.rs` (`Gone`, `Rec`, `entry_key`, `query_key`, `namespace_key`, `refused`, `diagnose`, `in_reply`, `image_at`) and a minimal port of `prompt_cache_shed.zig` (`shed`). Add `Entry.gone: why::Reason` (set for Expired/Cleared/RestoreFailed/Shed and noted on removal), `Store.gone`, `Store.image_query`/`image_frame`, `Plan.why`/`Lookup.why`, image identity helpers in `cache_images`, and a test-only `FakeInner.refuse_at` gate. Wire `collect_expired` at lookup entry, image query/frame scoping into keep/find/kept_near, and `why::refused` on failed keeps. Mirror all 16 walks; the ring-size walk uses `size_of::<Gone>() <= 3 KiB` and record bounds instead of a custom allocator.
+
+**Consequences:** Miss diagnosis, corruption-safe read-only inspection, namespace isolation (salt/frame/spans/images), removed-record matching and ring bounds are gated; existing prompt cache, cache image and rows tests stay green.
+
+## ADR-130: The host KV tier keeps canonical rows in RAM and caches device frames under leases, with owned test state and upstream fault mutants
+
+**Context:** `kv_tier.zig` is a host tier for the ported `kv_pool`: logical pages whose canonical rows live in host RAM cached by device frames, with frame/page-byte promises, leases, pins, dirty pages, generations, lent runs, rank digests, audit loops and fault mutants. Rust's `kv_pool` is ported but had no tier; `Fault` mutation hooks and allocator/defer patterns need Rust equivalents.
+
+**Decision:** Port `kv_tier.zig` to `crates/core/src/kv_tier.rs` (`NONE`, `Shape`, `Fault`, `Fill`, `Ticket`, `Lease`, `Census`, `Tier`, geometry validation, two-currency reserve/fits/cover, pins/fill/undo/unpin, lend/lend_run/give_back, touch, dirty/sync, host_page/canonical, evict, finish, census/idle, audit, digest, LRU victim/unmap/freed hook and fault mutants) using `crate::wyhash::Wyhash` with upstream's field order/native-endian bytes/bools/counts. Keep upstream error names (`BadTierGeometry`, `FrameMemory`, `LaneMemory`, `NotPinned`, `Dirty`, `Unsynced`, `Broken`); allocation takes no allocator argument. Port all 21 `kv_tier_test.zig` walks plus the `kv_tier_digest_test.zig` walk into `crates/core/tests/kv_tier.rs` (22 tests), using `contract::zig_random::Random` with upstream seeds/order for the random loops and RAII/owned state where Zig used allocators/defer.
+
+**Consequences:** Tier geometry, promises/leases, pins/eviction/dirty generations, lent runs, rank lockstep/digests, audits and fault mutants are gated in 22 tests; existing `kv_pool`/groups/freed/notify tests stay green.

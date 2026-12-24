@@ -245,6 +245,9 @@ pub struct Entry {
     pub expired: bool,
     /// Why it left the cache, for the miss ring.
     pub removed_as: crate::prompt_cache_miss::Reason,
+    /// Why its removal tells a later miss (upstream `gone`, the why ring's
+    /// reason: set where `expired` is, evicted by default).
+    pub gone: crate::why::Reason,
 }
 
 /// An entry's wall-clock times and resumes: shown on the dashboard, never read
@@ -316,7 +319,7 @@ fn wall_ms() -> i64 {
 }
 
 /// Upstream: `Counts` (prompt_cache.zig:82).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     pub hits: u64,
     pub misses: u64,
@@ -334,13 +337,18 @@ pub struct Counts {
 pub struct Plan {
     pub from: u32,
     pub marks: Vec<u32>,
+    /// Why the lookup resumed no deeper (upstream `why`, #3686).
+    pub why: crate::why::Why,
 }
 
 /// The entry a backend restores itself (None: the pass starts at 0) and the
 /// pass's marks. Upstream: `Lookup` (prompt_cache.zig:86).
+#[derive(Clone, Debug, Default)]
 pub struct Lookup {
     pub entry: Option<u64>,
     pub marks: Vec<u32>,
+    /// Why the lookup resumed no deeper (upstream `why`, #3686).
+    pub why: crate::why::Why,
 }
 
 /// The exact-prompt-reuse store. Upstream: `Store` (prompt_cache.zig:88).
@@ -373,6 +381,12 @@ pub struct Store<F: Snapshots> {
     /// The family's image frame: it can affect text rows before the first
     /// image.
     pub image_frame: u32,
+    /// The request's images while a lookup or keep is scoped (upstream
+    /// `image_query`; owned identities so the store keeps no borrow).
+    pub image_query: Option<Vec<crate::cache_images::Identity>>,
+    /// States removed or refused lately, read only to name a later miss's
+    /// reason (upstream `gone`, #3686).
+    pub gone: crate::prompt_cache_why::Gone,
     /// Each miss reason's count, in the status record's order.
     pub miss_counts: [u64; tensorfold_core::engine_status::MISS_REASON_NAMES.len()],
     /// Memory pressure: lookups plan no marks and keeps refuse, so no new
@@ -417,6 +431,8 @@ impl<F: Snapshots> Store<F> {
             by_position: Vec::new(),
             ring: crate::prompt_cache_miss::Ring::default(),
             image_frame: 0,
+            image_query: None,
+            gone: crate::prompt_cache_why::Gone::default(),
             miss_counts: [0; tensorfold_core::engine_status::MISS_REASON_NAMES.len()],
             hold: false,
             active_rewind_at: 0,
@@ -543,6 +559,8 @@ impl<F: Snapshots> Store<F> {
         if let Some(r) = self.disk.as_mut() {
             crate::rows_write::dropped(r, &e);
         }
+        let key = crate::prompt_cache_why::entry_key(&e);
+        self.gone.note(&e.tokens, e.at, key, e.gone);
         self.family.drop_saved(e.saved);
     }
 
@@ -596,6 +614,7 @@ impl<F: Snapshots> Store<F> {
             }
             if prompt[..e.tokens.len()] != e.tokens[..]
                 || !cache_modes::equal(&e.decode_spans, spans, e.at)
+                || !self.images_match(e)
             {
                 continue;
             }
@@ -626,12 +645,22 @@ impl<F: Snapshots> Store<F> {
             if prompt[n - 1] != e.tokens[n - 1] || prompt[..n] != e.tokens[..] {
                 continue;
             }
-            if !cache_modes::equal(&e.decode_spans, spans, e.at) {
+            if !cache_modes::equal(&e.decode_spans, spans, e.at) || !self.images_match(e) {
                 continue;
             }
             best = Some(e.id);
         }
         best
+    }
+
+    /// Whether the entry's images are this store's scoped query under its
+    /// frame (upstream `images.matches(s, e)`).
+    fn images_match(&self, e: &Entry) -> bool {
+        crate::cache_images::matches_ids(
+            e,
+            self.image_query.as_deref().unwrap_or(&[]),
+            self.image_frame,
+        )
     }
 
     /// Restore the longest prefix matching tokens and canonical spans, then
@@ -668,6 +697,7 @@ impl<F: Snapshots> Store<F> {
             return Plan {
                 from: 0,
                 marks: l.marks,
+                why: l.why,
             };
         };
         let at = self.entry(id).at;
@@ -683,9 +713,17 @@ impl<F: Snapshots> Store<F> {
         // Restored: the state it resumed may go too (a peer restores before
         // it drops)
         self.reserve(prompt, Some(id), &l.marks, spans);
+        // A refused restore drops the state; the retry's account names the
+        // removed state via the gone ring (upstream begin's second lookup).
+        let why = if ok {
+            l.why
+        } else {
+            crate::prompt_cache_why::diagnose(self, prompt, starts, spans, None)
+        };
         Plan {
             from,
             marks: l.marks,
+            why,
         }
     }
 
@@ -718,6 +756,7 @@ impl<F: Snapshots> Store<F> {
             self.next_request += 1;
             self.request_gen = self.next_request;
         }
+        self.collect_expired();
         let endpoint = if self.rules.planned {
             self.start_at(starts, history_len)
         } else {
@@ -783,6 +822,15 @@ impl<F: Snapshots> Store<F> {
         } else {
             via_imprint
         };
+        // Why the lookup resumed no deeper, read before marks or reserve
+        // change the store (upstream lookupUserAt's `why.diagnose`).
+        let why = crate::prompt_cache_why::diagnose(
+            self,
+            prompt,
+            starts,
+            spans,
+            e.map(|id| self.entry(id)),
+        );
         if e.is_none() {
             self.counts.misses += 1;
         }
@@ -827,7 +875,56 @@ impl<F: Snapshots> Store<F> {
         Lookup {
             entry: e,
             marks: marks_,
+            why,
         }
+    }
+
+    /// `lookup` under an image query and frame: the query is scoped around
+    /// the lookup and the store's frame reset (upstream `cache_images.zig:43
+    /// lookupUserFrame`). The port owns the query identities rather than
+    /// borrowing the request's image slice.
+    #[allow(clippy::too_many_arguments)] // upstream's own signature
+    pub fn lookup_user_frame(
+        &mut self,
+        prompt: &[u32],
+        _born: u32,
+        history_len: u32,
+        rewind_len: u32,
+        _user_end: u32,
+        shared: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+        frame: u32,
+    ) -> Lookup {
+        let prev_frame = self.image_frame;
+        let prev_query = self.image_query.take();
+        self.image_frame = frame;
+        self.image_query = Some(crate::cache_images::identities(images));
+        let l = self.lookup_rewind(prompt, history_len, rewind_len, shared, starts, spans);
+        self.image_frame = prev_frame;
+        self.image_query = prev_query;
+        l
+    }
+
+    /// `lookup_user_frame` under frame 0 (upstream `cache_images.zig:37
+    /// lookupUser`).
+    #[allow(clippy::too_many_arguments)] // upstream's own signature
+    pub fn lookup_user_images(
+        &mut self,
+        prompt: &[u32],
+        born: u32,
+        history_len: u32,
+        rewind_len: u32,
+        user_end: u32,
+        shared: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+    ) -> Lookup {
+        self.lookup_user_frame(
+            prompt, born, history_len, rewind_len, user_end, shared, starts, spans, images, 0,
+        )
     }
 
     /// One entry by its id, to change.
@@ -881,6 +978,7 @@ impl<F: Snapshots> Store<F> {
             let e = &mut self.entries[i];
             e.expired = true;
             e.removed_as = crate::prompt_cache_miss::Reason::Expired;
+            e.gone = crate::why::Reason::Expired;
             self.counts.evicted += 1;
         }
     }
@@ -939,6 +1037,7 @@ impl<F: Snapshots> Store<F> {
         for e in &mut self.entries {
             e.expired = true;
             e.removed_as = crate::prompt_cache_miss::Reason::Cleared;
+            e.gone = crate::why::Reason::Cleared;
         }
         self.collect_expired();
         self.shared_keys.clear();
@@ -1053,6 +1152,7 @@ impl<F: Snapshots> Store<F> {
         self.entries[i].borrowers = self.entries[i].borrowers.saturating_sub(1);
         if !ok {
             self.counts.failed += 1;
+            self.entries[i].gone = crate::why::Reason::RestoreFailed;
             self.remove(i);
             return;
         }
@@ -1229,6 +1329,7 @@ impl<F: Snapshots> Store<F> {
             image_noted: false,
             expired: false,
             removed_as: crate::prompt_cache_miss::Reason::None,
+            gone: crate::why::Reason::Evicted,
         });
         self.held += state_bytes;
         self.index_add(id);
@@ -1288,9 +1389,51 @@ impl<F: Snapshots> Store<F> {
         images: &[crate::stream::Image<'_>],
         frame: u32,
     ) -> bool {
+        let prev_frame = self.image_frame;
+        let prev_query = self.image_query.take();
+        self.image_frame = frame;
+        self.image_query = Some(crate::cache_images::identities(images));
+        let kept = self.place_born_frame(prompt, born, at, owner, starts, spans, images, frame);
+        if !kept {
+            // A later prompt on this path says not_kept, not cold.
+            crate::prompt_cache_why::refused(self, prompt, at, spans);
+        }
+        self.image_frame = prev_frame;
+        self.image_query = prev_query;
+        kept
+    }
+
+    /// `keep_born` under an image query and frame with no frame (upstream
+    /// `cache_images.keepBorn`).
+    #[allow(clippy::too_many_arguments)] // upstream's own signature
+    pub fn keep_born_images(
+        &mut self,
+        prompt: &[u32],
+        born: u32,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+    ) -> bool {
+        self.keep_born_frame(prompt, born, at, owner, starts, spans, images, 0)
+    }
+
+    #[allow(clippy::too_many_arguments)] // upstream's own signature
+    fn place_born_frame(
+        &mut self,
+        prompt: &[u32],
+        born: u32,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+        frame: u32,
+    ) -> bool {
         self.collect_expired();
         let n = at as usize + self.rules.lookahead as usize;
-        if at == 0 || n > prompt.len() {
+        if at == 0 || n > prompt.len() || self.hold {
             return false;
         }
         self.clock += 1;
@@ -1399,6 +1542,7 @@ impl<F: Snapshots> Store<F> {
             image_noted,
             expired: false,
             removed_as: crate::prompt_cache_miss::Reason::None,
+            gone: crate::why::Reason::Evicted,
         };
         self.held += charged;
         self.counts.kept += 1;

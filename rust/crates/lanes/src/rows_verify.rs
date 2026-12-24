@@ -193,6 +193,7 @@ mod tests {
             image_noted: false,
             expired: false,
             removed_as: Reason::default(),
+            gone: crate::why::Reason::Evicted,
         }
     }
 

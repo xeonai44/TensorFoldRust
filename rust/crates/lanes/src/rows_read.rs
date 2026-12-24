@@ -435,6 +435,7 @@ fn attempt<F: Snapshots>(
         image_noted: false,
         expired: false,
         removed_as: crate::prompt_cache_miss::Reason::None,
+        gone: crate::why::Reason::Evicted,
     };
     s.entries.push(entry);
     s.index_add(id);
