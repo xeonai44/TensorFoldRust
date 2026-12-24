@@ -9811,3 +9811,9 @@ Gate: lanes 587 / 0, core 1462 / 0, workspace 4274 / 0, strict all-target clippy
 `prompt_cache_index_test.zig` (+ inline `oracle`) → `crates/lanes/src/prompt_cache_index_test.rs`: all 7 named walks ported (longest-first/equal-position winner, randomized xorshift modes/spans/ties oracle parity, explicit lookahead/planned winner, borrower invalidation/insertion, single-attempt refused-restore adaptation, observable refusal-gate adaptations for the two allocation-failure walks, full-store forked eviction/resume with immediate-removal borrow adaptation); `prompt_cache_fake.rs` gains test-only `State::at_sum` (ADR-157).
 
 Gate: lanes 595 / 0, core 1462 / 0, workspace 4282 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fifteenth tranche of the synced census -- handover scoped prompt stores)
+
+`handover_stores.zig` → `crates/lanes/src/handover_stores.rs`: constants, `Slot<F>`/`Stores<F>` find/open/acquire/release/drop/deinit/free/fit and `gone` semantics with boxed owned stores and slot indices; all 3 upstream walks + 1 port walk for `fit` eviction ported (ADR-158). LaneHost scoped-store lifecycle/job refs/handover_engine wiring remain follow-up.
+
+Gate: lanes 599 / 0, core 1462 / 0, workspace 4286 / 0, strict all-target clippy clean, check clean, doc clean.
