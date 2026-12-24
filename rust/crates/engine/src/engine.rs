@@ -6,6 +6,7 @@
 //! `learn`) become default methods returning "unsupported", so implementors grow into
 //! them.
 
+use crate::decision::Decision;
 use crate::event::{Event, Reason};
 use crate::image::{ImageInfo, ImageRequest, ImageSubmitError};
 use crate::learn::{LearnError, LearnRequest, LearnSink};
@@ -207,10 +208,26 @@ pub trait Engine: Send + Sync {
         None
     }
 
-    /// One logit per label, and the vocabulary logsumexp; None/Unsupported until a family
-    /// scores decisions.
-    fn score(&self, _prompt: &[u32], _labels: &[u32], _logits: &mut [f64]) -> Result<f64, ScoreError> {
+    /// One logit per label, and the vocabulary logsumexp when `mass`; Unsupported
+    /// until a family scores decisions.
+    ///
+    /// Upstream: `engine_api.zig:283  vtable.score`.
+    fn score(
+        &self,
+        _prompt: &[u32],
+        _labels: &[u32],
+        _logits: &mut [f64],
+        _mass: bool,
+    ) -> Result<f64, ScoreError> {
         Err(ScoreError::Unsupported)
+    }
+
+    /// Each branch's label logits at its last row after the shared trunk; a
+    /// refused decision names its reason in `d.problem`.
+    ///
+    /// Upstream: `engine_api.zig:285  vtable.decide`.
+    fn decide(&self, _d: &mut Decision<'_>) -> Result<(), DecideError> {
+        Err(DecideError::Unsupported)
     }
 
     /// Queue `request` for the family's learner; stays valid until `done`.
@@ -308,6 +325,17 @@ pub trait Engine: Send + Sync {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScoreError {
     Failed,
+    Unsupported,
+}
+
+/// Why a decision did not complete.
+///
+/// Upstream: `engine_api.zig:283`'s `error{Failed, Refused}` apart from
+/// `Unsupported` when the engine has no decide slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecideError {
+    Failed,
+    Refused,
     Unsupported,
 }
 

@@ -38,6 +38,14 @@ impl Kind {
     }
 }
 
+/// A copied continuation and its source: the stream's own context, or
+/// Recall's record. Upstream: `windows.zig:56  pub const Copy`.
+#[derive(Clone, Copy, Default)]
+pub struct Copy {
+    pub tokens: &'static [u32],
+    pub recalled: bool,
+}
+
 /// One stream's window as planned, then as allocated (Python's plan lists).
 /// Upstream: `windows.zig:19  pub const Plan`.
 pub struct Plan<'s> {
@@ -58,6 +66,8 @@ pub struct Plan<'s> {
     pub branch_from: u32,
     /// The planner read the head's chain back to graft branches.
     pub tried: bool,
+    /// Whether the copy came from Recall's record.
+    pub recalled: bool,
     /// The held drafts' tree shape (each lane's depth and rank).
     pub lanes: Option<*const shape::Shape>,
     /// The grammar's allowed bits a row, kept rows then the grammar's extra
@@ -80,7 +90,7 @@ impl Plan<'_> {
 pub fn plan<'e, 's>(
     e: &mut Engine<'e>,
     s: *mut Stream<'s>,
-    copied: Option<&[u32]>,
+    copied: Option<Copy>,
 ) -> Result<Plan<'s>, Error>
 where
     's: 'e,
@@ -99,6 +109,7 @@ where
         parents: None,
         branch_from: 0,
         tried: false,
+        recalled: false,
         lanes: None,
         masks: &[],
     };
@@ -116,19 +127,20 @@ where
         p.forced = forced;
         p.tokens = forced;
     } else {
-        let copy: &[u32] = match copied {
+        let copy: Copy = match copied {
             Some(c) => c,
             None => {
                 if stream.drafts {
                     copy_proposal(e, s)?
                 } else {
-                    &[]
+                    Copy::default()
                 }
             }
         };
-        if !copy.is_empty() {
+        if !copy.tokens.is_empty() {
             p.kind = Kind::Copy;
-            p.tokens = arena.alloc_slice_copy(copy);
+            p.recalled = copy.recalled;
+            p.tokens = arena.alloc_slice_copy(copy.tokens);
         } else if stream.drafts && queued.is_some() {
             let q = queued.unwrap();
             if let Some(tokens) = &q.tokens {
@@ -301,7 +313,7 @@ fn head_trunk(
 /// Safety: `s` per the crate invariants. The returned slice is the proposer's own
 /// buffer, valid until its next `propose` — upstream's exact contract — so the
 /// unbounded lifetime matches it.
-pub fn copy_proposal(e: &mut Engine<'_>, s: *mut Stream<'_>) -> Result<&'static [u32], Error> {
+pub fn copy_proposal(e: &mut Engine<'_>, s: *mut Stream<'_>) -> Result<Copy, Error> {
     // The proposer's continuation is "valid until its next propose" (upstream's
     // own contract, proposer.zig:17); the unbounded return mirrors it. Sound
     // because the round consumes the slice before any further engine call.
@@ -311,11 +323,8 @@ pub fn copy_proposal(e: &mut Engine<'_>, s: *mut Stream<'_>) -> Result<&'static 
     // does not re-enter the stream.
     unsafe {
         let stream = &mut *s;
-        let Some(proposer) = stream.proposer.as_deref_mut() else {
-            return Ok(&[]);
-        };
         if e.cfg.max_copy == 0 || !stream.force.is_empty() {
-            return Ok(&[]);
+            return Ok(Copy::default());
         }
         let width: u32 = if e.alone {
             stream.copy_width.unwrap_or(e.cfg.first_copy)
@@ -325,23 +334,40 @@ pub fn copy_proposal(e: &mut Engine<'_>, s: *mut Stream<'_>) -> Result<&'static 
         // draftRoom, by field: max_new less what is emitted so far.
         let draft_room = stream.max_new as i64 - (stream.context.len() - stream.prompt_len) as i64;
         let max_draft = (width as i64).min(draft_room - 1);
-        let proposer: *mut dyn crate::proposer::Proposer = proposer;
-        // The proposer's own contract keeps its buffer valid until the next
-        // propose (proposer.zig:17); the transmute mirrors that lifetime the way
-        // upstream's pointer parameters do.
-        let copied: &'static [u32] =
-            std::mem::transmute::<&[u32], &'static [u32]>(match (*proposer)
-                .propose(&stream.context, max_draft)
-            {
-                Ok(c) => c,
-                Err(_) => return Ok(&[]),
-            });
-        let len = copied.len();
-        let last_match = (*proposer).last_match();
-        if len < 2 || last_match < e.cfg.enter_match {
-            return Ok(&[]);
+        if let Some(proposer) = stream.proposer.as_deref_mut() {
+            let proposer: *mut dyn crate::proposer::Proposer = proposer;
+            // The proposer's own contract keeps its buffer valid until the next
+            // propose (proposer.zig:17); the transmute mirrors that lifetime the way
+            // upstream's pointer parameters do.
+            let copied: &'static [u32] =
+                std::mem::transmute::<&[u32], &'static [u32]>(match (*proposer)
+                    .propose(&stream.context, max_draft)
+                {
+                    Ok(c) => c,
+                    Err(_) => &[],
+                });
+            let len = copied.len();
+            let last_match = (*proposer).last_match();
+            if len >= 2 && last_match >= e.cfg.enter_match {
+                return Ok(Copy { tokens: copied, recalled: false });
+            }
         }
-        Ok(copied)
+        // Recall's continuation when its price says it should pay.
+        let Some(reader) = stream.recall else {
+            return Ok(Copy::default());
+        };
+        if max_draft < 2 {
+            return Ok(Copy::default());
+        }
+        let got = (*reader).propose(&stream.context, max_draft as usize, stream.rounds);
+        // Safety: the reader's buffer is valid until its next propose, and this
+        // round consumes it first (upstream's exact contract).
+        let got: &'static [u32] = std::mem::transmute::<&[u32], &'static [u32]>(got);
+        if got.len() >= 2 {
+            Ok(Copy { tokens: got, recalled: true })
+        } else {
+            Ok(Copy::default())
+        }
     }
 }
 
@@ -355,7 +381,9 @@ pub unsafe fn copy_ahead(ptr: *mut core::ffi::c_void, who: *mut Who) -> bool {
     unsafe {
         let e = &mut *(ptr as *mut Engine<'_>);
         let stream = (*who).stream.expect("the probe sees a stream");
-        copy_proposal(e, stream).map(|c| !c.is_empty()).unwrap_or(false)
+        copy_proposal(e, stream)
+            .map(|c| !c.tokens.is_empty())
+            .unwrap_or(false)
     }
 }
 

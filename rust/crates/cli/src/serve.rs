@@ -1156,6 +1156,12 @@ fn serve_metal_nemotron(
     let lone_metal: usize = metal_ptr as usize;
     let lone = LoneDriver {
         sampled: false,
+        plain: false,
+        logprobs: false,
+        structures: false,
+        images: true,
+        min_budget: 0,
+        resumes: false,
         run: Box::new(move |s, hooks| {
             // Safety: the leaked backend; the driver runs only when the
             // core holds no live stream (loneFits' gate). The pointer

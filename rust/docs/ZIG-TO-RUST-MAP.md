@@ -9817,3 +9817,9 @@ Gate: lanes 595 / 0, core 1462 / 0, workspace 4282 / 0, strict all-target clippy
 `handover_stores.zig` → `crates/lanes/src/handover_stores.rs`: constants, `Slot<F>`/`Stores<F>` find/open/acquire/release/drop/deinit/free/fit and `gone` semantics with boxed owned stores and slot indices; all 3 upstream walks + 1 port walk for `fit` eviction ported (ADR-158). LaneHost scoped-store lifecycle/job refs/handover_engine wiring remain follow-up.
 
 Gate: lanes 599 / 0, core 1462 / 0, workspace 4286 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixteenth tranche of the synced census -- LaneHost score, recall, and lone driver)
+
+`lane_host_score.zig` → `lane_host_score.rs` + engine `Decision`/`Engine::{score,decide}` + backend/fake hooks and server/cli caller updates (safe owned Ask/Queue handshake, engine-thread answers/close/failure/type gating; 7 walks). `lane_host_recall.zig` behavior wired into `lane_host`/`engine`/`windows` (reader on admission, copy proposals, observed/head-note, reply recorded before stream removal, finalization on all finish/cancel/lone/fail paths; 5 walks). `lane_host_lone.zig` behavior wired into `lane_host` (driver options, resume/prefill-yield hooks, takes/reclaim/detach, handover direction, errors/cancel, stats/recall/events; 6 walks); fixed plain-stream pipeline mode and step-error mutex deadlock. Skipped walks documented in ADR-159.
+
+Gate: lanes 617 / 0, core 1462 / 0, workspace 4304 / 0, strict all-target clippy clean, check clean, doc clean.

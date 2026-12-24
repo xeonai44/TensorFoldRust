@@ -10,6 +10,15 @@ use crate::stream::{Held, Stream};
 use crate::Error;
 use tensorfold_engine::LogprobRow;
 
+/// Why a packed decision did not complete: a client refusal with its reason,
+/// or an engine failure with its message. Upstream: `error.Refused` plus the
+/// caller's `problem` out-parameter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecideError {
+    Refused(String),
+    Failed(String),
+}
+
 /// A token to feed: one the backend drew and holds (a handle), or a host value
 /// (forced or pending). Upstream: `backend.zig:9  pub const Feed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,6 +355,44 @@ pub trait Backend {
         Err(Error::NoFeatures)
     }
 
+
+    /// One logit per label at the row after `prompt` and, when `mass`, the
+    /// vocabulary's logsumexp (decisions). Upstream: optional vtable `score`.
+    fn score(
+        &mut self,
+        _prompt: &[u32],
+        _labels: &[u32],
+        _logits: &mut [f64],
+        _mass: bool,
+    ) -> Result<f64, Error> {
+        Err(Error::Backend("this backend does not score".into()))
+    }
+
+    /// Each branch's label logits at trunk ++ branch's last row. A refusal is
+    /// the client's error with its reason; any other failure is the engine's.
+    /// Upstream: optional vtable `decide`.
+    fn decide(
+        &mut self,
+        _trunk: &[u32],
+        _branches: &[&[u32]],
+        _counts: &[usize],
+        _labels: &[u32],
+        _logits: &mut [f64],
+    ) -> Result<(), DecideError> {
+        Err(DecideError::Failed("this backend does not decide".into()))
+    }
+
+    /// Whether the backend's `score` hook is present (upstream's non-null
+    /// vtable slot). The host exposes `Engine.score` and `Engine.decide` only
+    /// when both score and decide stand.
+    fn has_score(&self) -> bool {
+        false
+    }
+
+    /// Whether the backend's `decide` hook is present.
+    fn has_decide(&self) -> bool {
+        false
+    }
 
     /// A driver of its own starts a stream: the prompt pass and its first token,
     /// committed; a cancel or failure releases it. Upstream: `opening`

@@ -24,6 +24,7 @@ fn a_lone_window_keeps_the_probe_a_depth_rule_asked_for() {
         parents: None,
         branch_from: 0,
         tried: false,
+        recalled: false,
         lanes: None,
         masks: &[],
     };

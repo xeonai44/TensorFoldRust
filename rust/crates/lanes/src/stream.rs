@@ -209,6 +209,10 @@ pub struct Spec<'a> {
     /// The reply's grammar, followed at each committed token (None: free).
     /// The creator frees it.
     pub grammar: Option<*mut grammar::Constraint>,
+    /// Recall's reader of the record while the request drafts from it (None:
+    /// no record, or a stream that drafts nothing). Its owner is the job's
+    /// recall slot, alive until the stream's teardown.
+    pub recall: Option<*mut crate::recall::Reader>,
 }
 
 impl Spec<'_> {
@@ -235,6 +239,7 @@ impl Spec<'_> {
             reuse: Reuse::default(),
             logprobs: None,
             grammar: None,
+            recall: None,
         }
     }
 }
@@ -288,6 +293,11 @@ pub struct Stream<'a> {
     /// Recent share of grafted rows kept; a read of the chain that grafted none
     /// counts as a miss.
     pub graft_hit: f64,
+    /// The same for rows Recall's candidates grafted, kept apart. Upstream:
+    /// `stream.zig:237  recall_hit`.
+    pub recall_hit: f64,
+    /// Recall's reader of the record (the job's slot, not owned here).
+    pub recall: Option<*mut crate::recall::Reader>,
     /// How often the target took the head's rank-r lane at each depth (head trees).
     pub odds: Option<Odds>,
     /// The shape of the held tree drafts.
@@ -386,6 +396,8 @@ impl<'a> Stream<'a> {
             branch_rows: 0,
             branch_accepted: 0,
             graft_hit: 1.0,
+            recall_hit: 1.0,
+            recall: spec.recall,
             odds: None,
             lanes: None,
             landed: [[[0, 0]; shape::RANKS]; shape::MAX_DEPTH],
@@ -515,6 +527,12 @@ impl<'a> Stream<'a> {
     /// Upstream: `cutsNext`.
     pub fn cuts_next(&self) -> bool {
         self.budget_active() && self.emitted().len() + 1 >= self.think_budget as usize
+    }
+
+    /// Whether the thinking budget's close is due within `rows` committed
+    /// tokens. Upstream: `stream.zig:424  budgetWithin`.
+    pub fn budget_within(&self, rows: usize) -> bool {
+        self.budget_active() && self.emitted().len() + rows >= self.think_budget as usize
     }
 
     /// Begin the thinking budget's close: its first token now, the rest forced

@@ -545,7 +545,7 @@ fn score_all(state: &AppState, prepared: &[Prepared]) -> Result<Vec<Scored>, Ref
     let mut scored = Vec::with_capacity(prepared.len());
     for item in prepared {
         let mut logits = vec![0.0f64; item.label_ids.len()];
-        match engine.score(&item.prompt_ids, &item.label_ids, &mut logits) {
+        match engine.score(&item.prompt_ids, &item.label_ids, &mut logits, false) {
             Ok(logsumexp) => scored.push(Scored { logits, logsumexp }),
             Err(tensorfold_engine::ScoreError::Unsupported) => {
                 return Err(Refused::request(
