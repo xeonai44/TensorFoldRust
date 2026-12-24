@@ -9645,3 +9645,9 @@ Gate: lanes 508 / 0, core 1088 / 0, workspace 3787 / 0, strict all-target clippy
 `handover_bundle.zig` → `crates/core/src/handover_bundle.rs`: manifest constants and codecs (`File`, `Manifest`, exact JSON field order/escaping), named refusal `Error`, `safe_name`/`part_path`/`prepare`/`write`/`seal`, `Synced`/`OsTag`/`SyncAccess`, `verify`/`verify_proven`, owner-only no-symlink import, file/size caps, token/expiry/provenance checks and atomic part cleanup. `handover_copy` gains descriptor-relative `file_in` (`openat` + `O_NOFOLLOW`, exclusive `0o600` create) with `file` delegating. All 13 handover bundle walks (inline + `handover_bundle_test.zig`, including an exact-manifest/bookkeeping walk) → module tests; the existing `handover_copy` walk stays green (ADR-121).
 
 Gate: lanes 508 / 0, core 1101 / 0, workspace 3800 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-eighty-seventh tranche of the synced census -- the DFloat11 decoder and the pipeline registry)
+
+`dfloat11.zig` → `crates/core/src/dfloat11.rs`: 17 named errors, borrowed `Group`, `check`/`check_tree`, block `decode`/`decode_block`, position/gap/byte and member bounds, with all 14 inline walks (fixtures, split edits, random mutation via DefaultPrng seed 1117) (ADR-122). `pipeline_registry.zig` → `crates/core/src/pipeline_registry.rs`: six pipeline classes with exact components/markers/notes, detection/admission over `model_index.json`, hub file lists and disk trees, canonical snapshot/blob containment, exact refusal sentences and `TextFlags`; all 17 walks mirrored (the allocation-release walk adapted to owned-string drops) (ADR-123). CLI pipeline admission tests remain unported until the CLI uses the registry.
+
+Gate: lanes 508 / 0, core 1132 / 0, workspace 3831 / 0, strict all-target clippy clean, check clean, doc clean.
