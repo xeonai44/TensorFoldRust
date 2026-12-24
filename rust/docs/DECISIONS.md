@@ -1213,3 +1213,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add `Admission::set_free(fn(&str) -> Option<u64>)`, hidden from docs like `set_retry_at`, and port all nine `rows_spill_safety_test.zig` walks into `crates/lanes/src/rows_spill_safety_test.rs`. The directory-timestamp walk uses `File::set_modified` on the opened directory instead of Zig's `setTimestamps`.
 
 **Consequences:** Floor refusal, future/unknown timestamp expiry, forget-all sibling preservation and clock-warning paths are gated. No production behavior changes outside the new setter.
+
+## ADR-093: The scale corpus fixture writes `.st` files directly; the startup failing-allocator walk stays unported
+
+**Context:** `rows_scale_fixture.zig` seeds valid state corpora with short fake images and no shared blocks by writing `rows_file.Writer` files itself, and `rows_startup_fault_test.zig` exercises (a) transient allocation failure during `Rows::open` and (b) a state file whose position plus lookahead wraps past `u32::MAX`. The port has no failing `Allocator` seam (Rust allocation aborts rather than returning failure), and its `rows_file::Writer` is the ported writer used by the store.
+
+**Decision:** Add test-only `crates/lanes/src/rows_scale_fixture.rs` owning a root and `Fake` with `init`/`close`/`options`/`seed`/`files`, writing each state through `rows_file::Writer` with the counts+tokens metadata pieces and `Kind::State` trailer exactly as upstream. Port `rows_startup_fault_test`'s `wrappedPosition` helper as its walk: seed one valid state, write the position `u32::MAX` state beside it, and reopen keeping only the valid state. Leave the failing-allocator walk unported under the missing allocator seam.
+
+**Consequences:** The wrapped-position overflow refusal is pinned against the real scanner. Scale/fault tests that need an allocator failure wait on an explicit fault seam; no production behavior changes. The fixture's seed sets the fake's prompt before each `build`, matching upstream's `f.prompt`/`f.build` order.

@@ -9473,3 +9473,9 @@ Gate: lanes 360 / 0, core 1087 / 0, workspace 3638 / 0, strict all-target clippy
 All nine `rows_spill_safety_test.zig` walks are mirrored in `crates/lanes/src/rows_spill_safety_test.rs`: a state over the cap is refused without evicting anything; the free-disk floor (via the new `Admission::set_free` seam, ADR-092) refuses before the cap evicts a state; states past `--spill-max-age` go with their files while newer stay; `forget_all` leaves an older build's file alone; a missing file has no timestamp; unknown and future timestamps survive age expiry (the future one warning once); age expiry leaves an aged sibling directory untouched; and a clock near the epoch skips age expiry and warns.
 
 Gate: lanes 369 / 0, core 1087 / 0, workspace 3647 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-fifty-ninth tranche of the synced census -- the scale corpus and the wrapped-position open walk)
+
+`rows_scale_fixture.zig` → `crates/lanes/src/rows_scale_fixture.rs` (test-only): **`Fixture`** with **`init`**, **`close`**, **`options`**, **`seed`** (each state's payload from the fake at 64 tokens, writer metadata counts+tokens and `Kind::State` trailer) and **`files`**, plus a port-added seed/read walk. `rows_startup_fault_test.zig`'s wrapped-position walk → `crates/lanes/src/rows_startup_fault_test.rs`: a state whose trailer puts it at `u32::MAX` with one token is dropped at open while the valid corpus state stays. The failing-allocator startup walk waits on an allocator fault seam (ADR-093).
+
+Gate: lanes 371 / 0, core 1087 / 0, workspace 3649 / 0, strict all-target clippy clean, check clean, doc clean.
