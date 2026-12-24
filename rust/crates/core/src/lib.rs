@@ -39,6 +39,7 @@ pub mod day0_loader;
 pub mod deltanet_kernels;
 pub mod dense_ref;
 pub mod dflash_affine;
+pub mod dflash_checkpoint;
 pub mod digest_key;
 pub mod digest_lock;
 pub mod digest_cache;

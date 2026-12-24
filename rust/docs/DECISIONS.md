@@ -1573,3 +1573,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the governor into `crates/core/src/memory_pressure.rs` replacing `Source`/`Log` with safe enums/closures, `Os` enum instead of Zig target tags, existing `memory_policy` kernel readings, and exact upstream log lines (quiet under test). Add the missing `if self.hold { break; }` in `Store::fitting` so held stores plan no marks while still resuming/refusing keeps exactly. Put lanes cache-interaction tests in `crates/lanes/src/memory_pressure.rs` (test-only module). Mirror all 6 core walks, all 5 Linux walks, and add one port-added log-text walk; Linux proc fixtures use unique temp roots with cleanup.
 
 **Consequences:** Governor hysteresis/settings/watermark, Linux classification/enabling, prompt-cache shedding toward watermark, spare trimming and held-store behavior are gated with no unsafe code or allocator arguments.
+
+## ADR-139: DFly2 checkpoint projection validation uses a `Source` trait and owned/borrowed `Linear` views over core checkpoints
+
+**Context:** `dflash_checkpoint.zig` validates and resolves DFly2 native projection weights from a checkpoint: dense f16/bf16/f32 or packed affine tensors with `.weight`/`.scales`/`.biases`, format/dtype/shape/packed-width/group checks, optional module overrides and used-tensor accounting. Zig passes a ctx/function-pointer `Source` and an allocator for linear resolution.
+
+**Decision:** Port `dflash_checkpoint.zig` into `crates/core/src/dflash_checkpoint.rs`: object-safe `Source` trait implemented for `Checkpoint`, `floating`, `shape` (with `MAX_RANK` ceiling and checked byte math), `validate`, `linear`, `Linear` (Dense/Quantized) over `dflash_affine::{Formats,Spec}` and `tensorfold_safetensors`, named errors (`MissingTensor`, `ProjectionShape`, `ProjectionDType`, `UndeclaredAffine`, `MissingAffine`, `BadAffine` plus affine errors). Preserve borrowed checkpoint bytes and used-tensor accounting; remove allocator args; no unsafe. Port all 7 inline walks with upstream line citations, using `checkpoint_fixture::write` for the shared-source accounting walk.
+
+**Consequences:** DFly2 projection shape/dtype/format/packed validation, module override, borrowed source preservation and used accounting are gated with 7 walks; existing `dflash_affine` tests stay green.
