@@ -320,6 +320,8 @@ pub struct Rows {
     /// The newest save refused room; while it is next, step waits for a reap.
     pub waiting: Option<u64>,
     pub failures: crate::rows_write::Failures,
+    /// The read-ahead prefetcher, when one was made.
+    pub fetch: Option<std::sync::Arc<crate::rows_prefetch::Prefetch>>,
     pub max_age_s: u64,
     pub next_expiry: i64,
     pub expiry_clock_warned: bool,
@@ -747,6 +749,9 @@ impl Rows {
     ///
     /// Upstream: `rows_store.zig:176  pub fn deinit`.
     pub fn deinit(&mut self) {
+        if let Some(f) = self.fetch.take() {
+            f.destroy();
+        }
         if let Some(w) = self.worker.take() {
             w.close(crate::rows_io::now_ns());
         }
