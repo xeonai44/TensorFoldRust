@@ -27,6 +27,10 @@ pub fn read<F: Snapshots>(
     let s = r.states[i].clone();
     let t0 = rows_io::now_ns();
     let plan = rows_prefetch::Plan::of(r, family, &s)?;
+    let ahead = r
+        .fetch
+        .as_ref()
+        .and_then(|p| p.take(s.name, &plan));
     let saved = {
         let Some(h) = family.rows_image() else {
             return Err(Error::RowsUnsupported);
@@ -34,19 +38,32 @@ pub fn read<F: Snapshots>(
         h.blank(s.at)?
     };
     let mut bytes: u64 = 0;
+    let mut ns: i128 = 0;
     let result = (|| -> Result<(), Error> {
-        for p in &plan.pieces {
-            let ext = rows_prefetch::ext(p.kind);
-            bytes += one(
-                r,
-                family,
-                p.name,
-                p.kind,
-                ext,
-                p.at,
-                plan.ranges_of(*p),
-                &saved,
-            )?;
+        if let Some(a) = &ahead {
+            for p in &plan.pieces {
+                a.with_payload(*p, |payload| -> Result<(), Error> {
+                    scatter(family, &saved, plan.ranges_of(*p), payload)?;
+                    r.read_cache.remember(p.name, p.kind, payload);
+                    Ok(())
+                })?;
+            }
+            bytes = a.disk();
+            ns = a.ns();
+        } else {
+            for p in &plan.pieces {
+                let ext = rows_prefetch::ext(p.kind);
+                bytes += one(
+                    r,
+                    family,
+                    p.name,
+                    p.kind,
+                    ext,
+                    p.at,
+                    plan.ranges_of(*p),
+                    &saved,
+                )?;
+            }
         }
         Ok(())
     })();
@@ -54,7 +71,9 @@ pub fn read<F: Snapshots>(
         family.drop_saved(saved);
         return Err(err);
     }
-    let ns = rows_io::now_ns() - t0;
+    if ahead.is_none() {
+        ns = rows_io::now_ns() - t0;
+    }
     if ns > 0 && bytes > 64 << 20 {
         r.read_rate = 0.5 * r.read_rate
             + 0.5 * (bytes as f64) / (ns as f64 / 1e9);
@@ -64,10 +83,11 @@ pub fn read<F: Snapshots>(
     r.counts.reads += 1;
     r.touch(i);
     note(format_args!(
-        "imprint: read {} tokens from disk ({} MiB in {:.0} ms)",
+        "imprint: read {} tokens from disk ({} MiB in {:.0} ms{})",
         s.at,
         bytes >> 20,
-        ns as f64 / 1e6
+        ns as f64 / 1e6,
+        if ahead.is_some() { ", read ahead" } else { "" }
     ));
     Ok(saved)
 }

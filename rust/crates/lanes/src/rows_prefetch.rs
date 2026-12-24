@@ -4,6 +4,7 @@
 //! Port of `zig/src/core/rows_prefetch.zig` (518 lines): the limits, the
 //! read plan and piece records first; the thread and the I/O worker follow.
 
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use tensorfold_core::rows_chain::Name;
@@ -211,30 +212,691 @@ pub enum Phase {
     Failed,
 }
 
+
+/// The reads' running counters.
+///
+/// Upstream: `rows_prefetch.zig:131  pub const Counts`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub made: u64,
+    pub freed: u64,
+    pub used: u64,
+    pub failed: u64,
+    pub cancelled: u64,
+    pub timeouts: u64,
+}
+
+/// The prefetcher's status snapshot.
+///
+/// Upstream: `rows_prefetch.zig:164  pub fn snapshot`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    pub counts: Counts,
+    pub held_reads: usize,
+    pub held_bytes: u64,
+}
+
 /// One state read ahead: its files, the buffer the I/O thread filled, and
 /// what the read found.
 ///
-/// Upstream: `rows_prefetch.zig:111  pub const Read`.
+/// Upstream: `rows_prefetch.zig:111  pub const Read` (the mutable fields sit
+/// under one short mutex so the engine and I/O thread share it safely).
 pub struct Read {
     pub name: Name,
     pub plan: Plan,
-    pub buf: Vec<u8>,
-    pub phase: Phase,
-    pub borrowed: bool,
-    pub cancel: AtomicBool,
-    pub late: bool,
-    pub used: bool,
     pub since: i128,
-    pub disk: u64,
-    pub ns: i128,
-    pub err: Option<Error>,
+    inner: std::sync::Mutex<ReadInner>,
+    cancel: AtomicBool,
+}
+
+#[derive(Debug)]
+struct ReadInner {
+    buf: Vec<u8>,
+    phase: Phase,
+    borrowed: bool,
+    late: bool,
+    used: bool,
+    disk: u64,
+    ns: i128,
+    err: Option<Error>,
 }
 
 impl Read {
-    /// The bytes of `p`'s payload in the buffer.
-    pub fn payload(&self, p: Piece) -> &[u8] {
-        &self.buf[p.off as usize..][..p.len as usize]
+    fn new(name: Name, plan: Plan, since: i128) -> Read {
+        Read {
+            name,
+            plan,
+            since,
+            inner: std::sync::Mutex::new(ReadInner {
+                buf: Vec::new(),
+                phase: Phase::Queued,
+                borrowed: false,
+                late: false,
+                used: false,
+                disk: 0,
+                ns: 0,
+                err: None,
+            }),
+            cancel: AtomicBool::new(false),
+        }
     }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ReadInner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The read's phase.
+    pub fn phase(&self) -> Phase {
+        self.lock().phase
+    }
+
+    /// Its disk bytes read.
+    pub fn disk(&self) -> u64 {
+        self.lock().disk
+    }
+
+    /// Its read time in nanoseconds.
+    pub fn ns(&self) -> i128 {
+        self.lock().ns
+    }
+
+    /// Its failure, when the read failed.
+    pub fn error_name(&self) -> Option<&'static str> {
+        self.lock().err.as_ref().map(|e| e.name())
+    }
+
+    /// Calls `f` with `p`'s payload bytes from the read-ahead buffer.
+    pub fn with_payload<R>(&self, p: Piece, f: impl FnOnce(&[u8]) -> R) -> R {
+        let inner = self.lock();
+        f(&inner.buf[p.off as usize..][..p.len as usize])
+    }
+}
+
+/// A test's ear for a finished read, kept as a boxed callback.
+///
+/// Upstream: `rows_prefetch.zig:134  pub const Notify`.
+pub type Notify = Arc<dyn Fn() + Send + Sync>;
+
+struct PState {
+    reads: Vec<Arc<Read>>,
+    held_reads: usize,
+    held_bytes: u64,
+    stopping: bool,
+    notifying: bool,
+    notify: Option<Notify>,
+    counts: Counts,
+}
+
+/// The prefetcher: bounded read-ahead on a thread, checked into host memory.
+///
+/// Upstream: `rows_prefetch.zig:137  pub const Prefetch`.
+pub struct Prefetch {
+    limits: Limits,
+    dir: String,
+    block: u32,
+    state: std::sync::Mutex<PState>,
+    cond: std::sync::Condvar,
+    exited: AtomicBool,
+    thread: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+    me: std::sync::Mutex<std::sync::Weak<Prefetch>>,
+}
+
+impl Prefetch {
+    fn lock(&self) -> std::sync::MutexGuard<'_, PState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether reads may start (reads above 0).
+    ///
+    /// Upstream: `rows_prefetch.zig:159  pub fn on`.
+    pub fn on(&self) -> bool {
+        self.limits.reads > 0
+    }
+
+    /// Counters, held reads and their bytes.
+    ///
+    /// Upstream: `rows_prefetch.zig:164  pub fn snapshot`.
+    pub fn snapshot(&self) -> Snapshot {
+        let s = self.lock();
+        Snapshot {
+            counts: s.counts,
+            held_reads: s.held_reads,
+            held_bytes: s.held_bytes,
+        }
+    }
+
+    fn find(s: &PState, name: Name) -> Option<usize> {
+        s.reads.iter().position(|r| r.name == name)
+    }
+
+    /// Disk state `i` read ahead, or joined if one reads it already; None
+    /// past the bounds or off.
+    ///
+    /// Upstream: `rows_prefetch.zig:184  pub fn start`.
+    pub fn start<F: Snapshots>(
+        &self,
+        r: &mut Rows,
+        family: &mut F,
+        i: usize,
+    ) -> Option<Name> {
+        if !self.on() {
+            return None;
+        }
+        let sname = r.states[i].name;
+        let mut st = self.lock();
+        if st.stopping {
+            return None;
+        }
+        if Self::find(&st, sname).is_some() {
+            return Some(sname);
+        }
+        if st.held_reads >= self.limits.reads {
+            return None;
+        }
+        let plan = match Plan::of(r, family, &r.states[i]) {
+            Ok(p) => p,
+            Err(_) => return None,
+        };
+        let mut all_cached = true;
+        for piece in &plan.pieces {
+            if r.read_cache.get(piece.name, piece.kind).is_none() {
+                all_cached = false;
+                break;
+            }
+        }
+        if all_cached {
+            return None;
+        }
+        let now = crate::rows_io::now_ns();
+        if plan.bytes > self.limits.bytes.saturating_sub(st.held_bytes) {
+            return None;
+        }
+        if !self.spawn() {
+            return None;
+        }
+        let rd = Arc::new(Read::new(sname, plan, now));
+        st.held_reads += 1;
+        st.held_bytes += rd.plan.bytes;
+        st.counts.made += 1;
+        st.reads.push(rd);
+        self.cond.notify_one();
+        Some(sname)
+    }
+
+    fn spawn(&self) -> bool {
+        if self.thread.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+            return true;
+        }
+        if !self.exited.load(std::sync::atomic::Ordering::Acquire) {
+            return false;
+        }
+        {
+            let mut st = self.lock();
+            st.stopping = false;
+        }
+        let Some(me) = self.me.lock().unwrap_or_else(|e| e.into_inner()).upgrade()
+        else {
+            return false;
+        };
+        self.exited.store(false, std::sync::atomic::Ordering::Release);
+        match std::thread::Builder::new()
+            .name("tf-rows-prefetch".to_string())
+            .spawn(move || run(me))
+        {
+            Ok(h) => {
+                *self.thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
+                true
+            }
+            Err(_) => {
+                self.exited.store(true, std::sync::atomic::Ordering::Release);
+                false
+            }
+        }
+    }
+
+    /// Whether a request still waits for `name`'s read: queued or reading,
+    /// inside the bound (passing it counts once).
+    ///
+    /// Upstream: `rows_prefetch.zig:236  pub fn pending`.
+    pub fn pending(&self, name: Name) -> bool {
+        self.pending_since(name, None)
+    }
+
+    /// A preceding staged save shares the request's wait bound with its read.
+    ///
+    /// Upstream: `rows_prefetch.zig:241  pub fn pendingSince`.
+    pub fn pending_since(&self, name: Name, since: Option<i128>) -> bool {
+        let rd = {
+            let st = self.lock();
+            let Some(i) = Self::find(&st, name) else {
+                return false;
+            };
+            st.reads[i].clone()
+        };
+        let mut inner = rd.lock();
+        if inner.phase != Phase::Queued && inner.phase != Phase::Reading {
+            return false;
+        }
+        let now = crate::rows_io::now_ns();
+        if now - since.unwrap_or(rd.since) < self.limits.wait_ns {
+            return true;
+        }
+        if !inner.late {
+            inner.late = true;
+            drop(inner);
+            let mut st = self.lock();
+            st.counts.timeouts += 1;
+        }
+        false
+    }
+
+    /// `name`'s finished read when it reads `plan`'s files; else None, and a
+    /// read still going goes.
+    ///
+    /// Upstream: `rows_prefetch.zig:253  pub fn take`.
+    pub fn take(&self, name: Name, plan: &Plan) -> Option<Arc<Read>> {
+        let mut st = self.lock();
+        let i = Self::find(&st, name)?;
+        let rd = st.reads[i].clone();
+        let ready = {
+            let mut inner = rd.lock();
+            if inner.phase == Phase::Ready && rd.plan.same(plan) {
+                if !inner.used {
+                    st.counts.used += 1;
+                    inner.used = true;
+                }
+                true
+            } else {
+                false
+            }
+        };
+        if ready {
+            return Some(rd);
+        }
+        st.reads.remove(i);
+        drop_locked(&mut st, &rd);
+        None
+    }
+
+    /// Reads no queued request names any more go (engine thread).
+    ///
+    /// Upstream: `rows_prefetch.zig:268  pub fn sweep`.
+    pub fn sweep(&self, named: &dyn Fn(Name) -> bool) {
+        let mut st = self.lock();
+        let mut i = 0;
+        while i < st.reads.len() {
+            if named(st.reads[i].name) {
+                i += 1;
+                continue;
+            }
+            let rd = st.reads.remove(i);
+            drop_locked(&mut st, &rd);
+        }
+    }
+
+    /// `name`'s read, if any, out of the list and freed (engine thread).
+    ///
+    /// Upstream: `rows_prefetch.zig:282  pub fn forget`.
+    pub fn forget(&self, name: Name) {
+        let mut st = self.lock();
+        if let Some(i) = Self::find(&st, name) {
+            let rd = st.reads.remove(i);
+            drop_locked(&mut st, &rd);
+        }
+    }
+
+    /// Cancels all reads and joins within the normal stop budget.
+    ///
+    /// Upstream: `rows_prefetch.zig:306  pub fn stop`.
+    pub fn stop(&self) {
+        self.stop_at(crate::rows_io::now_ns() + 5 * 1_000_000_000);
+    }
+
+    /// A blocked read retains only private memory after the owner's deadline.
+    ///
+    /// Upstream: `rows_prefetch.zig:311  pub fn stopAt`.
+    pub fn stop_at(&self, deadline: i128) {
+        {
+            let mut st = self.lock();
+            st.stopping = true;
+            st.notify = None;
+            let reads = std::mem::take(&mut st.reads);
+            for rd in reads {
+                drop_locked(&mut st, &rd);
+            }
+            self.cond.notify_all();
+        }
+        while !self.exited.load(std::sync::atomic::Ordering::Acquire)
+            && crate::rows_io::now_ns() < deadline
+        {
+            crate::rows_io::nap();
+        }
+        while self.lock().notifying {
+            crate::rows_io::nap();
+        }
+        let handle = self
+            .thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(h) = handle {
+            if self.exited.load(std::sync::atomic::Ordering::Acquire) {
+                let _ = h.join();
+            } else {
+                drop(h);
+            }
+        }
+    }
+
+    /// Stops and releases the owner's prefetcher.
+    ///
+    /// Upstream: `rows_prefetch.zig:326  pub fn destroy`.
+    pub fn destroy(&self) {
+        self.stop_at(crate::rows_io::now_ns());
+    }
+
+    fn next_locked(st: &PState) -> Option<Arc<Read>> {
+        st.reads
+            .iter()
+            .find(|r| r.lock().phase == Phase::Queued)
+            .cloned()
+    }
+
+    fn borrow_block(&self, piece: Piece) -> Option<Block> {
+        if piece.kind != Kind::Block {
+            return None;
+        }
+        let st = self.lock();
+        for rd in &st.reads {
+            {
+                let inner = rd.lock();
+                if inner.phase != Phase::Ready {
+                    continue;
+                }
+            }
+            for p in &rd.plan.pieces {
+                if p.kind != Kind::Block
+                    || p.at != piece.at
+                    || p.len != piece.len
+                    || p.name != piece.name
+                {
+                    continue;
+                }
+                let mut inner = rd.lock();
+                debug_assert!(!inner.borrowed);
+                inner.borrowed = true;
+                return Some(Block {
+                    read: rd.clone(),
+                    piece: *p,
+                });
+            }
+        }
+        None
+    }
+
+    fn return_block(&self, block: Block) {
+        let mut st = self.lock();
+        let mut inner = block.read.lock();
+        inner.borrowed = false;
+        if block.read.cancel.load(std::sync::atomic::Ordering::Acquire) {
+            st.held_reads = st.held_reads.saturating_sub(1);
+            st.held_bytes = st.held_bytes.saturating_sub(block.read.plan.bytes);
+            st.counts.freed += 1;
+        }
+    }
+
+    /// Every file of `rd`, checked as a synchronous read checks it, its
+    /// payload into the buffer (the I/O thread).
+    ///
+    /// Upstream: `rows_prefetch.zig:464  pub fn readFiles`.
+    pub fn read_files(&self, rd: &Read) -> Result<(Vec<u8>, u64), Error> {
+        let mut buf = vec![0u8; rd.plan.bytes as usize];
+        let mut disk: u64 = 0;
+        for p in &rd.plan.pieces {
+            if rd.cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            if let Some(block) = self.borrow_block(*p) {
+                block.read.with_payload(block.piece, |bytes| {
+                    buf[p.off as usize..p.off as usize + p.len as usize]
+                        .copy_from_slice(bytes);
+                });
+                self.return_block(block);
+                continue;
+            }
+            let hex = tensorfold_core::rows_chain::hex(&p.name);
+            let stem = std::str::from_utf8(&hex).map_err(|_| Error::RowsRead)?;
+            let path = rows_file::path(&self.dir, stem, ext(p.kind), false);
+            let o = rows_file::open(&path, p.kind, Some(p.name))
+                .map_err(Error::from)?;
+            if o.trailer.payload != p.len
+                || o.trailer.block != self.block
+                || o.trailer.at != p.at
+            {
+                return Err(Error::RowsRead);
+            }
+            let off = p.off as usize;
+            o.payload(&mut buf[off..]).map_err(Error::from)?;
+            disk += o.trailer.payload
+                + o.trailer.meta
+                + std::mem::size_of::<rows_file::Trailer>() as u64;
+        }
+        Ok((buf, disk))
+    }
+}
+
+struct Block {
+    read: Arc<Read>,
+    piece: Piece,
+}
+
+fn drop_locked(st: &mut PState, rd: &Read) {
+    if !rd.lock().used {
+        st.counts.cancelled += 1;
+    }
+    {
+        let inner = rd.lock();
+        if inner.phase == Phase::Reading || inner.borrowed {
+            rd.cancel.store(true, std::sync::atomic::Ordering::Release);
+            return;
+        }
+    }
+    release_locked(st, rd);
+}
+
+fn release_locked(st: &mut PState, rd: &Read) {
+    st.held_reads = st.held_reads.saturating_sub(1);
+    st.held_bytes = st.held_bytes.saturating_sub(rd.plan.bytes);
+    st.counts.freed += 1;
+}
+
+fn run(f: Arc<Prefetch>) {
+    let mut st = f.lock();
+    while !st.stopping {
+        let Some(rd) = Prefetch::next_locked(&st) else {
+            st = f.cond.wait(st).unwrap_or_else(|e| e.into_inner());
+            continue;
+        };
+        rd.lock().phase = Phase::Reading;
+        drop(st);
+        let t0 = crate::rows_io::now_ns();
+        let res = f.read_files(&rd);
+        let ns = crate::rows_io::now_ns() - t0;
+        st = f.lock();
+        {
+            let mut inner = rd.lock();
+            if rd.cancel.load(std::sync::atomic::Ordering::Acquire) {
+                drop(inner);
+                release_locked(&mut st, &rd);
+                continue;
+            }
+            inner.ns = ns;
+            match res {
+                Ok((buf, disk)) => {
+                    inner.buf = buf;
+                    inner.disk = disk;
+                    inner.err = None;
+                    inner.phase = Phase::Ready;
+                }
+                Err(err) => {
+                    inner.err = Some(err);
+                    inner.phase = Phase::Failed;
+                    st.counts.failed += 1;
+                }
+            }
+        }
+        if let Some(n) = st.notify.clone() {
+            st.notifying = true;
+            drop(st);
+            n();
+            let mut st2 = f.lock();
+            st2.notifying = false;
+            st = st2;
+        }
+    }
+    drop(st);
+    f.exited.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// A store's prefetcher, made at first use with the environment's limits;
+/// `notify` is set if none is.
+///
+/// Upstream: `rows_prefetch.zig:415  pub fn ensure`.
+pub fn ensure(
+    r: &mut Rows,
+    notify: Option<Notify>,
+) -> Option<Arc<Prefetch>> {
+    if r.fetch.is_none() {
+        let f = make(r, Limits::from_env())?;
+        r.fetch = Some(f);
+    }
+    let f = r.fetch.as_ref()?.clone();
+    if let Some(n) = notify {
+        let mut st = f.lock();
+        if st.notify.is_none() {
+            st.notify = Some(n);
+        }
+    }
+    Some(f)
+}
+
+/// A prefetcher for `r` under `limits` (its thread starts with the first
+/// read); `r` owns it from here.
+///
+/// Upstream: `rows_prefetch.zig:425  pub fn make`.
+pub fn make(r: &mut Rows, limits: Limits) -> Option<Arc<Prefetch>> {
+    let f = Arc::new(Prefetch {
+        limits,
+        dir: r.dir.clone(),
+        block: r.keying.block,
+        state: std::sync::Mutex::new(PState {
+            reads: Vec::new(),
+            held_reads: 0,
+            held_bytes: 0,
+            stopping: false,
+            notifying: false,
+            notify: None,
+            counts: Counts::default(),
+        }),
+        cond: std::sync::Condvar::new(),
+        exited: AtomicBool::new(true),
+        thread: std::sync::Mutex::new(None),
+        me: std::sync::Mutex::new(std::sync::Weak::new()),
+    });
+    *f.me.lock().unwrap_or_else(|e| e.into_inner()) =
+        Arc::downgrade(&f);
+    r.fetch = Some(f.clone());
+    Some(f)
+}
+
+/// A compatible staged save is not readable until the engine publishes its
+/// complete files and state index.
+///
+/// Upstream: `rows_prefetch.zig:436  pub fn writing`.
+pub fn writing<F: Snapshots>(
+    s: &mut crate::prompt_cache::Store<F>,
+    prompt: &[u32],
+    starts: &[u32],
+    spans: &[crate::cache_modes::Span],
+) -> Option<Name> {
+    let have = s.find(prompt, starts, spans);
+    let at0 = have
+        .and_then(|id| s.entries.iter().find(|e| e.id == id))
+        .map(|e| e.at)
+        .unwrap_or(0);
+    let StoreParts { r, family, budget, most } = {
+        let crate::prompt_cache::Store { disk, family, budget, most, .. } = s;
+        let r = disk.as_ref()?;
+        StoreParts {
+            r,
+            family,
+            budget: *budget,
+            most: *most,
+        }
+    };
+    let w = r.worker.clone()?;
+    let jobs = w.cancellations();
+    let mut at = at0;
+    let mut name: Option<Name> = None;
+    for job in jobs.into_iter().flatten() {
+        if job.generation != w.generation() || job.at <= at {
+            continue;
+        }
+        if most == 0 || r.blank_bytes(family, job.at) > budget {
+            continue;
+        }
+        let state = crate::rows_store::State {
+            name: job.name,
+            at: job.at,
+            tokens: job.tokens.clone(),
+            spans: job.spans.clone(),
+            starts: job.starts.clone(),
+            own: 0,
+            rows: 0,
+            used: 0,
+            shared: job.shared,
+            written_s: None,
+        };
+        if !r.matches(&state, prompt, starts, spans) {
+            continue;
+        }
+        name = Some(job.name);
+        at = job.at;
+    }
+    name
+}
+
+struct StoreParts<'a, F: Snapshots> {
+    r: &'a Rows,
+    family: &'a mut F,
+    budget: u64,
+    most: usize,
+}
+
+/// The disk state a lookup of `prompt` would read back now (None: none, or
+/// it would not fit), as `read.recall` chooses.
+///
+/// Upstream: `rows_prefetch.zig:456  pub fn choose`.
+pub fn choose<F: Snapshots>(
+    s: &mut crate::prompt_cache::Store<F>,
+    prompt: &[u32],
+    starts: &[u32],
+    spans: &[crate::cache_modes::Span],
+) -> Option<usize> {
+    let have = s.find(prompt, starts, spans);
+    let i = crate::rows_select::choose(s, prompt, starts, spans, have).restore?;
+    let at = {
+        let crate::prompt_cache::Store { disk, .. } = s;
+        disk.as_ref()?.states[i].at
+    };
+    {
+        let crate::prompt_cache::Store { disk, family, budget, most, .. } = s;
+        let r = disk.as_ref()?;
+        if *most == 0 || r.blank_bytes(family, at) > *budget {
+            return None;
+        }
+    }
+    Some(i)
 }
 
 #[cfg(test)]
@@ -257,3 +919,71 @@ mod tests {
         assert_eq!(ext(Kind::State), ".st");
     }
 }
+
+#[cfg(test)]
+mod thread_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// Mirrors `rows_prefetch.zig:483`: forgetting a borrowed block preserves
+    /// its bytes and charge until the copy returns.
+    #[test]
+    fn forgetting_a_borrowed_block_preserves_it_until_return() {
+        let piece = Piece {
+            name: [7; 32],
+            kind: Kind::Block,
+            at: 0,
+            len: 1,
+            first: 0,
+            end: 0,
+            off: 0,
+        };
+        let f = Arc::new(Prefetch {
+            limits: Limits::default(),
+            dir: String::new(),
+            block: 512,
+            state: std::sync::Mutex::new(PState {
+                reads: Vec::new(),
+                held_reads: 0,
+                held_bytes: 0,
+                stopping: false,
+                notifying: false,
+                notify: None,
+                counts: Counts::default(),
+            }),
+            cond: std::sync::Condvar::new(),
+            exited: AtomicBool::new(true),
+            thread: std::sync::Mutex::new(None),
+            me: std::sync::Mutex::new(std::sync::Weak::new()),
+        });
+        let plan = Plan {
+            pieces: vec![piece],
+            ranges: Vec::new(),
+            bytes: rows_file::ALIGNMENT as u64,
+        };
+        let rd = Arc::new(Read::new([9; 32], plan, 0));
+        {
+            let mut inner = rd.lock();
+            inner.buf = vec![0u8; rows_file::ALIGNMENT];
+            inner.buf[0] = 53;
+            inner.phase = Phase::Ready;
+        }
+        {
+            let mut st = f.lock();
+            st.reads.push(rd.clone());
+            st.held_reads = 1;
+            st.held_bytes = rows_file::ALIGNMENT as u64;
+        }
+        let block = f.borrow_block(piece).expect("borrowed");
+        f.forget(rd.name);
+        let held = f.snapshot().held_reads;
+        let got = block.read.with_payload(block.piece, |b| b[0]);
+        f.return_block(block);
+        let released = f.snapshot();
+        assert_eq!(held, 1);
+        assert_eq!(got, 53);
+        assert_eq!(released.held_reads, 0);
+        assert_eq!(released.counts.freed, 1);
+    }
+}
+
