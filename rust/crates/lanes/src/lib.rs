@@ -86,6 +86,7 @@ pub mod originals;
 pub mod originals_files;
 #[cfg(all(unix, test))]
 mod originals_test;
+pub mod handover_stores;
 pub mod learned_plan;
 pub mod page_disk_files;
 pub mod page_disk_worker;
