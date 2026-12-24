@@ -1677,3 +1677,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port into `crates/core/src/dspine.rs`: `HEAD_TOPK=16`, `MOST_WINDOW=8192`, `Shape` defaults/taps/`tap_ids`, `declared`/`parse`/`narrowed`/`sender`/`chain`, and explicit named errors `BadDraftConfig`, `UnsupportedDraftConfig`, `DSpineWindowOutOfRange` preserving refusal distinctions/precedence and exact messages. Use `serde_json::{Map, Value}` and `f32` comparison semantics (strict `>` keeps earlier on ties); no allocator args/unsafe/new deps. Port all 6 `dspine_test.zig` walks with line citations.
 
 **Consequences:** DSpine declaration/config/tap/bridge/window/distribution refusals, table chain/sender semantics and narrowed-window behavior are gated with 6 new walks; existing dflash/checkpoint config tests stay green.
+
+## ADR-151: The byte-window4 NVFP4 CSF plane decodes borrowed slices and checks aliasing via an overlap predicate under safe Rust
+
+**Context:** `nvfp4_csf.zig` decodes a lossless byte-window4 fixed-stream plane with sorted u24-position/u8-value exceptions: geometry/fixed-stream/base/exception validation, nibble order, row/column TP slices and overlap refusal. Its last walk forms aliased `&mut` input slices to check the overlap refusal; safe Rust cannot create an aliasing `&mut [u8]` while `Plane` borrows the same buffers as `&[u8]`.
+
+**Decision:** Port into `crates/core/src/nvfp4_csf.rs`: `CODEC`, named `Error` (`BadGeometry`, `BadFixedStream`, `BadExceptions`, `BadSlice`, `OverlappingOutput`), borrowed `Plane<'a>` (`init`/`decode`) with checked geometry/size/bases/exception alignment/order, row exception lower bounds and zero-allocation slice writes, plus `overlaps` predicate. In the last walk, assert the same-range/partial/adjacent/empty overlap predicate cases directly in place of constructing aliased `&mut` slices, while `decode` still performs the exact overlap refusal. Port the other 5 walks verbatim and keep the plane distinct from `nvfp4_csf32`. No allocator args/unsafe/new deps.
+
+**Consequences:** NVFP4 CSF plane validation, nibble/exception decoding, all 256 exception bytes, u24 bounds, bad-stream refusals and slice/overlap handling are gated with 6 new walks; existing nvfp4/csf32 tests stay green.

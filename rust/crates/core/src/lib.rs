@@ -126,6 +126,7 @@ pub mod myelin;
 pub mod myelin_api;
 pub mod nvfp4;
 pub mod nvfp4_csf32;
+pub mod nvfp4_csf;
 pub mod ocr_html;
 pub mod nvfp4_store;
 pub mod nvfp4_round;
