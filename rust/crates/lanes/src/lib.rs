@@ -130,6 +130,8 @@ mod rows_expiry_test;
 #[cfg(test)]
 mod rows_charge_test;
 #[cfg(test)]
+mod rows_image_note_test;
+#[cfg(test)]
 pub(crate) mod rows_scale_fixture;
 #[cfg(test)]
 mod rows_startup_fault_test;

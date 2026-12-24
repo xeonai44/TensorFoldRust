@@ -128,6 +128,21 @@ pub fn queued<F: Snapshots>(
     queued_gen(r, family, entries, index, starts, 0)
 }
 
+/// Carry the notice along an exact image prefix before keeping its
+/// extension can evict it. Upstream: `rows_write.zig:34  pub fn imageNoted`.
+pub fn image_noted<F: Snapshots>(
+    s: &crate::prompt_cache::Store<F>,
+    tokens: &[u32],
+    images: &[crate::stream::Image<'_>],
+    frame: u32,
+) -> bool {
+    s.entries.iter().any(|e| {
+        e.image_noted
+            && tokens.starts_with(&e.tokens)
+            && crate::cache_images::matches(e, images, frame)
+    })
+}
+
 /// Queue a newly kept entry under request generation `request_gen`.
 ///
 /// Upstream: `rows_write.zig:45  pub fn queuedGen` (the entry is the entry

@@ -9509,3 +9509,9 @@ Gate: lanes 389 / 0, core 1087 / 0, workspace 3667 / 0, strict all-target clippy
 `rows_charge_test.zig`'s walk → `crates/lanes/src/rows_charge_test.rs`: with `Fake`'s new `small_bytes`/`actual_charged`/`blank_bytes_actual` gates (ADR-098), selection rejects a restore when the budget is one byte short of the actual blank size (no blanks, nothing held) and accepts it when it fits (one blank, held equals needed, entry charged the real image length, fresh pass equal), then removal leaves no live state and nothing held.
 
 Gate: lanes 390 / 0, core 1087 / 0, workspace 3668 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-sixty-fifth tranche of the synced census -- image-frame keeps and the RAM-only notice walk)
+
+`prompt_cache` gains **`keep_born`** and **`keep_born_frame`** (ADR-099) with **`rows_write::image_noted`**: duplicate detection matches the exact image prefix under the frame, entries record `born`/`images`/`image_frame`/`image_noted`, and `keep` delegates with no images and frame 0. `rows_image_note_test.zig`'s walk → `crates/lanes/src/rows_image_note_test.rs`: for sync and async writers and all three image-only causes (image present, nonzero frame, reserved token word), the first keep logs one `ImageConversation` notice and queues nothing, a later mark and repeated warm keep extend the same conversation while the single slot evicts the earlier entry without a second notice, and a changed token prefix gets its own notice; nothing is gathered and nothing waits.
+
+Gate: lanes 391 / 0, core 1087 / 0, workspace 3669 / 0, strict all-target clippy clean, check clean, doc clean.
