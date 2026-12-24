@@ -9455,3 +9455,9 @@ Gate: lanes 348 / 0, core 1087 / 0, workspace 3626 / 0, strict all-target clippy
 All three `rows_recall_select_test.zig` walks are mirrored in `crates/lanes/src/rows_recall_select_test.rs`: a restart under a reduced budget selects the smaller 1400 state instead of 2600 and restores the exact fresh sum with one read; a corrupted longest file or a blank-hook refusal (the fake's `blank_limit` gate) keeps the valid 1400 RAM state with zero reads and the expected failures; and another identity's `reclaim_others` cap sweep removes the first identity's state directory so recall fails twice without evicting the kept RAM state.
 
 Gate: lanes 351 / 0, core 1087 / 0, workspace 3629 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-fifty-sixth tranche of the synced census -- the spill isolation walks)
+
+`rows_isolation_test.zig`'s two row-store walks → `crates/lanes/src/rows_isolation_test.rs`: a disjoint conversation B admitted after A's state is spilled and dropped prefills from zero, resumes its own RAM state at 600 with A's file unread, and A resumes exactly its own spilled state with one read equal to a fresh pass; and after A's state and blocks are retired, a third conversation takes the directory, A's prefix matches no state, and A prefills with no read or restore, leaving the restored image checked. The pooled-page walk waits on the prompt-cache fake's pooled storage model (ADR-090).
+
+Gate: lanes 353 / 0, core 1087 / 0, workspace 3631 / 0, strict all-target clippy clean, check clean, doc clean.
