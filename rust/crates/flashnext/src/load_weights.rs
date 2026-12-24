@@ -91,6 +91,11 @@ impl From<tensorfold_core::checkpoint::MissingTensor> for Error {
         Self::MissingTensor(e)
     }
 }
+impl From<tensorfold_core::checkpoint::CheckpointError> for Error {
+    fn from(e: tensorfold_core::checkpoint::CheckpointError) -> Self {
+        Self::MissingTensor(tensorfold_core::checkpoint::MissingTensor::from(e))
+    }
+}
 impl From<crate::tfq3_files::Error> for Error {
     fn from(e: crate::tfq3_files::Error) -> Self {
         Self::Tfq3(e)

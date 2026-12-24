@@ -96,6 +96,8 @@ pub mod prompt_imprint;
 #[cfg(test)]
 pub(crate) mod prompt_cache_fake;
 #[cfg(test)]
+mod memory_pressure;
+#[cfg(test)]
 mod prompt_cache_others_test;
 #[cfg(test)]
 mod prompt_radix_test;
