@@ -25,6 +25,8 @@ pub mod cache_salt_key;
 pub mod checkpoint_fixture;
 pub mod checkpoint_metal;
 pub mod checkpoint_names;
+pub mod checkpoint_identity;
+pub mod runtime_sha256;
 pub mod checkpoint_weights;
 pub mod chunked_write;
 pub mod cuda_pool_sizing;
@@ -40,6 +42,8 @@ pub mod deltanet_kernels;
 pub mod dense_ref;
 pub mod dflash_affine;
 pub mod dflash_checkpoint;
+#[cfg(all(test, unix))]
+mod digest_fixture;
 pub mod digest_key;
 pub mod digest_lock;
 pub mod digest_cache;
