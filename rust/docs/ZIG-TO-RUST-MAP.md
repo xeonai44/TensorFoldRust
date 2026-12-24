@@ -9575,3 +9575,9 @@ Gate: lanes 433 / 0, core 1088 / 0, workspace 3712 / 0, strict all-target clippy
 `rows_write::stop` now stops the prefetcher before its early return; `Store::clear` marks entries expired with `Reason::Cleared`, collects only unborrowed entries, clears shared keys and drops the imprint; `Worker::set_io` replaces a live worker's IO under a mutex (ADR-109). `rows_prefetch_test.rs` gains the unfinished async seed walk (Gate-held write cancelled at deadline, reopen has no state or reader), completing all ten `rows_prefetch_test.zig` walks. `rows_cadence_floor_test.rs` gains the deferred planned-starts leak walk: spill promotion sync/async, failed write, async IO failure on drain, drop/clear/forgetAll (borrowed entry stays expired until release) and deinit leave no deferred starts.
 
 Gate: lanes 435 / 0, core 1088 / 0, workspace 3714 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-seventy-sixth tranche of the synced census -- the borrowed-spill walks)
+
+`Admission::set_clock` is added as a hidden test seam. All five `rows_borrowed_test.zig` walks → `crates/lanes/src/rows_borrowed_test.rs` (ADR-110): a newest keep waits for the earlier write across spill modes and restores after its rows expire (sharing a prefix waits for a permit; a cold oversized image streams bounded pieces), an image larger than the whole permit streams before expiry in sync/async and all spill modes while staying inside the host ceiling, the startup plan names the borrowed whole-image allowance and a spill-off borrow's held bytes stay within it, a nontransient family still defers an eviction-only save, and a same-name keep waits for the older write, whose `NoSpaceLeft` failure arms the brake and records the retry's `UnderFreeDiskFloor` skip.
+
+Gate: lanes 440 / 0, core 1088 / 0, workspace 3719 / 0, strict all-target clippy clean, check clean, doc clean.
