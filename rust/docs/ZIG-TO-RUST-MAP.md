@@ -9733,3 +9733,9 @@ Gate: lanes 561 / 0, core 1293 / 0, workspace 4074 / 0, strict all-target clippy
 `load_ledger.zig` → `crates/server/src/load_ledger.rs`: route groups, requests/work/pool/capacity snapshots, reason/failure/wait counters, epoch `Producer` publish/pool publish, host `LoadHost` attachment, detach/park/enter/leave/refused/failed/read and `AppState.load`; all 5 `load_ledger_test.zig` walks ported with safe trait/Arc hosts (ADR-142).
 
 Gate: lanes 561 / 0, core 1293 / 0, workspace 4079 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-second tranche of the synced census -- NVFP4 store, sparse index, and sparse topology)
+
+`nvfp4_store.zig` → `crates/core/src/nvfp4_store.rs` (GROUP/MAX_CODE/MAX_SCALE, e2m1_code, NanRule, Format, quantize/dequantize, 6 walks). `sparse_index.zig` → `crates/core/src/sparse_index.rs` (Phi/Reduce, Summary/Reuse/Policy/Query/Keys/Selection, blocks/score/above/summarise/budget/block_summary/select/select_staged/flips/check, 18 walks). `sparse_topology.zig` → `crates/core/src/sparse_topology.rs` (Entry/Source/Follow/Lists, build/follow_latest/kept_bytes/tile_rows, 5 walks). Owned outputs, named errors, local Box-Muller random helper (ADR-143).
+
+Gate: lanes 561 / 0, core 1322 / 0, workspace 4108 / 0, strict all-target clippy clean, check clean, doc clean.
