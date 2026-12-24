@@ -9697,3 +9697,9 @@ Gate: lanes 535 / 0, core 1248 / 0, workspace 3997 / 0, strict all-target clippy
 `kv_window.zig` → `crates/core/src/kv_window.rs` (`Geometry`/`geometry`/`first`/`promise`, `Tables` trait, `Band`, `Window::{step,parts,resume_at,finish}`, named errors) and `crates/core/tests/kv_window.rs` with all 9 walks (Gemma/Kolibri geometry, key rounding, chunked prefill/decode promise, keep/resume, step failure/retry/retire/settle, withheld retired pages, full-pool kept-store reclaim). `kv_reclaim` gains `Reclaim::call_releasing`/`Chain::reclaim_releasing`; `Pool::reclaim_for` releases collected pages after the callback, keeping reentrant reclaim safe (ADR-134).
 
 Gate: lanes 535 / 0, core 1257 / 0, workspace 4006 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-ninety-sixth tranche of the synced census -- queued-resumption room reservation)
+
+`prompt_cache_reserve.zig` → `crates/lanes/src/prompt_cache_reserve.rs` (`Room`, closure `Guard::protects`, new-bytes/exists, reclaimable/evictable/future, endpoint/priority/rewind-priority, reserve/reserve_one/admit/fitting) wired into `prompt_cache` (recent rewinds, reservation guard promises with safe `Arc<Mutex<Room>>`, warm lookahead endpoint after restore, marks rewind lookahead, keep protected room, policy skipping guarded states) and store-scoped `prompt_cache_divergence::{find_store,report_store}`. All 5 `prompt_cache_queue_room_test.zig` walks ported (ADR-135). `lane_cache_queue.zig` + `lane_host_cache_queue_test.zig` skipped pending LaneHost job/cache snapshot hooks (job promise/lent/request-gen, frame_key/spans, lookupUserFrame/keepBornFrame scoped cache methods, request images/prompt-only helpers, fail_snapshots seam).
+
+Gate: lanes 540 / 0, core 1257 / 0, workspace 4011 / 0, strict all-target clippy clean, check clean, doc clean.
