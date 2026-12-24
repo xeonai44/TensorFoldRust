@@ -354,6 +354,9 @@ pub fn submit_prepared_streaming(
         .map_err(|e| match e {
             // The engine's own failures (chat.zig:238-242)
             SubmitError::Busy => crate::errors::Refused::capacity("the engine is busy; retry shortly"),
+            SubmitError::MemoryPressure => crate::errors::Refused::capacity(
+                "the system is under critical memory pressure: the server takes no new requests until it eases; retry shortly",
+            ),
             SubmitError::Closed => crate::errors::Refused::other("the scheduler is closed"),
             SubmitError::InvalidSpans => {
                 crate::errors::Refused::request("the prompt span layout is invalid")
@@ -1795,6 +1798,7 @@ fn finish_prepare(
         prompt: Box::leak(ids.into_boxed_slice()),
         return_progress: false,
         untaught: false,
+        unread: None,
         cache_key: &[],
         salted: false,
         cache_salt: 0,
@@ -1877,6 +1881,9 @@ pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
         // capacity, the closed scheduler an other, the span layout a request
         return fail(match e {
             SubmitError::Busy => crate::errors::Refused::capacity("the engine is busy; retry shortly"),
+            SubmitError::MemoryPressure => crate::errors::Refused::capacity(
+                "the system is under critical memory pressure: the server takes no new requests until it eases; retry shortly",
+            ),
             SubmitError::Closed => crate::errors::Refused::other("the scheduler is closed"),
             SubmitError::InvalidSpans => {
                 crate::errors::Refused::request("the prompt span layout is invalid")

@@ -31,7 +31,7 @@ pub struct Pages {
 
 /// A pool the ledger counts: its counts, and its way back to its own pages
 /// (upstream kv_ledger.zig:14 Counted; the fn pointers become the trait).
-pub trait CountedPool {
+pub trait CountedPool: Send {
     fn read(&self) -> Pages;
     fn detach(&mut self);
 }

@@ -4,6 +4,8 @@
 //! (`Stop`, `CallGate`, `Structure`, `Request`).
 
 use crate::sampling::Sampling;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 
 /// The request's stop strings, checked on the engine's thread after each committed token
 /// (the server decodes the tail).
@@ -124,6 +126,13 @@ pub struct Request<'a> {
     /// The model as shipped: no learned neuron acts on its rows, no prompt
     /// state is kept or reused (a lesson's writer).
     pub untaught: bool,
+    /// A streamed reply's tokens its client has not read yet (the server's
+    /// mailbox counts them); None: not watched.
+    ///
+    /// Upstream: `engine_request.zig:81  unread: ?*const std.atomic.Value(u32)`.
+    /// The port owns the counter here so the request and the client share it
+    /// safely across the submit boundary.
+    pub unread: Option<Arc<AtomicU32>>,
     /// The prompt as the prompt cache matches it (each image's placeholders by its content); empty: `prompt`.
     pub cache_key: &'a [u32],
     /// `cache_key` is salted (`cache_salt`): the lane host neither drafts from
@@ -181,6 +190,7 @@ impl<'a> Default for Request<'a> {
             logprobs: None,
             return_progress: false,
             untaught: false,
+            unread: None,
             cache_key: &[],
             salted: false,
             cache_salt: 0,
@@ -200,5 +210,6 @@ mod tests {
         let r = Request::default();
         assert!(!r.untaught && !r.salted);
         assert_eq!(r.scope, 0);
+        assert!(r.unread.is_none());
     }
 }

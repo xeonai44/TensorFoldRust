@@ -5,9 +5,8 @@
 use crate::prompt_cache::{Rules, Store};
 use crate::prompt_cache_fake::{fresh, Fake};
 use crate::prompt_cache_shed::shed;
-use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tensorfold_core::memory_pressure::{self as mp, Governor, Level, Source};
 
@@ -180,12 +179,12 @@ fn plant(root: &Path, p: &str, m: &str) {
 
 struct Files {
     root: PathBuf,
-    reads: Cell<usize>,
+    reads: AtomicUsize,
 }
 
 impl Files {
     fn read(&self) -> Option<Level> {
-        self.reads.set(self.reads.get() + 1);
+        self.reads.fetch_add(1, Ordering::Relaxed);
         let reading = tensorfold_core::memory_pressure_linux::read_at(&self.root)?;
         Some(mp::of_kernel(reading.level()))
     }
@@ -202,9 +201,9 @@ fn planted_linux_pressure_sheds_optional_state_protects_borrowed_state_recovers_
 
     let tmp = TempRoot::new("shed");
     let root = tmp.root();
-    let files = Rc::new(Files {
+    let files = Arc::new(Files {
         root: root.to_path_buf(),
-        reads: Cell::new(0),
+        reads: AtomicUsize::new(0),
     });
     let f = files.clone();
     let mut g = Governor {
@@ -235,7 +234,7 @@ fn planted_linux_pressure_sheds_optional_state_protects_borrowed_state_recovers_
     assert!(g.poll(0).is_none());
     plant(root, "some avg10=10\nfull avg10=0\n", HEALTHY);
     assert!(g.poll(100 * MS_NS).is_none());
-    assert_eq!(files.reads.get(), 1);
+    assert_eq!(files.reads.load(Ordering::Relaxed), 1);
     assert_eq!(g.poll(250 * MS_NS).expect("warning change").to, Level::Warning);
     plant(root, "some avg10=10\nfull avg10=10\n", HEALTHY);
     assert_eq!(
