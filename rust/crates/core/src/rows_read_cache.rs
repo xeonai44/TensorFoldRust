@@ -36,6 +36,15 @@ pub struct Cache {
 }
 
 impl Cache {
+    /// The test seam for upstream's field writes: the floor and free-memory
+    /// gauge, already configured.
+    #[doc(hidden)]
+    pub fn configure_test(&mut self, floor_bytes: u64, gauge: fn() -> Option<u64>) {
+        self.configured = true;
+        self.floor_bytes = floor_bytes;
+        self.test_gauge = Some(gauge);
+    }
+
     /// Frees every cached payload and the map.
     ///
     /// Upstream: `rows_read_cache.zig:16  pub fn deinit`.
@@ -170,8 +179,7 @@ impl Cache {
     }
 
     /// The cached payload count (for the walks).
-    #[cfg(test)]
-    fn count(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.entries.len()
     }
 }

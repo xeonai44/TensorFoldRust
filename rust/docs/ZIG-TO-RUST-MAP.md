@@ -9515,3 +9515,9 @@ Gate: lanes 390 / 0, core 1087 / 0, workspace 3668 / 0, strict all-target clippy
 `prompt_cache` gains **`keep_born`** and **`keep_born_frame`** (ADR-099) with **`rows_write::image_noted`**: duplicate detection matches the exact image prefix under the frame, entries record `born`/`images`/`image_frame`/`image_noted`, and `keep` delegates with no images and frame 0. `rows_image_note_test.zig`'s walk → `crates/lanes/src/rows_image_note_test.rs`: for sync and async writers and all three image-only causes (image present, nonzero frame, reserved token word), the first keep logs one `ImageConversation` notice and queues nothing, a later mark and repeated warm keep extend the same conversation while the single slot evicts the earlier entry without a second notice, and a changed token prefix gets its own notice; nothing is gathered and nothing waits.
 
 Gate: lanes 391 / 0, core 1087 / 0, workspace 3669 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-sixty-sixth tranche of the synced census -- the row-tier walks)
+
+All three `rows_tier_test.zig` walks → `crates/lanes/src/rows_tier_test.rs`: second sight refuses the first sighting and writes the state once on the second (one `.st`, restored equal); the RAM read cache serves a second restore byte-identically with no further disk read; and dropping the free-memory floor to 63 bytes evicts cached real page payloads while the next restore still succeeds. `rows_second_sight::SecondSight::set_enabled` and `rows_read_cache::Cache::configure_test`/`count` are the test seams (ADR-100); the walks share a static mutex and an atomic free-bytes gauge.
+
+Gate: lanes 394 / 0, core 1087 / 0, workspace 3672 / 0, strict all-target clippy clean, check clean, doc clean.
