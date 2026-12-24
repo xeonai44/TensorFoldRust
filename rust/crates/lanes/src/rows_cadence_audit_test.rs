@@ -2,13 +2,16 @@
 //! reset, failure fallback, and LaneHost warm.
 //!
 //! Port of `zig/src/core/rows_cadence_audit_test.zig` (467 lines): its first
-//! three chain/spill-reset walks and the salt-tenant walk are mirrored; the
-//! in-flight failure walk needs the file-IO Gate, and the
-//! LaneHost-warm/handover walks need their host and bundle modules.
+//! three chain/spill-reset walks, the salt-tenant walk, and the in-flight
+//! failure walk are mirrored; the LaneHost-warm/handover walks need their host
+//! and bundle modules.
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use crate::prompt_cache::{Rules, Store};
+    use crate::rows_async_fixture as fx;
     use crate::rows_cadence::Policy;
     use crate::rows_fake::Fake;
     use crate::rows_slice::IDLE_SLICE_NS;
@@ -103,6 +106,133 @@ mod tests {
         (0..len)
             .map(|i| seed.wrapping_mul(10007).wrapping_add(i as u32))
             .collect()
+    }
+
+    /// Releases a gate on scope exit (upstream's `defer gate.release.store(true)`).
+    struct ReleaseGate<'a>(&'a fx::Gate);
+
+    impl Drop for ReleaseGate<'_> {
+        fn drop(&mut self) {
+            self.0.release.store(true, Ordering::Release);
+        }
+    }
+
+    fn run_inflight_failure_case(sync: bool, spill_evict: bool, fail_700: bool) {
+        let tag = if sync {
+            if spill_evict {
+                "inflight-sync-spill"
+            } else if fail_700 {
+                "inflight-sync-drain-fail"
+            } else {
+                "inflight-sync-drain-ok"
+            }
+        } else if spill_evict {
+            "inflight-async-spill"
+        } else if fail_700 {
+            "inflight-async-drain-fail"
+        } else {
+            "inflight-async-drain-ok"
+        };
+        let spill = if spill_evict {
+            Spill::Finish
+        } else {
+            Spill::Off
+        };
+        let mut h = Harness::open(
+            tag,
+            spill,
+            sync,
+            false,
+            64,
+            Policy {
+                min_tokens: 200,
+                min_new_tokens: 350,
+                min_turns: 0,
+            },
+        );
+        // Advance admission clock per check so the fallback recovery is
+        // verified without sleeping 1s for the floor cooldown.
+        static TICK: AtomicU64 = AtomicU64::new(100);
+        fn tick() -> Option<u64> {
+            Some(TICK.fetch_add(100, Ordering::Relaxed) + 100)
+        }
+        // Attach the IO gate before Turn 1 so the async worker captures it at
+        // open time.
+        let gate = fx::Gate::new(fx::Mode::Good, true, true);
+        let _release = ReleaseGate(&gate);
+        {
+            let r = h.store.disk.as_mut().expect("the rows tier");
+            r.admission.set_clock(tick);
+            r.file_io = gate.io();
+        }
+        let p = make_seq(500, 800);
+        // Seed 300 on disk.
+        h.keep_at(&p, 300, 1);
+        if sync {
+            h.drain_sync();
+        } else {
+            waits::published(&mut h.store).unwrap();
+        }
+        assert_eq!(1, h.rows().counts.writes);
+        // Defer 500 (delta=200 < 350).
+        h.keep_at(&p, 500, 2);
+        assert_eq!(1, h.rows().cadence.deferred.len());
+        // Arm the gate for 700 (delta=400 >= 350).
+        gate.reset(
+            if fail_700 {
+                fx::Mode::FirstFails
+            } else {
+                fx::Mode::Good
+            },
+            sync,
+        );
+        h.keep_at(&p, 700, 3);
+        if sync {
+            assert!(h.store.rows_step(IDLE_SLICE_NS));
+            assert!(h.rows().job.is_some());
+        } else {
+            assert!(h.store.rows_step(IDLE_SLICE_NS));
+            fx::Gate::wait(&gate.entered).unwrap();
+        }
+        if spill_evict {
+            // Evict 500 while 700 is live in-flight: 500 must promote and
+            // persist instead of trusting 700.
+            let idx_500 = h
+                .store
+                .entries
+                .iter()
+                .position(|e| e.at == 500)
+                .expect("the 500 entry");
+            gate.release.store(true, Ordering::Release);
+            h.store.remove(idx_500);
+            assert_eq!(0, h.store.rows_drain(waits::deadline()));
+            assert!(h.rows().states.iter().any(|st| st.at == 500));
+            h.close();
+            return;
+        }
+        gate.release.store(true, Ordering::Release);
+        assert_eq!(0, h.store.rows_drain(waits::deadline()));
+        if fail_700 {
+            assert!(h.rows().counts.failed >= 1);
+            assert!(h.rows().states.iter().any(|st| st.at == 500));
+        } else {
+            // When 700 succeeds, retained 500 is dropped on pass 2 without an
+            // extra write (2 states total: 300 & 700).
+            assert_eq!(2, h.rows().counts.writes);
+            assert_eq!(2, h.rows().states.len());
+        }
+        h.close();
+    }
+
+    /// Mirrors `rows_cadence_audit_test.zig:171` (`runInflightFailureCase`)
+    /// and `:245`.
+    #[test]
+    fn drain_and_spill_recover_deferred_fallback_on_in_flight_failure_without_hurting_coalescing() {
+        for sync in [true, false] {
+            run_inflight_failure_case(sync, false, false);
+            run_inflight_failure_case(sync, false, true);
+            run_inflight_failure_case(sync, true, true);
+        }
     }
 
     /// Mirrors `rows_cadence_audit_test.zig:74`.

@@ -1,12 +1,14 @@
 //! Close-time spill uses the eviction image, capacity rules and bounded
 //! writer with RAM snapshots still alive.
 //!
-//! Port of `zig/src/core/rows_close_test.zig` (165 lines): all walks except
-//! the blocked-write deadline walk, which needs the file-IO `Gate` omitted
-//! under ADR-077/ADR-085.
+//! Port of `zig/src/core/rows_close_test.zig` (165 lines): all walks,
+//! including the blocked spill-only flush deadline walk through the file-IO
+//! `Gate`.
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use crate::prompt_cache::{Snapshots, Store};
     use crate::rows_async_fixture::{self as fixture, Fixture};
     use crate::rows_fake::Fake;
@@ -182,6 +184,29 @@ mod tests {
         assert_eq!(1, x.rows().states.len());
         assert!(x.rows().best(&newest, &[], &[], 0).is_some());
         assert!(x.rows().held() <= x.rows().cap);
+        x.close();
+    }
+
+    /// Mirrors `rows_close_test.zig:116`.
+    #[test]
+    fn a_blocked_spill_only_flush_cannot_hold_shutdown_past_its_deadline() {
+        let mut x = Fixture::open("close-deadline", Spill::Evicted, false, 1 << 20).unwrap();
+        let gate = fixture::Gate::default();
+        x.rows_mut().file_io = gate.io();
+        let tokens = fixture::prompt(140);
+        x.keep(&tokens, 600);
+        x.store.remove(0);
+        fixture::Gate::wait(&gate.entered).unwrap();
+        let next = fixture::prompt(141);
+        x.keep(&next, 600);
+        let left = x.store.rows_drain(crate::rows_io::now_ns());
+        assert!(!gate.left.load(Ordering::Acquire));
+        gate.release.store(true, Ordering::Release);
+        fixture::Gate::wait(&gate.left).unwrap();
+        assert_eq!(2, left);
+        assert!(x.rows().stopped && x.rows().worker.is_none());
+        assert_eq!(0, x.rows().states.len());
+        assert_eq!(0, x.rows().admission.reserved);
         x.close();
     }
 
