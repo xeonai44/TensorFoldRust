@@ -9651,3 +9651,9 @@ Gate: lanes 508 / 0, core 1101 / 0, workspace 3800 / 0, strict all-target clippy
 `dfloat11.zig` → `crates/core/src/dfloat11.rs`: 17 named errors, borrowed `Group`, `check`/`check_tree`, block `decode`/`decode_block`, position/gap/byte and member bounds, with all 14 inline walks (fixtures, split edits, random mutation via DefaultPrng seed 1117) (ADR-122). `pipeline_registry.zig` → `crates/core/src/pipeline_registry.rs`: six pipeline classes with exact components/markers/notes, detection/admission over `model_index.json`, hub file lists and disk trees, canonical snapshot/blob containment, exact refusal sentences and `TextFlags`; all 17 walks mirrored (the allocation-release walk adapted to owned-string drops) (ADR-123). CLI pipeline admission tests remain unported until the CLI uses the registry.
 
 Gate: lanes 508 / 0, core 1132 / 0, workspace 3831 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-eighty-eighth tranche of the synced census -- the digest cache)
+
+`digest_cache.zig` → `crates/core/src/digest_cache.rs`: bounded 1024-record/128-byte SHA256 cache with descriptor identity, write-only descriptor metadata lookup, mtime/size and same-size restore checks, stale inode/key refusal with valid checksum, corruption refusal, file-changed-while-hashing refusal, atomic locked publication, eviction and projection sharing; explicit upstream-named errors, `Loader` trait and `Lookup` result type. All 10 `digest_cache_test.zig` and 3 `digest_parallel_test.zig` walks → 13 passing tests (one ignored probe helper backs the concurrent-process walk) (ADR-124). `digest_fixture.zig` awaits `checkpoint_identity`/parallel checkpoint tests.
+
+Gate: lanes 508 / 0, core 1145 / 0, workspace 3844 / 0, strict all-target clippy clean, check clean, doc clean.
