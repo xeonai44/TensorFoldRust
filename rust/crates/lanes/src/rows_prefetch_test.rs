@@ -1,18 +1,19 @@
 //! Disk states read ahead: restores equal to synchronous ones and fresh
 //! passes, freed once, bounded, falling back.
 //!
-//! Port of `zig/src/core/rows_prefetch_test.zig` (476 lines): the walks that
-//! need no Gate reader injection are mirrored here (read-ahead restore
-//! equality, shared immutable blocks read once, garbled-file fallback and
-//! limits parsing).
+//! Port of `zig/src/core/rows_prefetch_test.zig` (476 lines): nine of its ten
+//! walks are mirrored here (all except the file-IO Gate unfinished async
+//! seed walk).
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
     use crate::prompt_cache::{Rules, Store};
     use crate::rows_fake::{Fake, fresh};
     use crate::rows_io::{nap, now_ns};
-    use crate::rows_prefetch::{self, Limits, Phase, Prefetch};
-    use crate::rows_store::{self, Options, Spill};
+    use crate::rows_prefetch::{self, Limits, Phase, Prefetch, Read};
+    use crate::rows_store::{self, Error, Options, Rows, Spill};
     use tensorfold_core::rows_chain;
     use tensorfold_core::rows_file::{self, Kind};
 
@@ -63,7 +64,11 @@ mod tests {
 
     /// Conversation `c`'s state at 1400 tokens written under `dir` (beside
     /// what is there); its next turn's prompt.
-    fn written_with_tail(dir: &str, c: u32, changed: Option<u32>) -> Vec<u32> {
+    fn try_written_with_tail(
+        dir: &str,
+        c: u32,
+        changed: Option<u32>,
+    ) -> Result<Vec<u32>, &'static str> {
         let mut turn1 = prompt(c, 1500);
         if let Some(tok) = changed {
             turn1[1350] = tok;
@@ -77,10 +82,16 @@ mod tests {
         let mut next = turn1[..1401].to_vec();
         next.extend_from_slice(&[9, 8, 7, 6]);
         let left = store.rows_drain(now_ns() + 60_000_000_000);
-        assert_eq!(0, left, "SeedNotWritten");
-        assert!(store.disk.as_ref().unwrap().best(&next, &[], &[], 0).is_some());
+        if left != 0 || store.disk.as_ref().unwrap().best(&next, &[], &[], 0).is_none() {
+            store.clear();
+            return Err("SeedNotWritten");
+        }
         store.clear();
-        next
+        Ok(next)
+    }
+
+    fn written_with_tail(dir: &str, c: u32, changed: Option<u32>) -> Vec<u32> {
+        try_written_with_tail(dir, c, changed).expect("the seed published")
     }
 
     fn written(dir: &str, c: u32) -> Vec<u32> {
@@ -142,6 +153,65 @@ mod tests {
                 let _ = std::fs::remove_file(e.path());
             }
         }
+    }
+
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    static ENTERED: AtomicU32 = AtomicU32::new(0);
+    static FAIL: AtomicBool = AtomicBool::new(false);
+
+    struct Gate;
+
+    impl Gate {
+        fn reset(fails: bool) {
+            OPEN.store(false, Ordering::Release);
+            ENTERED.store(0, Ordering::Release);
+            FAIL.store(fails, Ordering::Release);
+        }
+
+        fn reader(f: &Prefetch, rd: &Read) -> Result<(Vec<u8>, u64), Error> {
+            ENTERED.fetch_add(1, Ordering::AcqRel);
+            while !OPEN.load(Ordering::Acquire) {
+                nap();
+            }
+            if FAIL.load(Ordering::Acquire) {
+                return Err(Error::RowsRead);
+            }
+            f.read_files(rd)
+        }
+
+        fn reached(n: u32) {
+            let until = now_ns() + 5_000_000_000;
+            while ENTERED.load(Ordering::Acquire) < n {
+                assert!(now_ns() < until, "GateTimedOut");
+                nap();
+            }
+        }
+    }
+
+    fn until_freed(f: &Prefetch, n: u64) {
+        let until = now_ns() + 5_000_000_000;
+        while f.snapshot().counts.freed < n {
+            assert!(now_ns() < until, "PrefetchTimedOut");
+            nap();
+        }
+    }
+
+    /// Mirrors `rows_prefetch_test.zig:152`.
+    #[test]
+    fn a_seed_that_cannot_publish_reports_seed_not_written() {
+        let dir = root("seed-failed");
+        let turn1 = prompt(1, 1500);
+        let dest = {
+            let mut fam = Fake::default();
+            let r = Rows::open(&mut fam, options(&dir)).unwrap();
+            let name = rows_chain::state(r.keying, &turn1[..1401], &[], &[], 1400);
+            let hex = rows_chain::hex(&name);
+            let stem = std::str::from_utf8(&hex).unwrap();
+            rows_file::path(&r.dir, stem, ".st", false)
+        };
+        std::fs::create_dir(&dest).unwrap();
+        assert_eq!(Err("SeedNotWritten"), try_written_with_tail(&dir, 1, None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Mirrors `rows_prefetch_test.zig:205`.
@@ -302,5 +372,187 @@ mod tests {
         assert_eq!(0, l.reads);
         assert_eq!(3 << 30, l.bytes);
         assert_eq!(250 * 1_000_000, l.wait_ns);
+    }
+    /// Mirrors `rows_prefetch_test.zig:286`.
+    #[test]
+    fn cancellation_before_during_and_after_the_read_frees_each_read_exactly_once() {
+        let dir = root("cancel");
+        let one = written(&dir, 1);
+        let two = written(&dir, 2);
+        let mut x = Server::open(&dir);
+        let f = {
+            let r = x.store.disk.as_mut().unwrap();
+            rows_prefetch::make(r, Limits::default()).expect("a prefetcher")
+        };
+        f.set_reader(Some(Gate::reader));
+        Gate::reset(false);
+        let n1 = x.start(&f, &one).expect("read ahead");
+        let _ = x.start(&f, &two).expect("read ahead");
+        Gate::reached(1); // the first is reading, the second queued behind it
+        f.sweep(&|name| name == n1); // before: the queued one's request went
+        assert_eq!(1, f.snapshot().counts.freed);
+        f.sweep(&|_| false); // during: the reading one's request went
+        assert_eq!(1, f.snapshot().counts.freed);
+        f.set_limits(Limits {
+            reads: 1,
+            ..Limits::default()
+        });
+        assert!(x.start(&f, &one).is_none()); // a cancelled read keeps its permit until the syscall returns
+        OPEN.store(true, Ordering::Release);
+        until_freed(&f, 2);
+        let n3 = x.start(&f, &one).expect("read ahead"); // after: read in full, then its request went
+        assert_eq!(Some(Phase::Ready), settled(&f, n3));
+        f.sweep(&|_| false);
+        let c = f.snapshot().counts;
+        assert_eq!(3, c.made);
+        assert_eq!(3, c.freed);
+        assert_eq!(3, c.cancelled);
+        assert_eq!(0, c.used);
+        assert_eq!(0, x.f.0.borrow().live); // no kept state was made for a read that went
+        assert_eq!(0, f.snapshot().held_reads);
+        x.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mirrors the first half of `rows_prefetch_test.zig:325`: a failed read
+    /// falls back to the synchronous read.
+    #[test]
+    fn a_failed_read_falls_back_to_the_synchronous_read() {
+        let dir = root("failed");
+        let again = written(&dir, 1);
+        let mut x = Server::open(&dir);
+        let f = {
+            let r = x.store.disk.as_mut().unwrap();
+            rows_prefetch::make(r, Limits::default()).expect("a prefetcher")
+        };
+        f.set_reader(Some(Gate::reader));
+        Gate::reset(true);
+        OPEN.store(true, Ordering::Release);
+        let name = x.start(&f, &again).expect("read ahead");
+        assert_eq!(Some(Phase::Failed), settled(&f, name));
+        let got = x.request(&again, 1404); // read from disk at admission, as before
+        assert_eq!(1400, got.0);
+        assert!(x.f.0.borrow().restored_ok);
+        assert_eq!(fresh(&again), got.1);
+        assert_eq!(0, x.store.disk.as_ref().unwrap().counts.failed);
+        let c = f.snapshot().counts;
+        assert_eq!(1, c.failed);
+        assert_eq!(0, c.used);
+        assert_eq!(c.made, c.freed);
+        x.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mirrors `rows_prefetch_test.zig:374`.
+    #[test]
+    fn two_requests_for_one_state_read_it_once_and_the_second_resumes_the_firsts_restore() {
+        let dir = root("twice");
+        let again = written(&dir, 1);
+        let mut other = again[..1401].to_vec();
+        other.extend_from_slice(&[5, 5, 5]);
+        let mut x = Server::open(&dir);
+        let f = {
+            let r = x.store.disk.as_mut().unwrap();
+            rows_prefetch::make(r, Limits::default()).expect("a prefetcher")
+        };
+        f.set_reader(Some(Gate::reader));
+        Gate::reset(false);
+        let n1 = x.start(&f, &again).expect("read ahead");
+        let n2 = x.start(&f, &other).expect("read ahead");
+        assert_eq!(n1, n2);
+        assert!(f.pending(n1));
+        OPEN.store(true, Ordering::Release);
+        assert_eq!(Some(Phase::Ready), settled(&f, n1));
+        assert_eq!(1, ENTERED.load(Ordering::Acquire));
+        let got1 = x.request(&again, 1404);
+        let got2 = x.request(&other, 1403);
+        assert_eq!(1400, got1.0);
+        assert_eq!(1400, got2.0);
+        assert!(x.f.0.borrow().restored_ok);
+        assert_eq!(fresh(&again), got1.1);
+        assert_eq!(fresh(&other), got2.1);
+        assert_eq!(1, x.store.disk.as_ref().unwrap().counts.reads);
+        let c = f.snapshot().counts;
+        assert_eq!(1, c.made);
+        assert_eq!(1, c.used);
+        x.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mirrors `rows_prefetch_test.zig:410`.
+    #[test]
+    fn a_read_not_finished_at_admission_goes_and_the_state_is_read_there_as_before() {
+        let dir = root("late");
+        let again = written(&dir, 1);
+        let mut x = Server::open(&dir);
+        let f = {
+            let r = x.store.disk.as_mut().unwrap();
+            rows_prefetch::make(
+                r,
+                Limits {
+                    wait_ns: 0,
+                    ..Limits::default()
+                },
+            )
+            .expect("a prefetcher")
+        };
+        f.set_reader(Some(Gate::reader));
+        Gate::reset(false);
+        let name = x.start(&f, &again).expect("read ahead");
+        Gate::reached(1);
+        assert!(!f.pending(name)); // past its bound: the request stops waiting, counted once
+        assert!(!f.pending(name));
+        assert_eq!(1, f.snapshot().counts.timeouts);
+        let got = x.request(&again, 1404);
+        assert_eq!(1400, got.0);
+        assert!(x.f.0.borrow().restored_ok);
+        assert_eq!(fresh(&again), got.1);
+        OPEN.store(true, Ordering::Release);
+        until_freed(&f, 1);
+        let c = f.snapshot().counts;
+        assert_eq!(0, c.used);
+        assert_eq!(1, c.made);
+        x.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mirrors `rows_prefetch_test.zig:441`.
+    #[test]
+    fn reads_and_bytes_held_are_bounded_and_0_reads_is_off_with_no_thread() {
+        let dir = root("bounds");
+        let one = written(&dir, 1);
+        let two = written(&dir, 2);
+        let mut x = Server::open(&dir);
+        let f = {
+            let r = x.store.disk.as_mut().unwrap();
+            rows_prefetch::make(
+                r,
+                Limits {
+                    reads: 1,
+                    ..Limits::default()
+                },
+            )
+            .expect("a prefetcher")
+        };
+        assert!(x.start(&f, &one).is_some());
+        assert!(x.start(&f, &one).is_some()); // joining the same state takes no other read
+        assert!(x.start(&f, &two).is_none());
+        f.stop();
+        f.set_limits(Limits {
+            bytes: 1,
+            ..Limits::default()
+        });
+        assert!(x.start(&f, &one).is_none());
+        f.set_limits(Limits {
+            reads: 0,
+            ..Limits::default()
+        });
+        assert!(!f.on() && x.start(&f, &two).is_none());
+        assert!(!f.has_thread());
+        let c = f.snapshot().counts;
+        assert_eq!(1, c.made);
+        assert_eq!(1, c.freed);
+        x.close();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
