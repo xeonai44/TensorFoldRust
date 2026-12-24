@@ -95,6 +95,8 @@ mod prompt_radix_test;
 #[cfg(test)]
 mod prompt_page_disk_test;
 #[cfg(test)]
+mod page_disk_faults_test;
+#[cfg(test)]
 mod lane_host_fetch_test;
 #[cfg(test)]
 mod rows_prefetch_stack_test;
