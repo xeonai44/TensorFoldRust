@@ -76,6 +76,8 @@ pub mod plan_lanes;
 pub mod learned_dirs;
 pub mod learned_disk;
 pub mod learned_plan;
+pub mod page_disk_files;
+pub mod page_disk_worker;
 pub mod prompt_cache;
 pub mod prompt_cache_divergence;
 pub mod prompt_cache_lookup_log;
