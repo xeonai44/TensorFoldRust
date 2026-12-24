@@ -39,6 +39,7 @@ pub mod dense_ref;
 pub mod dflash_affine;
 pub mod digest_key;
 pub mod digest_lock;
+pub mod digest_cache;
 pub mod embed_ref;
 pub mod embedding_vector;
 pub mod engine_admission;
