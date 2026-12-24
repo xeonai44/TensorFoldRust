@@ -67,6 +67,12 @@ pub struct Inner {
     /// States at or past this position are transient (mutable rows), as the
     /// expiry walks' swapped `img.transient` hook reports.
     pub transient_from: Option<u32>,
+    /// A small resident record size (upstream's `vtable.bytes = small`).
+    pub small_bytes: Option<u64>,
+    /// Charge the saved image's actual bytes (upstream's `vtable.charged`).
+    pub actual_charged: bool,
+    /// Report the whole image as the blank size (upstream's `rows.blank_bytes`).
+    pub blank_bytes_actual: bool,
     /// A family whose states each take one of so many slots (past them, none).
     pub slots: Option<usize>,
     /// Copies out of kept states that succeed before every later one fails.
@@ -98,6 +104,9 @@ impl Default for Inner {
             blank_calls: Vec::new(),
             stale_saved: None,
             transient_from: None,
+            small_bytes: None,
+            actual_charged: false,
+            blank_bytes_actual: false,
             slots: None,
             gathers: None,
             scatters: None,
@@ -273,7 +282,19 @@ pub fn fresh(prompt: &[u32]) -> u64 {
 
 impl Snapshots for Fake {
     fn bytes(&self, at: u32) -> u64 {
+        if let Some(n) = self.0.borrow().small_bytes {
+            return n;
+        }
         Fake::image_bytes(at) as u64
+    }
+
+    fn charged(&mut self, saved: &Saved, at: u32) -> u64 {
+        if self.0.borrow().actual_charged
+            && let Some(k) = saved.downcast_ref::<Kept>()
+        {
+            return k.img.borrow().len() as u64;
+        }
+        self.bytes(at)
     }
 
     fn save(
@@ -348,6 +369,14 @@ impl Snapshots for Fake {
 }
 
 impl RowsImage for Fake {
+    fn blank_bytes(&self, at: u32) -> Option<u64> {
+        if self.0.borrow().blank_bytes_actual {
+            Some(Fake::image_bytes(at) as u64)
+        } else {
+            None
+        }
+    }
+
     fn transient(&self, saved: &Saved) -> bool {
         let Some(from) = self.0.borrow().transient_from else {
             return false;
