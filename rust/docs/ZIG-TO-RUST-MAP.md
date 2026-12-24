@@ -9443,3 +9443,9 @@ Gate: lanes 342 / 0, core 1087 / 0, workspace 3620 / 0, strict all-target clippy
 `rows_drop_test.zig`'s store walk → `crates/lanes/src/rows_drop_test.rs`: eight cases plant truncated, missing, renamed, deleted and flipped state/block files, reopen the store, compare the exact dropped/unnamed-block log lines, check which states remain and that state/block file counts match, then resume through `resumable` and the full request (a flipped block fails its check on read, falls back once, and says so), and collect remaining states quietly. The failing-allocator walk is not ported (Rust has no failing allocator seam); the Dropped-unit walk was already mirrored in `rows_dropped`'s tests. `rows_write::info` now mirrors upstream's `builtin.is_test` quiet direct-info logs (ADR-088).
 
 Gate: lanes 343 / 0, core 1087 / 0, workspace 3621 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-and-fifty-fourth tranche of the synced census -- the restore fallback walks)
+
+All five `rows_fallback_test.zig` walks are mirrored in `crates/lanes/src/rows_fallback_test.rs`: one shorter disk read after corrupting 0, 1 or 2 of four states then zero even with a third remaining (reads/failed counters, restored image equal, no borrowers); a blank-size refusal tries only the next position with files retained; `rows_select::shorter` picks the compatible position over a cheaper shorter read and refuses another prompt; two failed reads under a tight budget fall back to the shorter RAM state with the logged failure lines; and two state files gone under a tight budget fail from `present` with no blank read and the same fallback. `rows_fake` gains `blank_limit`/`blank_calls` as the test's refusal gate (ADR-089).
+
+Gate: lanes 348 / 0, core 1087 / 0, workspace 3626 / 0, strict all-target clippy clean, check clean, doc clean.
