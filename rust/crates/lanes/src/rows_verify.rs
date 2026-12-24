@@ -8,7 +8,6 @@ use tensorfold_core::rows_image;
 use crate::prompt_cache::{Saved, Snapshots};
 use crate::rows_read;
 use crate::rows_store::Rows;
-use crate::rows_write::note;
 
 const PIECE: u64 = 16 << 20;
 
@@ -25,14 +24,14 @@ pub fn state<F: Snapshots>(
     let at = r.states[i].at;
     if let Err(err) = compare(r, family, i, saved) {
         r.counts.differed += 1;
-        note(format_args!(
+        crate::rows_write::info(format_args!(
             "imprint verify: {at} tokens read back differ or failed ({})",
             err.name()
         ));
         return;
     }
     r.counts.verified += 1;
-    note(format_args!(
+    crate::rows_write::info(format_args!(
         "imprint verify: {at} tokens read back byte-equal to the kept state ({} so far)",
         r.counts.verified
     ));

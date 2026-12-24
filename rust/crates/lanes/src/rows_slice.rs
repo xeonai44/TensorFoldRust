@@ -251,7 +251,7 @@ pub fn format_host_plan<F: crate::prompt_cache::Snapshots>(
 ///
 /// Upstream: `rows_slice.zig:81  pub fn noteHostPlan`.
 pub fn note_host_plan<F: crate::prompt_cache::Snapshots>(r: &Rows, family: &mut F) {
-    crate::rows_write::note(format_args!("imprint: {}", format_host_plan(r, family)));
+    crate::rows_write::info(format_args!("imprint: {}", format_host_plan(r, family)));
 }
 
 /// Submit a normal write-behind job with its trailers ready and its file

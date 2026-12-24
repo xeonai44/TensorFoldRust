@@ -82,7 +82,7 @@ pub fn read<F: Snapshots>(
     r.counts.read += bytes;
     r.counts.reads += 1;
     r.touch(i);
-    note(format_args!(
+    crate::rows_write::info(format_args!(
         "imprint: read {} tokens from disk ({} MiB in {:.0} ms{})",
         s.at,
         bytes >> 20,
