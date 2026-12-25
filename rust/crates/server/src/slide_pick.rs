@@ -120,6 +120,7 @@ mod tests {
                 question: (*q).to_string(),
                 answer: String::new(),
                 fact: 0,
+                ..Held::default()
             })
             .collect()
     }
