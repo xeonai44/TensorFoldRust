@@ -10,7 +10,9 @@ use crate::decision::Decision;
 use crate::event::{Event, Reason};
 use crate::image::{ImageInfo, ImageRequest, ImageSubmitError};
 use crate::learn::{LearnError, LearnRequest, LearnSink};
+use crate::ocr::Ocr;
 use crate::request::Request;
+use crate::speech::{EncodeVoiceError, SpeechRequest, SpeechSubmitError};
 use crate::video::{VideoInfo, VideoRequest, VideoSubmitError};
 use crate::vision::Vision;
 use crate::Id;
@@ -29,16 +31,7 @@ pub struct Rerank {
     pub no: u32,
 }
 
-/// A speech engine's audio format and limits (`Info.speech`).
-///
-/// Upstream: `speech_api.zig:28  pub const SpeechInfo`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SpeechInfo {
-    pub sample_rate: u32,
-    pub frame_length: u32,
-    pub max_frames: u32,
-    pub max_prompt_tokens: u32,
-}
+pub use crate::speech::SpeechInfo;
 
 /// An opaque capability payload seam (`Info.embeddings` and `Info.readouts`)
 /// until those lanes types are ported into this crate; capability readers ask
@@ -134,6 +127,9 @@ pub struct Info {
     /// The speech surface, when the engine serves one. Upstream:
     /// `engine_api.zig:135  speech: ?SpeechInfo = null`.
     pub speech: Option<SpeechInfo>,
+    /// The OCR reader, when the engine serves OCR pages. Upstream:
+    /// `engine_api.zig:141  ocr: ?ocr.Ocr = null`.
+    pub ocr: Option<Arc<dyn Ocr>>,
     /// The engine is a reranker (it scores decisions): upstream
     /// `engine_api.zig:202  rerank: ?Rerank = null`.
     pub rerank: Option<Rerank>,
@@ -159,6 +155,7 @@ pub struct Info {
 impl fmt::Debug for Info {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let vision = self.vision.as_ref().map(|_| "<dyn Vision>");
+        let ocr = self.ocr.as_ref().map(|_| "<dyn Ocr>");
         f.debug_struct("Info")
             .field("name", &self.name)
             .field("lanes", &self.lanes)
@@ -190,6 +187,7 @@ impl fmt::Debug for Info {
             .field("embeddings", &self.embeddings)
             .field("readouts", &self.readouts)
             .field("speech", &self.speech)
+            .field("ocr", &ocr)
             .field("rerank", &self.rerank)
             .field("image", &self.image)
             .field("video", &self.video)
@@ -246,6 +244,7 @@ impl Default for Info {
             embeddings: None,
             readouts: None,
             speech: None,
+            ocr: None,
             rerank: None,
             image: None,
             video: None,
@@ -482,6 +481,47 @@ pub trait Engine: Send + Sync {
         self.submit_video_hook(id, request, sink)
     }
 
+    /// Whether this engine provides the speech entry (`submit_speech_hook`);
+    /// upstream's `vtable.submit_speech != null`. Default false.
+    fn serves_speech(&self) -> bool {
+        false
+    }
+
+    /// The speech hook; `Unsupported` when the engine serves no speech.
+    ///
+    /// Upstream: `engine_api.zig:311  vtable.submit_speech` (the optional slot).
+    fn submit_speech_hook(
+        &self,
+        _id: Id,
+        _request: &mut SpeechRequest<'_>,
+        _sink: &mut dyn EventSink,
+    ) -> Result<(), SpeechSubmitError> {
+        Err(SpeechSubmitError::Unsupported)
+    }
+
+    /// A speech request, or `Unsupported` when this engine serves no speech.
+    /// The request's borrowed slices, PCM buffer and result stay caller-owned
+    /// for the call; the engine reports decoded audio with `Event::Audio` and
+    /// ends with `Event::Finished`, updating `request.result`.
+    ///
+    /// Upstream: `engine_api.zig:367  pub fn submitSpeech`.
+    fn submit_speech(
+        &self,
+        id: Id,
+        request: &mut SpeechRequest<'_>,
+        sink: &mut dyn EventSink,
+    ) -> Result<(), SpeechSubmitError> {
+        self.submit_speech_hook(id, request, sink)
+    }
+
+    /// A reference WAV file's codec rows, on the speech engine's thread;
+    /// `Failed` when the engine encodes no voices.
+    ///
+    /// Upstream: `engine_api.zig:319  vtable.encode_voice`.
+    fn encode_voice(&self, _wav: &[u8]) -> Result<Vec<[i32; 10]>, EncodeVoiceError> {
+        Err(EncodeVoiceError::Failed)
+    }
+
     /// `info()` as the server sees it: a video advertisement is real only for a serving
     /// engine with usable bounds.
     ///
@@ -521,6 +561,7 @@ impl Reason {
             Reason::Length => "length",
             Reason::Cancelled => "cancelled",
             Reason::Failed => "failed",
+            Reason::Silence => "silence",
         }
     }
 }

@@ -9917,3 +9917,9 @@ Gate: lanes 675 / 0, core 1503 / 0, workspace 4427 / 0, strict all-target clippy
 ## Gate follow-up to the three-thousand-one-hundred-and-twenty-ninth tranche
 
 `server::process_memory::tests::the_kernel_reading` retries briefly for a self-consistent Darwin rusage pair under parallel allocation (ADR-178); re-gate restores **4427 / 0** (lanes 675).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-thirty-first tranche of the synced census -- remaining engine API helpers)
+
+`speech_api.zig`, `engine_ocr.zig`, `engine_request.zig`, `engine_request_controls.zig`, `engine_open.zig`, `engine_stats.zig`, `tfvideo.zig` → engine `{speech,ocr,open,grammar_time}.rs`, server `ocr_reader.rs`, core `tfvideo.rs` and Request/Structure/Stats/Info extensions; server JSON stats wiring; 23 new tests (engine 51, server +4, core +2) (ADR-179). `engine_lone`, `ocr_html`, Request cache keys already mapped; speech/OCR server routes and warm field wiring remain follow-up.
+
+Gate: lanes 675 / 0, core 1505 / 0, workspace 4450 / 0, strict all-target clippy clean, check clean, doc clean.
