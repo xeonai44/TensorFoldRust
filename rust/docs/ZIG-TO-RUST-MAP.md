@@ -10135,4 +10135,6 @@ Server `drama_voice`/`drama_voice_store`/`drama_voice_routes`/`drama_cfg`/`drama
 
 ## Gate follow-up to the three-thousand-one-hundred-and-sixty-first through sixty-sixth tranches
 
-T1472–T1477 were merged together on the integration branch with T1471 and gated as one combined tree; exact combined counts recorded below.
+T1472–T1477 were merged together on the integration branch with T1471 and gated as one combined tree.
+
+Gate: lanes 897 / 0, core 1717 / 0 (1 ignored), engine 69 / 0, server 1042 / 0, workspace 6689 / 0, strict all-target clippy clean, check clean, doc clean.
