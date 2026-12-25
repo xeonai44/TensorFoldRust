@@ -666,8 +666,19 @@ mod tests {
     }
 
     fn scratch(tag: &str) -> String {
-        let path = std::env::temp_dir()
-            .join(format!("tf-imprint-{tag}-{}", std::process::id()));
+        // PIDs are reused across test runs; a leftover directory from an
+        // interrupted earlier run would make the fault fixtures fail on
+        // create_dir with AlreadyExists. Include a nanosecond stamp and clear
+        // any stale path with this exact name.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "tf-imprint-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
         path.to_str().unwrap().to_string()
     }
 

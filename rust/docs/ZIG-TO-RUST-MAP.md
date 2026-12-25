@@ -9990,3 +9990,7 @@ Gate: lanes 777 / 0, core 1547 / 0, workspace 4673 / 0, strict all-target clippy
 `request_admission.zig`, `auth_scope.zig`, `profile_line.zig`, `speech_redraw.zig`, `confidential.zig`, `glp_startup.zig`, `recipient_reply.zig` → `crates/server/src/*` (12+7+13+5+20+22+6 walks; +81 server tests, server 399); `late_system` already in state.rs; cache_salt/request_journal/choices/witness_reply/logprob_parts/images_progress/slide_*/speech_stream/inkling2_reply/tool_glm_stream audited with documented gaps (ADR-190).
 
 Gate: lanes 777 / 0, core 1547 / 0, workspace 4853 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Gate follow-up to the three-thousand-one-hundred-and-forty-second tranche
+
+`prompt_imprint` fault-test scratch paths add a nanosecond stamp and clear stale PID-reused temp directories (ADR-191); re-gate restores the expected counts.
