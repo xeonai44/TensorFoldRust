@@ -10052,3 +10052,9 @@ Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5579 / 0, strict a
 `inkling2/xpu_attention` → inkling2, `flashnext/{cuda_projection_load,cuda_modelopt_experts}` → flashnext, `deepseek_v41/engram_rows` → deepseekv41, `glm/cuda_disk_image` → glm; +29 tests (inkling2 +11, flashnext +10, deepseekv41 +4, glm +4); device/IO/pool portions and remaining modules documented gaps (ADR-201).
 
 Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5608 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fifty-second tranche of the synced census -- CUDA int4/QMMF/EXL3 blocks/p2p/carveout protocol and HIP policy/convolution/attention/graph/blas host)
+
+CUDA `{int4,qmmf,exl3,exl3_candidate,exl3_midm,exl3_block_dense,exl3_block_exl3,exl3_block_lin2,exl3_block_x3gm,p2p_nccl_log,p2p_nvml,p2p_cuda,p2p_probe,p2p_report,carveout_lend}` and HIP `{policy,launches,convolution,attention_aotriton,graph_cache,blas,blas_fixed}` host modules; +99 tests (cuda 148, hip 30); live driver/FFI/socket/device walks and remaining CUDA graph_cache/copy_source/exl3_upload/tp_watch documented gaps (ADR-202).
+
+Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5707 / 0, strict all-target clippy clean, check clean, doc clean.
