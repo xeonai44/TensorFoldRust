@@ -30,10 +30,13 @@ pub enum Class {
     StatePublish,
     AttentionPrepare,
     Attention,
+    Drafter,
+    Route,
+    Experts,
 }
 
 impl Class {
-    fn index(self) -> usize {
+    pub(crate) fn index(self) -> usize {
         match self {
             Class::Dense => 0,
             Class::Norm => 1,
@@ -47,11 +50,14 @@ impl Class {
             Class::StatePublish => 9,
             Class::AttentionPrepare => 10,
             Class::Attention => 11,
+            Class::Drafter => 12,
+            Class::Route => 13,
+            Class::Experts => 14,
         }
     }
 }
 
-pub const CLASSES: usize = 12;
+pub const CLASSES: usize = 15;
 /// The shape buckets a trace keeps (upstream's `shapes: [32]Shape`).
 pub const MAX_SHAPES: usize = 32;
 
@@ -62,6 +68,7 @@ pub struct Shape {
     pub n: usize,
     pub k: usize,
     pub sk: usize,
+    pub bits: u8,
     pub calls: u64,
     pub gpu_seconds: f64,
 }
@@ -204,7 +211,11 @@ impl Scope {
         if let Some(shape) = self.shape {
             let mut found: Option<usize> = None;
             for (j, entry) in s.shapes[..s.shape_count].iter().enumerate() {
-                if entry.n == shape.n && entry.k == shape.k && entry.sk == shape.sk {
+                if entry.n == shape.n
+                    && entry.k == shape.k
+                    && entry.sk == shape.sk
+                    && entry.bits == shape.bits
+                {
                     found = Some(j);
                     break;
                 }

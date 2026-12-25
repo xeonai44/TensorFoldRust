@@ -79,7 +79,7 @@ impl<'a> Command<'a> {
 impl<'a> ComputePass<'a> {
     /// The encoder this pass exposes; its lifetime is the pass's.
     pub fn encoder(&self) -> Encoder<'a> {
-        Encoder { encoder: self.encoder }
+        Encoder::from_ref(self.encoder)
     }
 
     /// End the encoder and commit without waiting: the retained command
@@ -162,13 +162,62 @@ impl<'a> ComputePass<'a> {
 impl<'a> Encoder<'a> {
     /// The raw encoder (fence waits and updates need it).
     pub(crate) fn raw(&self) -> &metal::ComputeCommandEncoderRef {
-        self.encoder
+        // Safety: `id` is either borrowed for 'a or retained by this Encoder;
+        // the foreign-type reference is repr(transparent) over the ObjC id.
+        unsafe { &*(self.id as *const metal::ComputeCommandEncoderRef) }
     }
 
     /// An encoder over a live raw reference (the segments' owned passes
     /// expose their open encoder the same way).
     pub(crate) fn from_raw(encoder: &'a metal::ComputeCommandEncoderRef) -> Encoder<'a> {
-        Encoder { encoder }
+        Encoder::from_ref(encoder)
+    }
+
+    fn from_ref(encoder: &'a metal::ComputeCommandEncoderRef) -> Encoder<'a> {
+        use metal::foreign_types::ForeignTypeRef;
+        Encoder {
+            id: encoder.as_ptr() as crate::objc::Id,
+            owned: false,
+            marker: std::marker::PhantomData,
+        }
+    }
+
+    /// Adopt a newly created autoreleased encoder, retaining it and releasing
+    /// any previously owned encoder. Upstream's stage-mode `encoder.* = ...`
+    /// replaces the encoder handle the same way.
+    pub(crate) fn replace(&mut self, encoder: crate::objc::Id) {
+        debug_assert!(!encoder.is_null());
+        // Safety: a live MTLComputeCommandEncoder; retain before adopting so it
+        // survives the autorelease pool, and release our previous owned one.
+        unsafe {
+            let _: crate::objc::Id = msg_send![encoder, retain];
+            if self.owned {
+                let _: () = msg_send![self.id, release];
+            }
+        }
+        self.id = encoder;
+        self.owned = true;
+    }
+
+    /// A detached encoder handle for disabled-path walks: no ObjC object, and
+    /// no method may be called on it (the disabled recorder returns before
+    /// touching its encoder, like upstream's `undefined` encoder).
+    #[cfg(test)]
+    pub(crate) fn detached() -> Encoder<'static> {
+        Encoder {
+            id: std::ptr::null_mut(),
+            owned: false,
+            marker: std::marker::PhantomData,
+        }
+    }
+}
+
+impl Drop for Encoder<'_> {
+    fn drop(&mut self) {
+        if self.owned {
+            // Safety: we retained this encoder in `replace`.
+            let _: () = unsafe { msg_send![self.id, release] };
+        }
     }
 }
 
@@ -208,6 +257,11 @@ impl Fence {
         // Safety: both objects are live.
         let _: () = unsafe { objc::msg_send![enc.raw(), updateFence: self.id] };
     }
+
+    /// The retained fence id (the counter fence's blit update names it).
+    pub(crate) fn id(&self) -> crate::objc::Id {
+        self.id
+    }
 }
 
 impl Drop for Fence {
@@ -227,24 +281,26 @@ unsafe impl Sync for Fence {}
 /// Upstream: `command.zig` `ComputeEncoder` — `setPipeline`, `setBuffer`,
 /// `setValue`/`setBytes`, `dispatchThreads`, `end`.
 pub struct Encoder<'a> {
-    encoder: &'a metal::ComputeCommandEncoderRef,
+    id: crate::objc::Id,
+    owned: bool,
+    marker: std::marker::PhantomData<&'a ()>,
 }
 
 impl<'a> Encoder<'a> {
     /// Upstream: `command.zig` `setPipeline`.
     pub fn set_pipeline(&self, pipeline: &Pipeline) {
-        self.encoder.set_compute_pipeline_state(&pipeline.0);
+        self.raw().set_compute_pipeline_state(&pipeline.0);
     }
 
     /// Upstream: `command.zig:137  setBuffer(buffer, offset, index)`.
     pub fn set_buffer(&self, buffer: &crate::device::Buffer, offset: usize, index: usize) {
-        self.encoder
+        self.raw()
             .set_buffer(index as u64, Some(&buffer.inner), offset as u64);
     }
 
     /// Upstream: `command.zig:142  setBytes(bytes, index)`.
     pub fn set_bytes(&self, index: usize, bytes: &[u8]) {
-        self.encoder
+        self.raw()
             .set_bytes(index as u64, bytes.len() as u64, bytes.as_ptr() as _);
     }
 
@@ -260,7 +316,7 @@ impl<'a> Encoder<'a> {
     /// Upstream: `command.zig:155  dispatchGroups(groups, threads)` — whole-group
     /// dispatch: the grid counts threadgroups, not threads.
     pub fn dispatch_groups(&self, grid: (u64, u64, u64), group: (u64, u64, u64)) {
-        self.encoder.dispatch_thread_groups(
+        self.raw().dispatch_thread_groups(
             MTLSize { width: grid.0, height: grid.1, depth: grid.2 },
             MTLSize { width: group.0, height: group.1, depth: group.2 },
         );
@@ -269,7 +325,7 @@ impl<'a> Encoder<'a> {
     /// Upstream: `command.zig:165  dispatchThreads(grid, threads)` — whole-thread
     /// dispatch, grids need not divide into groups.
     pub fn dispatch(&self, grid: (u64, u64, u64), group: (u64, u64, u64)) {
-        self.encoder.dispatch_threads(
+        self.raw().dispatch_threads(
             MTLSize { width: grid.0, height: grid.1, depth: grid.2 },
             MTLSize { width: group.0, height: group.1, depth: group.2 },
         );
@@ -283,7 +339,7 @@ impl<'a> Encoder<'a> {
         // (foreign-types), so as_ptr reads it back.
         use metal::foreign_types::ForeignType;
         unsafe {
-            let _: () = msg_send![self.encoder, useResource: buffer.inner.as_ptr() as *mut ::objc::runtime::Object usage: usage];
+            let _: () = msg_send![self.raw(), useResource: buffer.inner.as_ptr() as *mut ::objc::runtime::Object usage: usage];
         }
     }
 
@@ -297,7 +353,7 @@ impl<'a> Encoder<'a> {
             length: u64,
         }
         unsafe {
-            let _: () = msg_send![self.encoder,
+            let _: () = msg_send![self.raw(),
                 executeCommandsInBuffer: &icb.inner
                 withRange: Range { location: first as u64, length: count as u64 }
             ];
@@ -310,8 +366,7 @@ impl<'a> Encoder<'a> {
     pub fn responds_to_indirect(&self) -> bool {
         // Safety: a live encoder.
         unsafe {
-            use metal::foreign_types::ForeignTypeRef;
-            let object = self.encoder.as_ptr() as *mut ::objc::runtime::Object;
+            let object = self.id;
             let responds: bool = msg_send![
                 object,
                 respondsToSelector: sel!(dispatchThreadgroupsWithIndirectBuffer:indirectBufferOffset:threadsPerThreadgroup:)
@@ -339,8 +394,7 @@ impl<'a> Encoder<'a> {
         // the buffer; upstream command.zig:160's selector, read through the
         // foreign ref's object pointer).
         unsafe {
-            use metal::foreign_types::ForeignTypeRef;
-            let object = self.encoder.as_ptr() as *mut ::objc::runtime::Object;
+            let object = self.id;
             let _: () = msg_send![
                 object,
                 dispatchThreadgroupsWithIndirectBuffer: live.id()
@@ -357,13 +411,13 @@ impl<'a> Encoder<'a> {
     pub fn barrier(&self) {
         // Safety: a live encoder; scope 1 = buffers (upstream types.zig:30).
         unsafe {
-            let _: () = msg_send![self.encoder, memoryBarrierWithScope: 1usize];
+            let _: () = msg_send![self.id, memoryBarrierWithScope: 1usize];
         }
     }
 
     /// Upstream: `command.zig` `end`.
     pub fn end(&self) {
-        self.encoder.end_encoding();
+        self.raw().end_encoding();
     }
 }
 
