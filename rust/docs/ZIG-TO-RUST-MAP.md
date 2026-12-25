@@ -10068,3 +10068,9 @@ Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5737 / 0, strict a
 ## Gate follow-up to the three-thousand-one-hundred-and-fifty-third tranche
 
 `folder_lock` lease test retries writer acquisition briefly to tolerate descriptors inherited by a concurrent fork test (ADR-204); re-gate restores the expected counts.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fifty-fourth tranche of the synced census -- family host batch three: Inkling2 HIP/NVFP4/vision, DeepSeek ced/supervisor, Hy4Flash engram rows, idle release, prefill cuts, worker protocol, modelopt threads)
+
+`inkling2/{hip_device,hip_conv,hip_norms,hip_experts,hip_logits,hip_loop,hip_native,hip_attention,hip_dense,nvfp4_dense,metal/vision_image}` → inkling2; `deepseek_v41/{ced,model_supervisor,round_progress,block}` → deepseekv41; `hy4_flash/{engram,bf16_rows,engram_trellis}` → hy4flash; `qwen27/idle_release` → qwen27; `qwen3_5/cuda_prefill` → qwen35; `nemotron/cuda_worker` → nemotron; `flashnext/cuda_modelopt_threads` → flashnext; +207 tests; GLM pages, lanes fill, dots_mocr tower, MTP drafter, hip_engine gaps documented (ADR-205).
+
+Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5944 / 0, strict all-target clippy clean, check clean, doc clean.
