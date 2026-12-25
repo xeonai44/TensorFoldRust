@@ -56,6 +56,8 @@ pub mod fsr_xnew_source;
 pub mod gdn;
 pub mod gdn_source;
 pub mod geometry_source;
+pub mod gx_shared;
+pub mod slots;
 pub mod hybrid_hc_sources;
 pub mod hybrid_ple_source;
 pub mod hybrid_sources;

@@ -1,0 +1,10 @@
+[package]
+name = "tensorfold-cosmos3"
+description = "Cosmos3: the host operator side (port of zig/src/families/cosmos3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-safetensors = { path = "../safetensors" }
