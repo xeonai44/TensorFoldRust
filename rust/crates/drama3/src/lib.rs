@@ -8,3 +8,5 @@ pub mod quant_reference;
 pub mod speech_decode;
 pub mod reference_cache;
 pub mod drama_reference;
+pub mod guidance;
+pub mod prompt;

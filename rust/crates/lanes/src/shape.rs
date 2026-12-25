@@ -177,6 +177,111 @@ pub fn best(o: &Odds, lanes: usize, depth_cap: usize) -> Shape {
     Shape { parents, ranks: rs, depths: ds, expected }
 }
 
+
+/// One best-first traversal, with parent indices and expected sums independent
+/// of the requested prefix width.
+///
+/// Upstream: `shape.zig:87  pub const Cursor`.
+pub struct Cursor {
+    odds: Odds,
+    cap: usize,
+    queue: std::collections::BinaryHeap<(u64, std::cmp::Reverse<u64>, Candidate)>,
+    count: usize,
+    expected_sum: f64,
+    seq: u64,
+}
+
+/// One lane a traversal yields.
+///
+/// Upstream: `shape.zig:94  pub const Lane`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lane {
+    pub parent: i32,
+    pub rank: u8,
+    pub depth: u8,
+}
+
+impl Cursor {
+    /// Upstream: `shape.zig:96  pub fn init`. `depth_cap` is clamped to
+    /// [`MAX_DEPTH`]; zero depth yields nothing.
+    pub fn init(odds: Odds, depth_cap: usize) -> Cursor {
+        let cap = depth_cap.min(MAX_DEPTH);
+        let mut out = Cursor {
+            odds,
+            cap,
+            queue: std::collections::BinaryHeap::new(),
+            count: 0,
+            expected_sum: 0.0,
+            seq: 0,
+        };
+        if out.cap > 0 {
+            let first = Candidate {
+                parent: -1,
+                depth: 0,
+                rank: 0,
+                reach: 1.0f64.to_bits(),
+                value: out.odds.chance(0, 0).to_bits(),
+            };
+            out.queue.push((first.value, std::cmp::Reverse(out.seq), first));
+            out.seq += 1;
+        }
+        out
+    }
+
+    /// The expected tokens the traversal has accumulated so far.
+    ///
+    /// Upstream: `shape.zig:91  expected: f64 = 0`.
+    pub fn expected(&self) -> f64 {
+        self.expected_sum
+    }
+
+}
+
+impl Iterator for Cursor {
+    type Item = Lane;
+
+    /// The next lane in value order, or None when every lane is spent.
+    ///
+    /// Upstream: `shape.zig:106  pub fn next`.
+    fn next(&mut self) -> Option<Lane> {
+        let (_, _, node) = self.queue.pop()?;
+        let lane = self.count as i32;
+        self.count += 1;
+        self.expected_sum += f64::from_bits(node.value);
+        if (node.rank as usize) + 1 < RANKS {
+            let next = Candidate {
+                parent: node.parent,
+                depth: node.depth,
+                rank: node.rank + 1,
+                reach: node.reach,
+                value: (f64::from_bits(node.reach)
+                    * self.odds.chance(node.depth as usize, node.rank as usize + 1))
+                    .to_bits(),
+            };
+            self.queue.push((next.value, std::cmp::Reverse(self.seq), next));
+            self.seq += 1;
+        }
+        if (node.depth as usize) + 1 < self.cap {
+            let next = Candidate {
+                parent: lane,
+                depth: node.depth + 1,
+                rank: 0,
+                reach: node.value,
+                value: (f64::from_bits(node.value)
+                    * self.odds.chance(node.depth as usize + 1, 0))
+                    .to_bits(),
+            };
+            self.queue.push((next.value, std::cmp::Reverse(self.seq), next));
+            self.seq += 1;
+        }
+        Some(Lane {
+            parent: node.parent,
+            rank: node.rank,
+            depth: node.depth,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +322,53 @@ mod tests {
         assert!((o.chance(0, 0) - (1.0 + 8.0) / (2.0 + 8.0)).abs() < 1e-12);
         assert!((o.chance(0, 1) - 0.2 / 3.0).abs() < 1e-12);
         assert_eq!(o.chance(1, 0), 0.5);
+    }
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    /// Port-added: Cursor is upstream shape.zig:87's width-independent traversal;
+    /// its prefix equals `best` for every width and its expected sum is the same.
+    #[test]
+    fn cursor_prefixes_match_best_and_accumulate_expected() {
+        let o = Odds::new([0.6, 0.3, 0.1, 0.02], 5.0);
+        for lanes in 0..8usize {
+            let s = best(&o, lanes, MAX_DEPTH);
+            let mut c = Cursor::init(o, MAX_DEPTH);
+            let mut parents = Vec::new();
+            let mut ranks = Vec::new();
+            let mut depths = Vec::new();
+            for _ in 0..lanes {
+                let Some(l) = c.next() else { break };
+                parents.push(l.parent);
+                ranks.push(l.rank);
+                depths.push(l.depth);
+            }
+            assert_eq!(s.parents, parents);
+            assert_eq!(s.ranks, ranks);
+            assert_eq!(s.depths, depths);
+            assert_eq!(s.expected.to_bits(), c.expected().to_bits());
+        }
+    }
+
+    /// Port-added: zero depth or zero lanes yields no lanes; a depth cap below
+    /// MAX_DEPTH is honored.
+    #[test]
+    fn cursor_zero_cap_and_clamped_depth() {
+        let mut c = Cursor::init(Odds::new([0.5, 0.25, 0.0, 0.0], 1.0), 0);
+        assert_eq!(c.next(), None);
+        assert_eq!(c.expected(), 0.0);
+        let mut c = Cursor::init(Odds::new([0.5, 0.25, 0.0, 0.0], 1.0), 2);
+        let l0 = c.next().expect("root");
+        let l1 = c.next().expect("second");
+        assert_eq!((l0.parent, l0.rank, l0.depth), (-1, 0, 0));
+        assert_eq!((l1.parent, l1.rank, l1.depth), (-1, 1, 0));
+        let mut depths = vec![l0.depth, l1.depth];
+        for l in c {
+            depths.push(l.depth);
+        }
+        assert!(depths.iter().all(|&d| d < 2));
     }
 }
