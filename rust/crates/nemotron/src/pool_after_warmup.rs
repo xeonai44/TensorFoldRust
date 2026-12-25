@@ -97,6 +97,7 @@ mod tests {
             reserve: 64,
             limit: None,
             unified: false,
+            parked: 0,
         }
     }
 

@@ -6,3 +6,5 @@ pub mod completion;
 pub mod kv_state;
 pub mod quant_reference;
 pub mod speech_decode;
+pub mod reference_cache;
+pub mod drama_reference;

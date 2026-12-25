@@ -2173,6 +2173,7 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
                             crate::lane_cache_queue::keep(&host, &job, stream, at);
                         }
                     })),
+                    generation: 0,
                 };
             }
         }

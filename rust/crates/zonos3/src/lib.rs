@@ -2,6 +2,9 @@
 
 pub mod config;
 pub mod features;
+pub mod codec;
+pub mod engine;
+pub mod host;
 pub mod generation;
 pub mod npy;
 pub mod prompt;

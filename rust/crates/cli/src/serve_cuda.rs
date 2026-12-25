@@ -342,6 +342,7 @@ fn pool(ctx: &Context<'_>, problem: &mut String) -> Option<budget::Pool> {
         reserve,
         limit,
         unified,
+        parked: 0,
     })
 }
 

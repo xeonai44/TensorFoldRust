@@ -26,6 +26,10 @@ pub mod attention_memory;
 pub mod attention_join;
 pub mod cache_fit;
 pub mod share_fit;
+pub mod qwen27_resume;
+pub mod qwen27_served;
+#[cfg(target_os = "macos")]
+pub mod qwen27_witness;
 pub mod checkpoint;
 pub mod config;
 pub mod projection;
