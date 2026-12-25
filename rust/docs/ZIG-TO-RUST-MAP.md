@@ -9839,3 +9839,9 @@ Gate: lanes 621 / 0, core 1465 / 0, workspace 4313 / 0, strict all-target clippy
 ## Gate follow-up to the three-thousand-one-hundred-and-eighteenth tranche
 
 `crates/glm/src/backend.rs::facts` now sets `copy_drafts: true`/`lone_copies: true` for the new `lanes::Model` fields (ADR-162); the re-gate restores the T1428 expected counts (**4313 / 0**, core 1465, lanes 621).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-nineteenth tranche of the synced census -- EXLR8 contract fixtures and EXL3 row reference)
+
+`exlr8_contract_cases.zig` → `crates/core/src/exlr8_contract_cases.rs` + `tests/exlr8_contract_cases.rs` (DENSE_CASES 13, Data/Context<B>/Reference/qualification kernels, Host backend, 2 walks; owner-backend/PRNG adaptation) (ADR-163). `exl3_projection_row_ref.zig` → `crates/core/src/exl3_projection_row_ref.rs` (add/dot unpack fp16 references, 1 inline walk; Metal row tests excluded).
+
+Gate: lanes 621 / 0, core 1468 / 0, workspace 4316 / 0, strict all-target clippy clean, check clean, doc clean.
