@@ -304,7 +304,7 @@ impl Device {
     }
 
     /// Whether the device answers a selector (upstream's `responds`).
-    fn responds_to(&self, sel: &str) -> bool {
+    pub(crate) fn responds_to(&self, sel: &str) -> bool {
         // Safety: a live device.
         unsafe {
             let c = std::ffi::CString::new(sel).unwrap();
