@@ -1789,3 +1789,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add safe `LaneHost::{halt,halt_reason,join_thread,halt_all}` with closing/wake/cancel-reason mapping (cancel/lone prompt-pass failures carry halt reason), idempotent second halt/status reset; add `Shared.filling`, Job `prefix`/`reached`, prefix cleanup on terminal emit, queue-hold checks, and `prefix_wait`/`set_prefix_wait_ns`; port `lane_host_prefix.rs` (`Waiting`, `Wait::{from_env,from_text}`, waiting/waits/joinable/room/release/holds) with safe cache prefix probes on `CacheStore`/`Store` (`would_serve`, `prefix_find_at`, `prefix_min_gap`, `prefix_most`, `prefix_would_serve`); add backend/engine/fake fill-step seams for halt test; fix lane_activity idle assertion to compare upstream delta. Mirror 2 halt and 4 prefix tests; skip halt round-planner walks and fill-scheduler/concurrent-queue prefix/rows walks with precise reasons (synchronous stepped fills, no planner/fill queue/ImprintDisk rows wiring).
 
 **Consequences:** Halt reason/lane release/idempotency and prefix wait parsing/decisions/join/release are gated with 6 new lanes tests (627 lanes tests); remaining fill-queue-dependent behaviors are documented follow-up.
+
+## ADR-165: The fake fabric link yields while idle and its test deadlines tolerate heavy parallel load
+
+**Context:** The T1429 gate failed once at `fabric::link_fake::tests::a_call_rides_the_ready_word_handshake_indirect` (`the request lands` timeout after 5 s) while many subagents/gates ran concurrently. The test daemon busy-spun with `spin_loop` and used 5 s service/client deadlines; under CPU starvation the handshake missed the window. The merge had been landed before checking the summed test result.
+
+**Decision:** In the test-only `crates/fabric/src/link_fake.rs`, yield (`std::thread::yield_now()`) on idle passes of `Link::run` instead of a tight spin loop, and widen the test client/service deadlines from 5 s to 30 s. Keep handshake ordering/semantics unchanged.
+
+**Consequences:** The fake fabric link no longer starves other tests and the handshake tests tolerate parallel gate load; re-gate restores the T1429 expected counts (**4322 / 0**, lanes 627).

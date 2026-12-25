@@ -9851,3 +9851,7 @@ Gate: lanes 621 / 0, core 1468 / 0, workspace 4316 / 0, strict all-target clippy
 `lane_halt.zig` + `lane_host_prefix.zig` → `lane_host` halt/join/reason/status reset and `lane_host_prefix.rs` (`Waiting`/`Wait`/waiting/waits/joinable/room/release/holds) with `Shared.filling`, Job prefix/reached/cleanup and `CacheStore`/`Store` prefix probes (`would_serve`, `prefix_find_at`, `prefix_min_gap`, `prefix_most`, `prefix_would_serve`); 2 halt + 4 prefix walks ported/adapted, round-planner/fill-queue-dependent walks deferred and documented; flaky lane_activity idle assertion fixed (ADR-164).
 
 Gate: lanes 627 / 0, core 1468 / 0, workspace 4322 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Gate follow-up to the three-thousand-one-hundred-and-twentieth tranche
+
+`fabric/link_fake` test daemon now yields when idle and its handshake deadlines are 30 s (ADR-165), removing the heavy-load timeout flake; re-gate restores **4322 / 0** (core 1468, lanes 627).
