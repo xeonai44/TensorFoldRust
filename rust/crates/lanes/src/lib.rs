@@ -59,6 +59,10 @@ pub mod cache_modes;
 pub mod cost_cache;
 pub mod cost_rule;
 pub mod lane_host;
+pub mod lane_host_decode_share;
+pub mod lane_host_env;
+pub mod lane_host_fill;
+pub mod lane_host_load;
 pub mod lane_host_prefix;
 pub mod lane_host_score;
 pub mod lane_activity;
@@ -126,6 +130,8 @@ mod prompt_page_disk_test;
 mod page_disk_faults_test;
 #[cfg(test)]
 mod lane_host_fetch_test;
+#[cfg(test)]
+mod lane_host_fill_test;
 #[cfg(test)]
 mod lane_host_rows_test;
 #[cfg(test)]
