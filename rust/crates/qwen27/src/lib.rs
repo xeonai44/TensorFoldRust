@@ -60,6 +60,8 @@ pub mod session;
 pub mod simd_attention;
 pub mod taps;
 pub mod state;
+pub mod qwen_cuda_dequant;
+pub mod qwen_cuda_weights;
 pub mod vision_weights_fixture;
 pub mod vision_weights_logs;
 pub mod weights;
