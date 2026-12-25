@@ -100,6 +100,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/messages", post(crate::anthropic::messages))
         .route("/v1/messages/count_tokens", post(crate::anthropic::count_tokens))
         .route("/v1/audio/speech", post(crate::speech_route::speech))
+        .route("/ocr", post(crate::ocr::route::post))
+        .route("/v1/ocr", post(crate::ocr::route::post))
         .route(
             "/rerank",
             post(crate::score_routes::post).put(crate::score_routes::post),

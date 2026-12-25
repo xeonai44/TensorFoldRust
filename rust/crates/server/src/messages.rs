@@ -17,34 +17,82 @@ fn is_role(role: Option<&Value>) -> bool {
     }
 }
 
-/// A media part refusal: upstream refuses any non-text content (fields.hasMedia).
+/// Media fields upstream refuses on a message or content part
+/// (`fields.hasMedia`, fields.zig:364): the top-level keys only, not a
+/// message's content array (media parts are handled in the part walk).
 fn has_media(value: &Value) -> bool {
     let Some(object) = value.as_object() else { return false };
-    // A part with an image/audio/video type, or a message whose content parts
-    // hold one (fields.zig's walk over the known media keys).
-    const MEDIA: [&str; 6] = [
-        "image", "image_url", "audio", "input_audio", "video", "video_url",
+    const MEDIA: [&str; 8] = [
+        "image", "images", "image_url", "input_image", "audio", "input_audio", "video",
+        "video_url",
     ];
-    for (k, v) in object {
-        if MEDIA.contains(&k.as_str()) {
-            return true;
-        }
-        if k == "content" {
-            if let Some(parts) = v.as_array() {
-                for part in parts {
-                    if has_media(part) {
-                        return true;
-                    }
-                }
-            }
-        }
-        if let Value::String(t) = v {
-            if MEDIA.contains(&t.as_str()) {
-                return true;
-            }
+    MEDIA.iter().any(|k| {
+        object
+            .get(*k)
+            .is_some_and(crate::pyrepr::truthy)
+    })
+}
+
+/// The media a request may carry. Upstream: `messages.zig:34  pub const Media`.
+#[derive(Clone, Copy, Debug)]
+pub struct Media<'a> {
+    pub images: bool,
+    pub image_type: &'a str,
+    pub max_images: u32,
+}
+
+impl Default for Media<'_> {
+    fn default() -> Media<'static> {
+        Media {
+            images: false,
+            image_type: "image_url",
+            max_images: 50,
         }
     }
-    false
+}
+
+/// One image_url content part as the template and image path read it.
+/// Upstream: `messages.zig:67  fn imagePart`.
+fn image_part(part: &Value, kind: &str) -> Result<Value, String> {
+    let Some(iu) = part.get("image_url") else {
+        return Err("an image_url content part must contain image_url".into());
+    };
+    let (url, detail): (String, Option<Value>) = if let Some(u) = iu.as_str() {
+        (u.to_string(), None)
+    } else if let Some(o) = iu.as_object() {
+        let Some(u) = o.get("url") else {
+            return Err("image_url must contain a url string".into());
+        };
+        let Some(url) = u.as_str() else {
+            return Err("image_url must contain a url string".into());
+        };
+        let detail = o.get("detail").cloned();
+        if let Some(d) = &detail {
+            let ok = d
+                .as_str()
+                .is_some_and(|s| matches!(s, "auto" | "low" | "high"));
+            if !ok {
+                return Err("image_url detail must be auto, low or high".into());
+            }
+        }
+        (url.to_string(), detail)
+    } else {
+        return Err("image_url must be a url string or an object with one".into());
+    };
+    if url.is_empty() {
+        return Err("image_url must contain a url string".into());
+    }
+    for k in ["audio", "input_audio", "video", "video_url"] {
+        if crate::json::get(part, k).is_some_and(crate::pyrepr::truthy) {
+            return Err("image_url parts cannot contain other media".into());
+        }
+    }
+    let mut inner = Map::new();
+    inner.insert("url".into(), Value::String(url));
+    if let Some(d) = detail {
+        inner.insert("detail".into(), d);
+    }
+    Ok(json!({"type": kind, "image_url": Value::Object(inner)}))
 }
 
 fn with_field(object: &Map<String, Value>, key: &str, value: Value) -> Value {
@@ -59,14 +107,29 @@ pub fn text_part(text: &str) -> Value {
     json!({"type": "text", "text": text})
 }
 
-/// `normalize_messages` (text only): leading system and developer text merged,
-/// later ones as `late_system`; a template that needs a user query gains one
-/// user turn after a trailing tool run. Upstream: `normalize`
-/// (messages.zig:25).
+/// `normalize_messages`: leading system and developer text merged, later ones
+/// as `late_system`; a template that needs a user query gains one user turn
+/// after a trailing tool run. Upstream: `normalize` (messages.zig:25).
 pub fn normalize(
     messages: Option<&Value>,
     late_system: &str,
     needs_user_after_tool: bool,
+) -> Result<Vec<Value>, String> {
+    normalize_with(
+        messages,
+        late_system,
+        needs_user_after_tool,
+        Media::default(),
+    )
+}
+
+/// `normalizeWith`: `normalize`, keeping image parts (user and tool messages)
+/// when `media.images` is set. Port of `zig/src/server/messages.zig:91`.
+pub fn normalize_with(
+    messages: Option<&Value>,
+    late_system: &str,
+    needs_user_after_tool: bool,
+    media: Media<'_>,
 ) -> Result<Vec<Value>, String> {
     let Some(Value::Array(list)) = messages else {
         return Err("messages must be a non-empty list".into());
@@ -90,30 +153,66 @@ pub fn normalize(
                     .into(),
             );
         }
+        let r = role.and_then(Value::as_str).unwrap_or("");
         let content = object.get("content");
         let mut item: Value = message.clone();
         match content {
             Some(Value::Array(parts)) => {
                 let mut text = String::new();
+                let mut kept: Vec<Value> = Vec::new();
+                let mut has_image = false;
+                let tool = r == "tool";
                 for part in parts {
-                    let typed = part
+                    let kind = part
                         .as_object()
-                        .map(|o| {
-                            o.get("type").and_then(Value::as_str) == Some("text")
-                        })
-                        .unwrap_or(false);
+                        .and_then(|o| o.get("type"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if media.images && (kind == "image_url" || kind == media.image_type) {
+                        if r != "user" && r != "tool" {
+                            return Err(
+                                "image parts are accepted in user and tool messages only".into(),
+                            );
+                        }
+                        let img = image_part(part, media.image_type)?;
+                        // one image per named part, the same limit normalizes before prepare
+                        if kept.iter().filter(|p| {
+                            p.get("type").and_then(Value::as_str) == Some(media.image_type)
+                        }).count() as u32 >= media.max_images
+                        {
+                            return Err(format!(
+                                "a request may hold at most {} images",
+                                media.max_images
+                            ));
+                        }
+                        kept.push(img);
+                        has_image = true;
+                        continue;
+                    }
+                    if media.images && (kind == "file" || kind == "input_file") {
+                        return Err(crate::pdf::OFF_MESSAGE.into());
+                    }
+                    let typed = kind == "text";
                     if !typed || has_media(part) {
-                        return Err(
-                            "this server accepts text parts only; image, audio and video inputs are unsupported"
-                                .into(),
-                        );
+                        return Err(if media.images {
+                            "content parts must be text or image_url; audio and video inputs are unsupported".into()
+                        } else {
+                            "this server accepts text parts only; image, audio and video inputs are unsupported".into()
+                        });
                     }
                     let Some(Value::String(t)) = part.get("text") else {
                         return Err("a text content part must contain a text string".into());
                     };
                     text.push_str(t);
+                    if media.images || tool {
+                        kept.push(json!({"type": "text", "text": t}));
+                    }
                 }
-                item = with_field(object, "content", Value::String(text));
+                item = if has_image {
+                    with_field(object, "content", Value::Array(kept))
+                } else {
+                    with_field(object, "content", Value::String(text))
+                };
             }
             None => {
                 item = with_field(object, "content", Value::String(String::new()));
@@ -126,7 +225,6 @@ pub fn normalize(
                 return Err("message content must be text or an array of text parts".into());
             }
         }
-        let r = role.and_then(Value::as_str).unwrap_or("");
         if r == "system" || r == "developer" {
             if out.is_empty() {
                 instructions.push(item.as_object().unwrap().clone());
@@ -183,6 +281,33 @@ pub fn normalize(
         }
     }
     Ok(out)
+}
+
+/// `isTitleRequest` (messages.zig:305): a tool-less request whose first system
+/// message says "title" and whose messages hold fewer than 4096 code points.
+pub fn is_title_request(messages: &[Value], has_tools: bool) -> bool {
+    if has_tools || messages.is_empty() {
+        return false;
+    }
+    let first = &messages[0];
+    let role = first.get("role").and_then(Value::as_str);
+    if role != Some("system") {
+        return false;
+    }
+    let mut size = 0usize;
+    for m in messages {
+        match m.get("content") {
+            Some(Value::String(s)) => size += s.chars().count(),
+            _ => size += 4096,
+        }
+    }
+    if size >= 4096 {
+        return false;
+    }
+    first
+        .get("content")
+        .and_then(Value::as_str)
+        .is_some_and(|t| t.to_ascii_lowercase().contains("title"))
 }
 
 /// `_normalize_tool_call_arguments`: call arguments as objects for templates;

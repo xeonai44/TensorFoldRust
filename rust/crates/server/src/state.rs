@@ -11,6 +11,10 @@ use crate::Config;
 use std::sync::Arc;
 use tensorfold_engine::{Engine, Info};
 
+/// The outbound HTTP fetcher seam: url to bytes; the error text is the
+/// refusal shown to the client.
+pub type Fetcher = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
+
 /// The model text a request's messages pass through: the tokenizer, the chat
 /// template and the stop tokens (upstream's `model_text.zig` Text).
 pub struct Text {
@@ -190,6 +194,13 @@ pub struct AppState {
     /// (upstream `server.zig:123 snapshot_checked`).
     #[cfg(target_os = "macos")]
     pub snapshot_checked: std::sync::atomic::AtomicBool,
+    /// The server's outbound fetcher seam for --vision-urls / Cortheon's web
+    /// tools. None: no network stack attached (the port's axum server has no
+    /// TLS client dependency; tests inject a stand-in closure).
+    pub fetcher: Option<Fetcher>,
+    /// Cortheon's web reader state when --cortheon is on (upstream
+    /// server.zig:124 `srv.cortheon`).
+    pub cortheon: Option<Arc<crate::cortheon::cortheon::State>>,
 }
 
 impl AppState {
@@ -206,6 +217,15 @@ impl AppState {
         let engineless_problem = "the native engine has no backend for this checkpoint yet; the Python engine 0.6.6 may serve them: python -m pip install git+https://github.com/ashhart/TensorFold.git@v0.6.6".to_string();
         let video_jobs = crate::video_jobs::Manager::new(config.video_jobs_limits);
         let slide_graph = crate::slide_graph::Graph::init(config.slide_graph.clone());
+        // upstream server.zig:156: --cortheon builds its State over the live web
+        let cortheon = if config.cortheon {
+            Some(Arc::new(crate::cortheon::cortheon::State::live(
+                "TensorFold-Cortheon (+https://github.com/ashhart/TensorFold)",
+                config.cortheon_search_key.clone(),
+            )))
+        } else {
+            None
+        };
         // A crash's temporaries beside the note and the graph (server.zig:143).
         crate::stale_temps::discard(&config);
         AppState {
@@ -231,6 +251,8 @@ impl AppState {
             inflight: crate::slide_inflight::Worker::default(),
             #[cfg(target_os = "macos")]
             snapshot_checked: std::sync::atomic::AtomicBool::new(false),
+            fetcher: None,
+            cortheon,
         }
     }
 
@@ -251,6 +273,55 @@ impl AppState {
             return;
         }
         self.inflight.start(Arc::downgrade(self));
+    }
+
+    /// Attach the outbound HTTP fetcher seam.
+    pub fn with_fetcher(
+        mut self,
+        fetcher: Fetcher,
+    ) -> AppState {
+        self.fetcher = Some(fetcher);
+        self
+    }
+
+    /// Attach Cortheon's state (--cortheon).
+    pub fn with_cortheon(
+        mut self,
+        cortheon: Arc<crate::cortheon::cortheon::State>,
+    ) -> AppState {
+        self.cortheon = Some(cortheon);
+        self
+    }
+
+    /// The media parts this server's engine accepts (messages.zig `Media.of`).
+    pub fn media(&self) -> crate::messages::Media<'static> {
+        match self.engine_info.as_ref().and_then(|i| i.vision.as_ref()) {
+            Some(v) => crate::messages::Media {
+                images: true,
+                image_type: if v.part_type() == "image_url" {
+                    "image_url"
+                } else {
+                    "image"
+                },
+                max_images: v.max_images(),
+            },
+            None => crate::messages::Media::default(),
+        }
+    }
+
+    /// Fetch one URL through the attached fetcher seam; a configured server
+    /// without one reports the network request failed (the port has no TLS
+    /// client stack), and an off server reports the --vision-urls refusal.
+    pub fn fetch_url(&self, url: &str) -> Result<Vec<u8>, String> {
+        match &self.fetcher {
+            Some(f) => f(url),
+            None => Err(format!("the network request failed for {url}")),
+        }
+    }
+
+    /// Whether the server offers the URL fetch seam at all.
+    pub fn fetches_urls(&self) -> bool {
+        self.config.vision_urls
     }
 
     /// Attach the Folded Memory engine-thread operations.

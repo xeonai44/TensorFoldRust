@@ -2,8 +2,10 @@
 //! network, read as text and filtered.
 //!
 //! Port of `zig/src/server/cortheon/live.zig` (250 lines): the pure filter
-//! and response reader (`filtered`, `read`) are ported; the HTTP/TLS
-//! `Live.find`/`fetch` client is a port gap (no network stack in this crate).
+//! and response reader (`filtered`, `read`) and `Live`'s search/page reads
+//! over the injected `web::Client` transport are ported. The live TCP/TLS
+//! transport itself is a port gap (no TLS client dependency in the server
+//! crate); a test or host attaches one through `web::Client::with_transport`.
 
 use super::budget::Budget;
 use super::html;
@@ -140,6 +142,148 @@ pub fn read(
         truncated,
         links,
     })
+}
+
+fn map_web_error(e: web::Error) -> tools::WebError {
+    match e {
+        web::Error::BadUrl => tools::WebError::BadUrl,
+        web::Error::NotPublic => tools::WebError::NotPublic,
+        web::Error::Redirects => tools::WebError::Redirects,
+        web::Error::Timeout => tools::WebError::Timeout,
+        web::Error::Carries => tools::WebError::Carries,
+        web::Error::Ipv6Only => tools::WebError::Ipv6Only,
+        web::Error::Network | web::Error::OutOfMemory => tools::WebError::Other,
+    }
+}
+
+/// The live web behind Cortheon's tools: searches and page reads over the
+/// injected web client.
+///
+/// Upstream: `live.zig:11  pub const Live`.
+pub struct Live {
+    pub client: web::Client,
+    pub brave_key: Option<String>,
+}
+
+impl Live {
+    /// Upstream: `live.zig:15  pub fn init`.
+    pub fn new(user_agent: &str, brave_key: Option<String>) -> Live {
+        Live {
+            client: web::Client::init(user_agent),
+            brave_key,
+        }
+    }
+
+    /// Upstream: `live.zig:24  pub fn engine`.
+    pub fn engine(&self) -> &'static str {
+        if self.brave_key.is_some() {
+            "Brave Search"
+        } else {
+            "DuckDuckGo"
+        }
+    }
+
+    /// Upstream: `live.zig:36  fn find`.
+    pub fn find(&self, query: &[u8], limit: usize) -> Result<tools::Found, tools::WebError> {
+        let limits = web::Limits {
+            max_bytes: 1 << 20,
+            timeout_ms: 10_000,
+            redirects: 5,
+        };
+        if let Some(key) = &self.brave_key {
+            let headers = vec![
+                ("Accept".to_string(), "application/json".to_string()),
+                ("X-Subscription-Token".to_string(), key.clone()),
+            ];
+            let url = String::from_utf8_lossy(&search::brave_url(query, limit)).into_owned();
+            let r = self
+                .client
+                .get(&url, &headers, limits)
+                .map_err(map_web_error)?;
+            if matches!(r.status, 401 | 403 | 429) {
+                return Err(tools::WebError::Blocked);
+            }
+            let results = search::parse_brave(&r.body, limit);
+            return Ok(tools::Found {
+                engine: self.engine().as_bytes().to_vec(),
+                results,
+                removed: 0,
+            });
+        }
+        let headers = vec![
+            ("Accept".to_string(), "text/html".to_string()),
+            ("Accept-Language".to_string(), "en".to_string()),
+        ];
+        let html_url =
+            String::from_utf8_lossy(&search::duckduckgo_url(query)).into_owned();
+        if let Ok(r) = self.client.get(&html_url, &headers, limits) {
+            let results = search::parse_duckduckgo(&r.body, limit);
+            if !results.is_empty() {
+                return Ok(tools::Found {
+                    engine: self.engine().as_bytes().to_vec(),
+                    results,
+                    removed: 0,
+                });
+            }
+        }
+        let lite_url =
+            String::from_utf8_lossy(&search::duckduckgo_lite_url(query)).into_owned();
+        let lite = self
+            .client
+            .get(&lite_url, &headers, limits)
+            .map_err(map_web_error)?;
+        let results = search::parse_duckduckgo_lite(&lite.body, limit);
+        if results.is_empty() && lite.status != 200 {
+            return Err(tools::WebError::Blocked);
+        }
+        Ok(tools::Found {
+            engine: self.engine().as_bytes().to_vec(),
+            results,
+            removed: 0,
+        })
+    }
+
+    /// Upstream: `live.zig:56  fn fetchFn`.
+    pub fn fetch_page(
+        &self,
+        url: &[u8],
+        max_chars: usize,
+        focus: &[u8],
+    ) -> Result<tools::Page, tools::WebError> {
+        let text = String::from_utf8_lossy(url);
+        web::plain_url(&text, Some(web::MAX_QUERY)).map_err(map_web_error)?;
+        let target = tools::raw_github(&text);
+        let headers = vec![
+            (
+                "Accept".to_string(),
+                "text/html,application/xhtml+xml,text/plain,text/markdown,application/json"
+                    .to_string(),
+            ),
+            ("Accept-Language".to_string(), "en".to_string()),
+        ];
+        let r = self
+            .client
+            .get(&target, &headers, web::Limits::default())
+            .map_err(map_web_error)?;
+        let mut budget = Budget::init(PARSE_MS);
+        read(&r, max_chars, focus, Some(&mut budget))
+            .map_err(|_| tools::WebError::Unsupported)
+    }
+}
+
+impl tools::Web for Live {
+    fn search(&self, query: &[u8], limit: usize) -> Result<tools::Found, tools::WebError> {
+        self.find(query, limit).map(filtered)
+    }
+
+    fn fetch(
+        &self,
+        url: &[u8],
+        max_chars: usize,
+        focus: &[u8],
+    ) -> Result<tools::Page, tools::WebError> {
+        self.fetch_page(url, max_chars, focus)
+    }
 }
 
 fn find_ignore_case(hay: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
@@ -315,5 +459,51 @@ mod tests {
         let mut budget = Budget::init(1); // no machine parses 2 MiB in a millisecond
         let stopped = read(&resp, 6000, b"std.Io", Some(&mut budget)).unwrap();
         assert!(stopped.truncated && budget.spent);
+    }
+
+    #[test]
+    fn port_added_live_search_and_fetch_use_the_injected_transport() {
+        struct Fake;
+        impl web::Transport for Fake {
+            fn hop(
+                &self,
+                url: &str,
+                _headers: &[(String, String)],
+                _limits: web::Limits,
+            ) -> Result<web::Step, web::Error> {
+                let body = if url.contains("duckduckgo") {
+                    "<div class=\"result results_links web-result\"><h2><a class=\"result__a\" href=\"https://ziglang.org/\">Zig 0.17.0 release notes</a></h2><a class=\"result__snippet\" href=\"https://ziglang.org/\">The new std.Io interface.</a></div>".as_bytes().to_vec()
+                } else {
+                    b"<title>Docs</title><p>Zig 0.17 adds std.Io.</p>".to_vec()
+                };
+                Ok(web::Step {
+                    response: Some(web::Response {
+                        url: url.to_string(),
+                        status: 200,
+                        content_type: "text/html".into(),
+                        body,
+                        truncated: false,
+                    }),
+                    redirect: None,
+                })
+            }
+        }
+        let live = Live {
+            client: web::Client::with_transport("fixture", std::sync::Arc::new(Fake)),
+            brave_key: None,
+        };
+        let found = live.find(b"zig docs", 3).unwrap();
+        assert_eq!(found.engine, b"DuckDuckGo");
+        assert_eq!(found.results.len(), 1);
+        assert_eq!(found.results[0].title, b"Zig 0.17.0 release notes");
+        let page = live.fetch_page(b"https://a.org/docs", 1000, b"").unwrap();
+        assert_eq!(page.title, b"Docs");
+        assert!(String::from_utf8_lossy(&page.text).contains("std.Io"));
+        let mut long = "https://a.org/?q=".to_string();
+        long.push_str(&"x".repeat(web::MAX_QUERY + 1));
+        assert_eq!(
+            live.fetch_page(long.as_bytes(), 1000, b""),
+            Err(tools::WebError::Carries)
+        );
     }
 }

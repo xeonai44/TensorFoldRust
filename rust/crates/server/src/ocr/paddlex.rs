@@ -122,6 +122,16 @@ fn bad<T>(fault: &mut Fault, message: impl Into<String>) -> Result<T, StepError>
 ///
 /// Upstream: `paddlex.zig:120  pub fn decode`.
 pub fn decode(body: Value, facts: Facts, fault: &mut Fault) -> Result<Request, StepError> {
+    decode_with(body, facts, None, fault)
+}
+
+/// `decode` with the server's URL fetch seam (port-added, for the HTTP route).
+pub fn decode_with(
+    body: Value,
+    facts: Facts,
+    fetch: Option<crate::images::Fetch<'_>>,
+    fault: &mut Fault,
+) -> Result<Request, StepError> {
     let Some(obj) = body.as_object() else {
         return schema(
             fault,
@@ -220,7 +230,7 @@ pub fn decode(body: Value, facts: Facts, fault: &mut Fault) -> Result<Request, S
             .unwrap_or(true),
     };
     let raw = file.and_then(Value::as_str).unwrap_or("");
-    let bytes = file_bytes(fault, raw, facts)?;
+    let bytes = file_bytes(fault, raw, facts, fetch)?;
     // the image signature first: a PNG may hold "%PDF-" in an early text
     // chunk
     let is_image = matches!(
@@ -529,7 +539,12 @@ fn float_text(s: &[u8]) -> Option<f64> {
 /// fetched when --vision-urls is on.
 ///
 /// Upstream: `paddlex.zig:271  fn fileBytes`.
-fn file_bytes(fault: &mut Fault, raw: &str, facts: Facts) -> Result<Vec<u8>, StepError> {
+fn file_bytes(
+    fault: &mut Fault,
+    raw: &str,
+    facts: Facts,
+    fetch: Option<crate::images::Fetch<'_>>,
+) -> Result<Vec<u8>, StepError> {
     let text = trim_ascii(raw);
     if starts_ignore_case(text, "data:") {
         return match images::data_bytes_of(
@@ -542,9 +557,13 @@ fn file_bytes(fault: &mut Fault, raw: &str, facts: Facts) -> Result<Vec<u8>, Ste
         };
     }
     if starts_ignore_case(text, "http://") || starts_ignore_case(text, "https://") {
-        let fetcher = |url: &str| Err::<Vec<u8>, String>(format!("the network request failed for {url}"));
+        let fail = |url: &str| Err::<Vec<u8>, String>(format!("the network request failed for {url}"));
+        let fetcher: crate::images::Fetch<'_> = match fetch {
+            Some(f) => f,
+            None => &fail,
+        };
         let got = if facts.fetch {
-            fetch::https(Some(&fetcher), text, facts.pdf)
+            fetch::https(Some(fetcher), text, facts.pdf)
         } else {
             fetch::https(None, text, facts.pdf)
         };
