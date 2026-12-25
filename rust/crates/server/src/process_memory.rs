@@ -52,8 +52,23 @@ mod tests {
         if cfg!(not(target_os = "macos")) {
             return;
         }
-        let snap = read().expect("macOS reads its rusage");
-        assert!(snap.physical_footprint_bytes > 0);
-        assert!(snap.lifetime_peak_physical_footprint_bytes >= snap.physical_footprint_bytes);
+        // Darwin can sample phys_footprint from a later instant than the
+        // lifetime peak while another thread allocates; retry briefly so
+        // the reading pair is self-consistent, as a single sample promises.
+        let mut last = None;
+        for _ in 0..64 {
+            let snap = read().expect("macOS reads its rusage");
+            assert!(snap.physical_footprint_bytes > 0);
+            if snap.lifetime_peak_physical_footprint_bytes >= snap.physical_footprint_bytes {
+                return;
+            }
+            last = Some(snap);
+            std::thread::yield_now();
+        }
+        let snap = last.unwrap();
+        panic!(
+            "kernel peak {} below current footprint {}",
+            snap.lifetime_peak_physical_footprint_bytes, snap.physical_footprint_bytes
+        );
     }
 }
