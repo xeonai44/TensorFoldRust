@@ -146,6 +146,8 @@ pub struct Reuse<'a> {
     /// Ascending: the pass cuts a chunk at each and calls `hook` there.
     pub marks: &'a [u32],
     pub hook: Option<MarkHook<'a>>,
+    /// prompt-cache request generation shared by prompt and reply-end keeps
+    pub generation: u64,
 }
 
 /// Drafts the backend holds for the stream's next round; a tree keeps its tokens
@@ -205,6 +207,17 @@ pub struct Spec<'a> {
     /// Where prefill chunks start after 0 (Python's PrefillPlan); empty: the
     /// backend's step.
     pub chunks: &'a [u32],
+    /// Where each templated message begins (api.Request.message_starts); not a cut.
+    pub message_starts: &'a [u32],
+    /// Prompt prefix lengths a backend may keep for a later turn: the rendered history.
+    pub history_len: u32,
+    /// Shared system blocks kept after the history.
+    pub shared_prefixes: &'a [u32],
+    /// Prompt rows an earlier reply decoded (Request.decode_spans).
+    pub decode_spans: &'a [[u32; 2]],
+    /// The effective prompt cache key when it differs from the prompt.
+    pub key: &'a [u32],
+    pub cache_salt: Option<u64>,
     pub reuse: Reuse<'a>,
     /// The target's log probabilities for each committed token, with this many best
     /// tokens.
@@ -240,6 +253,12 @@ impl Spec<'_> {
             think_open: None,
             loop_guard: false,
             chunks: &[],
+            message_starts: &[],
+            history_len: 0,
+            shared_prefixes: &[],
+            decode_spans: &[],
+            key: &[],
+            cache_salt: None,
             reuse: Reuse::default(),
             logprobs: None,
             grammar: None,
@@ -278,10 +297,16 @@ pub struct Stream<'a> {
     /// (stream.zig:183).
     long_loop: crate::long_loop::Index,
     pub chunks: &'a [u32],
+    pub message_starts: &'a [u32],
+    pub history_len: u32,
+    pub shared_prefixes: &'a [u32],
     pub logprobs: Option<u8>,
     /// With `logprobs`: one row a token of emitted(), in order.
     pub rows: Vec<LogprobRow>,
     pub reuse: Reuse<'a>,
+    pub decode_spans: &'a [[u32; 2]],
+    pub key: &'a [u32],
+    pub cache_salt: Option<u64>,
     /// Prompt tokens the backend restored from `reuse` (its prompt pass started
     /// there).
     pub cached: u32,
@@ -416,9 +441,15 @@ impl<'a> Stream<'a> {
             loop_period: None,
             long_loop: crate::long_loop::Index::default(),
             chunks: spec.chunks,
+            message_starts: spec.message_starts,
+            history_len: spec.history_len,
+            shared_prefixes: spec.shared_prefixes,
             logprobs: spec.logprobs,
             rows: Vec::new(),
             reuse: spec.reuse,
+            decode_spans: spec.decode_spans,
+            key: spec.key,
+            cache_salt: spec.cache_salt,
             cached: 0,
             reuse_failed: false,
             context,

@@ -613,12 +613,66 @@ impl<F: Snapshots> Store<F> {
     }
 
     /// Set or clear the reservation guard (the admission lookup scopes it).
-    #[cfg(test)]
-    pub(crate) fn set_reservation_guard(
+    pub fn set_reservation_guard(
         &mut self,
         guard: Option<crate::prompt_cache_reserve::Guard>,
     ) {
         self.reservation_guard = guard;
+    }
+
+    /// The family's bytes for one state at `at` (upstream's `family.vtable.bytes`).
+    pub fn bytes(&self, at: u32) -> u64 {
+        self.family.bytes(at)
+    }
+
+    /// The budget, mutable for the host's dynamic cache sizing.
+    pub fn set_budget(&mut self, budget: u64) {
+        self.budget = budget;
+    }
+
+    /// The most states kept, mutable for the host's snapshot-slot cap.
+    pub fn set_most(&mut self, most: usize) {
+        self.most = most;
+    }
+
+    /// States kept at most.
+    pub fn most(&self) -> usize {
+        self.most
+    }
+
+    /// Whether a new state may evict only its own conversation's states.
+    pub fn keep_others(&self) -> bool {
+        self.keep_others
+    }
+
+    /// Turn the keep-others rule on or off.
+    pub fn set_keep_others(&mut self, on: bool) {
+        self.keep_others = on;
+    }
+
+    /// Whether lookups plan no marks and keeps refuse under memory pressure.
+    pub fn hold(&self) -> bool {
+        self.hold
+    }
+
+    /// Set the memory-pressure hold flag (upstream `store.hold`).
+    pub fn set_hold(&mut self, hold: bool) {
+        self.hold = hold;
+    }
+
+    /// The store's clock (upstream `store.clock`).
+    pub fn clock(&self) -> u64 {
+        self.clock
+    }
+
+    /// The request generation shared by prompt and reply-end keeps.
+    pub fn request_gen(&self) -> u64 {
+        self.request_gen
+    }
+
+    /// Set the shared request generation.
+    pub fn set_request_gen(&mut self, generation: u64) {
+        self.request_gen = generation;
     }
 
     /// Whether a reservation guard is active.
@@ -631,12 +685,6 @@ impl<F: Snapshots> Store<F> {
         self.reservation_guard.as_ref()
     }
 
-    /// Turn the keep-others rule on or off (the hidden test setter; the
-    /// host wiring follows upstream's `others.fromEnv`).
-    #[cfg(test)]
-    pub(crate) fn set_keep_others(&mut self, on: bool) {
-        self.keep_others = on;
-    }
 
     /// Simulate an allocation failure that left the extension links
     /// incomplete (upstream's `links_lost` fault walk).

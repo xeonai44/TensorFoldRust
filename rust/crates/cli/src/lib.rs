@@ -41,3 +41,10 @@ pub mod rm_remove;
 pub mod xpu_main;
 pub mod info_hexagon;
 pub mod info_qwen4;
+
+pub mod hip_families;
+pub mod hip_drafter;
+pub mod cuda_options;
+pub mod cuda_families;
+pub mod llama_config;
+pub mod llama_host;
