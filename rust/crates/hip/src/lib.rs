@@ -2,5 +2,12 @@
 
 pub mod agree;
 pub mod args;
+pub mod attention_aotriton;
+pub mod blas;
+pub mod blas_fixed;
 pub mod caps;
 pub mod code_object;
+pub mod convolution;
+pub mod graph_cache;
+pub mod launches;
+pub mod policy;
