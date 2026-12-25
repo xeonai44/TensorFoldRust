@@ -60,6 +60,47 @@ pub fn cache_bytes(c: &Config, capacity: usize) -> usize {
     c.vocab * 2 + c.layers * slots(capacity) * kv_bytes(c)
 }
 
+/// The pure piece of a cache the snapshot planner reads: its buffer offsets,
+/// slot count and layer count (upstream `Cache` keys/values, state.zig:37).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CacheShape {
+    pub layers: usize,
+    pub kv_width: usize,
+    pub capacity: usize,
+    pub layer_at: [usize; 128],
+}
+
+impl CacheShape {
+    #[must_use]
+    pub fn new(c: &Config, capacity: usize) -> CacheShape {
+        let mut layer_at = [0usize; 128];
+        let mut kv = 0usize;
+        for (i, at) in layer_at.iter_mut().enumerate().take(c.layers) {
+            *at = kv;
+            kv += 2 * slots(capacity) * c.kv_width() * 2;
+            let _ = i;
+        }
+        CacheShape {
+            layers: c.layers,
+            kv_width: c.kv_width(),
+            capacity,
+            layer_at,
+        }
+    }
+
+    /// Upstream: `state.zig:66  Cache.keys`.
+    #[must_use]
+    pub fn keys(&self, l: usize) -> usize {
+        self.layer_at[l]
+    }
+
+    /// Upstream: `state.zig:70  Cache.values`.
+    #[must_use]
+    pub fn values(&self, l: usize) -> usize {
+        self.layer_at[l] + slots(self.capacity) * self.kv_width * 2
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

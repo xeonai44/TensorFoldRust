@@ -58,6 +58,14 @@ members = [
     "crates/dots_mocr",
     "crates/spark25",
     "crates/step5",
+    "crates/liquid",
+    "crates/glm_dsa",
+    "crates/flint",
+    "crates/qwen_shared",
+    "crates/lfm2_moe",
+    "crates/muse_spark",
+    "crates/ricursive",
+    "crates/kolibri1",
 ]
 
 [workspace.package]

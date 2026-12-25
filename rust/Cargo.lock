@@ -1992,6 +1992,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-flint"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+]
+
+[[package]]
 name = "tensorfold-gemma4"
 version = "0.1.0-phase0"
 dependencies = [
@@ -2032,6 +2040,14 @@ version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
  "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-glm-dsa"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
 ]
 
 [[package]]
@@ -2107,6 +2123,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-kolibri1"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+ "tensorfold-cuda",
+]
+
+[[package]]
 name = "tensorfold-lanes"
 version = "0.1.0-phase0"
 dependencies = [
@@ -2125,8 +2150,17 @@ name = "tensorfold-lfm2"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "sha2",
  "tensorfold-core",
  "tensorfold-safetensors",
+ "tokenizers",
+]
+
+[[package]]
+name = "tensorfold-lfm2-moe"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -2154,6 +2188,10 @@ version = "0.1.0-phase0"
 dependencies = [
  "sha2",
 ]
+
+[[package]]
+name = "tensorfold-liquid"
+version = "0.1.0-phase0"
 
 [[package]]
 name = "tensorfold-living"
@@ -2204,6 +2242,15 @@ dependencies = [
  "serde_json",
  "sha2",
  "tensorfold-core",
+]
+
+[[package]]
+name = "tensorfold-muse-spark"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+ "tensorfold-cuda",
 ]
 
 [[package]]
@@ -2274,6 +2321,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-qwen-shared"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+]
+
+[[package]]
 name = "tensorfold-qwen27"
 version = "0.1.0-phase0"
 dependencies = [
@@ -2335,6 +2391,13 @@ dependencies = [
  "serde_json",
  "tensorfold-core",
  "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-ricursive"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

@@ -1,0 +1,12 @@
+[package]
+name = "tensorfold-muse-spark"
+description = "Muse Spark host side: config admission, TP rank cuts, DFlash2 drafter config, kept prompt-state pins, round planning, prompt chunks, plan-link hello and host pack math (port of zig/src/families/muse_spark)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+tensorfold-cuda = { path = "../cuda" }
+serde_json.workspace = true

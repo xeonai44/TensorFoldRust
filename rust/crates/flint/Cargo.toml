@@ -1,0 +1,11 @@
+[package]
+name = "tensorfold-flint"
+description = "Flint host side: config admission, cache and scratch layout, snapshot state pieces, load budget and affine shape checks (port of zig/src/families/flint)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+serde_json.workspace = true
