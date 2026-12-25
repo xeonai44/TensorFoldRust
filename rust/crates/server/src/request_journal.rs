@@ -111,6 +111,7 @@ pub fn why(e: JournalError) -> &'static str {
 /// One request journal: the lock, the current file, the recovery quarantine map.
 ///
 /// Upstream: `Journal` (request_journal.zig:58).
+#[derive(Debug)]
 pub struct Journal {
     pub path: String,
     lock: Option<File>,

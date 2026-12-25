@@ -19,13 +19,17 @@ use std::path::PathBuf;
 #[derive(Args, Debug)]
 pub struct ServeFlags {
     /// Listen address, default 127.0.0.1.
-    #[arg(long, default_value = "127.0.0.1")]
+    #[arg(long, default_value = "127.0.0.1", overrides_with = "host")]
     pub host: String,
     /// Listen port, default 8080.
-    #[arg(long, default_value_t = 8080)]
+    #[arg(long, default_value_t = 8080, overrides_with = "port")]
     pub port: u16,
+    /// A TOML config file whose flags come before the command line's;
+    /// expanded before clap parses these flags.
+    #[arg(long, hide = true)]
+    pub config: Option<PathBuf>,
     /// Model ID advertised to clients.
-    #[arg(long)]
+    #[arg(long, overrides_with = "name")]
     pub name: Option<String>,
     /// Another accepted model ID; repeat for multiple aliases.
     #[arg(long = "alias")]
@@ -34,14 +38,14 @@ pub struct ServeFlags {
     #[arg(long = "api-key")]
     pub api_keys: Vec<String>,
     /// Read keys from a restricted-permission file.
-    #[arg(long)]
+    #[arg(long, overrides_with = "api_key_file")]
     pub api_key_file: Option<PathBuf>,
     /// Allow /metrics without a key when API authentication is enabled.
     #[arg(long)]
     pub metrics_open: bool,
     /// Bound prompt plus reply tokens; the model's window and memory checks still
     /// apply.
-    #[arg(long)]
+    #[arg(long, overrides_with = "context")]
     pub context: Option<i64>,
     /// The GPU ordinal to serve from (the CUDA build's own).
     #[cfg(target_os = "linux")]
@@ -52,16 +56,16 @@ pub struct ServeFlags {
     #[arg(long)]
     pub segments: Option<u32>,
     /// Default reply limit; requests can override it.
-    #[arg(long, default_value_t = 4096)]
+    #[arg(long, default_value_t = 4096, overrides_with = "max_tokens")]
     pub max_tokens: i64,
     /// Sampling temperature; zero requests greedy decoding.
-    #[arg(long)]
+    #[arg(long, overrides_with = "temperature")]
     pub temperature: Option<f64>,
-    #[arg(long)]
+    #[arg(long, overrides_with = "top_p")]
     pub top_p: Option<f64>,
-    #[arg(long)]
+    #[arg(long, overrides_with = "top_k")]
     pub top_k: Option<u32>,
-    #[arg(long)]
+    #[arg(long, overrides_with = "min_p")]
     pub min_p: Option<f64>,
     /// Choose whether the chat template opens a reasoning block (the default on).
     #[arg(long, conflicts_with = "no_thinking")]
@@ -69,10 +73,10 @@ pub struct ServeFlags {
     #[arg(long = "no-thinking")]
     pub no_thinking: bool,
     /// Default template effort: low, medium, high or xhigh.
-    #[arg(long, value_parser = ["low", "medium", "high", "xhigh"])]
+    #[arg(long, value_parser = ["low", "medium", "high", "xhigh"], overrides_with = "reasoning_effort")]
     pub reasoning_effort: Option<String>,
     /// Limit reasoning tokens where the engine supports closing the reasoning block.
-    #[arg(long, default_value_t = 0)]
+    #[arg(long, default_value_t = 0, overrides_with = "thinking_budget")]
     pub thinking_budget: i64,
     /// Close a short repeated reasoning cycle where the engine supports it.
     #[arg(long)]
@@ -81,27 +85,27 @@ pub struct ServeFlags {
     #[arg(long = "no-drafts")]
     pub no_drafts: bool,
     /// Admit up to N requests where the engine shares lanes; `auto` is the default.
-    #[arg(long)]
+    #[arg(long, overrides_with = "parallel")]
     pub parallel: Option<String>,
     /// Enable the local /dashboard page and /stats endpoint.
     #[arg(long)]
     pub dashboard: bool,
     /// Keep the GPU active while idle for this long after a request (seconds).
-    #[arg(long)]
+    #[arg(long, overrides_with = "keep_warm")]
     pub keep_warm: Option<i64>,
     /// Auto-compact near the context window, or past this fraction of it in
     /// (0, 1].
-    #[arg(long = "compact-at")]
+    #[arg(long = "compact-at", overrides_with = "compact_at")]
     pub compact_at: Option<String>,
     /// The recent tail compaction keeps whole (tokens).
-    #[arg(long = "compact-keep")]
+    #[arg(long = "compact-keep", overrides_with = "compact_keep")]
     pub compact_keep: Option<u32>,
     /// The directory the compaction note is stored under.
-    #[arg(long = "compact-memory")]
+    #[arg(long = "compact-memory", overrides_with = "compact_memory")]
     pub compact_memory: Option<std::path::PathBuf>,
     /// Kept prompt states' budget (0: none; unset: what 70% of RAM leaves
     /// past the loaded server).
-    #[arg(long = "prompt-cache-gib")]
+    #[arg(long = "prompt-cache-gib", overrides_with = "prompt_cache_gib")]
     pub prompt_cache_gib: Option<f64>,
     /// A --prompt-cache-gib past the 70% cap is kept, not refused.
     #[arg(long = "prompt-cache-over-cap")]
@@ -111,23 +115,23 @@ pub struct ServeFlags {
     #[arg(long)]
     pub slide: bool,
     /// The Sliding Weights fact graph's file (None: memory only).
-    #[arg(long = "slide-graph")]
+    #[arg(long = "slide-graph", overrides_with = "slide_graph")]
     pub slide_graph: Option<std::path::PathBuf>,
     /// A DFlash2 drafter checkpoint for the Qwen3.8-27B-class host.
-    #[arg(long)]
+    #[arg(long, overrides_with = "drafter")]
     pub drafter: Option<std::path::PathBuf>,
     /// The drafter's weights: 0 (bf16 reference) or 4 (the prepared q4).
-    #[arg(long = "drafter-bits", default_value_t = 0)]
+    #[arg(long = "drafter-bits", default_value_t = 0, overrides_with = "drafter_bits")]
     pub drafter_bits: u8,
     /// Keep shared prompt states on disk under --learn-dir (upstream's
     /// learned imprint; the nemotron Metal host alone).
     #[arg(long)]
     pub learn: bool,
-    #[arg(long = "learn-dir")]
+    #[arg(long = "learn-dir", overrides_with = "learn_dir")]
     pub learn_dir: Option<std::path::PathBuf>,
-    #[arg(long = "learn-gib", default_value_t = 1.0)]
+    #[arg(long = "learn-gib", default_value_t = 1.0, overrides_with = "learn_gib")]
     pub learn_gib: f64,
-    #[arg(long = "learn-min-free-gib", default_value_t = 2.0)]
+    #[arg(long = "learn-min-free-gib", default_value_t = 2.0, overrides_with = "learn_min_free_gib")]
     pub learn_min_free_gib: f64,
     /// Admitted Host names beside loopback (request_guard).
     #[arg(long = "allowed-host")]
@@ -139,7 +143,7 @@ pub struct ServeFlags {
     #[arg(long = "cors-origin")]
     pub cors_origin: Vec<String>,
     /// Extra reply tokens the engine may spend thinking while the answer keeps max_tokens.
-    #[arg(long = "thinking-reserve", default_value_t = 0)]
+    #[arg(long = "thinking-reserve", default_value_t = 0, overrides_with = "thinking_reserve")]
     pub thinking_reserve: i64,
 }
 
@@ -158,6 +162,25 @@ impl ServeFlags {
 
     fn enable_thinking(&self) -> bool {
         !self.no_thinking
+    }
+}
+
+/// ``serve``'s arguments with ``--config FILE.toml`` replaced by the file's
+/// flags, ahead of the command line's; the usage error's message on refusal.
+///
+/// Upstream: `cli_config.zig:34  pub fn expand` (through `cli.parse`).
+///
+/// # Errors
+/// The usage message for an unreadable, unsafe or invalid config file.
+pub fn expand_config_args(args: &[String]) -> Result<Vec<String>, String> {
+    let mut usage = tensorfold_server::cli_args::Usage::default();
+    match tensorfold_server::cli_config::expand(args, &mut usage) {
+        Ok(expanded) => Ok(expanded.argv),
+        Err(_) => Err(if usage.message.is_empty() {
+            "argument --config: usage error".into()
+        } else {
+            usage.message.clone()
+        }),
     }
 }
 
@@ -290,6 +313,23 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     server_config.default_sampling = default_sampling(flags, &dir);
     if let Ok(log_path) = std::env::var("TENSORFOLD_REQUEST_LOG") {
         server_config.request_log = Some(PathBuf::from(log_path));
+    }
+    server_config.request_log_replies =
+        std::env::var("TENSORFOLD_REQUEST_LOG_REPLIES").is_ok_and(|v| v == "1");
+    #[cfg(unix)]
+    if let Ok(path) = std::env::var("TENSORFOLD_REQUEST_JOURNAL") {
+        match tensorfold_server::request_journal::Journal::open(&path) {
+            Ok(j) => {
+                server_config.journal = Some(std::sync::Arc::new(std::sync::Mutex::new(j)));
+            }
+            Err(e) => {
+                eprintln!(
+                    "tensorfold: TENSORFOLD_REQUEST_JOURNAL {path}: {}",
+                    tensorfold_server::request_journal::why(e)
+                );
+                return 1;
+            }
+        }
     }
 
     // The engine open (serve.zig's engines.open): the family the config
@@ -1459,6 +1499,11 @@ fn serve_metal_nemotron(
                 if let Some(k) = state_for_stop.keepalive.lock().unwrap().as_mut() {
                     k.stop();
                 }
+                // a stop, not a crash: requests still open are not quarantined
+                #[cfg(unix)]
+                if let Some(j) = &state_for_stop.config.journal {
+                    j.lock().unwrap().stopped();
+                }
                 0
             }
             Err(err) => {
@@ -1835,6 +1880,11 @@ fn serve_linux_cuda(
                 if let Some(k) = state_for_stop.keepalive.lock().unwrap().as_mut() {
                     k.stop();
                 }
+                // a stop, not a crash: requests still open are not quarantined
+                #[cfg(unix)]
+                if let Some(j) = &state_for_stop.config.journal {
+                    j.lock().unwrap().stopped();
+                }
                 0
             }
             Err(err) => {
@@ -1855,5 +1905,121 @@ impl tensorfold_server::slide_memory::MemoryOps for HostMemory {
         op: &tensorfold_core::memory_api::MemoryOp<'_>,
     ) -> tensorfold_core::memory_api::MemoryResult {
         self.0.memory_op(op)
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser as _;
+
+    fn temp_file(name: &str, text: &str, mode: u32) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "tf-serve-config-{name}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let path = dir.join("serve.toml");
+        std::fs::write(&path, text).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        path
+    }
+
+    /// Upstream: `cli_config_test.zig:153  test "serve --config: the file's model yields to the command line's, and its flags come first"` (through the serve entry's expansion).
+    #[test]
+    fn serve_config_file_flags_come_first_and_the_command_line_wins() {
+        let path = temp_file(
+            "precedence",
+            "port = 9000\nmax_tokens = 123\nmodel = \"file/model\"\nalias = [\"a\"]\nallowed-host = [\"file.test\"]\n",
+            0o600,
+        );
+        let path_text = path.to_string_lossy().into_owned();
+        let argv: Vec<String> = ["--config", &path_text, "cli/model", "--port", "8081"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let expanded = expand_config_args(&argv).unwrap();
+        let at_model = expanded.iter().position(|s| s == "cli/model").unwrap();
+        let at_port_file = expanded.iter().position(|s| s == "--port=9000").unwrap();
+        let at_port_cli = expanded.iter().position(|s| s == "--port").unwrap();
+        let at_alias = expanded.iter().position(|s| s == "--alias=a").unwrap();
+        let at_host = expanded
+            .iter()
+            .position(|s| s == "--allowed-host=file.test")
+            .unwrap();
+        assert!(at_port_file < at_model);
+        assert!(at_alias < at_port_cli);
+        assert!(at_host < at_model || at_host < at_port_cli);
+        assert!(at_port_cli > at_port_file);
+        assert_eq!(expanded[at_port_cli + 1], "8081");
+        assert!(!expanded.iter().any(|s| s == "file/model"));
+        assert!(!expanded.iter().any(|s| s == "--config" || s == &path_text));
+        // clap itself reads the expanded argv with the command line winning.
+        #[derive(clap::Parser)]
+        struct Wrap {
+            #[arg(hide = true)]
+            model: Option<String>,
+            #[command(flatten)]
+            flags: ServeFlags,
+        }
+        let flags = Wrap::parse_from(
+            std::iter::once("serve".to_string()).chain(expanded.clone()),
+        )
+        .flags;
+        assert_eq!(flags.port, 8081);
+        assert_eq!(flags.max_tokens, 123);
+        assert_eq!(flags.allowed_host, vec!["file.test".to_string()]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Upstream: `cli_config_test.zig:82  test "serve --config: each kind of flag takes its values and refuses the rest by line"` (the refusal and the note).
+    #[test]
+    fn serve_config_bad_or_unsafe_file_is_refused_with_its_message() {
+        let path = temp_file("bad", "port = \"not a number\"\n", 0o600);
+        let path_text = path.to_string_lossy().into_owned();
+        let argv: Vec<String> = ["m", "--config", &path_text]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let err = expand_config_args(&argv).unwrap_err();
+        assert!(err.contains("line 1"), "{err}");
+        assert!(err.contains("--port"), "{err}");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+
+        let shared = temp_file("shared", "port = 1\n", 0o666);
+        let shared_text = shared.to_string_lossy().into_owned();
+        let argv: Vec<String> = ["m", "--config", &shared_text]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let err = expand_config_args(&argv).unwrap_err();
+        assert!(err.contains("can be written by other users"), "{err}");
+        let _ = std::fs::remove_dir_all(shared.parent().unwrap());
+    }
+
+    /// Port-added: with no `--config` the arguments pass through unchanged.
+    #[test]
+    fn serve_args_without_config_pass_through_unchanged() {
+        let argv: Vec<String> = ["m", "--port", "1234", "--dashboard"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(expand_config_args(&argv).unwrap(), argv);
     }
 }

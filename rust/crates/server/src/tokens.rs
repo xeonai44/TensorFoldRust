@@ -33,6 +33,13 @@ pub fn tokenize(state: &AppState, body: &Value) -> Result<Value, Refused> {
         )
         .map_err(Refused::request)?;
         let normalized = crate::messages::tool_arguments(normalized);
+        let normalized = crate::deferred_tools::resolve(
+            &Value::Array(normalized),
+            obj.get("tools"),
+            crate::deferred_tools::native(text.template.source()),
+        )
+        .map_err(Refused::request)?;
+        let normalized = normalized.as_array().cloned().unwrap_or_default();
         let tools = crate::tool_specs::active(obj.get("tools"), obj.get("tool_choice"))
             .map_err(Refused::other)?;
         let levels: Vec<&str> = text.effort_levels.iter().map(String::as_str).collect();

@@ -161,6 +161,7 @@ pub fn normalize_with(
                 let mut text = String::new();
                 let mut kept: Vec<Value> = Vec::new();
                 let mut has_image = false;
+                let mut has_reference = false;
                 let tool = r == "tool";
                 for part in parts {
                     let kind = part
@@ -168,6 +169,19 @@ pub fn normalize_with(
                         .and_then(|o| o.get("type"))
                         .and_then(Value::as_str)
                         .unwrap_or("");
+                    // a tool result loads a deferred tool by reference
+                    // (messages.zig:147 tool_reference)
+                    if tool && kind == "tool_reference" {
+                        let Some(name) = part.get("name").and_then(Value::as_str) else {
+                            return Err("a tool_reference part must name a tool".into());
+                        };
+                        if name.is_empty() {
+                            return Err("a tool_reference part must name a tool".into());
+                        }
+                        kept.push(json!({"type": "tool_reference", "name": name}));
+                        has_reference = true;
+                        continue;
+                    }
                     if media.images && (kind == "image_url" || kind == media.image_type) {
                         if r != "user" && r != "tool" {
                             return Err(
@@ -208,7 +222,7 @@ pub fn normalize_with(
                         kept.push(json!({"type": "text", "text": t}));
                     }
                 }
-                item = if has_image {
+                item = if has_image || has_reference {
                     with_field(object, "content", Value::Array(kept))
                 } else {
                     with_field(object, "content", Value::String(text))
@@ -477,6 +491,38 @@ mod tests {
             json!({"_invalid_arguments": "not json"})
         );
         assert_eq!(calls[2]["function"]["arguments"], json!({"y": 2}));
+    }
+
+    /// Upstream: `deferred_tools_test.zig:75  test "deferred tools: normalization keeps a tool result's references on both passes and refuses one elsewhere"`.
+    #[test]
+    fn deferred_tools_normalization_keeps_a_tool_results_references_on_both_passes_and_refuses_one_elsewhere() {
+        let once_input = json!([
+            {"role": "user", "content": "H"},
+            {"role": "tool", "tool_call_id": "c1", "content": [{"type": "text", "text": "a"}, {"type": "tool_reference", "name": "off", "x": 1}]},
+            {"role": "tool", "tool_call_id": "c2", "content": [{"type": "text", "text": "b"}, {"type": "text", "text": "c"}]}
+        ]);
+        let once = normalize(Some(&once_input), "system", false).unwrap();
+        let want = json!([
+            {"role": "user", "content": "H"},
+            {"role": "tool", "tool_call_id": "c1", "content": [{"type": "text", "text": "a"}, {"type": "tool_reference", "name": "off"}]},
+            {"role": "tool", "tool_call_id": "c2", "content": "bc"}
+        ]);
+        assert_eq!(Value::Array(once.clone()), want);
+        let twice = normalize(Some(&Value::Array(once)), "system", false).unwrap();
+        assert_eq!(Value::Array(twice), want);
+        let nameless = json!([{"role": "tool", "tool_call_id": "c1", "content": [{"type": "tool_reference"}]}]);
+        assert_eq!(
+            normalize(Some(&nameless), "system", false).unwrap_err(),
+            "a tool_reference part must name a tool"
+        );
+        let empty = json!([{"role": "tool", "tool_call_id": "c1", "content": [{"type": "tool_reference", "name": ""}]}]);
+        assert_eq!(
+            normalize(Some(&empty), "system", false).unwrap_err(),
+            "a tool_reference part must name a tool"
+        );
+        // a reference outside a tool result is refused as an unsupported part
+        let elsewhere = json!([{"role": "user", "content": [{"type": "tool_reference", "name": "off"}]}]);
+        assert!(normalize(Some(&elsewhere), "system", false).is_err());
     }
 }
 

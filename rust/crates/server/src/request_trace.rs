@@ -1,16 +1,24 @@
-//! One request's reply capture and reply-log record: the reply's id, status,
-//! text, reasoning, usage, timings and outcome as `request_log` writes them.
+//! One request's journal records and reply capture: its start before any
+//! work, its resolved settings, then its reply in one finish.
 //!
-//! Port of the reply-log wrapper half of `zig/src/server/request_trace.zig`
-//! (324 lines). The request journal wrapper (starts, prepared settings,
-//! base64 replay bytes) remains a documented gap; this module mirrors the
-//! upstream `request_log_replies_test.zig` trace walks that write reply
-//! records.
+//! Port of `zig/src/server/request_trace.zig` (324 lines): the reply-log
+//! wrapper (upstream `request_log_replies_test.zig`'s trace walks) and the
+//! request-journal half (`begin`/`prepared`/`finish`/`refuse`, base64 replay
+//! bytes, crash quarantine) over `request_journal.rs`.
 
 use crate::request_log::{self, Reply};
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 use sha2::{Digest as _, Sha256};
 use std::path::PathBuf;
+#[cfg(unix)]
+use std::sync::{Arc, Mutex};
+
+/// The request journal a trace writes to; a shared handle to the one journal
+/// `serve` opened. `None` keeps every request working as without one.
+///
+/// Upstream: `journal: ?*Journal` in `request_trace.zig:22  Trace`.
+#[cfg(unix)]
+pub type SharedJournal = Arc<Mutex<crate::request_journal::Journal>>;
 
 /// The reply bytes a finish keeps for replay; a longer reply keeps its size,
 /// SHA-256 and token hash.
@@ -58,11 +66,24 @@ pub struct Timed {
 /// Upstream: `request_trace.zig:21  pub const Trace`.
 #[derive(Clone, Debug)]
 pub struct Trace {
+    /// The request journal, when `TENSORFOLD_REQUEST_JOURNAL` is on.
+    ///
+    /// Upstream: `request_trace.zig:22  journal: ?*Journal`.
+    #[cfg(unix)]
+    pub journal: Option<SharedJournal>,
     pub id: String,
     pub status: u16,
     pub stream: bool,
     pub done: bool,
     pub failed: bool,
+    /// Whether [`Trace::begin`] ran (the journal saw the start).
+    ///
+    /// Upstream: `started: bool`.
+    pub started: bool,
+    /// Whether this request's fingerprint is quarantined after crashes.
+    ///
+    /// Upstream: `quarantined: bool`.
+    pub quarantined: bool,
     pub whole: bool,
     pub size: usize,
     pub sha: Sha256,
@@ -87,11 +108,15 @@ impl Trace {
     #[must_use]
     pub fn new(id: &str, reply_log: Option<PathBuf>) -> Trace {
         Trace {
+            #[cfg(unix)]
+            journal: None,
             id: id.to_string(),
             status: 0,
             stream: false,
             done: false,
             failed: false,
+            started: false,
+            quarantined: false,
             whole: true,
             size: 0,
             sha: Sha256::new(),
@@ -111,11 +136,40 @@ impl Trace {
         }
     }
 
+    /// A trace with the request journal attached as well as the reply log.
+    ///
+    /// Upstream: `request_trace.zig:21`'s `Trace` initializer in `openai.runNamed`.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn with_journal(
+        id: &str,
+        reply_log: Option<PathBuf>,
+        journal: Option<SharedJournal>,
+    ) -> Trace {
+        let mut t = Trace::new(id, reply_log);
+        t.journal = journal;
+        t
+    }
+
+    /// The journal is attached on this platform.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn has_journal(&self) -> bool {
+        self.journal.is_some()
+    }
+
+    /// No journal off Unix.
+    #[cfg(not(unix))]
+    #[must_use]
+    pub fn has_journal(&self) -> bool {
+        false
+    }
+
     /// A generation's measures, as the done log line reports them.
     ///
     /// Upstream: `request_trace.zig:43  pub fn timed`.
     pub fn timed(&mut self, r: Timed) {
-        if self.reply_log.is_none() {
+        if !self.has_journal() && self.reply_log.is_none() {
             return;
         }
         let before = self.timing.unwrap_or_default();
@@ -127,6 +181,121 @@ impl Trace {
             cached: before.cached + r.cached_tokens,
             completion: before.completion + r.completion_tokens,
         });
+    }
+
+    /// Writes the start before any work; true when this key's same request is
+    /// quarantined, which the caller refuses.
+    ///
+    /// Upstream: `request_trace.zig:57  pub fn begin`.
+    pub fn begin(&mut self, body: &Value, chat: bool, key: &str) -> bool {
+        #[cfg(unix)]
+        {
+            if self.journal.is_none() {
+                return false;
+            }
+            let fp = crate::request_journal::fingerprint(key, chat, body);
+            self.started = true;
+            {
+                let j = self.journal.as_ref().expect("checked").lock().unwrap();
+                self.quarantined = j.quarantined(fp);
+            }
+            self.start(body, chat, &fp);
+            self.quarantined
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (body, chat, key);
+            false
+        }
+    }
+
+    /// The start record: path, fingerprint, seed and the redacted body, or
+    /// its size when too large for one record.
+    ///
+    /// Upstream: `request_trace.zig:65  fn start`.
+    #[cfg(unix)]
+    fn start(
+        &self,
+        body: &Value,
+        chat: bool,
+        fp: &crate::request_journal::Fingerprint,
+    ) {
+        let Some(journal) = &self.journal else {
+            return;
+        };
+        let mut j = journal.lock().unwrap();
+        let mut o = j.record("start", Some(&self.id));
+        o.insert(
+            "path".into(),
+            json!(if chat {
+                "/v1/chat/completions"
+            } else {
+                "/v1/completions"
+            }),
+        );
+        o.insert("fingerprint".into(), json!(hex_text(fp)));
+        o.insert(
+            "seed".into(),
+            body.get("seed").cloned().unwrap_or(Value::Null),
+        );
+        let redacted = request_log::redact(body);
+        let counted = serde_json::to_string(&redacted)
+            .map(|s| s.len())
+            .unwrap_or(0);
+        // a body too large for one record keeps its size; replay then needs --body
+        if counted + 4096 <= crate::request_journal::RECORD_LIMIT {
+            o.insert("body".into(), redacted);
+        } else {
+            o.insert("body_bytes".into(), json!(counted));
+        }
+        j.append(Value::Object(o));
+    }
+
+    /// The settings the server resolved before the engine saw the request;
+    /// its seed is what a replay needs.
+    ///
+    /// Upstream: `request_trace.zig:83  pub fn prepared`.
+    pub fn prepared(
+        &mut self,
+        request: &tensorfold_engine::Request<'_>,
+        thinking: bool,
+        effort: Option<&str>,
+    ) {
+        #[cfg(unix)]
+        {
+            let Some(journal) = &self.journal else {
+                return;
+            };
+            let mut j = journal.lock().unwrap();
+            let mut o = j.record("prepared", Some(&self.id));
+            if let Some(s) = &request.sampling {
+                o.insert("seed".into(), json!(s.seed));
+                o.insert("temperature".into(), json!(s.temperature));
+                o.insert("top_k".into(), json!(s.top_k));
+                o.insert("top_p".into(), json!(s.top_p));
+                o.insert("min_p".into(), json!(s.min_p));
+            } else {
+                o.insert("seed".into(), Value::Null);
+            }
+            o.insert("max_tokens".into(), json!(request.max_tokens));
+            o.insert("drafts".into(), json!(request.drafts));
+            o.insert("thinking".into(), json!(thinking));
+            o.insert(
+                "reasoning_effort".into(),
+                effort.map_or(Value::Null, |s| json!(s)),
+            );
+            o.insert("prompt_tokens".into(), json!(request.prompt.len()));
+            let sha = crate::tokens::token_sha256(request.prompt);
+            o.insert(
+                "prompt_sha256".into(),
+                json!(std::str::from_utf8(&sha).unwrap_or_default()),
+            );
+            j.append(Value::Object(o));
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (request, thinking, effort);
+        }
     }
 
     /// The stream opened with status 200.
@@ -172,14 +341,93 @@ impl Trace {
         self.done = true;
     }
 
-    /// The finish: writes the one reply record once the reply has gone.
+    /// The finish: status, outcome and the reply as the chat route produced
+    /// it, written once the reply has gone; the reply record too when on.
     ///
     /// Upstream: `request_trace.zig:96  pub fn finish`.
     pub fn finish(&mut self) {
+        #[cfg(unix)]
+        if let Some(journal) = self.journal.clone() {
+            if self.started {
+                let mut j = journal.lock().unwrap();
+                self.end(&mut j);
+            }
+        }
         if let Some(path) = self.reply_log.clone() {
             if self.status != 0 {
                 self.write_reply(&path);
             }
+        }
+    }
+
+    /// The finish record: status, outcome, reply bytes, SHA-256, token hash,
+    /// timings and the base64 replay bytes while the whole reply is kept.
+    ///
+    /// Upstream: `request_trace.zig:104  fn end`.
+    #[cfg(unix)]
+    fn end(&self, j: &mut crate::request_journal::Journal) {
+        let mut o = j.record("finish", Some(&self.id));
+        o.insert("status".into(), json!(self.status));
+        o.insert("stream".into(), json!(self.stream));
+        let outcome = if self.quarantined {
+            "quarantined"
+        } else if self.failed {
+            "failed"
+        } else if !self.done {
+            "cancelled"
+        } else if self.status >= 400 {
+            "refused"
+        } else {
+            "completed"
+        };
+        o.insert("outcome".into(), json!(outcome));
+        o.insert("reply_bytes".into(), json!(self.size));
+        let sha = self.sha.clone().finalize();
+        o.insert("reply_sha256".into(), json!(hex_bytes(&sha)));
+        o.insert(
+            "token_sha256".into(),
+            self.token_sha256
+                .clone()
+                .map_or(Value::Null, Value::String),
+        );
+        put_timing(&mut o, self.timing);
+        if self.whole {
+            o.insert(
+                "reply_base64".into(),
+                json!(crate::image_progress::base64_encode(&self.kept)),
+            );
+        }
+        j.append(Value::Object(o));
+    }
+
+    /// The quarantine refusal, a 400 a client should not retry: logged and
+    /// recorded as this request's reply.
+    ///
+    /// Upstream: `request_trace.zig:135  pub fn refuse`. Returns the status
+    /// and body the caller writes; the trace keeps the refusal as its reply.
+    pub fn refuse(&mut self, id: &str) -> (u16, Value) {
+        let body = json!({"error": {
+            "message": QUARANTINE_MESSAGE,
+            "type": "invalid_request_error",
+            "code": "request_quarantined",
+        }});
+        crate::log::line(&crate::log::refused(id, QUARANTINE_MESSAGE));
+        self.status = 400;
+        self.keep_json(&body);
+        self.capture(&body, "message");
+        self.done = true;
+        (400, body)
+    }
+
+    /// Whether the journal keeps reply bytes: false when the journal is off.
+    fn keeping_journal(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.journal.is_some()
+        }
+        #[cfg(not(unix))]
+        {
+            false
         }
     }
 
@@ -220,7 +468,7 @@ impl Trace {
     }
 
     fn keep(&mut self, bytes: &[u8]) {
-        if self.reply_log.is_none() {
+        if !self.keeping_journal() {
             return;
         }
         self.sha.update(bytes);
@@ -237,7 +485,7 @@ impl Trace {
     }
 
     fn keep_json(&mut self, value: &Value) {
-        if self.reply_log.is_none() {
+        if !self.keeping_journal() {
             return;
         }
         let text = serde_json::to_string(value).unwrap_or_else(|_| "null".into());
@@ -341,10 +589,350 @@ impl Trace {
     }
 }
 
+#[cfg(unix)]
+fn hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0xf) as usize] as char);
+    }
+    out
+}
+
+#[cfg(unix)]
+fn hex_text(fp: &crate::request_journal::Fingerprint) -> String {
+    hex_bytes(fp)
+}
+
+#[cfg(unix)]
+fn put_timing(o: &mut Map<String, Value>, timing: Option<Timing>) {
+    const KEYS: [&str; 6] = [
+        "queue_ms",
+        "ttft_ms",
+        "decode_tps",
+        "prompt_tokens",
+        "cached_tokens",
+        "completion_tokens",
+    ];
+    let Some(m) = timing else {
+        for k in KEYS {
+            o.insert(k.into(), Value::Null);
+        }
+        return;
+    };
+    o.insert("queue_ms".into(), json!(round1(m.queue_ms)));
+    o.insert(
+        "ttft_ms".into(),
+        m.ttft_ms.map_or(Value::Null, |v| json!(round1(v))),
+    );
+    o.insert("decode_tps".into(), json!(round1(m.decode_tps)));
+    o.insert("prompt_tokens".into(), json!(m.prompt));
+    o.insert("cached_tokens".into(), json!(m.cached));
+    o.insert("completion_tokens".into(), json!(m.completion));
+}
+
+#[cfg(unix)]
+fn round1(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Upstream: `request_journal_test.zig:74  test "request journal: whole and streamed replies keep their start, resolved seed and exact reply bytes"`.
+    #[cfg(unix)]
+    #[test]
+    fn request_journal_whole_and_streamed_replies_keep_their_start_resolved_seed_and_exact_reply_bytes() {
+        use crate::request_journal::Journal;
+        for streamed in [false, true] {
+            let path = journal_path("whole");
+            let journal = Arc::new(Mutex::new(Journal::open(&path).unwrap()));
+            let mut trace = Trace::with_journal("chatcmpl-1", None, Some(journal.clone()));
+            let body = json!({"model": "m", "messages": [{"role": "user", "content": "hello"}], "temperature": 1, "max_tokens": 8, "seed": 1234});
+            assert!(!trace.begin(&body, true, "alice"));
+            let prompt = [1u32, 2, 3, 4];
+            let request = tensorfold_engine::Request {
+                prompt: &prompt,
+                max_tokens: 8,
+                drafts: false,
+                sampling: Some(tensorfold_engine::Sampling {
+                    seed: 1234,
+                    temperature: 1.0,
+                    top_p: 0.95,
+                    top_k: 20,
+                    min_p: 0.0,
+                }),
+                ..tensorfold_engine::Request::default()
+            };
+            trace.prepared(&request, false, None);
+            let reply = json!({"choices":[{"index":0,"message":{"role":"assistant","content":"1234"}}],"tensorfold":{"token_sha256":"abc"}});
+            let mut expected = Vec::new();
+            if streamed {
+                trace.open();
+                let chunk = json!({"choices":[{"index":0,"delta":{"content":"1234"}}],"tensorfold":{"token_sha256":"abc"}});
+                trace.event(Some(&chunk));
+                expected.extend_from_slice(b"data: ");
+                expected.extend_from_slice(serde_json::to_string(&chunk).unwrap().as_bytes());
+                expected.extend_from_slice(b"\n\n");
+                trace.event(None);
+                expected.extend_from_slice(b"data: [DONE]\n\n");
+            } else {
+                trace.reply(200, &reply);
+                expected.extend_from_slice(serde_json::to_string(&reply).unwrap().as_bytes());
+            }
+            trace.finish();
+            drop(journal);
+            let records = journal_records(&path);
+            let finish = records
+                .iter()
+                .rev()
+                .find(|r| r["kind"] == "finish")
+                .expect("finish");
+            assert_eq!(finish["outcome"], "completed");
+            assert_eq!(finish["stream"], streamed);
+            let encoded = finish["reply_base64"].as_str().unwrap();
+            assert_eq!(decode_base64(encoded), expected);
+            assert_eq!(finish["token_sha256"], "abc");
+            assert_eq!(finish["completion_tokens"], Value::Null);
+            let start = records.iter().find(|r| r["kind"] == "start").unwrap();
+            assert_eq!(start["path"], "/v1/chat/completions");
+            assert_eq!(start["fingerprint"].as_str().unwrap().len(), 64);
+            assert_eq!(start["seed"], 1234);
+            let prepared = records.iter().find(|r| r["kind"] == "prepared").unwrap();
+            assert_eq!(prepared["seed"], 1234);
+            assert_eq!(prepared["prompt_tokens"], 4);
+            assert_eq!(prepared["max_tokens"], 8);
+            assert_eq!(prepared["drafts"], false);
+            assert_eq!(prepared["thinking"], false);
+            assert_eq!(prepared["reasoning_effort"], Value::Null);
+        }
+    }
+
+    /// Upstream: `request_journal_test.zig:130  test "request journal: an unseeded request's drawn seed replays the same tokens..."` (start keeps no seed and the prepared record holds the resolved one).
+    #[cfg(unix)]
+    #[test]
+    fn request_journal_start_keeps_no_seed_and_prepared_holds_the_resolved_one() {
+        use crate::request_journal::Journal;
+        let path = journal_path("seed");
+        let journal = Arc::new(Mutex::new(Journal::open(&path).unwrap()));
+        let mut trace = Trace::with_journal("chatcmpl-2", None, Some(journal.clone()));
+        let body = json!({"model": "m", "messages": []});
+        assert!(!trace.begin(&body, true, ""));
+        let prompt = [7u32];
+        let request = tensorfold_engine::Request {
+            prompt: &prompt,
+            sampling: Some(tensorfold_engine::Sampling { seed: 99, ..tensorfold_engine::Sampling::default() }),
+            ..tensorfold_engine::Request::default()
+        };
+        trace.prepared(&request, true, Some("high"));
+        trace.reply(200, &json!({"choices": []}));
+        trace.finish();
+        drop(journal);
+        let records = journal_records(&path);
+        let start = records.iter().find(|r| r["kind"] == "start").unwrap();
+        assert_eq!(start["seed"], Value::Null);
+        let prepared = records.iter().find(|r| r["kind"] == "prepared").unwrap();
+        assert_eq!(prepared["seed"], 99);
+        assert_eq!(prepared["thinking"], true);
+        assert_eq!(prepared["reasoning_effort"], "high");
+    }
+
+    /// Upstream: `request_journal_test.zig:220  test "request journal: image and PDF data stay out, and the journal and its lock are owner-only"`.
+    #[cfg(unix)]
+    #[test]
+    fn request_journal_image_and_pdf_data_stay_out_and_the_journal_and_its_lock_are_owner_only() {
+        use crate::request_journal::Journal;
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = journal_path("redact");
+        let dir = std::path::Path::new(&path).parent().unwrap();
+        let journal = Arc::new(Mutex::new(Journal::open(&path).unwrap()));
+        let mut trace = Trace::with_journal("chatcmpl-3", None, Some(journal.clone()));
+        let body = json!({"model":"m","messages":[{"role":"user","content":[
+            {"type":"image_url","image_url":{"url":"https://example.test/private.png"}},
+            {"type":"file","file":{"filename":"a.pdf","file_data":"SECRET-PDF"}}
+        ]}]});
+        assert!(!trace.begin(&body, true, "alice"));
+        trace.reply(200, &json!({"choices": []}));
+        trace.finish();
+        drop(journal);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("private.png") && !raw.contains("SECRET-PDF"));
+        assert!(raw.contains("a.pdf") && raw.contains("<redacted>"));
+        assert!(!raw.contains("alice"));
+        for name in ["requests.jsonl", "requests.jsonl.lock"] {
+            let mode = std::fs::metadata(dir.join(name)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{name}");
+        }
+    }
+
+    /// Upstream: `request_journal_test.zig:249  test "request journal: a request in flight at two crashes is refused after restart, for its own key only"` (the trace's quarantine refusal).
+    #[cfg(unix)]
+    #[test]
+    fn request_journal_a_request_in_flight_at_two_crashes_is_refused_for_its_own_key_only() {
+        use crate::request_journal::Journal;
+        let path = journal_path("crash");
+        let body = json!({"model": "m", "messages": [{"role": "user", "content": "hello"}], "seed": 9});
+        for _ in 0..2 {
+            let journal = Arc::new(Mutex::new(Journal::open(&path).unwrap()));
+            let mut left = Trace::with_journal("chatcmpl-left", None, Some(journal.clone()));
+            assert!(!left.begin(&body, true, "alice"));
+            // the process dies without finish: the start stays open in the journal
+            drop(journal);
+        }
+        let journal = Arc::new(Mutex::new(Journal::open(&path).unwrap()));
+        let mut refused = Trace::with_journal("chatcmpl-4", None, Some(journal.clone()));
+        assert!(refused.begin(&body, true, "alice"));
+        let (status, payload) = refused.refuse("chatcmpl-4");
+        refused.finish();
+        assert_eq!(status, 400);
+        assert_eq!(payload["error"]["code"], "request_quarantined");
+        assert_eq!(payload["error"]["message"], QUARANTINE_MESSAGE);
+        let mut bob = Trace::with_journal("chatcmpl-5", None, Some(journal.clone()));
+        assert!(!bob.begin(&body, true, "bob"));
+        bob.reply(200, &json!({"choices": []}));
+        bob.finish();
+        let mut other = Trace::with_journal("chatcmpl-6", None, Some(journal.clone()));
+        assert!(!other.begin(&json!({"model":"m","seed":10}), true, "alice"));
+        other.reply(200, &json!({"choices": []}));
+        other.finish();
+        journal.lock().unwrap().stopped();
+        drop(journal);
+        let records = journal_records(&path);
+        let finishes: Vec<&Value> = records.iter().filter(|r| r["kind"] == "finish").collect();
+        let quarantined = finishes.iter().find(|r| r["outcome"] == "quarantined").expect("quarantined finish");
+        assert_eq!(quarantined["status"], 400);
+        assert!(quarantined.get("reply_base64").is_some());
+        assert_eq!(
+            finishes.iter().filter(|r| r["outcome"] == "completed").count(),
+            2
+        );
+    }
+
+    /// Port-added: with no journal attached [Trace::begin] keeps the request
+    /// running as without one; a streamed refusal/error records `failed` or
+    /// `cancelled` outcomes and a missing finish leaves no finish record.
+    #[cfg(unix)]
+    #[test]
+    fn request_journal_off_and_unfinished_outcomes() {
+        use crate::request_journal::Journal;
+        let mut off = Trace::new("x", None);
+        assert!(!off.begin(&json!({"model": "m"}), true, ""));
+        off.reply(200, &json!({"choices": []}));
+        off.finish();
+        assert_eq!(off.status, 200);
+
+        let path = journal_path("outcomes");
+        let journal = Arc::new(Mutex::new(Journal::open(&path).unwrap()));
+        let mut failed = Trace::with_journal("chatcmpl-failed", None, Some(journal.clone()));
+        assert!(!failed.begin(&json!({"model": "m"}), false, ""));
+        failed.open();
+        failed.event(Some(&json!({"error": {"message": "boom"}})));
+        failed.event(None);
+        failed.finish();
+        let mut cancelled = Trace::with_journal("chatcmpl-cancelled", None, Some(journal.clone()));
+        assert!(!cancelled.begin(&json!({"model": "m"}), true, ""));
+        cancelled.open();
+        cancelled.finish();
+        let mut refused = Trace::with_journal("chatcmpl-refused", None, Some(journal.clone()));
+        assert!(!refused.begin(&json!({"model": "m"}), true, ""));
+        refused.reply(400, &json!({"error": {"message": "bad"}}));
+        refused.finish();
+        drop(journal);
+        let records = journal_records(&path);
+        let outcomes: Vec<&str> = records
+            .iter()
+            .filter(|r| r["kind"] == "finish")
+            .map(|r| r["outcome"].as_str().unwrap())
+            .collect();
+        assert_eq!(outcomes, ["failed", "cancelled", "refused"]);
+        let failed_finish = records.iter().find(|r| r["kind"] == "finish" && r["id"] == "chatcmpl-failed").unwrap();
+        assert_eq!(failed_finish["stream"], true);
+    }
+
+    /// Upstream: `request_trace.zig:104`'s end record timing and token fields; port-added walk over the record shape.
+    #[cfg(unix)]
+    #[test]
+    fn request_journal_finish_carries_timings_and_rounds_to_one_decimal() {
+        use crate::request_journal::Journal;
+        let path = journal_path("timing");
+        let journal = Arc::new(Mutex::new(Journal::open(&path).unwrap()));
+        let mut trace = Trace::with_journal("chatcmpl-t", None, Some(journal.clone()));
+        assert!(!trace.begin(&json!({"model": "m"}), true, ""));
+        trace.timed(Timed {
+            queued_s: 0.00124,
+            ttft_s: Some(0.00346),
+            decode_tps: 56.74,
+            prompt_tokens: 7,
+            cached_tokens: 2,
+            completion_tokens: 3,
+        });
+        trace.timed(Timed {
+            queued_s: 0.002,
+            ttft_s: None,
+            decode_tps: 10.0,
+            prompt_tokens: 1,
+            cached_tokens: 1,
+            completion_tokens: 4,
+        });
+        trace.reply(200, &json!({"choices": [{"index": 0, "message": {"content": "ok"}, "finish_reason": "stop"}]}));
+        trace.finish();
+        drop(journal);
+        let records = journal_records(&path);
+        let finish = records.iter().find(|r| r["kind"] == "finish").unwrap();
+        assert_eq!(finish["queue_ms"], 2.0);
+        assert_eq!(finish["ttft_ms"], Value::Null);
+        assert_eq!(finish["decode_tps"], 10.0);
+        assert_eq!(finish["prompt_tokens"], 8);
+        assert_eq!(finish["cached_tokens"], 3);
+        assert_eq!(finish["completion_tokens"], 7);
+        assert_eq!(finish["reply_bytes"].as_u64().unwrap() as usize, trace.size);
+    }
+
+    #[cfg(unix)]
+    fn journal_path(name: &str) -> String {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "tf-trace-journal-{name}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("requests.jsonl").to_string_lossy().into_owned()
+    }
+
+    #[cfg(unix)]
+    fn journal_records(path: &str) -> Vec<Value> {
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| !line.is_empty())
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+
+    #[cfg(unix)]
+    fn decode_base64(encoded: &str) -> Vec<u8> {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = Vec::new();
+        let bytes: Vec<u8> = encoded.bytes().filter(|b| *b != b'=').collect();
+        let mut acc = 0u32;
+        let mut bits = 0u32;
+        for b in bytes {
+            let v = TABLE.iter().position(|x| *x == b).expect("base64") as u32;
+            acc = (acc << 6) | v;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push(((acc >> bits) & 0xff) as u8);
+            }
+        }
+        out
+    }
 
     fn tmp_dir(name: &str) -> std::path::PathBuf {
         let nanos = std::time::SystemTime::now()

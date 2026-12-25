@@ -1127,6 +1127,8 @@ pub struct Prepared {
     /// Each image part's tower input size, in part order (upstream
     /// chat.zig:250 `frames`), read by the OCR page loop.
     pub frames: Vec<Option<tensorfold_engine::vision::Size>>,
+    /// Whether this is a chat request (the cache-why `message` field is chat only).
+    pub is_chat: bool,
 }
 
 /// The failed Reply every refusal path answers with.
@@ -1228,6 +1230,18 @@ pub(crate) fn render_prompt(
     generation: bool,
     tools: &[Value],
 ) -> Result<Vec<u32>, crate::errors::Refused> {
+    // The template that cannot read defer_loading lists only the tools it shows
+    // (deferred_tools.zig:27 shown; model_text.zig:231).
+    let deferred_native = crate::deferred_tools::native(text.template.source());
+    let shown: Vec<Value> = if deferred_native || tools.is_empty() {
+        Vec::new()
+    } else {
+        match crate::deferred_tools::shown(Some(&Value::Array(tools.to_vec()))) {
+            Some(Value::Array(list)) => list,
+            _ => Vec::new(),
+        }
+    };
+    let template_tools: &[Value] = if deferred_native { tools } else { &shown };
     let mut ids = tensorfold_core::render_ids(
         &text.template,
         &text.tokenizer,
@@ -1236,7 +1250,7 @@ pub(crate) fn render_prompt(
             add_generation_prompt: generation,
             enable_thinking: thinking,
             reasoning_effort: if thinking { effort } else { None },
-            tools: if tools.is_empty() { None } else { Some(tools) },
+            tools: if template_tools.is_empty() { None } else { Some(template_tools) },
         },
     )
     .map_err(|e| crate::errors::Refused::server(format!("the template: {e}")))?;
@@ -1483,7 +1497,16 @@ pub(crate) fn prepare_messages(
     if let Err(m) = crate::grammar::refusal(body) {
         return Err(crate::errors::Refused::request(m));
     }
-    let messages: &[Value] = normalized;
+    // Deferred tool references resolve against every offered tool, as text
+    // where the template cannot read them (openai.zig:143).
+    let template_reads = crate::deferred_tools::native(text.template.source());
+    let resolved = crate::deferred_tools::resolve(
+        &Value::Array(normalized.to_vec()),
+        raw.get("tools"),
+        template_reads,
+    )?;
+    let normalized_owned: Vec<Value> = resolved.as_array().cloned().unwrap_or_default();
+    let messages: &[Value] = &normalized_owned;
     let (named_max, max_tokens) = max_tokens_of(state, body);
     // The tools the template offers (tool_specs.zig:58's active): none for
     // "none", only the named one for a named function
@@ -1624,6 +1647,7 @@ pub(crate) fn prepare_messages(
         images,
         cache_key,
         frames,
+        true,
     )
 }
 
@@ -1748,16 +1772,27 @@ pub(crate) fn prepare_completion(
     }
     // The input (openai.zig:126-131): messages when a non-empty list, else
     // the legacy prompt
+    let template_reads = crate::deferred_tools::native(text.template.source());
     let messages: Vec<Value> = match body.get("messages").and_then(Value::as_array) {
-        Some(list) if !list.is_empty() => crate::messages::tool_arguments(
-            crate::messages::normalize_with(
-                Some(&Value::Array(list.clone())),
-                "system",
-                text.needs_user_after_tool,
-                state.media(),
-            )
-            .map_err(crate::errors::Refused::request)?,
-        ),
+        Some(list) if !list.is_empty() => {
+            let normalized = crate::messages::tool_arguments(
+                crate::messages::normalize_with(
+                    Some(&Value::Array(list.clone())),
+                    "system",
+                    text.needs_user_after_tool,
+                    state.media(),
+                )
+                .map_err(crate::errors::Refused::request)?,
+            );
+            crate::deferred_tools::resolve(
+                &Value::Array(normalized),
+                body.get("tools"),
+                template_reads,
+            )?
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+        }
         _ => Vec::new(),
     };
     let prompt = if messages.is_empty() {
@@ -1909,6 +1944,7 @@ pub(crate) fn prepare_completion(
         completion_images.2,
         completion_images.3,
         completion_images.4,
+        false,
     )
 }
 
@@ -1939,6 +1975,7 @@ fn finish_prepare(
     images: Vec<tensorfold_engine::Image<'static>>,
     cache_key: Vec<u32>,
     frames: Vec<Option<tensorfold_engine::vision::Size>>,
+    is_chat: bool,
 ) -> Result<Prepared, crate::errors::Refused> {
     let untaught = body.get("untaught").and_then(Value::as_bool).unwrap_or(false);
     let decide = body
@@ -2122,6 +2159,7 @@ fn finish_prepare(
         return_token_ids,
         learn_exchange,
         frames,
+        is_chat,
     })
 }
 
@@ -2153,6 +2191,7 @@ pub(crate) fn generate_prepared_cancel(
     let logprobs_count = prepared.logprobs_count;
     let return_token_ids = prepared.return_token_ids;
     let learn_exchange = prepared.learn_exchange.clone();
+    let is_chat = prepared.is_chat;
     let fail = failed_reply;
     let Some(text) = state.text.as_ref() else {
         return fail(crate::errors::Refused::request(state.engineless_problem.clone()));
@@ -2251,6 +2290,9 @@ pub(crate) fn generate_prepared_cancel(
         first,
         finished,
     );
+    if state.config.cache_why {
+        crate::cache_why::apply(&mut runtime, stats.prompt_cache.as_ref(), &[], is_chat);
+    }
     if return_token_ids {
         runtime["token_ids"] = json!(tokens);
     }
@@ -2857,6 +2899,7 @@ impl Bridge {
         completion_tokens: usize,
         cached: u32,
         stats: &tensorfold_engine::Stats,
+        cache_why: bool,
     ) -> Result<(), SendError> {
         let finished = std::time::Instant::now();
         // The eos the model wrote ends the reply: the strip before the
@@ -3015,6 +3058,9 @@ impl Bridge {
         // The compaction object of the stamp (compact.zig:83's stamp, the
         // streamed shape)
         let mut runtime = runtime;
+        if cache_why {
+            crate::cache_why::apply(&mut runtime, stats.prompt_cache.as_ref(), &[], self.is_chat);
+        }
         if let Some(c) = &self.compaction {
             // the stamp's window and the prompt's use of it ride the
             // compaction object's own fields (compact.zig:106/118-119)
@@ -3109,6 +3155,7 @@ pub(crate) fn bridge(
         engine,
         received,
         compaction,
+        &state,
     );
     if result.is_err() {
         // The consumer is gone (upstream: the sink's emit failing,
@@ -3153,6 +3200,7 @@ fn bridge_inner(
     engine: String,
     received: std::time::Instant,
     compaction: Option<Value>,
+    state: &crate::state::AppState,
 ) -> Result<(), SendError> {
     let has_tools = !tools.is_empty();
     let mut b = Bridge {
@@ -3204,7 +3252,17 @@ fn bridge_inner(
                 stats,
                 ..
             } => {
-                b.finish(reason, prompt_len, completion_tokens, cached, &stats)?;
+                if let Some(w) = &stats.prompt_cache {
+                    state.metrics.note_cache(w);
+                }
+                b.finish(
+                    reason,
+                    prompt_len,
+                    completion_tokens,
+                    cached,
+                    &stats,
+                    state.config.cache_why,
+                )?;
                 return Ok(());
             }
         }
