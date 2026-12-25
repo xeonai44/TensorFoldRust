@@ -1,0 +1,11 @@
+[package]
+name = "tensorfold-molmo3"
+description = "Molmo3 host admission: config and checkpoint tensor layout (port of zig/src/families/molmo3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tensorfold-safetensors = { path = "../safetensors" }

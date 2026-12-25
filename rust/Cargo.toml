@@ -46,6 +46,14 @@ members = [
     "crates/lighton_ocr",
     "crates/cosmos3",
     "crates/gpt_oss",
+    "crates/gigachat4",
+    "crates/glm_ax",
+    "crates/ergo",
+    "crates/molmo3",
+    "crates/lfm2",
+    "crates/nemotron_parse",
+    "crates/qwen3",
+    "crates/glm_ocr",
 ]
 
 [workspace.package]

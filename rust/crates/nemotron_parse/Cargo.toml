@@ -1,0 +1,15 @@
+[package]
+name = "tensorfold-nemotron-parse"
+description = "Nemotron Parse host admission: config, tensor schema, processor and media geometry (port of zig/src/families/nemotron_parse)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+tensorfold-safetensors = { path = "../safetensors" }
+serde_json.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
