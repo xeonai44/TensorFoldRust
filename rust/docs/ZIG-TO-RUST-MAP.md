@@ -10175,4 +10175,6 @@ Lanes `gpu_rule`, `gpu_select`, `gpu_full` remainder, `shape_prefixes` + `shape`
 
 ## Gate follow-up to the three-thousand-one-hundred-and-seventy-second and seventy-third tranches
 
-T1484 and T1485 were merged together and gated as a combined tree; exact combined counts recorded below.
+T1484 and T1485 were merged together and gated as a combined tree.
+
+Gate: lanes 966 / 0, core 1726 / 0 (1 ignored), server 1125 / 0, workspace 7129 / 0, strict all-target clippy clean, check clean, doc clean.
