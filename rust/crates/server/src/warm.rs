@@ -128,6 +128,7 @@ fn start(
             structure: None,
             loop_guard: false,
             logprobs: None,
+            ..tensorfold_engine::Request::default()
         });
     // The pass's sink: nothing delivered; the request drops at its finished
     // event (warm.zig:18's Pass)

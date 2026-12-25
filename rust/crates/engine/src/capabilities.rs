@@ -184,6 +184,7 @@ mod tests {
             embeddings: _,
             readouts: _,
             speech: _,
+            ocr: _,
             rerank: _,
             image: _,
             video: _,

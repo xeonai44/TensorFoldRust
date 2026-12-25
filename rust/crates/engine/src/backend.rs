@@ -6,72 +6,7 @@
 
 use crate::engine::Engine;
 use crate::Family;
-use std::path::Path;
-
-/// What a server asks of the engine it opens: the checkpoint, and the serve flags an
-/// engine reads.
-///
-/// Upstream: `engine_api.zig:162  pub const Open = struct { ... }`. Defaults mirror the
-/// Zig ones: `lanes = 8`, `drafts = true`, `drafter_bits = 4`, `learn_min_free_gib = 4`,
-/// `learn_gib = 32`.
-#[derive(Clone, Copy, Debug)]
-pub struct Open<'a> {
-    pub dir: &'a Path,
-    pub model_type: &'a str,
-    pub context: Option<i64>,
-    pub lanes: u32,
-    /// --parallel named a number: an engine whose memory fits fewer streams refuses
-    /// instead of serving fewer.
-    pub lanes_fixed: bool,
-    pub drafts: bool,
-    /// --drafter: a draft model's directory for families that load one (Qwen3.8-27B's
-    /// DFlash2); None: no drafter.
-    pub drafter: Option<&'a str>,
-    /// --drafter-bits: 4 prepares the drafter's weights in 4 bits; 0 keeps them bf16.
-    pub drafter_bits: u8,
-    pub speed_up: Option<&'a str>,
-    pub prompt_cache_gib: Option<f64>,
-    pub prompt_cache_over_cap: bool,
-    /// --learn: where shared prompt states are kept on disk for later sessions and
-    /// servers (None: off).
-    pub learn: Option<&'a str>,
-    /// --learn-min-free-gib: filesystem space kept free before any learned-state write.
-    pub learn_min_free_gib: f64,
-    /// --learn-gib: what learned states may take on disk, every model and build
-    /// together.
-    pub learn_gib: f64,
-    /// --slide: Sliding Weights learns into the served weights, live (off: learn
-    /// requests are refused).
-    pub slide: bool,
-    /// --device and --segments (CUDA); None: the backend's environment fallback, then
-    /// its default.
-    pub device: Option<u32>,
-    pub segments: Option<u32>,
-}
-
-impl<'a> Open<'a> {
-    pub fn new(dir: &'a Path, model_type: &'a str) -> Self {
-        Open {
-            dir,
-            model_type,
-            context: None,
-            lanes: 8,
-            lanes_fixed: false,
-            drafts: true,
-            drafter: None,
-            drafter_bits: 4,
-            speed_up: None,
-            prompt_cache_gib: None,
-            prompt_cache_over_cap: false,
-            learn: None,
-            learn_min_free_gib: 4.0,
-            learn_gib: 32.0,
-            slide: false,
-            device: None,
-            segments: None,
-        }
-    }
-}
+pub use crate::open::Open;
 
 /// An opened engine. The Zig record carries an explicit `close` function pointer
 /// (`engine_api.zig:192`); in Rust the `Box<dyn Engine>` drop runs it, so `close` is the

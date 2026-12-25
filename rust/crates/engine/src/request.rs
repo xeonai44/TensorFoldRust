@@ -3,6 +3,7 @@
 //! Port of the `Request`-side declarations of `zig/src/core/engine_api.zig`
 //! (`Stop`, `CallGate`, `Structure`, `Request`).
 
+use crate::engine::Feature;
 use crate::sampling::Sampling;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
@@ -46,16 +47,72 @@ pub enum StructureKind {
     Regex,
     Choice,
     Grammar,
+    StructuralTag,
 }
 
-#[derive(Clone, Copy, Debug)]
+impl StructureKind {
+    /// The tag name, as Zig's `@tagName` prints it.
+    pub fn name(self) -> &'static str {
+        match self {
+            StructureKind::Json => "json",
+            StructureKind::JsonSchema => "json_schema",
+            StructureKind::Regex => "regex",
+            StructureKind::Choice => "choice",
+            StructureKind::Grammar => "grammar",
+            StructureKind::StructuralTag => "structural_tag",
+        }
+    }
+}
+
+/// response_format and the guided_* fields: every token keeps the reply inside
+/// this grammar.
+///
+/// Upstream: `engine_request_controls.zig:13  pub const Structure`. The Zig
+/// `compiler`/`compiled` grammar handles live in the lanes crate; here they are
+/// opaque [`Feature`] payloads (a compiled grammar is an owned payload whose
+/// drop releases it), keeping the engine crate dependency-free.
+#[derive(Clone, Debug)]
 pub struct Structure<'a> {
     pub kind: StructureKind,
-    /// The schema (JSON text), regex, choices (a JSON array) or EBNF; empty for any JSON
-    /// object.
+    /// The name a refusal gives it: a body field, tool_choice, or a route's
+    /// own (text.format, output_config.format).
+    pub field: &'a str,
+    /// The schema (JSON text), regex, choices (a JSON array), EBNF or
+    /// structural tag; empty for any JSON object.
     pub text: &'a str,
     /// With thinking on, the grammar starts after this token.
     pub after: Option<u32>,
+    /// The server's compiler, which has compiled `text` once already (the
+    /// engine's compile is then a cache hit).
+    pub compiler: Option<Feature>,
+    /// That compile, which the engine reads instead of compiling again; the
+    /// server frees it after `finished`.
+    pub compiled: Option<Feature>,
+    /// grammar_budget: mask tokens after which the reply could no longer
+    /// complete within its token limits.
+    pub budget: bool,
+}
+
+impl Default for Structure<'_> {
+    fn default() -> Structure<'static> {
+        Structure {
+            kind: StructureKind::Json,
+            field: "response_format",
+            text: "",
+            after: None,
+            compiler: None,
+            compiled: None,
+            budget: false,
+        }
+    }
+}
+
+impl Structure<'_> {
+    /// Release the compiled grammar handle; with owned `Feature` payloads this
+    /// is dropping it, matching upstream's explicit `free`.
+    pub fn free(&mut self) {
+        self.compiled = None;
+    }
 }
 
 /// Decoded intervals [start, end), sorted, nonempty and strictly separated.
@@ -80,6 +137,13 @@ pub struct Span {
 /// a request, the way the Zig ctx pointer is.
 pub struct Request<'a> {
     pub prompt: &'a [u32],
+    /// The embedding batch, when the engine serves embeddings (upstream
+    /// `embedding: ?lanes.embedding.Batch`). Wrapped as an opaque [`Feature`]
+    /// so the engine crate stays dependency-free.
+    pub embedding: Option<Feature>,
+    /// A readout spec, when the engine answers readout requests (upstream
+    /// `readout: ?*const lanes.readout.Spec`), wrapped as a [`Feature`].
+    pub readout: Option<Feature>,
     pub max_tokens: u32,
     pub sampling: Option<Sampling>,
     /// Tokens that end the reply as `stop` (the token is delivered); empty when the
@@ -91,6 +155,9 @@ pub struct Request<'a> {
     pub drafts: bool,
     /// Background work yields to foreground arrivals.
     pub background: bool,
+    /// The prompt length its kept states count as (0: its own); a pass
+    /// prefilling a reply carries that request's.
+    pub born: u32,
     /// Prompt prefix lengths worth keeping for a later turn: the rendered history, then
     /// shared system blocks.
     pub history_len: u32,
@@ -98,9 +165,15 @@ pub struct Request<'a> {
     /// Where the latest user message's text starts: a state kept before it lets an edit of
     /// that turn resume (0: none).
     pub rewind_len: u32,
+    /// End of the latest user message in this prompt (0: unknown); background
+    /// reply passes leave it unknown.
+    pub user_end: u32,
     /// Where the prompt's prefill chunks start after 0 (Python's PrefillPlan at
     /// `Info.prefill_step`); empty: the engine's own.
     pub chunks: &'a [u32],
+    /// Where each message the chat template renders begins, sorted, past 0;
+    /// empty for raw prompts (never a cut).
+    pub message_starts: &'a [u32],
     /// Decoded intervals [start,end), sorted, nonempty and strictly separated; an empty
     /// list uses prompt arithmetic.
     pub decode_spans: &'a [Span],
@@ -109,6 +182,9 @@ pub struct Request<'a> {
     pub think_budget: u32,
     pub think_close: &'a [u32],
     pub think_end: Option<u32>,
+    /// Reply tokens after `think_end` at most, within `max_tokens` (0:
+    /// `max_tokens` alone; `Info.answer_limit`).
+    pub answer_max: u32,
     /// The offered tools as JSON text, for drafters that propose a call's structure;
     /// empty: no tools.
     pub tools_json: &'a str,
@@ -117,9 +193,18 @@ pub struct Request<'a> {
     pub structure: Option<Structure<'a>>,
     /// Stop a short exact cycle while the think block is open.
     pub loop_guard: bool,
+    /// With `loop_guard`: the reply ends where the guard fires, with no forced
+    /// close and no answer after it.
+    pub loop_stop: bool,
+    /// The prompt row (the assistant header's last) where routed lessons
+    /// decide whether they act (None: none acts).
+    pub decide: Option<u32>,
     /// Logprob rows for each reply token with this many best tokens (0..20), when
     /// `Info.logprobs`; None: none.
     pub logprobs: Option<u8>,
+    /// Rows for each prompt token after the first, with ranks and this many
+    /// best tokens, when `Info.prompt_logprobs`.
+    pub prompt_logprobs: Option<u8>,
     /// Send a progress event after each prompt call that leaves the pass open
     /// (engine_api's `return_progress`).
     pub return_progress: bool,
@@ -144,6 +229,12 @@ pub struct Request<'a> {
     /// A handover scope's private prompt store (0: the shared cache). Never
     /// falls back to the shared one.
     pub scope: u64,
+    /// Folded Memory Weights v3: latest user-turn token ids for the neural
+    /// gate (empty: skip memory gating).
+    pub memory_query: &'a [u32],
+    /// Leading prompt tokens to strip when memory fires (e.g. an empty
+    /// template system header).
+    pub memory_strip: u32,
 }
 
 impl<'a> Request<'a> {
@@ -162,6 +253,34 @@ impl<'a> Request<'a> {
             self.cache_key
         }
     }
+
+    /// No token is drawn: the backend answers from the prompt's rows (an
+    /// embedding or a readout).
+    /// Upstream: `engine_request.zig:106  pub fn promptOnly`.
+    pub fn prompt_only(&self) -> bool {
+        self.embedding.is_some() || self.readout.is_some()
+    }
+
+    /// The prompt length its kept states count as: its own, or for a warm pass
+    /// the request whose reply it prefills.
+    /// Upstream: `engine_request.zig:111  pub fn bornLen`.
+    pub fn born_len(&self) -> u32 {
+        if self.born > 0 {
+            self.born
+        } else {
+            u32::try_from(self.prompt.len()).unwrap_or(u32::MAX)
+        }
+    }
+
+    /// True for a post-reply background warm pass whose kept states belong to
+    /// the preceding reply's turn.
+    /// Upstream: `engine_request.zig:116  pub fn isWarmContinuation`.
+    pub fn is_warm_continuation(&self) -> bool {
+        self.background
+            && self.max_tokens == 0
+            && self.born > 0
+            && (self.born as usize) < self.prompt.len()
+    }
 }
 
 impl<'a> Default for Request<'a> {
@@ -169,25 +288,34 @@ impl<'a> Default for Request<'a> {
     fn default() -> Self {
         Request {
             prompt: &[],
+            embedding: None,
+            readout: None,
             max_tokens: 0,
             sampling: None,
             eos: &[],
             stop: None,
             drafts: true,
             background: false,
+            born: 0,
             history_len: 0,
             shared_prefixes: &[],
             rewind_len: 0,
+            user_end: 0,
             chunks: &[],
+            message_starts: &[],
             decode_spans: &[],
             think_budget: 0,
             think_close: &[],
             think_end: None,
+            answer_max: 0,
             tools_json: "",
             call: None,
             structure: None,
             loop_guard: false,
+            loop_stop: false,
+            decide: None,
             logprobs: None,
+            prompt_logprobs: None,
             return_progress: false,
             untaught: false,
             unread: None,
@@ -195,6 +323,8 @@ impl<'a> Default for Request<'a> {
             salted: false,
             cache_salt: 0,
             scope: 0,
+            memory_query: &[],
+            memory_strip: 0,
         }
     }
 }
@@ -211,5 +341,100 @@ mod tests {
         assert!(!r.untaught && !r.salted);
         assert_eq!(r.scope, 0);
         assert!(r.unread.is_none());
+        assert!(r.embedding.is_none() && r.readout.is_none());
+        assert_eq!(r.born, 0);
+        assert_eq!(r.answer_max, 0);
+        assert!(!r.loop_stop && r.decide.is_none());
+        assert!(r.prompt_logprobs.is_none());
+        assert!(r.message_starts.is_empty() && r.memory_query.is_empty());
+        assert_eq!((r.user_end, r.memory_strip), (0, 0));
+    }
+
+    #[test]
+    fn request_helpers_match_upstream_semantics() {
+        let prompt = [1u32, 2, 3, 4, 5];
+        let key = [9u32, 8];
+        let mut r = Request {
+            prompt: &prompt,
+            cache_key: &key,
+            ..Request::default()
+        };
+        // cache key falls back to prompt and salt only when salted.
+        assert_eq!(r.cache_key(), key.as_slice());
+        r.cache_key = &[];
+        assert_eq!(r.cache_key(), prompt.as_slice());
+        assert_eq!(r.cache_salt(), None);
+        r.salted = true;
+        r.cache_salt = 0x5a17;
+        assert_eq!(r.cache_salt(), Some(0x5a17));
+
+        // prompt_only: embedding or readout present.
+        assert!(!r.prompt_only());
+        r.embedding = Some(Feature::new(()));
+        assert!(r.prompt_only());
+        r.embedding = None;
+        r.readout = Some(Feature::new(()));
+        assert!(r.prompt_only());
+        assert!(!Request::default().prompt_only());
+
+        // born_len: own prompt length unless born is set.
+        assert_eq!(r.born_len(), 5);
+        r.born = 3;
+        assert_eq!(r.born_len(), 3);
+
+        // warm continuation: background, no tokens, born inside the prompt.
+        r.background = true;
+        assert_eq!(r.max_tokens, 0);
+        assert!(r.is_warm_continuation());
+        let cases = [
+            (false, 0, 3, 5, false),
+            (true, 1, 3, 5, false),
+            (true, 0, 0, 5, false),
+            (true, 0, 5, 5, false),
+            (true, 0, 6, 5, false),
+            (true, 0, 4, 5, true),
+        ];
+        for (background, max_tokens, born, plen, want) in cases {
+            let p = vec![0u32; plen];
+            let r = Request {
+                prompt: &p,
+                background,
+                max_tokens,
+                born,
+                ..Request::default()
+            };
+            assert_eq!(r.is_warm_continuation(), want, "{background} {max_tokens} {born} {plen}");
+        }
+    }
+
+    #[test]
+    fn call_gate_and_structure_defaults_and_kinds() {
+        let g = CallGate::default();
+        assert_eq!(g.opener, 0);
+        assert_eq!((g.lead, g.tail), ("", ""));
+        assert!(g.names.is_empty());
+        assert_eq!((g.think_open, g.think_end), (None, None));
+        let s = Structure::default();
+        assert_eq!(s.kind, StructureKind::Json);
+        assert_eq!(s.field, "response_format");
+        assert!(!s.budget);
+        assert!(s.compiler.is_none() && s.compiled.is_none());
+        let kinds = [
+            (StructureKind::Json, "json"),
+            (StructureKind::JsonSchema, "json_schema"),
+            (StructureKind::Regex, "regex"),
+            (StructureKind::Choice, "choice"),
+            (StructureKind::Grammar, "grammar"),
+            (StructureKind::StructuralTag, "structural_tag"),
+        ];
+        for (k, n) in kinds {
+            assert_eq!(k.name(), n);
+        }
+        let mut owned = Structure {
+            compiled: Some(Feature::new(7u8)),
+            ..Structure::default()
+        };
+        owned.free();
+        assert!(owned.compiled.is_none());
     }
 }

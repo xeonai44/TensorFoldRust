@@ -23,6 +23,9 @@ use tensorfold_engine::{Event, EventSink, Id, Reason, Request, Sampling, SubmitE
 
 /// The streaming channel's messages: each engine event, with the tokens as a
 /// snapshot the SSE task decodes incrementally.
+// The finished event carries the reply's full stats; the enum's shape is the
+// streaming bridge's internal contract.
+#[allow(clippy::large_enum_variant)]
 pub enum StreamEvent {
     Tokens(Vec<u32>),
     Prefilled(u32),
@@ -59,6 +62,7 @@ impl EventSink for StreamMailbox {
             }
             // no SSE field carries a prompt progress report yet
             Event::Progress { .. } => {}
+            Event::PromptLogprobs(_) | Event::Audio(_) => {}
             Event::Tokens(tokens) => {
                 inner.completion_tokens += tokens.len();
                 // The stream gets the batch — the Incremental decode's contract
@@ -172,6 +176,7 @@ impl EventSink for Mailbox {
             Event::Logprobs(rows) => inner.rows.extend_from_slice(rows),
             // no SSE field carries a prompt progress report yet
             Event::Progress { .. } => {}
+            Event::PromptLogprobs(_) | Event::Audio(_) => {}
             Event::Tokens(tokens) => inner.tokens.extend_from_slice(tokens),
             Event::Finished(f) => {
                 inner.finished = true;
@@ -478,6 +483,18 @@ fn runtime_objects(
         "token_sha": token_sha(tokens),
         "min_rows": stats.min_rows,
     });
+    if let Some(t) = stats.grammar {
+        runtime["grammar_windows"] = json!(t.windows);
+        runtime["grammar_fills"] = json!(t.fills);
+        runtime["grammar_window_seconds"] = json!(t.window_ns as f64 / 1e9);
+        runtime["grammar_fill_seconds"] = json!(t.fill_ns as f64 / 1e9);
+    }
+    if let Some(gpu) = stats.gpu_seconds {
+        runtime["gpu_seconds"] = json!(gpu);
+    }
+    if let Some(v) = stats.memory_version {
+        runtime["memory_version"] = json!(v);
+    }
     if let Some(period) = stats.loop_period {
         runtime["loop"] = json!({"period": period});
     }
@@ -1768,10 +1785,13 @@ fn finish_prepare(
                     "structured output (response_format and the guided_* fields) is not supported by this engine yet",
                 ));
             }
+            let text_spec = Box::leak(spec.text.into_boxed_str());
             Some(tensorfold_engine::Structure {
                 kind: spec.kind,
-                text: Box::leak(spec.text.into_boxed_str()),
+                field: spec.field,
+                text: text_spec,
                 after: if thinking { text.think_end } else { None },
+                ..tensorfold_engine::Structure::default()
             })
         }
         Err(m) => return Err(crate::errors::Refused::request(m)),
@@ -1834,6 +1854,7 @@ fn finish_prepare(
             Box::new(StopHook::new(stop_strings.clone(), Arc::clone(text)))
                 as Box<dyn tensorfold_engine::StopCheck>
         }),
+        ..Request::default()
     });
     Ok(Prepared {
         request,
@@ -3040,6 +3061,7 @@ mod tests {
             loop_period: Some(7),
             prefill_seconds: Some(0.25),
             telemetry_json: String::new(),
+            ..tensorfold_engine::Stats::default()
         };
         let tokens = [11, 22, 33, 44, 45];
         let received = std::time::Instant::now();
