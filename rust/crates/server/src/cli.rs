@@ -758,6 +758,9 @@ fn apply(
     if cli_recall::flag(out, name, v, u)? {
         return Ok(());
     }
+    if crate::admission_cli::apply(&mut out.admission, name, v, u)? {
+        return Ok(());
+    }
     if crate::voice_cli::apply(&mut out.voice, name) {
         return Ok(());
     }

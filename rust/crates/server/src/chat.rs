@@ -2426,6 +2426,19 @@ pub async fn chat_completions(
 ) -> axum::response::Response {
     #[cfg(target_os = "macos")]
     state.ensure_inflight();
+    // The gate every engine-using POST passes (upstream request_gate.zig): its
+    // counts, drain and opt-in admission reservation stay held until the reply
+    // ends (moved into the stream's worker when streamed).
+    let gate = crate::request_gate::enter(
+        &state,
+        state.auth.key_digest(&headers),
+        crate::load_ledger::RouteGroup::ChatCompletions,
+        crate::request_gate::RouteKind::TEXT,
+    );
+    if let Some(refusal) = gate.refusal.clone() {
+        return crate::request_gate::refuse_response(refusal, false);
+    }
+    let gate_held = gate.held;
     if state.engine.is_none() || state.text.is_none() {
         // The none-backend's refusal, the same words every inference route uses.
         return (
@@ -2451,6 +2464,16 @@ pub async fn chat_completions(
                 .into_response();
         }
     };
+    // A restricted key without read scope cannot bind the execution witness
+    // (upstream openai.zig:59 witnessDenial; auth_scope_reply.zig deny).
+    let scopes = state
+        .auth
+        .match_identity_headers(&headers)
+        .map(|(_, _, scopes)| scopes)
+        .unwrap_or(crate::auth_scope::FULL);
+    if let Some(why) = crate::auth_scope::witness_denial(scopes, &body) {
+        return crate::request_gate::deny_response(why);
+    }
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     // parallel_tool_calls must be a boolean (openai.zig:164-166): false keeps
     // one call and filters the streamed prose.
@@ -2606,6 +2629,7 @@ pub async fn chat_completions(
         let policy = policy.clone();
         std::thread::spawn(move || {
             let _cancellation = cancellation;
+            let _gate = gate_held;
             let separate_usage = body
                 .get("stream_options")
                 .and_then(Value::as_object)

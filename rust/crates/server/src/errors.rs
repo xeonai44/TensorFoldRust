@@ -16,6 +16,8 @@ pub enum Kind {
     /// ContextLengthError: as request, plus `param` and
     /// `code: context_length_exceeded`.
     ContextLength,
+    /// Missing optional runtime library for an enabled feature: 501.
+    Unimplemented,
     /// CapacityError: 503, retry shortly.
     Capacity,
     /// Any other exception (ValueError, KeyError...): 400 with the message
@@ -63,6 +65,14 @@ impl Refused {
         }
     }
 
+    /// Upstream: `fail(.unimplemented, ...)` (errors.zig:28).
+    pub fn unimplemented(message: impl Into<String>) -> Refused {
+        Refused {
+            kind: Kind::Unimplemented,
+            message: message.into(),
+        }
+    }
+
     /// Upstream: `fail(.server, ...)` (errors.zig:28).
     pub fn server(message: impl Into<String>) -> Refused {
         Refused {
@@ -82,6 +92,7 @@ impl Refused {
     /// Upstream: `status` (errors.zig:46).
     pub fn status(&self) -> u16 {
         match self.kind {
+            Kind::Unimplemented => 501,
             Kind::Capacity => 503,
             Kind::Server => 500,
             _ => 400,

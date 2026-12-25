@@ -7,6 +7,8 @@
 //! (they need the platform PDFium library and the render worker; the OCR
 //! page loop that calls them is gated on that seam).
 
+use crate::errors::{Kind, Refused};
+
 /// `TENSORFOLD_LIBPDFIUM`: the library path override.
 ///
 /// Upstream: `pdf.zig:14  pub const env`.
@@ -17,6 +19,10 @@ pub const MAX_PDF_BYTES: usize = 32 << 20;
 pub const MAX_REQUEST_PIXELS: u64 = 32 << 20;
 /// Upstream: `pdf.zig:18  pub const default_max_pages`.
 pub const DEFAULT_MAX_PAGES: u32 = 16;
+/// Upstream: `pdf.zig:19  pub const render_timeout_ns`.
+pub const RENDER_TIMEOUT_NS: i128 = 10 * 1_000_000_000;
+/// Upstream: `pdf.zig:20  pub const max_child_heap_bytes`.
+pub const MAX_CHILD_HEAP_BYTES: u64 = 1 << 30;
 /// Upstream: `pdf.zig:21  pub const off_message`.
 pub const OFF_MESSAGE: &str =
     "PDF inputs are off on this server; start the server with --vision --vision-pdf";
@@ -72,6 +78,197 @@ pub enum Selection {
     First(u32),
     /// These indices, ascending and distinct; one past the last page is refused.
     List(Vec<u32>),
+}
+
+/// One call's limits over the caller's running Budget; `infra` is the error
+/// kind of a renderer failure.
+///
+/// Upstream: `pdf.zig:190  pub const Caps`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caps {
+    pub request_pixels: u64,
+    pub request_bytes: usize,
+    pub page_bytes: usize,
+    pub max_images: u32,
+    pub infra: Kind,
+}
+
+/// A rendered page: its 0-based index, JPEG bytes, pixel size and DPI.
+///
+/// Upstream: `pdf.zig:192  pub const Page`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub index: u32,
+    pub jpeg: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub dpi: u32,
+}
+
+/// The rendered pages in selection order, and the document's page count.
+///
+/// Upstream: `pdf.zig:194  pub const Rendered`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    pub pages: Vec<Page>,
+    pub total: u32,
+}
+
+/// One render call as the in-process renderer and the POSIX worker take it.
+///
+/// Upstream: `pdf.zig:196  pub const Job`.
+#[derive(Clone, Debug)]
+pub struct Job<'a> {
+    pub pdf_bytes: &'a [u8],
+    pub sel: Selection,
+    pub caps: Caps,
+    pub deadline_ns: i128,
+    /// Each selected page's index, size and DPI from its geometry alone: no
+    /// bitmap, no JPEG (`jpeg` empty).
+    pub measure: bool,
+}
+
+/// A rendered page's shortest and longest side in pixels and its highest DPI.
+///
+/// Upstream: `pdf.zig:206-208  min_side`, `max_side`, `max_dpi`.
+pub const MIN_SIDE: u32 = 28;
+pub const MAX_SIDE: u32 = 2048;
+pub const MAX_DPI: u32 = 144;
+
+/// Chat caps: 32 MP, 20 MB encoded, 10 MB a page and `max_images` images
+/// (0: no cap); a renderer failure is a 400.
+///
+/// Upstream: `pdf.zig:211  pub fn chatCaps`.
+pub fn chat_caps(max_images: u32) -> Caps {
+    Caps {
+        request_pixels: MAX_REQUEST_PIXELS,
+        request_bytes: crate::images::MAX_REQUEST_BYTES,
+        page_bytes: crate::images::MAX_IMAGE_BYTES,
+        max_images,
+        infra: Kind::Request,
+    }
+}
+
+/// An OCR call's caps for `pages` pages: 2048 px a side and 10 MB each, no
+/// image cap; a renderer failure is a 500.
+///
+/// Upstream: `pdf.zig:216  pub fn ocrCaps`.
+pub fn ocr_caps(pages: u32) -> Caps {
+    Caps {
+        request_pixels: u64::from(pages) * u64::from(MAX_SIDE) * u64::from(MAX_SIDE),
+        request_bytes: (pages as usize) * crate::images::MAX_IMAGE_BYTES,
+        page_bytes: crate::images::MAX_IMAGE_BYTES,
+        max_images: 0,
+        infra: Kind::Server,
+    }
+}
+
+/// How many pages `sel` takes from `total`, refused over the page or image
+/// budget; `pdf_worker` checks with it too.
+///
+/// Upstream: `pdf.zig:261  pub fn admitCount`.
+pub fn admit_count(
+    sel: &Selection,
+    caps: Caps,
+    budget: &Budget,
+    total: u32,
+) -> Result<u32, Refused> {
+    if total == 0 {
+        return Err(Refused::request("PDF document contains no pages"));
+    }
+    let count: u32 = match sel {
+        Selection::AllWithin(n) => {
+            if total <= *n {
+                total
+            } else {
+                return Err(Refused {
+                    kind: Kind::Request,
+                    message: format!(
+                        "a PDF may have at most {} pages (--vision-max-images, TENSORFOLD_MAX_PDF_PAGES); this request has {}",
+                        budget.pdf_pages_used.saturating_add(*n),
+                        budget.pdf_pages_used.saturating_add(total)
+                    ),
+                });
+            }
+        }
+        Selection::First(n) => (*n).min(total),
+        Selection::List(l) => {
+            for (k, &i) in l.iter().enumerate() {
+                if k > 0 && i <= l[k - 1] {
+                    return Err(Refused::request(
+                        "PDF page indices must be ascending and distinct",
+                    ));
+                }
+                if i >= total {
+                    return Err(Refused {
+                        kind: Kind::Request,
+                        message: format!(
+                            "page {i} is out of range; the document has {total} pages"
+                        ),
+                    });
+                }
+            }
+            l.len() as u32
+        }
+    };
+    if caps.max_images > 0
+        && budget.images_used.saturating_add(count) > caps.max_images
+    {
+        return Err(Refused {
+            kind: Kind::Request,
+            message: format!(
+                "a request may hold at most {} images (--vision-max-images); it has {}",
+                caps.max_images,
+                budget.images_used.saturating_add(count)
+            ),
+        });
+    }
+    Ok(count)
+}
+
+/// The index of the selection's `k`-th page.
+///
+/// Upstream: `pdf.zig:277  pub fn pageAt`.
+pub fn page_at(sel: &Selection, k: u32) -> u32 {
+    match sel {
+        Selection::List(l) => l[k as usize],
+        _ => k,
+    }
+}
+
+/// Refuses a page of `px` pixels and `len` JPEG bytes (0 before the encode:
+/// some room must be left) over `caps`.
+///
+/// Upstream: `pdf.zig:282  pub fn checkPage`.
+pub fn check_page(caps: Caps, budget: &Budget, px: u64, len: usize) -> Result<(), Refused> {
+    if budget.pixels_used.saturating_add(px) > caps.request_pixels {
+        return Err(Refused {
+            kind: Kind::Request,
+            message: format!(
+                "the request's images exceed the {}-megapixel limit",
+                caps.request_pixels >> 20
+            ),
+        });
+    }
+    if len > caps.page_bytes {
+        return Err(Refused {
+            kind: Kind::Request,
+            message: format!(
+                "rendered PDF page exceeds the {} MB image byte limit",
+                caps.page_bytes >> 20
+            ),
+        });
+    }
+    if budget.encoded_bytes.saturating_add(len.max(1)) > caps.request_bytes {
+        return Err(Refused {
+            kind: Kind::Request,
+            message: format!(
+                "the request's images exceed {} MB encoded",
+                caps.request_bytes >> 20
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// A baseline JPEG's frame header size, for a page image's dimensions.

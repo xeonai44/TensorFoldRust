@@ -478,6 +478,19 @@ pub async fn post(
     if request.background {
         return crate::responses_background::create(&state, &parsed, request, owner);
     }
+    // The foreground gate (upstream request_gate.zig): counts, drain and the
+    // opt-in admission reservation held until the reply ends. Background
+    // responses acquire their own lease in responses_background::create.
+    let gate = crate::request_gate::enter(
+        &state,
+        owner,
+        crate::load_ledger::RouteGroup::Responses,
+        crate::request_gate::RouteKind::TEXT,
+    );
+    if let Some(refusal) = gate.refusal.clone() {
+        return crate::request_gate::refuse_response(refusal, false);
+    }
+    let gate_held = gate.held;
     let base = new_base(&state, &parsed, &request);
     let response_id = base
         .get("id")
@@ -511,6 +524,7 @@ pub async fn post(
             owner,
             Some(cancel_entry),
             cancellation,
+            gate_held,
         ) {
             Ok(response) => response,
             Err(refused) => (
@@ -562,6 +576,7 @@ fn stream_response(
     owner: Option<[u8; 32]>,
     cancel: Option<Arc<crate::cancel_ids::Entry>>,
     cancellation: crate::cancel_ids::Registration,
+    gate_held: crate::request_gate::Held,
 ) -> Result<axum::response::Response, Refused> {
     let start = match tokio::task::block_in_place(|| {
         crate::chat::submit_streaming_cancel(&state, &request.chat, cancel)
@@ -572,11 +587,15 @@ fn stream_response(
         // opens — response.created, response.in_progress — then the error
         // chunk fails the reply: response.failed, the stream ends
         Err(refused) if refused.kind == crate::errors::Kind::ContextLength => {
+            drop(gate_held);
             return Ok(context_refused_sse(base, &refused));
         }
         // Every other refusal is still a plain error reply before the
         // stream opens (openai.zig:463's unsent)
-        Err(refused) => return Err(refused),
+        Err(refused) => {
+            drop(gate_held);
+            return Err(refused);
+        }
     };
     let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<crate::chat::ChunkOut>(16);
     let text_arc = state.text.clone().expect("checked above");
@@ -611,6 +630,7 @@ fn stream_response(
     let keep = request.store;
     let added = request.added.clone();
     std::thread::spawn(move || {
+        let _gate = gate_held;
         let mut machine = Reply {
             sender: Some(event_tx),
             store: machine_store,

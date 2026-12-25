@@ -877,6 +877,16 @@ pub trait Engine: Send + Sync {
         None
     }
 
+    /// An engine-thread question about kept states (`/v1/imprint`,
+    /// `/v1/prompt_cache/flush`): the ask is the concrete
+    /// `tensorfold_lanes::rows_ask::Queued` type-erased so the contract crate
+    /// stays dependency-free; false when the engine keeps no such states.
+    ///
+    /// Upstream: `engine_api.zig:331  vtable.imprint` and `:406 pub fn imprintAsk`.
+    fn imprint(&self, _ask: Box<dyn std::any::Any + Send + Sync>) -> bool {
+        false
+    }
+
     /// Finishes the engine's disk writes before the process ends; a no-op
     /// where it keeps none.
     ///
