@@ -144,6 +144,13 @@ impl Staging {
         self.count
     }
 
+    /// The buffers currently free (a handed-out buffer is not free until
+    /// `put`).
+    pub fn free_count(&self) -> u32 {
+        let inner = self.inner.lock().expect("staging lock");
+        inner.free.len() as u32
+    }
+
     pub fn release(&self) {
         let mut inner = self.inner.lock().expect("staging lock");
         assert_eq!(inner.free.len(), self.count as usize, "every buffer is free");

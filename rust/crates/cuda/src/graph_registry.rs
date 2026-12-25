@@ -54,6 +54,10 @@ struct Slot {
     snap: Snapshot,
 }
 
+/// The registry is one global; the walks take turns (shared by graph_cache tests).
+#[cfg(test)]
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
 fn slots() -> &'static Mutex<[Slot; SLOTS]> {
     static SLOTS_STATE: OnceLock<Mutex<[Slot; SLOTS]>> = OnceLock::new();
     SLOTS_STATE.get_or_init(|| Mutex::new(std::array::from_fn(|_| Slot::default())))
@@ -137,9 +141,6 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::thread;
-
-    /// The registry is one global; the walks take turns.
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     /// Mirrors graph_registry.zig:108: a snapshot overlapping its slot's
     /// release and reuse copies one cache's name and counts, never a mix.

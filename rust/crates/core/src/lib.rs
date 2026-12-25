@@ -289,6 +289,8 @@ pub mod session_format;
 pub mod session_lanes;
 pub mod session_disk;
 pub mod session_disk_charge;
+#[cfg(test)]
+mod session_disk_test;
 pub mod session_disk_pages;
 pub mod session_pagestore;
 pub mod session_pool;

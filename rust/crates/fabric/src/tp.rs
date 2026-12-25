@@ -6,6 +6,7 @@ pub mod collective;
 pub mod config;
 pub mod host;
 pub mod reference;
+pub mod roce_pick;
 pub mod sock;
 pub mod stage;
 pub mod tcp;
