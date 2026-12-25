@@ -9984,3 +9984,9 @@ Gate: lanes 769 / 0, core 1543 / 0, workspace 4757 / 0, strict all-target clippy
 `lane_compile.zig`, `lane_projection_myelin.zig`, `lane_sums.zig` (encode_own_sums + Layout/Projection expansion), `lane_prompt_only.zig`, `lane_thread.zig`, `lane_host_myelin.zig`, `grammar_mask.zig`, `metal_counter_consumer.zig`, `metal_counters.zig` → core/lanes/metal modules + copied/updated kernels; lone/recall gap fixes and server refusal mapping; 15 new tests (lanes 777, core 1547, metal 70); readouts/embeddings validation, checkpoint_bindings, myelin_host_root, metal_blocks, qwen_vl_tools audited with documented gaps (ADR-189).
 
 Gate: lanes 777 / 0, core 1547 / 0, workspace 4673 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-forty-second tranche of the synced census -- server admission/auth/profile/speech-redraw/confidential/GLP-startup/recipient-reply)
+
+`request_admission.zig`, `auth_scope.zig`, `profile_line.zig`, `speech_redraw.zig`, `confidential.zig`, `glp_startup.zig`, `recipient_reply.zig` → `crates/server/src/*` (12+7+13+5+20+22+6 walks; +81 server tests, server 399); `late_system` already in state.rs; cache_salt/request_journal/choices/witness_reply/logprob_parts/images_progress/slide_*/speech_stream/inkling2_reply/tool_glm_stream audited with documented gaps (ADR-190).
+
+Gate: lanes 777 / 0, core 1547 / 0, workspace 4853 / 0, strict all-target clippy clean, check clean, doc clean.
