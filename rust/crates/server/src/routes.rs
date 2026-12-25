@@ -101,6 +101,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/messages/count_tokens", post(crate::anthropic::count_tokens))
         .route("/v1/audio/speech", post(crate::speech_route::speech))
         .route(
+            "/v1/voices",
+            get(crate::drama_voice_routes::listing).post(crate::drama_voice_routes::post),
+        )
+        .route(
+            "/v1/voices/{name}",
+            axum::routing::delete(crate::drama_voice_routes::delete),
+        )
+        .route(
             "/rerank",
             post(crate::score_routes::post).put(crate::score_routes::post),
         )
@@ -250,8 +258,58 @@ pub async fn auth_and_count(
     let gated_path = state.auth.enabled()
         && req.method() != axum::http::Method::OPTIONS
         && crate::auth::gated(req.uri().path(), state.auth.metrics_open);
+    let mut scopes = None;
     if state.auth.enabled() && req.method() != axum::http::Method::OPTIONS {
-        label = state.auth.match_headers(req.headers());
+        if let Some((matched, _digest, matched_scopes)) =
+            state.auth.match_identity_headers(req.headers())
+        {
+            label = Some(matched);
+            scopes = Some(matched_scopes);
+        }
+    }
+    if let Some(s) = scopes {
+        if gated_path
+            && !crate::auth_scope::allows(s, req.method().as_str(), req.uri().path())
+            && !(req.method() == axum::http::Method::GET
+                && req
+                    .headers()
+                    .get("upgrade")
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+                && crate::auth_scope::allows_upgrade(s))
+        {
+            let path = crate::auth::route_path(req.uri().path());
+            let messages = [
+                "/v1/messages",
+                "/v1/messages/count_tokens",
+                "/messages",
+                "/messages/count_tokens",
+            ]
+            .contains(&path);
+            let body = if messages {
+                crate::json_write::dumps(&json!({
+                    "type": "error",
+                    "error": {"type": "permission_error", "message": "This API key does not permit this operation"}
+                }))
+            } else {
+                crate::json_write::dumps(&json!({
+                    "error": {"message": "This API key does not permit this operation",
+                              "type": "permission_error", "param": null, "code": "insufficient_scope"}
+                }))
+            };
+            state
+                .metrics
+                .http_request(label.as_deref().unwrap_or("unauthenticated"), 403);
+            return (
+                StatusCode::FORBIDDEN,
+                [
+                    ("content-type", "application/json"),
+                    ("connection", "close"),
+                ],
+                body,
+            )
+                .into_response();
+        }
     }
     if gated_path && label.is_none() {
         let path = crate::auth::route_path(req.uri().path());

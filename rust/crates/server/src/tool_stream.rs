@@ -9,8 +9,10 @@
 
 use crate::reply_text::{after_chars, char_count, find_tag, is_space_byte, py_lstrip, py_rstrip, py_strip};
 use crate::tool_params::{self, Schemas};
+use crate::tool_dsml;
+use crate::tool_dsml_stream::{self, Dsml};
 use crate::tool_glm_stream::{self, Glm};
-use crate::tool_parse::{wrap_calls, zig_stringify, CLOSER, OPENER};
+use crate::tool_parse::{self, wrap_calls, zig_stringify, CLOSER, OPENER};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
@@ -83,6 +85,7 @@ pub(crate) enum State {
     Value,
     Closing,
     Glm,
+    Dsml,
     Abort,
 }
 
@@ -109,6 +112,11 @@ pub struct Streamer {
     pub(crate) buffered_close: String,
     pub(crate) cutting: bool,
     pub(crate) deferred: bool,
+    dsml_start: Option<usize>,
+    dsml_close: &'static str,
+    dsml_searched: usize,
+    dsml_seen: bool,
+    pub(crate) dsml: Dsml,
 }
 
 impl Streamer {
@@ -152,6 +160,11 @@ impl Streamer {
             buffered_close: String::new(),
             cutting: false,
             deferred: false,
+            dsml_start: None,
+            dsml_close: "",
+            dsml_searched: 0,
+            dsml_seen: false,
+            dsml: Dsml::default(),
         }
     }
 
@@ -168,15 +181,56 @@ impl Streamer {
             let rest = &text[self.pos.min(text.len())..];
             match self.state {
                 State::Outside => {
+                    if let Some(start) = self.dsml_start {
+                        let from = self
+                            .pos
+                            .max(self.dsml_searched.saturating_sub(self.dsml_close.len() - 1));
+                        let Some(end) = find_tag(text, from, self.dsml_close) else {
+                            self.dsml_searched = text.len();
+                            return;
+                        };
+                        self.pos = end + self.dsml_close.len();
+                        self.searched = self.pos;
+                        self.dsml_start = None;
+                        let parsed = tool_parse::parse(&text[start..self.pos], &self.tools, None);
+                        if let Some(calls) = parsed.calls {
+                            self.emit_calls(&calls, out);
+                        }
+                    }
                     // The answer is only ever extended, so prose already
                     // searched holds no opener (tool_stream.zig:65)
                     if text.len() < self.searched {
                         self.searched = self.pos;
                     }
-                    let from = (self.searched.saturating_sub(OPENER.len() - 1))
+                    let from = self
+                        .searched
+                        .saturating_sub(tool_dsml::open_max().max(OPENER.len()) - 1)
                         .max(self.pos)
                         .min(text.len());
-                    let Some(j) = find_tag(text, from, OPENER) else {
+                    let legacy = find_tag(text, from, OPENER);
+                    let dsml = tool_dsml::find_open(text, from);
+                    let use_dsml = match (dsml, legacy) {
+                        (Some(o), Some(l)) => o.at < l,
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+                    if use_dsml {
+                        let o = dsml.expect("checked");
+                        self.dsml_seen = true;
+                        self.pos = o.at + o.spelling.open.len();
+                        self.dsml = Dsml {
+                            sp: o.spelling,
+                            start: o.at,
+                            at: self.pos,
+                            output_start: out.len(),
+                            index_start: self.index,
+                            streamed_start: self.streamed,
+                            ..Dsml::default()
+                        };
+                        self.state = State::Dsml;
+                        continue;
+                    }
+                    let Some(j) = legacy else {
                         self.searched = text.len();
                         return;
                     };
@@ -218,6 +272,12 @@ impl Streamer {
                 }
                 State::Glm => {
                     if !self.glm_step(text, out) {
+                        return;
+                    }
+                    continue;
+                }
+                State::Dsml => {
+                    if !self.dsml_step(text, out) {
                         return;
                     }
                     continue;
@@ -386,11 +446,40 @@ impl Streamer {
     /// Whether a call the reply's end left open had its name streamed.
     /// Upstream: `open` (tool_stream.zig:393).
     pub fn open(&self) -> bool {
+        if self.state == State::Dsml {
+            return self.dsml.sent > 0;
+        }
         self.index >= 0
             && matches!(
                 self.state,
                 State::Glm | State::Function | State::Value | State::Closing
             )
+    }
+
+    /// One DSML state-machine step: whether `feed` goes on; a block it
+    /// cannot stream parses whole at its closer.
+    /// Upstream: `dsmlStep` (tool_stream.zig:473).
+    fn dsml_step(&mut self, text: &str, out: &mut Vec<Value>) -> bool {
+        match tool_dsml_stream::feed(self, text, out) {
+            tool_dsml_stream::Next::Wait => false,
+            tool_dsml_stream::Next::Outside => true,
+            tool_dsml_stream::Next::Invalid => {
+                out.truncate(self.dsml.output_start);
+                self.index = self.dsml.index_start;
+                self.streamed = self.dsml.streamed_start;
+                self.state = State::Abort;
+                false
+            }
+            tool_dsml_stream::Next::Rejected => {
+                self.dsml_start = Some(self.dsml.start);
+                self.dsml_close = self.dsml.sp.close;
+                self.pos = self.dsml.start + self.dsml.sp.open.len();
+                self.dsml_searched = self.pos;
+                self.state = State::Outside;
+                true
+            }
+            tool_dsml_stream::Next::More => unreachable!(),
+        }
     }
 
     /// `feed` at the reply's end. Upstream: `finish` (tool_stream.zig:497).
@@ -413,6 +502,9 @@ impl Streamer {
         self.finish(text, out);
         if self.state == State::Glm {
             tool_glm_stream::cut(self, text, out);
+        }
+        if self.state == State::Dsml {
+            tool_dsml_stream::cut(self, text, out);
         }
     }
 
@@ -859,4 +951,179 @@ mod tests {
         let single = Policy::new(true);
         assert_eq!(single.max_calls(), Some(1));
     }
+    /// Upstream: `tool_stream_test.zig:322` — DSML containment survives every
+    /// byte boundary and preserves adjacent call order.
+    #[test]
+    fn dsml_containment_survives_every_byte_boundary_and_preserves_adjacent_call_order() {
+        let legacy = "<tool_call><function=lookup></function></tool_call>";
+        let dsml = [
+            (
+                "<\u{ff5c}DSML\u{ff5c}tool_calls><\u{ff5c}DSML\u{ff5c}invoke name=\"lookup\"><\u{ff5c}DSML\u{ff5c}parameter name=\"q\" string=\"true\">",
+                "</\u{ff5c}DSML\u{ff5c}parameter></\u{ff5c}DSML\u{ff5c}invoke></\u{ff5c}DSML\u{ff5c}tool_calls>",
+            ),
+            (
+                "<\u{ff5c}DSML\u{ff5c} calls><\u{ff5c}DSML\u{ff5c} invoke name=\"lookup\"><\u{ff5c}DSML\u{ff5c} parameter name=\"q\" string=\"true\">",
+                "</\u{ff5c}DSML\u{ff5c} parameter></\u{ff5c}DSML\u{ff5c} invoke></\u{ff5c}DSML\u{ff5c} calls>",
+            ),
+        ];
+        for (prefix, suffix) in dsml {
+            for literal in [legacy, "<tool_call><function=lookup></function>"] {
+                let text = format!("{legacy}{prefix}{literal}{suffix}{legacy}");
+                let expected = format!(
+                    "{{}}{{\"q\":{}}}{{}}",
+                    serde_json::to_string(literal).unwrap()
+                );
+                let char_bounds: Vec<usize> = {
+                    let mut v: Vec<usize> = text
+                        .char_indices()
+                        .map(|(i, c)| i + c.len_utf8())
+                        .collect();
+                    v.insert(0, 0);
+                    v
+                };
+                for boundary in char_bounds {
+                    let tools = lookup_tools();
+                    let mut s = Streamer::new(&tools);
+                    let mut out = Vec::new();
+                    let feed_full = |s: &mut Streamer, out: &mut Vec<Value>| {
+                        s.feed(&text, out);
+                    };
+                    s.feed(&text[..boundary], &mut out);
+                    feed_full(&mut s, &mut out);
+                    s.feed(&text, &mut out);
+                    let mut calls: i64 = 0;
+                    for delta in &out {
+                        for call in delta["tool_calls"].as_array().into_iter().flatten() {
+                            if call.get("id").is_none() {
+                                continue;
+                            }
+                            assert_eq!(calls, call["index"].as_i64().unwrap());
+                            assert_eq!(call["function"]["name"], "lookup");
+                            calls += 1;
+                        }
+                    }
+                    assert_eq!(calls, 3, "{boundary} {text}");
+                    assert_eq!(sent_arguments(&out), expected, "{boundary} {text}");
+                }
+            }
+        }
+    }
+
+    /// Upstream: `tool_stream_test.zig:357` — an unfinished DSML block streams
+    /// the call it began, its nested XML as argument text.
+    #[test]
+    fn an_unfinished_dsml_block_streams_the_call_it_began_its_nested_xml_as_argument_text() {
+        let dsml = [
+            (
+                "<\u{ff5c}DSML\u{ff5c}tool_calls><\u{ff5c}DSML\u{ff5c}invoke name=\"lookup\"><\u{ff5c}DSML\u{ff5c}parameter name=\"q\" string=\"true\">",
+                "</\u{ff5c}DSML\u{ff5c}parameter></\u{ff5c}DSML\u{ff5c}invoke></\u{ff5c}DSML\u{ff5c}tool_calls>",
+            ),
+            (
+                "<\u{ff5c}DSML\u{ff5c} calls><\u{ff5c}DSML\u{ff5c} invoke name=\"lookup\"><\u{ff5c}DSML\u{ff5c} parameter name=\"q\" string=\"true\">",
+                "</\u{ff5c}DSML\u{ff5c} parameter></\u{ff5c}DSML\u{ff5c} invoke></\u{ff5c}DSML\u{ff5c} calls>",
+            ),
+        ];
+        let literals = [
+            (
+                "<tool_call><function=lookup></function></tool_call>",
+                "{\"q\":\"<tool_call><function=lookup></function></tool_call>",
+            ),
+            (
+                "<tool_call><function=lookup></function>",
+                "{\"q\":\"<tool_call><function=lookup></function>",
+            ),
+            (
+                "<tool_call>{\"name\":\"lookup\",\"arguments\":{}",
+                "{\"q\":\"<tool_call>{\\\"name\\\":\\\"lookup\\\",\\\"arguments\\\":{}",
+            ),
+        ];
+        for (prefix, _suffix) in dsml {
+            for (literal, want_args) in literals {
+                let tools = lookup_tools();
+                let text = format!("{prefix}{literal}");
+                let name_end = text.find("\">").unwrap() + 2;
+                let mut s = Streamer::new(&tools);
+                let mut out = Vec::new();
+                let mut last = 0usize;
+                for idx in 0..=text.len() {
+                    if !text.is_char_boundary(idx) {
+                        continue;
+                    }
+                    s.feed(&text[..idx], &mut out);
+                    if idx <= name_end {
+                        assert_eq!(out.len(), usize::from(idx == name_end), "{idx}");
+                    }
+                    assert!(out.len() >= last);
+                    last = out.len();
+                }
+                let tail = crate::tool_parse::close_call(&text, &tools);
+                assert_eq!(tail, "");
+                s.feed(&format!("{text}{tail}"), &mut out);
+                assert_eq!(last, out.len());
+                let mut headers = 0usize;
+                for delta in &out {
+                    for call in delta["tool_calls"].as_array().into_iter().flatten() {
+                        if call.get("id").is_none() {
+                            continue;
+                        }
+                        assert_eq!(headers as i64, call["index"].as_i64().unwrap());
+                        assert_eq!(call["function"]["name"], "lookup");
+                        headers += 1;
+                    }
+                }
+                assert_eq!(headers, 1);
+                assert_eq!(sent_arguments(&out), want_args);
+                assert!(s.streamed());
+            }
+        }
+    }
+
+    /// Upstream: `tool_stream_test.zig:410` — a malformed DSML block's header
+    /// stands: its nested XML is argument text and the next call arrives.
+    #[test]
+    fn a_malformed_dsml_blocks_header_stands_its_nested_xml_is_argument_text_and_the_next_call_arrives() {
+        let legacy = "<tool_call><function=lookup></function></tool_call>";
+        let prefixes = [
+            (
+                "<\u{ff5c}DSML\u{ff5c}tool_calls><\u{ff5c}DSML\u{ff5c}invoke name=\"lookup\"><\u{ff5c}DSML\u{ff5c}parameter name=\"q\" string=\"true\">",
+                "</\u{ff5c}DSML\u{ff5c}parameter></\u{ff5c}DSML\u{ff5c}tool_calls>",
+            ),
+            (
+                "<\u{ff5c}DSML\u{ff5c} calls><\u{ff5c}DSML\u{ff5c} invoke name=\"lookup\"><\u{ff5c}DSML\u{ff5c} parameter name=\"q\" string=\"true\">",
+                "</\u{ff5c}DSML\u{ff5c} parameter></\u{ff5c}DSML\u{ff5c} calls>",
+            ),
+        ];
+        for (prefix, suffix) in prefixes {
+            let malformed = format!("{prefix}{legacy}{suffix}");
+            let text = format!("{malformed}{legacy}");
+            let tools = lookup_tools();
+            let mut s = Streamer::new(&tools);
+            let mut out = Vec::new();
+            let name_end = text.find("\">").unwrap() + 2;
+            let mut last = 0usize;
+            for idx in 0..=text.len() {
+                if !text.is_char_boundary(idx) {
+                    continue;
+                }
+                s.feed(&text[..idx], &mut out);
+                if idx <= name_end {
+                    assert_eq!(out.len(), usize::from(idx == name_end), "{idx}");
+                }
+                assert!(out.len() >= last);
+                last = out.len();
+            }
+            let mut calls = 0usize;
+            for delta in &out {
+                for call in delta["tool_calls"].as_array().into_iter().flatten() {
+                    calls += usize::from(call.get("id").is_some());
+                }
+            }
+            assert_eq!(calls, 2);
+            assert_eq!(
+                sent_arguments(&out),
+                "{\"q\":\"<tool_call><function=lookup></function></tool_call>\"{}"
+            );
+        }
+    }
+
 }

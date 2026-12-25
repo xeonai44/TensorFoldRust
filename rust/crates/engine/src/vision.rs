@@ -180,7 +180,12 @@ pub struct PreparedVideo {
 /// Upstream: `engine_vision.zig:73  pub const VideoOffer`.
 pub struct VideoOffer<'v> {
     /// `src` at most `max_tokens` tokens and `max_frames` sampled frames.
-    pub prepare: &'v dyn Fn(VideoSource<'_>, u32, u32) -> Result<PreparedVideo, PrepareError>,
+    /// The safe port borrows the callback as a `Send + Sync` shared closure so
+    /// `Info` and implementors stay `Send + Sync`, as `AudioOffer` does.
+    pub prepare:
+        &'v (dyn Fn(VideoSource<'_>, u32, u32) -> Result<PreparedVideo, PrepareError>
+                 + Send
+                 + Sync),
     /// The token the chat template writes once per video, expanded to its
     /// groups.
     pub video_token: u32,

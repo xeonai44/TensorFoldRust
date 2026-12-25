@@ -8,9 +8,13 @@
 //! `speech_register`, `speech_tempo`, `drama_allow`, `audio_out` and `flac`
 //! modules and the engine's speech hook. The engine hooks are synchronous in
 //! the port, so a streamed reply's published audio is queued and sent once
-//! the hook returns; the HTTP chunk trailers (`X-Finish-Reason` on length or
-//! silence) are not expressible through the axum body seam and are noted as a
-//! gap.
+//! the hook returns; the HTTP/1.1 trailers (`X-Finish-Reason` on length or
+//! silence) ride a custom `http_body::Body` frame, and the chunked body is
+//! built under the same semantics. Peer-gone mid-stream cancellation is not
+//! expressible while the engine's `submit_speech` hook is synchronous (no
+//! byte is written until synthesis returns, so a dropped response body can
+//! only discard the completed audio); the hook contract keeps the gap
+//! precise.
 
 use crate::audio_out;
 use crate::drama_allow;
@@ -36,6 +40,11 @@ struct Plan {
     input: String,
     prompt: Vec<u32>,
     frames: Vec<[i32; 11]>,
+    /// Acoustic references the prompt carries (empty for default and ZONOS
+    /// voices).
+    refs: Vec<drama_prompt::Reference>,
+    reference_rows: u32,
+    reference_audio: Vec<f32>,
     sampling: speech_sampling::Options,
     format: audio_out::Format,
     stream: bool,
@@ -129,6 +138,17 @@ pub async fn speech(
         Ok(plan) => plan,
         Err(refused) => return refuse_response(&refused, metadata),
     };
+    if let Some(options) = state.config.cfg {
+        match crate::drama_cfg::gamma(options, header_str(&headers, "x-cfg-gamma")) {
+            Some(gamma) => metadata.cfg_gamma = Some(gamma),
+            None => {
+                let refused = Refused::request(
+                    "X-Cfg-Gamma must be a number from 1 (unguided) to 5",
+                );
+                return refuse_response(&refused, metadata);
+            }
+        }
+    }
     if plan.stream && parts.version != axum::http::Version::HTTP_11 {
         let refused = Refused::request("stream=true requires HTTP/1.1");
         return refuse_response(&refused, metadata);
@@ -175,11 +195,24 @@ fn prepare(
     speech::check_fields(
         raw,
         speech::Takes {
-            inline_voices: false,
-            zonos: false,
+            inline_voices: state.config.voice.inline_voices,
+            zonos: state.zonos.is_some(),
         },
     )?;
-    let sampling = speech_sampling::parse(raw)?;
+    let sampling = if state.zonos.is_some() {
+        speech_sampling::parse_from(
+            raw,
+            speech_sampling::Options {
+                temperature: crate::zonos_speech::TEMPERATURE,
+                top_p: crate::zonos_speech::TOP_P,
+                top_k: crate::zonos_speech::TOP_K,
+                seed: None,
+            },
+            crate::zonos_speech::MAX_TOP_K,
+        )?
+    } else {
+        speech_sampling::parse(raw)?
+    };
     let Some(model) = crate::json::str_field(raw, "model") else {
         return Err(Refused::request(format!(
             "model is required: send {}",
@@ -216,20 +249,59 @@ fn prepare(
         ));
     }
     let speed = speech::speed_of(state.config.speech_speed, raw.get("speed"), stream)?;
-    // A voice name: only the default voice exists until the voice store and
-    // inline-voice config land. An inline object was already refused by
-    // `check_fields` when inline voices are off.
     let voice = crate::json::str_field(raw, "voice")
         .or_else(|| crate::json::str_field(raw, "speaker"))
         .unwrap_or("default");
-    if voice != "default" {
-        return Err(Refused::request(format!(
-            "{} unknown voice {}; only the default voice is supported",
-            drama_prompt::ERROR_PREFIX,
-            crate::pyrepr::repr(&serde_json::json!(voice))
-        )));
+    let text_state = state
+        .text
+        .as_deref()
+        .ok_or_else(|| Refused::other("the tokenizer cannot encode this prompt"))?;
+    if let Some(zone) = state.zonos.as_ref() {
+        let codes = crate::json::field(raw, "speaker_reference_codes");
+        let clip = crate::json::field(raw, "ref_audio");
+        let made = crate::zonos_speech::plan(
+            zone, text_state, *sp, &input, voice, codes, clip,
+        )?;
+        let (rate, channels) = speech::output(raw, sp, stream)?;
+        metadata.cfg_gamma = None;
+        let _ = headers;
+        return Ok(Plan {
+            input,
+            prompt: made.prompt,
+            frames: made.frames,
+            refs: Vec::new(),
+            reference_rows: 0,
+            reference_audio: made.reference_audio,
+            sampling,
+            format,
+            stream,
+            rate,
+            channels,
+            speed,
+            budget_s: None,
+        });
     }
+    let refs = voice_refs(state, raw)?;
     let (rate, channels) = speech::output(raw, sp, stream)?;
+    if let Some(made) = crate::drama_voice::request_prompt(text_state, *sp, &input, &refs)? {
+        metadata.cfg_gamma = None;
+        let _ = headers;
+        return Ok(Plan {
+            input,
+            prompt: made.prompt,
+            frames: made.frames,
+            refs,
+            reference_rows: made.reference_rows,
+            reference_audio: Vec::new(),
+            sampling,
+            format,
+            stream,
+            rate,
+            channels,
+            speed,
+            budget_s: None,
+        });
+    }
     let prompt = prompt_of(state, sp, &input)?;
     let frames = drama_prompt::rows(&prompt)
         .map_err(|_| Refused::request("invalid speech token"))?;
@@ -239,6 +311,9 @@ fn prepare(
         input,
         prompt,
         frames,
+        refs,
+        reference_rows: 0,
+        reference_audio: Vec::new(),
         sampling,
         format,
         stream,
@@ -247,6 +322,51 @@ fn prepare(
         speed,
         budget_s: None,
     })
+}
+
+/// The request's references: an attested inline voice under
+/// --request-voices, else the named catalog voice's, copied.
+///
+/// Upstream: `voiceRefs` (speech.zig:174).
+fn voice_refs(
+    state: &AppState,
+    raw: &serde_json::Value,
+) -> Result<Vec<drama_prompt::Reference>, Refused> {
+    if let Some(value) = raw.get("voice") {
+        if value.is_object() {
+            if raw.get("speaker").is_some() {
+                return Err(Refused::request("an inline voice object takes no speaker"));
+            }
+            return crate::drama_voice::parse_doc(value).map_err(|e| match e {
+                crate::drama_voice::VoiceError::MissingAttestation => Refused::request(
+                    "an inline voice needs source.kind synthetic, self or consented and a source.note",
+                ),
+                _ => Refused::request(
+                    "an inline voice is a drama3-http-voice/1 object with 1 to 4 references",
+                ),
+            });
+        }
+    }
+    let voice = crate::json::str_field(raw, "voice")
+        .or_else(|| crate::json::str_field(raw, "speaker"))
+        .unwrap_or("default");
+    state
+        .voices
+        .select(&state.config.voice.default, voice)
+        .map_err(|_| {
+            let name = crate::pyrepr::repr(&serde_json::json!(voice));
+            if state.config.voice.dir.is_some() || state.config.voice.manage {
+                Refused::request(format!(
+                    "{} unknown voice {name}; see /v1/voices",
+                    drama_prompt::ERROR_PREFIX
+                ))
+            } else {
+                Refused::request(format!(
+                    "{} unknown voice {name}; only the default voice is supported",
+                    drama_prompt::ERROR_PREFIX
+                ))
+            }
+        })
 }
 
 /// The prompt ids of a valid UTF-8 input, refused when it cannot be spoken
@@ -264,15 +384,12 @@ fn prompt_of(
         .as_ref()
         .ok_or_else(|| Refused::other("the tokenizer cannot encode this prompt"))?;
     let counted = drama_prompt::encode_counted(text, input);
-    if counted.ids.len() > sp.max_prompt_tokens as usize {
-        return Err(Refused::request(format!(
-            "{} {} assembled prompt rows exceed the limit of {} assembled prompt rows; request text: {} tokens; acoustic references: 0 frames; assembled rows also include transcripts and wrappers",
-            drama_prompt::ERROR_PREFIX,
-            counted.ids.len(),
-            sp.max_prompt_tokens,
-            counted.text_tokens
-        )));
-    }
+    crate::drama_admission::check(
+        counted.text_tokens,
+        &[],
+        counted.ids.len(),
+        sp.max_prompt_tokens as usize,
+    )?;
     Ok(counted.ids)
 }
 
@@ -303,12 +420,13 @@ fn attempt(
     engine: &dyn Engine,
     id: tensorfold_engine::Id,
     sp: &tensorfold_engine::SpeechInfo,
+    plan: &Plan,
     prompt: &[u32],
     frames: &[[i32; 11]],
     seed: u64,
-    sampling: speech_sampling::Options,
     stream: bool,
     pcm_len: usize,
+    guide: &crate::drama_cfg::Guide,
 ) -> Result<Attempt, Refused> {
     let mut pcm = vec![0f32; pcm_len];
     let mut request = SpeechRequest {
@@ -318,15 +436,15 @@ fn attempt(
         result: SpeechResult::default(),
         seed,
         max_frames: sp.max_frames,
-        temperature: sampling.temperature,
-        top_p: sampling.top_p,
-        top_k: sampling.top_k,
+        temperature: plan.sampling.temperature,
+        top_p: plan.sampling.top_p,
+        top_k: plan.sampling.top_k,
         stream,
-        reference_rows: 0,
-        unconditioned: &[],
-        cfg_gamma: 1.0,
+        reference_rows: plan.reference_rows,
+        unconditioned: &guide.rows,
+        cfg_gamma: guide.gamma,
         speaker: &[],
-        reference_audio: &[],
+        reference_audio: &plan.reference_audio,
     };
     let mut sink = CollectSink {
         reason: Reason::Stop,
@@ -370,17 +488,28 @@ fn synthesize(
         .seed_for(&plan.prompt, state.config.seed_salt, 0);
     let engine_id = state.next_request_id();
     let started = crate::clock::now_ns();
+    let guide = match crate::drama_cfg::guide(
+        state.text.as_deref().expect("prepare checked the tokenizer"),
+        state.config.cfg,
+        metadata.cfg_gamma.unwrap_or(1.0),
+        &plan.input,
+        !plan.refs.is_empty(),
+    ) {
+        Ok(g) => g,
+        Err(refused) => return refuse_response(&refused, metadata),
+    };
     let first = match attempt(
         state,
         engine,
         engine_id,
         &sp,
+        &plan,
         &plan.prompt,
         &plan.frames,
         seed,
-        plan.sampling,
         plan.stream,
         pcm_len,
+        &guide,
     ) {
         Ok(a) => a,
         Err(refused) => return refuse_response(&refused, metadata),
@@ -502,13 +631,35 @@ fn redraw(
                     let filtered = crate::speech_plain::filter(controls, &plan.input);
                     if filtered.as_ref() != plan.input.as_str() {
                         input = filtered.into_owned();
-                        match prompt_of(state, sp, &input) {
-                            Ok(p) => prompt = p,
-                            Err(refused) => return unused(id, k, fallback, &refused.message),
-                        }
-                        match drama_prompt::rows(&prompt) {
-                            Ok(f) => frames = f,
-                            Err(_) => return unused(id, k, fallback, "InvalidToken"),
+                        if let Some(text_state) = state.text.as_deref() {
+                            match crate::drama_voice::request_prompt(
+                                text_state,
+                                *sp,
+                                &input,
+                                &plan.refs,
+                            ) {
+                                Ok(Some(voice)) => {
+                                    prompt = voice.prompt;
+                                    frames = voice.frames;
+                                }
+                                Ok(None) => {
+                                    match prompt_of(state, sp, &input) {
+                                        Ok(p) => prompt = p,
+                                        Err(refused) => {
+                                            return unused(id, k, fallback, &refused.message)
+                                        }
+                                    }
+                                    match drama_prompt::rows(&prompt) {
+                                        Ok(f) => frames = f,
+                                        Err(_) => {
+                                            return unused(id, k, fallback, "InvalidToken")
+                                        }
+                                    }
+                                }
+                                Err(refused) => {
+                                    return unused(id, k, fallback, &refused.message)
+                                }
+                            }
                         }
                     }
                 }
@@ -554,17 +705,35 @@ fn redraw(
             .sampling
             .seed_for(&prompt, state.config.seed_salt, k);
         let engine_id = state.next_request_id();
+        let guide = match crate::drama_cfg::guide(
+            state.text.as_deref().expect("prepare checked the tokenizer"),
+            state.config.cfg,
+            metadata.cfg_gamma.unwrap_or(1.0),
+            &input,
+            !plan.refs.is_empty(),
+        ) {
+            Ok(g) => g,
+            Err(_) => {
+                return unused(
+                    id,
+                    k,
+                    fallback,
+                    "the tokenizer cannot encode the unconditional prompt",
+                )
+            }
+        };
         let attempt = match attempt(
             state,
             engine,
             engine_id,
             sp,
+            plan,
             &prompt,
             &frames,
             seed,
-            plan.sampling,
             false,
             pcm_len,
+            &guide,
         ) {
             Ok(a) => a,
             Err(refused) => return unused(id, k, fallback, &refused.message),
@@ -766,7 +935,7 @@ fn stream_reply(
             ("X-Bit-Depth".into(), "16".into()),
         ];
         metadata.add(&mut headers);
-        return stream_body(headers, Bytes::new());
+        return stream_body(headers, Bytes::new(), reason);
     }
     let samples = sent_samples.min(attempt.pcm.len());
     let bytes = match speech::quantize_in_place(&attempt.pcm[..samples]) {
@@ -787,17 +956,70 @@ fn stream_reply(
     ];
     metadata.add(&mut headers);
     let _ = (id, received, problem);
-    stream_body(headers, Bytes::from(bytes))
+    stream_body(headers, Bytes::from(bytes), reason)
 }
 
 fn sp_rate(plan: &Plan) -> u32 {
     plan.rate
 }
 
-fn stream_body(headers: Vec<(String, String)>, bytes: Bytes) -> Response {
-    let item: Result<Bytes, std::convert::Infallible> = Ok(bytes);
-    let stream = tokio_stream::iter(vec![item]);
-    let body = axum::body::Body::from_stream(stream);
+/// The streamed speech body: the PCM bytes as one data frame, then the
+/// HTTP/1.1 trailer frame `X-Finish-Reason` when length or silence ended a
+/// non-empty stream (or length an empty one), mirroring upstream's chunked
+/// terminator choice (`speech_stream.zig:64`).
+struct SpeechStreamBody {
+    data: Option<Bytes>,
+    trailer: Option<axum::http::HeaderMap>,
+}
+
+impl http_body::Body for SpeechStreamBody {
+    type Data = Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        if let Some(data) = self.data.take() {
+            return std::task::Poll::Ready(Some(Ok(http_body::Frame::data(data))));
+        }
+        if let Some(trailers) = self.trailer.take() {
+            return std::task::Poll::Ready(Some(Ok(http_body::Frame::trailers(trailers))));
+        }
+        std::task::Poll::Ready(None)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.data.is_none() && self.trailer.is_none()
+    }
+}
+
+fn stream_body(headers: Vec<(String, String)>, bytes: Bytes, reason: Reason) -> Response {
+    let mut trailer = None;
+    let wants_trailer = if bytes.is_empty() {
+        reason == Reason::Length
+    } else {
+        matches!(reason, Reason::Length | Reason::Silence)
+    };
+    if wants_trailer {
+        let mut map = axum::http::HeaderMap::new();
+        let value = if reason == Reason::Length {
+            "length"
+        } else {
+            "silence"
+        };
+        if let (Ok(name), Ok(value)) = (
+            axum::http::HeaderName::from_bytes(b"x-finish-reason"),
+            axum::http::HeaderValue::from_str(value),
+        ) {
+            map.insert(name, value);
+            trailer = Some(map);
+        }
+    }
+    let body = axum::body::Body::new(SpeechStreamBody {
+        data: (!bytes.is_empty()).then_some(bytes),
+        trailer,
+    });
     let mut builder = Response::builder().status(StatusCode::OK);
     for (name, value) in headers {
         builder = builder.header(name, value);
@@ -826,7 +1048,7 @@ fn refuse_response(refused: &Refused, metadata: crate::speech_metadata::Metadata
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::Request as HttpRequest;
@@ -954,7 +1176,7 @@ mod tests {
         }
     }
 
-    fn byte_tokenizer() -> tensorfold_core::Tokenizer {
+    pub(crate) fn byte_tokenizer() -> tensorfold_core::Tokenizer {
         let mut cs: Vec<char> = Vec::with_capacity(256);
         let mut bs: Vec<u8> = Vec::with_capacity(256);
         for b in b'!'..=b'~' {
@@ -991,10 +1213,11 @@ mod tests {
         inner.with_decoder(Some(tokenizers::pre_tokenizers::byte_level::ByteLevel::new(
             false, false, true,
         )));
+        inner.add_special_tokens(&[tokenizers::AddedToken::from("<|semantic:0|>", true)]);
         tensorfold_core::Tokenizer::for_tests(inner)
     }
 
-    fn state_with(engine: Arc<dyn Engine>, config: crate::Config) -> Arc<AppState> {
+    pub(crate) fn state_with(engine: Arc<dyn Engine>, config: crate::Config) -> Arc<AppState> {
         let tokenizer = byte_tokenizer();
         let dir = std::env::temp_dir().join(format!(
             "tf-speech-route-{}-{}",
@@ -1185,4 +1408,62 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(json["error"]["message"], "unknown path /v1/audio/speech");
     }
+    /// Port-added: streamed length and silence replies carry the
+    /// `X-Finish-Reason` HTTP trailer frame while stop writes none (mirrors
+    /// `speech_stream_test.zig`'s chunked terminator suffixes).
+    #[tokio::test]
+    async fn length_and_silence_streams_carry_the_finish_reason_trailer_frame() {
+        use http_body::Body as _;
+        for (reason, want_trailer) in [
+            (Reason::Length, Some("length")),
+            (Reason::Silence, Some("silence")),
+            (Reason::Stop, None),
+        ] {
+            let mut headers = vec![
+                ("Content-Type".to_string(), "audio/pcm".to_string()),
+                ("Trailer".to_string(), "X-Finish-Reason".to_string()),
+            ];
+            headers.push(("X-Test".into(), "1".into()));
+            let response = stream_body(headers, Bytes::from_static(&[1, 2, 3, 4]), reason);
+            assert_eq!(response.headers()["trailer"], "X-Finish-Reason");
+            let body = response.into_body();
+            let mut body = std::pin::pin!(body);
+            let waker = std::task::Waker::noop();
+            let mut cx = std::task::Context::from_waker(waker);
+            let mut data = Vec::new();
+            let mut trailer = None;
+            while let std::task::Poll::Ready(Some(Ok(frame))) = body.as_mut().poll_frame(&mut cx) {
+                if let Some(d) = frame.data_ref() {
+                    data.extend_from_slice(d);
+                }
+                if let Some(t) = frame.trailers_ref() {
+                    trailer = Some(t.clone());
+                }
+            }
+            assert_eq!(data, vec![1, 2, 3, 4]);
+            match want_trailer {
+                Some(want) => {
+                    let t = trailer.expect("trailer frame");
+                    assert_eq!(t["x-finish-reason"], want);
+                }
+                None => assert!(trailer.is_none()),
+            }
+        }
+        // an empty length-ended stream still sends its trailer, empty silence
+        // does not (upstream's `if length_chunk else last_chunk`)
+        let empty = stream_body(
+            vec![("Trailer".into(), "X-Finish-Reason".into())],
+            Bytes::new(),
+            Reason::Length,
+        );
+        let mut body = std::pin::pin!(empty.into_body());
+        let waker = std::task::Waker::noop();
+        let mut cx = std::task::Context::from_waker(waker);
+        let frame = match body.as_mut().poll_frame(&mut cx) {
+            std::task::Poll::Ready(Some(Ok(f))) => f,
+            _ => panic!("trailer frame"),
+        };
+        assert_eq!(frame.trailers_ref().expect("trailer")["x-finish-reason"], "length");
+    }
+
 }

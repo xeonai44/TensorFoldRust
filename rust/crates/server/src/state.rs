@@ -162,6 +162,11 @@ pub struct AppState {
     pub background_jobs: crate::responses_background::Manager,
     /// The bounded async /v1/videos job store (video_jobs.zig's Manager).
     pub video_jobs: crate::video_jobs::Manager,
+    /// The speech voice catalog (upstream `srv.voices`).
+    pub voices: crate::drama_voice_store::Store,
+    /// A ZONOS3 Mini release's voices, when the checkpoint is one
+    /// (upstream `srv.zonos`).
+    pub zonos: Option<crate::zonos_speech::State>,
     /// The engine's request ids, one a request (the cancel queue keys
     /// them; upstream's ``input.id`` carries the reply's own).
     next_request_id: std::sync::atomic::AtomicU64,
@@ -205,6 +210,21 @@ impl AppState {
         // The none-backend message, the engine-less build's refusal (none.zig:14).
         let engineless_problem = "the native engine has no backend for this checkpoint yet; the Python engine 0.6.6 may serve them: python -m pip install git+https://github.com/ashhart/TensorFold.git@v0.6.6".to_string();
         let video_jobs = crate::video_jobs::Manager::new(config.video_jobs_limits);
+        let voices = crate::drama_voice_store::Store::new(config.voice.dir.clone());
+        if let Some(dir) = config.voice.dir.as_deref() {
+            let _ = voices.load(dir);
+        }
+        let zonos = config
+            .model_dir
+            .as_deref()
+            .and_then(|dir| {
+                crate::zonos_speech::load(
+                    &dir.to_string_lossy(),
+                    &config.voice.default,
+                )
+                .ok()
+                .flatten()
+            });
         let slide_graph = crate::slide_graph::Graph::init(config.slide_graph.clone());
         // A crash's temporaries beside the note and the graph (server.zig:143).
         crate::stale_temps::discard(&config);
@@ -221,6 +241,8 @@ impl AppState {
             responses: crate::responses::Store::default(),
             background_jobs: crate::responses_background::Manager::new(),
             video_jobs,
+            voices,
+            zonos,
             next_request_id: std::sync::atomic::AtomicU64::new(0),
             slide: slide_graph,
             memory: None,
@@ -285,6 +307,18 @@ impl AppState {
         self.engine_info = Some(info);
         self.engine = Some(engine);
         self.text = Some(text);
+        self
+    }
+
+    /// Attach a voice catalog (tests load a temporary directory's).
+    pub fn with_voices(mut self, voices: crate::drama_voice_store::Store) -> AppState {
+        self.voices = voices;
+        self
+    }
+
+    /// Attach a ZONOS3 release's voices (tests use a fixture state).
+    pub fn with_zonos(mut self, zonos: crate::zonos_speech::State) -> AppState {
+        self.zonos = Some(zonos);
         self
     }
 

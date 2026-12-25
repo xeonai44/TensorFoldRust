@@ -20,14 +20,6 @@ use crate::pyrepr::truthy;
 pub const OPENER: &str = "\x3c\x74\x6f\x6f\x6c\x5f\x63\x61\x6c\x6c\x3e";
 pub const CLOSER: &str = "\x3c\x2f\x74\x6f\x6f\x6c\x5f\x63\x61\x6c\x6c\x3e";
 
-/// The DSML structured block, upstream tool_parse.zig:23-28.
-const DSML_OPEN: &str = "<\u{ff5c}DSML\u{ff5c}tool_calls>";
-const DSML_CLOSE: &str = "</\u{ff5c}DSML\u{ff5c}tool_calls>";
-const INVOKE_OPEN: &str = "<\u{ff5c}DSML\u{ff5c}invoke name=\"";
-const INVOKE_CLOSE: &str = "</\u{ff5c}DSML\u{ff5c}invoke>";
-const PARAM_OPEN: &str = "<\u{ff5c}DSML\u{ff5c}parameter name=\"";
-const PARAM_CLOSE: &str = "</\u{ff5c}DSML\u{ff5c}parameter>";
-
 /// GLM's markers (the bytes of tool_parse.zig:364-385): the name separator
 /// (9), the key end (10), the value start (11) and the value end (12).
 const GLM_KV: &str = "\x3c\x61\x72\x67\x5f\x6b\x65\x79\x3e";
@@ -114,7 +106,6 @@ pub(crate) fn envelopes(text: &str) -> Vec<Envelope> {
         });
         pos = e + 12;
     }
-    pos = 0;
     // The custom XML family: <NAME:tool_call> ... </NAME:tool_call>, any case
     while let Some(s) = text[pos..].find('<').map(|at| at + pos) {
         pos = s + 1;
@@ -150,17 +141,34 @@ pub(crate) fn envelopes(text: &str) -> Vec<Envelope> {
         });
         pos = e + 12;
     }
+    // DSML's structured blocks, every spelling, exact case; the payload keeps
+    // its wrapper
     pos = 0;
-    // DSML's structured block, exact case; the payload keeps its wrapper
-    while let Some(s) = find(text, DSML_OPEN, pos) {
-        let Some(e) = find(text, DSML_CLOSE, s + DSML_OPEN.len()) else { break };
+    while let Some(o) = crate::tool_dsml::find_open(text, pos) {
+        let Some(end) = crate::tool_dsml::block_end(text, o) else {
+            break;
+        };
         found.push(Envelope {
-            start: s,
-            end: e + DSML_CLOSE.len(),
-            payload: text[s..e + DSML_CLOSE.len()].to_string(),
+            start: o.at,
+            end,
+            payload: text[o.at..end].to_string(),
         });
-        pos = e + DSML_CLOSE.len();
+        pos = end;
     }
+    // an unclosed DSML block owns the rest of the reply: nothing nested in it
+    // is an envelope of its own
+    let mut unclosed_dsml = text.len();
+    let mut scan = 0usize;
+    while let Some(o) = crate::tool_dsml::find_open(text, scan) {
+        match crate::tool_dsml::block_end(text, o) {
+            Some(end) => scan = end,
+            None => {
+                unclosed_dsml = o.at;
+                break;
+            }
+        }
+    }
+    found.retain(|env| env.start < unclosed_dsml);
     found.sort_by(|x, y| {
         (x.start, x.end, x.payload.as_bytes()).cmp(&(y.start, y.end, y.payload.as_bytes()))
     });
@@ -214,9 +222,17 @@ pub fn parse(text: &str, tools: &[Value], max_calls: Option<usize>) -> Parsed {
                 continue;
             }
         }
-        let parsed: Option<Vec<Call>> = if env.payload.starts_with(DSML_OPEN) {
-            let inner = &env.payload[DSML_OPEN.len()..env.payload.len() - DSML_CLOSE.len()];
-            dsml_calls(inner).ok()
+        let parsed: Option<Vec<Call>> = if let Some(block) = crate::tool_dsml::whole(&env.payload) {
+            crate::tool_dsml::calls(block.inner, block.spelling)
+                .ok()
+                .map(|list| {
+                    list.into_iter()
+                        .map(|c| Call {
+                            name: c.name,
+                            arguments: c.arguments,
+                        })
+                        .collect()
+                })
         } else {
             match parse_payload(&env.payload, Some(&schemas), max_calls.is_some()) {
                 Ok(one) => one.map(|c| vec![c]),
@@ -311,17 +327,23 @@ pub fn close_call(text: &str, tools: &[Value]) -> String {
 /// loop of `closeCall` (tool_parse.zig:157-159).
 fn last_open(text: &str) -> Option<usize> {
     let mut pos = 0;
-    let mut start = None;
+    let mut dsml = crate::tool_dsml::find_open(text, 0);
     while let Some(s) = find_ci(text, OPENER, pos) {
-        match find_ci(text, CLOSER, s + 11) {
-            Some(e) => pos = e + 12,
-            None => {
-                start = Some(s);
-                break;
+        if dsml.is_some_and(|o| o.at < pos) {
+            dsml = crate::tool_dsml::find_open(text, pos);
+        }
+        if let Some(outer) = dsml {
+            if outer.at < s {
+                pos = crate::tool_dsml::block_end(text, outer)?;
+                continue;
             }
         }
+        match find_ci(text, CLOSER, s + 11) {
+            Some(e) => pos = e + 12,
+            None => return Some(s),
+        }
     }
-    start
+    None
 }
 
 /// What a call's arguments lack to close. Upstream: `argumentsClose`
@@ -888,79 +910,6 @@ fn gemma_call(block: &str) -> Result<Option<Call>, Invalid> {
         name: name.to_string(),
         arguments: json_object(&Value::String(text))?,
     }))
-}
-
-/// Every invoke of a DSML block, or Err when anything in it is not a
-/// well-formed invoke. Upstream: `dsmlCalls` (tool_parse.zig:457).
-fn dsml_calls(block: &str) -> Result<Vec<Call>, Invalid> {
-    let mut calls: Vec<Call> = Vec::new();
-    let mut at: usize = 0;
-    let mut pos: usize = 0;
-    while let Some(s) = find(block, INVOKE_OPEN, pos) {
-        pos = s + 1;
-        let name_start = s + INVOKE_OPEN.len();
-        let Some(q) = block[name_start..].find('"').map(|at| at + name_start) else {
-            continue;
-        };
-        if !block[q..].starts_with("\">") {
-            continue;
-        }
-        let Some(e) = find(block, INVOKE_CLOSE, q + 2) else { continue };
-        if !all_space(&block[at..s]) {
-            return Err(());
-        }
-        at = e + INVOKE_CLOSE.len();
-        pos = at;
-        let body = &block[q + 2..e];
-        let mut arguments = Map::new();
-        let mut p: usize = 0;
-        let mut kept: usize = 0;
-        let mut residue = String::new();
-        while let Some(ps) = find(body, PARAM_OPEN, p) {
-            p = ps + 1;
-            let ns = ps + PARAM_OPEN.len();
-            let Some(nq) = body[ns..].find('"').map(|at| at + ns) else {
-                continue;
-            };
-            let flag = &body[nq..];
-            let is_string = flag.starts_with("\" string=\"true\">");
-            if !is_string && !flag.starts_with("\" string=\"false\">") {
-                continue;
-            }
-            let v_start = nq + if is_string {
-                "\" string=\"true\">".len()
-            } else {
-                "\" string=\"false\">".len()
-            };
-            let Some(pe) = find(body, PARAM_CLOSE, v_start) else { continue };
-            let value = &body[v_start..pe];
-            residue.push_str(&body[kept..ps]);
-            kept = pe + PARAM_CLOSE.len();
-            p = kept;
-            if is_string {
-                arguments.insert(body[ns..nq].to_string(), Value::String(value.to_string()));
-            } else {
-                match serde_json::from_str::<Value>(value) {
-                    Ok(v) => {
-                        arguments.insert(body[ns..nq].to_string(), v);
-                    }
-                    Err(_) => return Err(()),
-                }
-            }
-        }
-        residue.push_str(&body[kept..]);
-        if !all_space(&residue) {
-            return Err(());
-        }
-        calls.push(Call {
-            name: py_strip(&block[name_start..q]).to_string(),
-            arguments: Value::Object(arguments),
-        });
-    }
-    if calls.is_empty() || !all_space(&block[at..]) {
-        return Err(());
-    }
-    Ok(calls)
 }
 
 /// Zig's JSON writer (json_write.zig:15 `stringify`), which the tool

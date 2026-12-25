@@ -223,6 +223,202 @@ pub fn encode_counted(text: &Text, input: &str) -> Counted {
     }
 }
 
+
+/// The reference-conditioned builder's instruction.
+///
+/// Upstream: `reference_instruction` (families/drama3/prompt.zig:9).
+pub const REFERENCE_INSTRUCTION: &str =
+    "convert the provided text to speech reference to the following:";
+
+/// One acoustic reference: its transcript and its codec rows `[frames][10]`.
+///
+/// Upstream: `Reference` (families/drama3/prompt.zig:12).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reference {
+    pub transcript: String,
+    pub codes: Vec<[i32; 10]>,
+}
+
+/// A voice prompt built from references: its frame rows, the reference
+/// boundary and the request text's own rows.
+///
+/// Upstream: `Built` (families/drama3/prompt.zig:54).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Built {
+    pub frames: Vec<[i32; 11]>,
+    pub reference_rows: u32,
+    pub text_rows: u32,
+}
+
+/// The family prompt builder's refusals (upstream `error{...}` set).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildError {
+    BadPrompt,
+    BadReference,
+    EmptyReference,
+    NoSemanticToken,
+}
+
+impl std::fmt::Display for BuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            BuildError::BadPrompt => "BadPrompt",
+            BuildError::BadReference => "BadReference",
+            BuildError::EmptyReference => "EmptyReference",
+            BuildError::NoSemanticToken => "NoSemanticToken",
+        })
+    }
+}
+
+impl std::error::Error for BuildError {}
+
+/// Length of a leading `<|speaker:N|>` tag (N digits), or 0.
+///
+/// Upstream: `speakerTag` (families/drama3/prompt.zig:32).
+fn speaker_tag(s: &str) -> usize {
+    let head = "<|speaker:";
+    if !s.starts_with(head) {
+        return 0;
+    }
+    let bytes = s.as_bytes();
+    let mut i = head.len();
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == head.len() {
+        return 0;
+    }
+    if !s[i..].starts_with("|>") {
+        return 0;
+    }
+    i + 2
+}
+
+/// with_speaker_tag(text, 0): tag text with speaker 0 unless a tag leads it
+/// after white space.
+///
+/// Upstream: `withSpeaker` (families/drama3/prompt.zig:39).
+fn with_speaker(text: &str) -> String {
+    let lead = trim_start(text);
+    if speaker_tag(lead) != 0 {
+        text.to_string()
+    } else {
+        format!("<|speaker:0|> {text}")
+    }
+}
+
+/// A reference transcript: the tag must follow "Text: " directly, so a tag
+/// behind leading white space moves in front.
+///
+/// Upstream: `refTranscript` (families/drama3/prompt.zig:46).
+fn ref_transcript(transcript: &str) -> String {
+    let tagged = with_speaker(transcript);
+    let lead = tagged.len() - trim_start(&tagged).len();
+    let body = &tagged[lead..];
+    let tl = speaker_tag(body);
+    format!("{}{}{}", &body[..tl], &tagged[..lead], &body[tl..])
+}
+
+/// Build the reference-bracket-v1 prompt rows: each part tokenized on its
+/// own; the request's own text shares `text_rows`.
+///
+/// Upstream: `build` (families/drama3/prompt.zig:69).
+pub fn build(text: &Text, input: &str, refs: &[Reference]) -> Result<Built, BuildError> {
+    if input.is_empty() || input.len() > 16384 || refs.len() > 4 {
+        return Err(BuildError::BadPrompt);
+    }
+    for r in refs {
+        if r.transcript.is_empty()
+            || r.transcript.len() > 4096
+            || r.codes.len() > (30 * 44100usize).div_ceil(2048)
+        {
+            return Err(BuildError::BadReference);
+        }
+        for row in &r.codes {
+            for (i, &v) in row.iter().enumerate() {
+                let cap = if i == 0 { 4096 } else { 1024 };
+                if v < 0 || v >= cap {
+                    return Err(BuildError::BadReference);
+                }
+            }
+        }
+    }
+    let Some(sem_begin) = text.tokenizer.special_token_id("<|semantic:0|>") else {
+        return Err(BuildError::NoSemanticToken);
+    };
+    enum Seg<'a> {
+        Text(String),
+        Codes(&'a [[i32; 10]]),
+        ReferenceEnd,
+    }
+    let mut segs: Vec<Seg<'_>> = Vec::new();
+    segs.push(Seg::Text("<|im_start|>system\n".into()));
+    segs.push(Seg::Text(
+        if refs.is_empty() {
+            TTS_INSTRUCTION
+        } else {
+            REFERENCE_INSTRUCTION
+        }
+        .into(),
+    ));
+    for (i, r) in refs.iter().enumerate() {
+        if r.codes.is_empty() {
+            return Err(BuildError::EmptyReference);
+        }
+        segs.push(Seg::Text(format!(
+            "\n\n[Reference {}]\nText: {}\nSpeech: ",
+            i + 1,
+            ref_transcript(&r.transcript)
+        )));
+        segs.push(Seg::Codes(&r.codes));
+    }
+    segs.push(Seg::Text(MESSAGE_END.into()));
+    segs.push(Seg::Text("<|im_start|>user\n".into()));
+    segs.push(Seg::ReferenceEnd);
+    let request_segment = segs.len();
+    segs.push(Seg::Text(with_speaker(input)));
+    segs.push(Seg::Text(MESSAGE_END.into()));
+    segs.push(Seg::Text(GENERATION_START.into()));
+    let mut frames: Vec<[i32; 11]> = Vec::new();
+    let mut reference_rows: u32 = 0;
+    let mut text_rows: u32 = 0;
+    for (i, seg) in segs.iter().enumerate() {
+        match seg {
+            Seg::Text(t) => {
+                let ids = text.tokenizer.encode(t);
+                if i == request_segment {
+                    text_rows = ids.len() as u32;
+                }
+                for id in ids {
+                    let mut row = [0i32; 11];
+                    row[0] = id as i32;
+                    frames.push(row);
+                }
+            }
+            Seg::Codes(cs) => {
+                for f in *cs {
+                    let mut row = [0i32; 11];
+                    row[0] = sem_begin as i32 + f[0];
+                    for (c, &code) in f.iter().enumerate() {
+                        row[1 + c] = code;
+                    }
+                    frames.push(row);
+                }
+            }
+            Seg::ReferenceEnd => {
+                if !refs.is_empty() {
+                    reference_rows = frames.len() as u32;
+                }
+            }
+        }
+    }
+    Ok(Built {
+        frames,
+        reference_rows,
+        text_rows,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,4 +535,115 @@ mod tests {
         assert!(made[1][1..].iter().all(|&v| v == 0));
         assert!(rows(&[u32::MAX]).is_err());
     }
+    /// Upstream: `families/drama3/prompt.zig:161` test "reference prompt
+    /// boundary preserves every row and ends before request text" — the
+    /// ByteTokenizer half, checked against the default segments.
+    #[test]
+    fn reference_prompt_boundary_preserves_every_row_and_ends_before_request_text() {
+        // ByteTokenizer's encode is each byte its own id; the test's fake
+        // Text tokenizer below mirrors it.
+        let tokenizer = byte_tokenizer();
+        let sem_begin = tokenizer
+            .special_token_id("<|semantic:0|>")
+            .expect("semantic token");
+        let template = temp_template();
+        let text = Text::read(tokenizer, template, vec![]);
+        let codes = vec![[7, 1, 2, 3, 4, 5, 6, 7, 8, 9]];
+        let refs = vec![Reference {
+            transcript: "Ref.".into(),
+            codes: codes.clone(),
+        }];
+        let built = build(&text, "One.", &refs).expect("reference prompt");
+        let before = format!(
+            "<|im_start|>system\n{REFERENCE_INSTRUCTION}\n\n[Reference 1]\nText: <|speaker:0|> Ref.\nSpeech: "
+        );
+        let after = format!("{MESSAGE_END}<|im_start|>user\n");
+        let suffix = format!("<|speaker:0|> One.{MESSAGE_END}{GENERATION_START}");
+        let boundary = before.len() + codes.len() + after.len();
+        assert_eq!(built.reference_rows as usize, boundary);
+        assert_eq!(built.frames.len(), boundary + suffix.len());
+        assert_eq!(built.text_rows as usize, "<|speaker:0|> One.".len());
+        assert_eq!(built.frames[0][0], 60); // '<'
+        assert_eq!(
+            built.frames[before.len()][..11],
+            [
+                sem_begin as i32 + 7,
+                7,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+            ]
+        );
+    }
+
+    fn temp_template() -> tensorfold_core::ChatTemplate {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-drama-prompt-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("chat_template.jinja"), "{{ messages }}").unwrap();
+        let template = tensorfold_core::ChatTemplate::open(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        template
+    }
+
+    fn byte_tokenizer() -> tensorfold_core::Tokenizer {
+        let mut cs: Vec<char> = Vec::with_capacity(256);
+        let mut bs: Vec<u8> = Vec::with_capacity(256);
+        for b in b'!'..=b'~' {
+            bs.push(b);
+        }
+        for b in 0xA1..=0xACu8 {
+            bs.push(b);
+        }
+        for b in 0xAE..=0xFFu8 {
+            bs.push(b);
+        }
+        let mut n: u32 = 0;
+        for b in 0u8..=255 {
+            if bs.contains(&b) {
+                cs.push(b as char);
+            } else {
+                bs.push(b);
+                cs.push(char::from_u32(256 + n).unwrap());
+                n += 1;
+            }
+        }
+        let mut vocab = ahash::HashMap::<String, u32>::with_capacity_and_hasher(
+            256,
+            ahash::RandomState::default(),
+        );
+        for (b, c) in cs.iter().enumerate() {
+            vocab.insert(c.to_string(), b as u32);
+        }
+        let bpe = tokenizers::models::bpe::BPE::builder()
+            .vocab_and_merges(vocab, Vec::new())
+            .build()
+            .expect("the byte vocab builds");
+        let mut inner = tokenizers::Tokenizer::new(bpe);
+        inner.with_pre_tokenizer(Some(
+            tokenizers::pre_tokenizers::byte_level::ByteLevel::new(false, false, false),
+        ));
+        inner.with_decoder(Some(
+            tokenizers::pre_tokenizers::byte_level::ByteLevel::new(false, false, true),
+        ));
+        inner.add_special_tokens(&[tokenizers::AddedToken::from(
+            "<|semantic:0|>",
+            true,
+        )]);
+        tensorfold_core::Tokenizer::for_tests(inner)
+    }
+
 }
