@@ -10138,3 +10138,27 @@ Server `drama_voice`/`drama_voice_store`/`drama_voice_routes`/`drama_cfg`/`drama
 T1472–T1477 were merged together on the integration branch with T1471 and gated as one combined tree.
 
 Gate: lanes 897 / 0, core 1717 / 0 (1 ignored), engine 69 / 0, server 1042 / 0, workspace 6689 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixty-seventh tranche of the synced census -- living memory durable persistence and fabric/hip/native host follow-ups)
+
+Living `memory/{save,load,lesson}` + durable/exact/replay/transaction/validate suites + bank persistence/slide_registry; fabric `tp/{roce_verbs,roce_pick,fate}`; hip `collective`/`startup`/`moe_nemotron`/`comm/loopback`; moss_image `serving`; device/socket/allocator-failure gaps documented (ADR-218).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixty-eighth tranche of the synced census -- family host batch four: Inkling2 HIP engine/names/fp8, Gemma4 attention backward, GLM draw/start/images/share/pages, Hy4Flash vision config, Qwen27 widths, Qwen4 MTP, Nemotron fill, uOCR tower)
+
+`inkling2/{hip_engine,hip_snapshot,names,fp8_dense}`, `gemma4/{attention_backward,attention_backward_reference}`, `glm/{draw_rule,draw_dispatch,cuda_start,prompt_images,cuda_share,cuda_pages}`, `hy4_flash/vision_config`, `qwen27/{widths,gguf_names}`, `qwen4/mtp_drafter`, `nemotron/cuda_lanes_fill`, `uocr/dots_tower` + fixtures; device/engine slices documented (ADR-219).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixty-ninth tranche of the synced census -- lanes engine-bound preempt/outgrown/pieces/open-first/root-copy/shared-drafts/shared-round and backend/config/windows wiring)
+
+Lanes `preempt`+`preempt_fake`, `outgrown`, `pieces`, `open_first`, `root_copy`, `shared_drafts`, `price_log`, `lone_copy`, `shared_round` + Backend/Config/Engine/stream/windows/proposer/depth/shared_price/fake/recorder/grammar_parallel/handover wiring; lanes 897→935 (+38); allocator-failure/re-entrant/hold-cost-propagation gaps documented (ADR-220).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-seventieth tranche of the synced census -- server Inkling2 reply, Clef encode/answer, device host layer, audio normalization, confidential output, request guard/CORS)
+
+Server `inkling2_reply`, `clef_encode`/`clef_answer`, `device/{parse,support,profile,scan,report}`, `audio`, `confidential_output`, `request_guard`, `cors`; core `Tokenizer::is_added`; +88 server tests; CLI/config/device-runtime/trace/pdf-worker/middleware gaps documented (ADR-221).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-seventy-first tranche of the synced census -- CUDA graph cache/exl3 upload/tp watch and core session disk walks/fixes)
+
+CUDA `graph_cache` (29), `exl3_upload` (14), `tp_watch` (7); core `session_disk_test` (9) + two session disk bug fixes; duplicate fabric `roce_pick` resolved keeping T1478 port; quant/mlx and sessions audits documented; copy_source/hip-entry/runtime gaps tracked (ADR-222).
+
+## Gate follow-up to the three-thousand-one-hundred-and-sixty-seventh through seventy-first tranches
+
+T1478–T1482 were merged together on the integration branch and gated as one combined tree; exact combined counts recorded below.
