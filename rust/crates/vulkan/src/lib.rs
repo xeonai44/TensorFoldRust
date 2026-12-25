@@ -12,6 +12,7 @@ pub mod device;
 pub mod dispatch;
 pub mod hazard;
 pub mod memory;
+pub mod native;
 pub mod norm_mlp;
 pub mod ops;
 pub mod ops_q4;

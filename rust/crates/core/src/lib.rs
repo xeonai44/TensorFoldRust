@@ -33,6 +33,8 @@ pub mod sha256_blocks;
 pub mod checkpoint_weights;
 pub mod chunked_write;
 pub mod cuda_pool_sizing;
+pub mod cuda_kv_pool;
+pub mod cuda_ledger;
 #[cfg(target_os = "macos")]
 pub mod dfloat11_config;
 #[cfg(target_os = "macos")]
@@ -211,6 +213,8 @@ pub mod owned;
 #[cfg(target_os = "macos")]
 pub mod paced_read;
 pub mod page_disk_manifest;
+pub mod parked_pages;
+pub mod slide_adapter;
 pub mod picture;
 pub mod picture_codec;
 pub mod picture_identity;
