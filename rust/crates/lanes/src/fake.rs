@@ -18,6 +18,15 @@ use tensorfold_engine::{key_bits, LogprobRow, Sampling};
 
 /// A stream-aware prefill hook: (stream, chunk index).
 pub type PrefillStreamHook = Box<dyn for<'a> FnMut(*mut Stream<'a>, usize)>;
+/// A stream hook returning a result.
+pub type StreamResultHook<T> =
+    Box<dyn for<'a> FnMut(*mut Stream<'a>) -> Result<T, Error> + Send>;
+/// The optional `held` slot's reader hook.
+pub type HeldDraftsHook = Box<
+    dyn for<'a> FnMut(*mut Stream<'a>, &mut [&mut [u32]]) -> Result<bool, Error> + Send,
+>;
+/// The optional `draft_capacity` slot's hook.
+pub type DraftCapacityHook = Box<dyn for<'a> FnMut(*mut Stream<'a>) -> u32 + Send>;
 
 /// A test backend's score hook (upstream's vtable score override).
 pub type ScoreHook =
@@ -180,6 +189,19 @@ pub struct Fake {
     pub warm_images: bool,
     /// The last verify's rows, for test clocks (fake.zig:86 last_rows).
     pub last_rows: usize,
+    /// Upstream target flags copied by wrappers (`backend.zig:84-94`).
+    pub first_before_draft: bool,
+    pub defer_lone_draft: bool,
+    pub keep_full_lone: bool,
+    pub penalties: bool,
+    /// Whether the optional `features` slot stands (a recorder test turns it off).
+    pub features_supported: bool,
+    /// Optional `cancel_prefill` hook; Some means the slot stands.
+    pub cancel_prefill_hook: Option<StreamResultHook<()>>,
+    /// Optional `draft_capacity` hook; Some means the slot stands.
+    pub draft_capacity_hook: Option<DraftCapacityHook>,
+    /// Optional `held` hook; Some means the slot stands.
+    pub held_drafts_hook: Option<HeldDraftsHook>,
 }
 
 impl Default for Fake {
@@ -210,6 +232,14 @@ impl Default for Fake {
             memory_lanes: None,
             warm_images: true,
             last_rows: 0,
+            first_before_draft: false,
+            defer_lone_draft: false,
+            keep_full_lone: false,
+            penalties: false,
+            features_supported: true,
+            cancel_prefill_hook: None,
+            draft_capacity_hook: None,
+            held_drafts_hook: None,
         }
     }
 }
@@ -292,6 +322,75 @@ impl Fake {
 }
 
 impl Backend for Fake {
+    fn first_before_draft(&self) -> bool {
+        self.first_before_draft
+    }
+
+    fn defer_lone_draft(&self) -> bool {
+        self.defer_lone_draft
+    }
+
+    fn keep_full_lone(&self) -> bool {
+        self.keep_full_lone
+    }
+
+    fn penalties(&self) -> bool {
+        self.penalties
+    }
+
+    fn warm_images(&self) -> bool {
+        self.warm_images
+    }
+
+    fn has_features(&self) -> bool {
+        self.features_supported
+    }
+
+    fn has_cancel_prefill(&self) -> bool {
+        self.cancel_prefill_hook.is_some()
+    }
+
+    fn cancel_prefill(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        match &mut self.cancel_prefill_hook {
+            Some(hook) => hook(s),
+            None => Ok(()),
+        }
+    }
+
+    fn has_draft_capacity(&self) -> bool {
+        self.draft_capacity_hook.is_some()
+    }
+
+    fn draft_capacity(&mut self, s: *mut Stream<'_>) -> u32 {
+        match &mut self.draft_capacity_hook {
+            Some(hook) => hook(s),
+            None => 0,
+        }
+    }
+
+    fn has_held(&self) -> bool {
+        self.held_drafts_hook.is_some()
+    }
+
+    fn held_drafts(
+        &mut self,
+        s: *mut Stream<'_>,
+        out: &mut [&mut [u32]],
+    ) -> Result<bool, Error> {
+        match &mut self.held_drafts_hook {
+            Some(hook) => hook(s, out),
+            None => Ok(false),
+        }
+    }
+
+    fn has_first_row(&self) -> bool {
+        true
+    }
+
+    fn has_first_masked(&self) -> bool {
+        true
+    }
+
     /// Upstream: `prefill` (fake.zig:141).
     fn prefill(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
         // Safety: the stream pointer, reborrowed after test hooks that may

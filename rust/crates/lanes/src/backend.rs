@@ -109,6 +109,18 @@ pub enum Dtype {
     U32,
 }
 
+impl Dtype {
+    /// Upstream's `@tagName(l.dtype)` (the recorder summary's word).
+    pub fn name(self) -> &'static str {
+        match self {
+            Dtype::Bf16 => "bf16",
+            Dtype::F16 => "f16",
+            Dtype::F32 => "f32",
+            Dtype::U32 => "u32",
+        }
+    }
+}
+
 /// Absorb a stream's kept rows into its draft head and hold `depth` drafts for its
 /// next round. Upstream: `backend.zig:48  DraftRequest`.
 ///
@@ -218,6 +230,103 @@ pub trait Backend {
     /// Whether the backend reports prefill fill counts, so progress can be
     /// honest (optional). Upstream: the vtable's `reports_fill`.
     fn reports_fill(&self) -> bool {
+        false
+    }
+
+    // The upstream vtable's presence flags and scalar switches, read by the
+    // recorder wrapper (`recorder.zig:301 Recorded.backend`) and other wrappers.
+    // Upstream: `backend.zig:84 Backend` fields; optional slots' non-nullness
+    // becomes a `has_*` capability defaulting false.
+
+    /// Upstream: `backend.zig:84  first_before_draft`.
+    fn first_before_draft(&self) -> bool {
+        false
+    }
+
+    /// Upstream: `backend.zig:86  defer_lone_draft`.
+    fn defer_lone_draft(&self) -> bool {
+        false
+    }
+
+    /// Upstream: `backend.zig:88  keep_full_lone`.
+    fn keep_full_lone(&self) -> bool {
+        false
+    }
+
+    /// Upstream: `backend.zig:90  penalties` (every draw takes `Stream.penalties`).
+    fn penalties(&self) -> bool {
+        false
+    }
+
+    /// Upstream: `backend.zig:94  warm_images` (default true).
+    fn warm_images(&self) -> bool {
+        true
+    }
+
+    /// Whether the optional `prepare_features` slot stands (default: the
+    /// trait's default is a no-op for a target built with its taps).
+    fn has_prepare_features(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `features` slot stands (upstream
+    /// `vtable.features != null`; the recorder's `attach` refuses otherwise).
+    fn has_features(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `cancel_prefill` slot stands.
+    fn has_cancel_prefill(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `prefill_many` slot stands.
+    fn has_prefill_many(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `draft_capacity` slot stands.
+    fn has_draft_capacity(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `proposal_draft` slot stands.
+    fn has_proposal_draft(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `unspeculate` slot stands.
+    fn has_unspeculate(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `probabilities` slot stands.
+    fn has_probabilities(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `tree` slot stands.
+    fn has_tree(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `alternatives` slot stands.
+    fn has_alternatives(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `first_row` slot stands.
+    fn has_first_row(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `first_masked` slot stands.
+    fn has_first_masked(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `held` slot stands (upstream `vtable.held`).
+    fn has_held(&self) -> bool {
         false
     }
 
@@ -458,6 +567,16 @@ pub enum Mark {
 pub trait Clock {
     fn start(&mut self);
     fn elapsed_ms(&mut self, mark: Mark) -> f64;
+    /// A host monotonic nanosecond reading when the clock offers one
+    /// (upstream `Clock.VTable.host_ns`, null by default).
+    fn host_ns(&self) -> Option<i128> {
+        None
+    }
+    /// Whether `host_ns` may be read concurrently by independent grammar workers
+    /// (upstream `Clock.VTable.parallel_host_ns`, false by default).
+    fn parallel_host_ns(&self) -> bool {
+        false
+    }
 }
 
 /// The monotonic clock production rounds read (Python time.perf_counter:
@@ -479,6 +598,16 @@ impl Clock for WallClock {
             Some(t) => t.elapsed().as_secs_f64() * 1e3,
             None => 0.0,
         }
+    }
+
+    fn host_ns(&self) -> Option<i128> {
+        static BASE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        let base = BASE.get_or_init(std::time::Instant::now);
+        Some(base.elapsed().as_nanos() as i128)
+    }
+
+    fn parallel_host_ns(&self) -> bool {
+        true
     }
 }
 

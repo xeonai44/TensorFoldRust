@@ -45,6 +45,14 @@ pub struct Engine<'a> {
     pub clock: &'a mut dyn Clock,
     /// The decision log, when the recorder is on (null in production).
     pub log: Option<Log>,
+    /// A family's row policy in place of the built-in allocation (`lanes/trim.zig`).
+    pub trim: Option<Box<dyn crate::trim::Trim + 'a>>,
+    /// The grammar worker pool state (lanes/grammar_parallel.zig State).
+    pub grammar_workers: crate::grammar_parallel::State,
+    /// Host grammar timings for the current step (`grammar_time.zig Round`).
+    pub grammar_round: tensorfold_engine::grammar_time::Round,
+    /// A lone draft deferred to the next host step (`late_draft.zig State`).
+    pub late: crate::late_draft::State,
     pub rule: Rule,
     /// Admitted streams in admission order (Python `_live`).
     pub live: Vec<*mut Stream<'a>>,
@@ -94,6 +102,10 @@ impl<'a> Engine<'a> {
             backend,
             clock,
             log: None,
+            trim: None,
+            grammar_workers: crate::grammar_parallel::State::default(),
+            grammar_round: tensorfold_engine::grammar_time::Round::default(),
+            late: crate::late_draft::State::default(),
             rule,
             live: Vec::new(),
             drafted: 0,
@@ -465,6 +477,7 @@ impl<'a> Engine<'a> {
             return false;
         };
         self.live.remove(i);
+        self.late.cancel(s);
         stream.drop_round_state();
         true
     }
@@ -652,13 +665,15 @@ impl<'a> Engine<'a> {
         let priced = unsafe { (*s).priced.take() };
         let mut plans = [self.plan_one(s, copied)?];
         if plans[0].kind == Kind::Head
-            && (self.cfg.node_probabilities || lone_costs::enabled(self, &plans[0]))
+            && (self.cfg.node_probabilities
+                || self.trim.is_some()
+                || lone_costs::enabled(self, &plans[0]))
         {
             windows::allocate(self, &mut plans)?;
         }
         // The grammar walks the plan's rows before the window is built
         // (engine.zig:214's `win.constrain` after the plan and its allocation).
-        windows::constrain(self, &mut plans[0])?;
+        crate::grammar_parallel::constrain(self, &mut plans)?;
         let plan_kind = plans[0].kind;
         let plan_recalled = plans[0].recalled;
         let plan_parents = plans[0].parents.is_some();
@@ -831,9 +846,7 @@ impl<'a> Engine<'a> {
         // The grammar walks every plan's rows before the windows are built
         // (shared_round.zig:41's `grammar_parallel.constrain` after the
         // allocate).
-        for p in &mut plans {
-            windows::constrain(self, p)?;
-        }
+        crate::grammar_parallel::constrain(self, &mut plans)?;
         let mut windows_out: Vec<Window<'static>> = Vec::with_capacity(plans.len());
         // Safety: the plan's stream pointers.
         let mut verified: Vec<Verified<'static>> = Vec::with_capacity(plans.len());
@@ -1189,6 +1202,26 @@ impl<'a> Engine<'a> {
                 f("cut", cut.map(|c| Value::Int(c as i64)).unwrap_or(Value::Null)),
             ],
         )?;
+        if let Some(t) = self.trim.as_deref_mut() {
+            if kind != Kind::Forced {
+                let chain = parents.is_empty() || crate::accept::is_chain(parents);
+                let bonus = sampled[path[path.len() - 1] as usize];
+                let stream: *mut Stream<'static> = unsafe { std::mem::transmute(s) };
+                let held_parents: Option<&'static [i32]> = if chain {
+                    None
+                } else {
+                    Some(unsafe { std::mem::transmute::<&[i32], &'static [i32]>(parents) })
+                };
+                t.commit(crate::trim::Commit {
+                    stream,
+                    drafted: kind == Kind::Head,
+                    rows: tokens.len() as u32,
+                    parents: held_parents,
+                    path,
+                    bonus,
+                })?;
+            }
+        }
         let _ = (parents_present, lanes_present);
         Ok(Outcome {
             got,
@@ -1561,7 +1594,12 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn release(&mut self, s: *mut Stream<'a>) {
+    pub(crate) unsafe fn release_for_sweep(&mut self, s: *mut Stream<'a>) {
+        // Safety: the caller holds the live stream invariants.
+        self.release(s);
+    }
+
+    pub(crate) fn release(&mut self, s: *mut Stream<'a>) {
         if self.cfg.lone_cost_tile > 0 {
             // Safety: the stream is live until this release drops its state.
             let sref = unsafe { &*s };
