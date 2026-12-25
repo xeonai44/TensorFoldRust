@@ -174,6 +174,27 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     // environment, and the file — the file live in the store, reread on
     // its change or SIGHUP.
     let environment = std::env::var("TENSORFOLD_API_KEY").unwrap_or_default();
+    // The --slide key gate (slide_key.zig): a server that rewrites its
+    // weights starts only with a key its own key store accepts.
+    if flags.slide {
+        match tensorfold_server::slide_key::slide_keyless(
+            flags.slide,
+            &flags.api_keys,
+            flags.api_key_file.as_deref(),
+            &environment,
+            model,
+        ) {
+            Ok(Some(why)) => {
+                eprintln!("tensorfold: {why}");
+                return 2;
+            }
+            Err(e) => {
+                eprintln!("tensorfold: {e}");
+                return 2;
+            }
+            Ok(None) => {}
+        }
+    }
     let auth = match Auth::init(
         &flags.api_keys,
         &environment,
@@ -1353,6 +1374,8 @@ fn serve_metal_nemotron(
         tokenizer, template, eos,
     )));
     state = state.with_auth(auth);
+    // The Folded Memory engine-thread operations (engine.memoryOp).
+    state = state.with_memory(std::sync::Arc::new(HostMemory(host.clone())));
     // The slide graph's file (server.zig:55's slide_graph config).
     if let Some(graph) = &flags.slide_graph {
         state.config.slide_graph = Some(graph.clone());
@@ -1800,4 +1823,17 @@ fn serve_linux_cuda(
             }
         }
     })
+}
+
+/// The server's Folded Memory seam over the lane host's engine-thread
+/// `memory_op` (upstream `engine.memoryOp`).
+struct HostMemory(std::sync::Arc<tensorfold_lanes::LaneHost>);
+
+impl tensorfold_server::slide_memory::MemoryOps for HostMemory {
+    fn memory_op(
+        &self,
+        op: &tensorfold_core::memory_api::MemoryOp<'_>,
+    ) -> tensorfold_core::memory_api::MemoryResult {
+        self.0.memory_op(op)
+    }
 }

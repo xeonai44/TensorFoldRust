@@ -165,6 +165,9 @@ pub struct AppState {
     /// The Sliding Weights fact graph (server.zig:86's srv.slide), from
     /// the config's slide-graph file or memory.
     pub slide: crate::slide_graph::Graph,
+    /// Folded Memory Weights engine-thread operations (upstream
+    /// `engine.memoryOp`), when the host attached one.
+    pub memory: Option<Arc<dyn crate::slide_memory::MemoryOps>>,
     /// The idle keepalive on the engine's queue, armed by --keep-warm
     /// when the engine has a target; None when off or not Metal
     /// (server.zig:82's `keepalive: ?*api.keepalive.Keepalive`).
@@ -208,10 +211,20 @@ impl AppState {
             video_jobs,
             next_request_id: std::sync::atomic::AtomicU64::new(0),
             slide: slide_graph,
+            memory: None,
             keepalive: std::sync::Mutex::new(None),
             #[cfg(target_os = "macos")]
             teacher: std::sync::Mutex::new(crate::slide_lesson::Teacher::default()),
         }
+    }
+
+    /// Attach the Folded Memory engine-thread operations.
+    pub fn with_memory(
+        mut self,
+        memory: Arc<dyn crate::slide_memory::MemoryOps>,
+    ) -> AppState {
+        self.memory = Some(memory);
+        self
     }
 
     pub fn with_auth(mut self, auth: Auth) -> AppState {

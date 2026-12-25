@@ -163,6 +163,24 @@ pub fn prompt_after(
     })
 }
 
+/// One greedy continuation of `ids` as they stand, past any template,
+/// `max_tokens` at most (upstream `slide_ask.zig:151 continueIds`). The
+/// port rides `chat::generate_with`'s raw prompt-ids path (`prompt` as an
+/// integer list), which renders no template and turns thinking off.
+pub fn continue_ids(
+    state: &AppState,
+    ids: &[u32],
+    max_tokens: i64,
+) -> Result<chat::Reply, Refused> {
+    let body = json!({
+        "prompt": ids,
+        "fields": { "enable_thinking": false, "temperature": 0.0 },
+        "max_tokens": max_tokens,
+        "temperature": 0.0,
+    });
+    chat::generate_with(state, &body)
+}
+
 /// One greedy reply without thinking to `user`, after a system note when
 /// given (upstream `slide_ask.zig:60 ask`).
 pub fn ask(

@@ -37,7 +37,17 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/v1/slide/graph",
             get(crate::slide::graph).delete(crate::slide::forget),
         )
-        .route("/v1/slide/learn", post(crate::slide::learn));
+        .route("/v1/slide/learn", post(crate::slide::learn))
+        .route("/v1/slide/consolidate", post(crate::slide::consolidate))
+        .route("/v1/slide/facts", post(crate::slide_forget_many::route))
+        .route(
+            "/v1/slide/fact/{id}",
+            axum::routing::delete(crate::slide_forget::route),
+        )
+        .route(
+            "/v1/slide/facts/{id}/pin",
+            post(crate::slide_pin::route),
+        );
     router
         .route("/v1/decisions", post(decisions))
         .route("/tokenize", post(tokenize))
@@ -881,6 +891,120 @@ mod tests {
             .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["error"]["message"], "text is required");
+    }
+
+    /// Port-added: the wired slide transaction routes validate before any
+    /// model or learner call and refuse engine-less with upstream's words.
+    #[tokio::test]
+    #[cfg(target_os = "macos")]
+    async fn slide_fact_route_tranches_validate_and_refuse_engineless() {
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/v1/slide/fact/not-a-number")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/v1/slide/fact/3")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/slide/facts")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"ids":[1]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/slide/consolidate")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            json["error"]["message"],
+            "consolidation requires Folded Memory Weights (--slide)"
+        );
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/slide/facts/0/pin")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// Port-added: audit query parsing is wired on the graph route, so a
+    /// malformed option is refused and an explicit audit is engine-refused.
+    #[tokio::test]
+    #[cfg(target_os = "macos")]
+    async fn slide_graph_audit_options_are_wired() {
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/slide/graph?audit=0")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/slide/graph?audit=1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        // engineless: the audit probe refuses unsupported, served as 400
+        // with the error name (upstream refusal body)
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"]["message"], "AuditUnsupported");
     }
 
     fn state() -> Arc<AppState> {

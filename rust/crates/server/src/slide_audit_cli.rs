@@ -172,6 +172,178 @@ pub fn display(audit: &Value) -> Result<String, UsageError> {
     Ok(w)
 }
 
+
+/// A minimal HTTP GET over std's TCP socket (upstream `benchmark_stream.fetch`
+/// for the audit's local http:// server). https and proxies are outside
+/// this path; the CLI binary uses its own client for those.
+fn fetch_http(
+    server: &str,
+    path: &str,
+    token: Option<&str>,
+) -> Result<(u16, String), String> {
+    let Some((host, rest)) = split_url(server) else {
+        return Err("BadServer".into());
+    };
+    let port = rest
+        .split_once(':')
+        .and_then(|(_, p)| p.parse::<u16>().ok())
+        .unwrap_or(80);
+    let addr = if rest.contains(':') {
+        rest.to_string()
+    } else {
+        format!("{rest}:80")
+    };
+    let _ = host;
+    use std::io::{Read, Write};
+    let mut stream =
+        std::net::TcpStream::connect(&addr).map_err(|e| e.to_string())?;
+    let mut req = format!(
+        "GET {path} HTTP/1.1\r\nHost: {rest}\r\nConnection: close\r\nAccept: application/json\r\n"
+    );
+    if let Some(t) = token {
+        req.push_str(&format!("Authorization: Bearer {t}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => bytes.extend_from_slice(&buf[..n]),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return Err("BadResponse".into());
+    };
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    let chunked = head
+        .lines()
+        .any(|l| l.to_ascii_lowercase().starts_with("transfer-encoding:") && l.to_ascii_lowercase().contains("chunked"));
+    let body = if chunked {
+        decode_chunked(body).unwrap_or_else(|| body.to_string())
+    } else {
+        body.to_string()
+    };
+    let _ = port;
+    Ok((status, body))
+}
+
+fn decode_chunked(body: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = body;
+    loop {
+        let (line, after) = rest.split_once("\r\n")?;
+        let size = usize::from_str_radix(line.split(';').next()?.trim(), 16).ok()?;
+        if size == 0 {
+            return Some(out);
+        }
+        if after.len() < size + 2 {
+            return None;
+        }
+        out.push_str(&after[..size]);
+        rest = &after[size + 2..];
+    }
+}
+
+/// The parsed command's action (upstream `main`).
+#[allow(clippy::type_complexity)]
+pub fn main_with(
+    args: &[String],
+    key_stdin: Option<&str>,
+    out: &mut dyn std::io::Write,
+    fetch: &dyn Fn(&str, &str, Option<&str>) -> Result<(u16, String), String>,
+) -> i32 {
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        let _ = out.write_all(USAGE.as_bytes());
+        return 0;
+    }
+    let o = match parse(args) {
+        Ok(o) => o,
+        Err(_) => {
+            eprint!("{USAGE}");
+            return 2;
+        }
+    };
+    let mut token: Option<String> = None;
+    if o.key_stdin {
+        let Some(raw) = key_stdin else {
+            return 2;
+        };
+        let key = raw.trim_matches([' ', '\t', '\r', '\n']);
+        if key.is_empty() || key.len() > 256 || key.contains(['\r', '\n']) {
+            return 2;
+        }
+        token = Some(key.to_string());
+    }
+    let base = o.server.trim_end_matches('/');
+    let suffix = if base.ends_with("/v1") {
+        "/slide/graph"
+    } else {
+        "/v1/slide/graph"
+    };
+    let path = format!("{suffix}?audit=1&threshold={}", o.threshold);
+    let (status, body) = match fetch(base, &path, token.as_deref()) {
+        Ok(r) => r,
+        Err(_) => {
+            eprintln!("tensorfold: pocket audit failed (HTTP 0, ConnectionFailed); server must support pockets and --slide");
+            return 1;
+        }
+    };
+    if status != 200 {
+        eprintln!(
+            "tensorfold: pocket audit failed (HTTP {status}, None); server must support pockets and --slide"
+        );
+        return 1;
+    }
+    let Ok(root) = serde_json::from_str::<Value>(&body) else {
+        return 1;
+    };
+    let Some(audit) = root.get("audit") else {
+        return 1;
+    };
+    let text = if o.json {
+        format!(
+            "{}\n",
+            serde_json::to_string(audit).unwrap_or_else(|_| "null".into())
+        )
+    } else {
+        match display(audit) {
+            Ok(t) => t,
+            Err(_) => return 1,
+        }
+    };
+    if out.write_all(text.as_bytes()).is_err() {
+        return 1;
+    }
+    let _ = out.flush();
+    0
+}
+
+/// `tensorfold slide audit` (upstream `slide_audit_cli.zig:30 main`): the
+/// port reads stdin directly and fetches over HTTP/1.1.
+pub fn main(args: &[String]) -> i32 {
+    let key = if args.iter().any(|a| a == "--key-stdin") {
+        use std::io::Read;
+        let mut buf = String::new();
+        let _ = std::io::stdin().take(4096).read_to_string(&mut buf);
+        Some(buf)
+    } else {
+        None
+    };
+    let mut out = std::io::stdout();
+    main_with(args, key.as_deref(), &mut out, &fetch_http)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,5 +371,52 @@ mod tests {
         ] {
             assert_eq!(parse(&argv), Err(UsageError::AuditUsage), "{argv:?}");
         }
+    }
+
+    /// Port-added: the CLI main prints help, errors on bad args, and with a
+    /// fake fetch prints the audit JSON or human report.
+    #[test]
+    fn audit_cli_main_help_errors_and_audit_report() {
+        let mut out: Vec<u8> = Vec::new();
+        let no_fetch = |_s: &str, _p: &str, _t: Option<&str>| Ok((200, String::new()));
+        assert_eq!(main_with(&["--help".into()], None, &mut out, &no_fetch), 0);
+        assert!(String::from_utf8_lossy(&out).starts_with("usage: tensorfold slide audit"));
+        let mut err = Vec::new();
+        assert_eq!(main_with(&["--bogus".into()], None, &mut err, &no_fetch), 2);
+        let audit = serde_json::json!({
+            "version": "pocket-audit-v1",
+            "off_subject_threshold": 0.01,
+            "activation_floor": 0.0001,
+            "facts": []
+        });
+        let body = serde_json::json!({"audit": audit}).to_string();
+        let mut out = Vec::new();
+        let fetch = move |s: &str, p: &str, t: Option<&str>| {
+            assert_eq!(s, "http://127.0.0.1:8080");
+            assert_eq!(p, "/v1/slide/graph?audit=1&threshold=0.2");
+            assert_eq!(t, Some("sk"));
+            Ok((200, body.clone()))
+        };
+        let args = vec![
+            "--server".into(),
+            "http://127.0.0.1:8080".into(),
+            "--threshold".into(),
+            "0.2".into(),
+            "--key-stdin".into(),
+        ];
+        assert_eq!(
+            main_with(&args, Some(" sk \n"), &mut out, &fetch),
+            0
+        );
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Pocket audit (pocket-audit-v1), read-only"));
+        assert!(text.contains("off-subject threshold 0.0100"));
+        // an HTTP failure exits 1
+        let bad = |_: &str, _: &str, _: Option<&str>| Ok((404, String::new()));
+        let mut out = Vec::new();
+        assert_eq!(
+            main_with(&["--server".into(), "http://127.0.0.1:8080".into()], None, &mut out, &bad),
+            1
+        );
     }
 }
