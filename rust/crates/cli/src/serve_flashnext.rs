@@ -714,6 +714,7 @@ impl tensorfold_engine::Engine for FxHost {
             warming: false,
             streams: n,
             generation_tokens,
+            ..Status::default()
         }
     }
 

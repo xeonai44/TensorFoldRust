@@ -2,11 +2,16 @@
 //! and pinned, bounded in bytes and time.
 //!
 //! Port of `zig/src/server/cortheon/web.zig` (471 lines): the address policy,
-//! URL plainness, redirect resolution and same-origin checks are ported. The
-//! HTTP client (`Client.get`, the TLS pinnings and the timeout race) needs a
-//! network/TLS stack and is a port gap (see the live web module).
+//! URL plainness, redirect resolution, same-origin credential dropping, the
+//! redirect loop (`get_via`) and the timeout-race seam are ported. The live
+//! TCP/TLS hop (DNS resolution pinning and the TLS client) needs a network/TLS
+//! stack the server crate does not depend on: `Client::get` returns
+//! `Error::Network` without an attached [`Transport`], and tests attach a
+//! stand-in hop.
 
 use std::net::IpAddr;
+use std::sync::Arc;
+use std::time::Instant;
 
 pub use crate::public_address::{public_ip4, public_ip6};
 
@@ -158,8 +163,172 @@ pub fn check_url(url: &str) -> Result<String, Error> {
     Ok(host.to_string())
 }
 
-#[allow(dead_code)] // used by the unported redirect client and tests
-fn same_origin(first: &str, next: &str) -> bool {
+/// One hop's outcome: a final response, or the redirect location to follow.
+///
+/// Upstream: `web.zig:61  const Step`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub response: Option<Response>,
+    pub redirect: Option<String>,
+}
+
+/// One HTTP hop seam (a real client or a test's fixture).
+///
+/// Upstream: `web.zig:66  fn timed`'s `via` object.
+pub trait Transport: Send + Sync {
+    /// Fetches one URL with `headers` and `limits`, returning either the
+    /// response or a redirect target.
+    ///
+    /// # Errors
+    /// A transport-level refusal.
+    fn hop(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        limits: Limits,
+    ) -> Result<Step, Error>;
+}
+
+/// Cortheon's web client: a user agent, an optional transport, and the
+/// public-address policy.
+///
+/// Upstream: `web.zig:27  pub const Client`.
+pub struct Client {
+    pub user_agent: String,
+    pub transport: Option<Arc<dyn Transport>>,
+}
+
+impl Client {
+    /// Upstream: `web.zig:31  pub fn init` (no transport attached).
+    pub fn init(user_agent: &str) -> Client {
+        Client {
+            user_agent: user_agent.to_string(),
+            transport: None,
+        }
+    }
+
+    pub fn with_transport(user_agent: &str, transport: Arc<dyn Transport>) -> Client {
+        Client {
+            user_agent: user_agent.to_string(),
+            transport: Some(transport),
+        }
+    }
+
+    /// GET `url` through redirects on public addresses; `limits.timeout_ms`
+    /// bounds the whole read. Upstream: `web.zig:41  pub fn get`.
+    ///
+    /// # Errors
+    /// Any hop or redirect refusal; `Error::Network` when no live transport
+    /// is attached (the port has no TLS client stack).
+    pub fn get(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        limits: Limits,
+    ) -> Result<Response, Error> {
+        let Some(transport) = self.transport.as_deref() else {
+            // pre-connection checks still run so a bad/private URL refuses
+            // with its own error before the missing network stack
+            check_url(url)?;
+            return Err(Error::Network);
+        };
+        self.get_via(url, headers, limits, transport)
+    }
+
+    /// GET through redirects over a caller-provided hop seam (upstream
+    /// `web.zig:45  fn getVia`). Cross-origin hops drop the request headers.
+    pub fn get_via(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        limits: Limits,
+        via: &dyn Transport,
+    ) -> Result<Response, Error> {
+        let started = Instant::now();
+        let mut current = url.to_string();
+        let mut kept_headers: Vec<(String, String)> = headers.to_vec();
+        let mut hops: u8 = 0;
+        loop {
+            let mut hop_limits = limits;
+            let remaining = limits.timeout_ms - elapsed_ms(started);
+            if remaining <= 0 {
+                return Err(Error::Timeout);
+            }
+            hop_limits.timeout_ms = remaining;
+            let step = via.hop(&current, &kept_headers, hop_limits)?;
+            let Some(next) = step.redirect.clone() else {
+                return step.response.ok_or(Error::Network);
+            };
+            if hops >= limits.redirects {
+                return Err(Error::Redirects);
+            }
+            if !same_origin(&current, &next) {
+                kept_headers.clear();
+            }
+            current = next;
+            hops += 1;
+        }
+    }
+}
+
+fn elapsed_ms(started: Instant) -> i64 {
+    started.elapsed().as_millis().min(i64::MAX as u128) as i64
+}
+
+/// Which racer finished in [`race`].
+///
+/// Upstream: `web.zig:70  const U`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arm {
+    Done,
+    Timer,
+}
+
+/// A scheduler that cannot admit an arm (upstream's `error.NoTask`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unavailable;
+
+/// The scheduling seam [`race`] drives (the runtime's `Io.Select`, or a
+/// test's fake).
+///
+/// Upstream: `web.zig:72  sel` (`Io.Select`).
+pub trait Selector {
+    /// Schedules one arm; an error is a scheduler that cannot admit it.
+    fn concurrent(&mut self, arm: Arm) -> Result<(), Unavailable>;
+    /// Waits for the first arm; None reads as the timer (as upstream's catch).
+    fn await_first(&mut self) -> Option<Arm>;
+    /// Cancels the outstanding arm, returning how many were cancelled.
+    fn cancel(&mut self) -> usize;
+}
+
+/// Races a hop's work against its deadline timer (upstream
+/// `web.zig:79  fn race`): a scheduler that refuses either arm cancels the
+/// outstanding work and returns the named refusal.
+///
+/// # Errors
+/// `Error::Network` when the work could not be scheduled, `Error::Timeout`
+/// when the timer could not be scheduled or won the race.
+pub fn race<T>(
+    limits: &Limits,
+    sel: &mut dyn Selector,
+    mut work: impl FnMut(i64) -> Result<T, Error>,
+) -> Result<T, Error> {
+    if sel.concurrent(Arm::Done).is_err() {
+        return Err(Error::Network);
+    }
+    if sel.concurrent(Arm::Timer).is_err() {
+        while sel.cancel() > 0 {}
+        return Err(Error::Timeout);
+    }
+    let first = sel.await_first().unwrap_or(Arm::Timer);
+    while sel.cancel() > 0 {}
+    if first == Arm::Timer {
+        return Err(Error::Timeout);
+    }
+    work(limits.timeout_ms)
+}
+
+pub(crate) fn same_origin(first: &str, next: &str) -> bool {
     let Some((from_scheme, from_host, from_port)) = origin_parts(first) else {
         return false;
     };
@@ -178,7 +347,6 @@ fn same_origin(first: &str, next: &str) -> bool {
     from_host.eq_ignore_ascii_case(&to_host)
 }
 
-#[allow(dead_code)] // used by the unported redirect client and tests
 fn origin_parts(url: &str) -> Option<(String, String, Option<u16>)> {
     let sep = url.find("://")?;
     let scheme = url[..sep].to_string();
@@ -565,6 +733,143 @@ mod tests {
         // a redirect away then back does not re-send credentials (the header
         // list is cleared on the first cross-origin hop)
         assert!(!same_origin(base, "https://other.example/path"));
+    }
+
+    #[test]
+    fn port_added_redirects_follow_same_origin_and_drop_headers_cross_origin() {
+        use std::sync::Mutex;
+        struct Recorder {
+            next: Vec<String>,
+            seen: Mutex<Vec<(String, usize)>>,
+            calls: Mutex<usize>,
+        }
+        impl Transport for Recorder {
+            fn hop(
+                &self,
+                url: &str,
+                headers: &[(String, String)],
+                _limits: Limits,
+            ) -> Result<Step, Error> {
+                let mut calls = self.calls.lock().unwrap();
+                let i = *calls;
+                *calls += 1;
+                self.seen
+                    .lock()
+                    .unwrap()
+                    .push((url.to_string(), headers.len()));
+                if i < self.next.len() {
+                    return Ok(Step {
+                        response: None,
+                        redirect: Some(self.next[i].clone()),
+                    });
+                }
+                Ok(Step {
+                    response: Some(Response {
+                        url: url.to_string(),
+                        status: 200,
+                        content_type: "text/plain".into(),
+                        body: b"ok".to_vec(),
+                        truncated: false,
+                    }),
+                    redirect: None,
+                })
+            }
+        }
+        let headers = vec![("X-Subscription-Token".to_string(), "fixture-secret".to_string())];
+        for (next, kept) in [
+            ("https://other.example/path", false),
+            ("http://api.example/path", false),
+            ("https://api.example:8443/path", false),
+            ("https://API.EXAMPLE:443/path", true),
+        ] {
+            let rec = std::sync::Arc::new(Recorder {
+                next: vec![next.to_string()],
+                seen: Mutex::new(Vec::new()),
+                calls: Mutex::new(0),
+            });
+            let c = Client::with_transport("fixture", rec.clone());
+            let r = c.get("https://api.example/search", &headers, Limits::default()).unwrap();
+            assert_eq!(r.status, 200);
+            let seen = rec.seen.lock().unwrap();
+            assert_eq!(seen[0].1, 1);
+            assert_eq!(seen[1].1, usize::from(kept), "{next}");
+        }
+        // going away then back does not resend the credentials
+        let rec = std::sync::Arc::new(Recorder {
+            next: vec![
+                "https://other.example/path".into(),
+                "https://api.example/back".into(),
+            ],
+            seen: Mutex::new(Vec::new()),
+            calls: Mutex::new(0),
+        });
+        let c = Client::with_transport("fixture", rec.clone());
+        c.get("https://api.example/search", &headers, Limits::default()).unwrap();
+        let seen = rec.seen.lock().unwrap();
+        assert_eq!(seen[1].1, 0);
+        assert_eq!(seen[2].1, 0);
+        // too many redirects refuse
+        let rec = std::sync::Arc::new(Recorder {
+            next: vec!["https://api.example/a".into(); 2],
+            seen: Mutex::new(Vec::new()),
+            calls: Mutex::new(0),
+        });
+        let c = Client::with_transport("fixture", rec);
+        assert_eq!(
+            c.get(
+                "https://api.example/search",
+                &headers,
+                Limits {
+                    redirects: 1,
+                    ..Limits::default()
+                }
+            ),
+            Err(Error::Redirects)
+        );
+    }
+
+    #[test]
+    fn port_added_an_unschedulable_fetch_or_deadline_refuses_and_leaves_no_worker() {
+        // upstream web.zig:603 "security: an unschedulable fetch or deadline refuses and leaves no worker"
+        struct Fake {
+            fail: Arm,
+            scheduled: usize,
+            cancelled: usize,
+        }
+        impl Selector for Fake {
+            fn concurrent(&mut self, arm: Arm) -> Result<(), Unavailable> {
+                if arm == self.fail {
+                    return Err(Unavailable);
+                }
+                self.scheduled += 1;
+                Ok(())
+            }
+            fn await_first(&mut self) -> Option<Arm> {
+                Some(Arm::Done)
+            }
+            fn cancel(&mut self) -> usize {
+                self.cancelled += 1;
+                0
+            }
+        }
+        for fail in [Arm::Done, Arm::Timer] {
+            let mut fake = Fake {
+                fail,
+                scheduled: 0,
+                cancelled: 0,
+            };
+            let got = race(&Limits::default(), &mut fake, |_| Ok(()));
+            assert_eq!(
+                got,
+                Err(if fail == Arm::Done {
+                    Error::Network
+                } else {
+                    Error::Timeout
+                })
+            );
+            assert_eq!(fake.scheduled, usize::from(fail == Arm::Timer));
+            assert_eq!(fake.cancelled, usize::from(fail == Arm::Timer));
+        }
     }
 
     /// Port-added: malformed URLs and non-https schemes fail as BadUrl.

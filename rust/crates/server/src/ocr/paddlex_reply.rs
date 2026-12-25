@@ -168,6 +168,19 @@ impl Encoder {
     }
 }
 
+impl super::run::PageSink for Encoder {
+    fn page(
+        &mut self,
+        _source: u32,
+        page: &OcrPage,
+        rgb: &Rgb,
+        enc: &mut Encodes,
+        fault: &mut Fault,
+    ) -> Result<(), StepError> {
+        self.on_page(page, rgb, enc, fault)
+    }
+}
+
 /// `text_word` and `text_word_boxes`: per kept line, its estimated words
 /// and their integer xyxy boxes.
 ///

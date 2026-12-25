@@ -122,7 +122,8 @@ pub fn run(
     if !matches!(probe_outcome, crate::slide::Outcome::None) {
         return Err(AuditError::AuditUnsupported);
     }
-    let (document, facts) = state.slide.audit_view();
+    let dir = crate::slide::folder(state);
+    let (document, facts) = state.slide.audit_view_at(dir.as_deref());
     let plan = planning::plan(&facts).map_err(|_| AuditError::AuditTooLarge)?;
     let mut ns: Vec<tensorfold_engine::learn::Neuron> = Vec::new();
     for f in &plan.facts {

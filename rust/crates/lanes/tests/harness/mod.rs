@@ -592,6 +592,7 @@ impl Drafter for Shared {
 }
 
 /// The engine over either the plain target or the wrapped one.
+#[allow(clippy::large_enum_variant)] // Fake carries the test hook slots
 enum Under<'a> {
     Plain(Fake),
     Wrapped(Drafted<'a>),

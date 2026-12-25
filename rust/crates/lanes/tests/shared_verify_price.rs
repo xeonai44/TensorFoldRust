@@ -67,6 +67,11 @@ fn held(step_ms: f64, observed_head: f64, residual: f64, chance: f64) -> [usize;
             recalled: false,
             lanes: None,
             masks: &[],
+            context_copy: false,
+            copy_trusted: true,
+            deferred_copy: &[],
+            grammar_from: 0,
+            graft_recalled: &[],
         },
         Plan {
             stream: &mut streams[1],
@@ -83,6 +88,11 @@ fn held(step_ms: f64, observed_head: f64, residual: f64, chance: f64) -> [usize;
             recalled: false,
             lanes: None,
             masks: &[],
+            context_copy: false,
+            copy_trusted: true,
+            deferred_copy: &[],
+            grammar_from: 0,
+            graft_recalled: &[],
         },
     ];
     windows::allocate(&mut e, &mut plans).unwrap();

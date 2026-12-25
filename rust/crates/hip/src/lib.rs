@@ -10,4 +10,5 @@ pub mod code_object;
 pub mod convolution;
 pub mod graph_cache;
 pub mod launches;
+pub mod comm;
 pub mod policy;

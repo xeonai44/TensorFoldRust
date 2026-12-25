@@ -285,8 +285,10 @@ fn again(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, always: bool) -> bool {
             drop(j);
             return drop_job(h, job, "memory failure after first-token commit");
         }
-        crate::lane_host_fill::unfill(h, job);
     }
+    // Drop the job guard before taking the host lock: status readers lock in
+    // the other order (shared then job).
+    crate::lane_host_fill::unfill(h, job);
     let waits = {
         let mut shared = h.lock();
         if let Some(at) = shared.admitted.iter().position(|j| Arc::ptr_eq(j, job)) {

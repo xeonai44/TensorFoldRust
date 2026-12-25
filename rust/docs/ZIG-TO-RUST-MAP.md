@@ -10102,3 +10102,39 @@ Server cortheon `{budget,checks,html,live,memory,program,research,search,tools,w
 T1465, T1467, T1468, T1469 and T1470 were merged together and gated as one combined branch.
 
 Gate: lanes 806 / 0, core 1620 / 0, server 950 / 0, workspace 6306 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixtieth tranche of the synced census -- fabric RoCE relay/collectives, HIP comm link, Qwen vision CUDA weights/dequant, living memory store/journal)
+
+`fabric/tp/{roce_relay,roce_relay_collectives}` → fabric; `hip/comm/link` → hip comm + core/libc internal deps; `vision/{qwen_cuda_weights,qwen_cuda_dequant}` → qwen27; `living/memory/{store,journal}` → living memory; +36 tests (fabric 150, hip 38, living 130, qwen27 +10); remaining network/device/stress/persistence wiring gaps documented (ADR-211).
+
+Gate (combined with T1472-T1477): verified in the combined gate follow-up below.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixty-first tranche of the synced census -- lanes recorder/grammar-parallel/draft-tree/penalty-rows/trim/late-draft/handover and contract affine/dense/delta/q27/inkling2/register)
+
+Lanes `recorder`, `grammar_parallel`, `grammar_window`, `grammar_time`, `draft_tree`, `penalty_rows`, `trim` (+windows/engine commit wiring), `window_cut`, `context_copy`, `late_draft`, `handover`, backend/stream/windows/fake/trail/lane_host updates + lock-order fix; core contract `affine`, `dense`, `delta_slots_ref`, `q27_stack_sums`, `inkling2_attn_xpu`, `register`; engine logprob refreshed; +44 lanes, +12 core, +6 engine; engine-bound preemption/pieces/shared-drafts gaps documented (ADR-212).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixty-second tranche of the synced census -- native qwen27 resume/witness/served, disk/weights witness, family memory, CLI family/options, drama reference, ZONOS host, constraints, kv host/room)
+
+qwen27 `qwen27_resume`/`qwen27_witness`/`qwen27_served`, core `disk_identity`/`weights_witness`/`cuda_kv_host`/`cuda_kv_room`, qwen35 `metal_witness`, nemotron `cuda_family_memory`/`cuda_memory` refresh, CLI `cuda_families`/`cuda_options`/`hip_families`/`hip_drafter`/`llama_config`/`llama_host`, drama3 `drama_reference`/`reference_cache`, zonos3 `host`/`codec`/`engine`, flashnext `constraint_state`/`constraint_run`, lanes stream/prompt_cache fields, qwen27 config/dflash fields; device/driver/FFI gaps documented (ADR-213).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixty-third tranche of the synced census -- server background Responses manager/cancel, score routes, slide inflight/originals/model save, Status fill fields)
+
+Server `cancel_ids`, `score_routes`, `responses_background` Manager/handlers/threads, owner-scoped `responses` store/handlers, `responses_translate` background, `chat` cancel polling/LearnExchange, `compact` cancel, `state` background_jobs/inflight/ensure_inflight, routes cancel/score/slide inflight, slide inflight Worker/learn_background/inflight_status/model scan in graph save/originals snapshot gates, engine Status fill-progress + /stats; +19 server tests; lease/admin-scope/live audit/rollback gaps documented (ADR-214).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixty-fourth tranche of the synced census -- fabric TP collective/reference/host/tcp/stage/config, HIP identity/rccl, Qwen vision config/planning/media, living unit-store/bridge)
+
+Fabric `tp/{collective,reference,host,tcp,stage,config}`; hip `comm/{identity,rccl}`; qwen27 vision `qwen_vl/config`, `qwen_cuda_vision`, `qwen_cuda_media`, `qwen_hip_vision`, `qwen_hip_ops`, `qwen_hip_weights`, `qwen_completion`; living `memory/{unit_store,cuda_bridge}`; fate/roce-verbs/device/persistence gaps documented (ADR-215).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixty-fifth tranche of the synced census -- server OCR routes/run/fetch seam, chat/images vision expansion, Cortheon state/loop/research/web-live)
+
+Server `/ocr`+`/v1/ocr` handlers, `ocr::run` full page loop/ChatGenerator/PageSinks/fetch seams, media-aware messages/images/chat vision expansion, `cortheon/{cortheon,loop,research,web,live}` integration + `--cortheon` state/config, `/ocr` auth gate; +17 server tests; PDFium/JPEG/TLS/streaming gaps documented (ADR-216).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixty-sixth tranche of the synced census -- speech voices/CFG/ZONOS, images expansion/media fetch, video pins/scopes, DSML delta, speech trailers)
+
+Server `drama_voice`/`drama_voice_store`/`drama_voice_routes`/`drama_cfg`/`drama_admission`/`zonos_speech` + speech_voices + reference builder, `/v1/voices`, CFG/ZONOS wiring; images full expand/media_fetch/image_key/image_pieces, videos bytes_of/prepare/Budget; video_jobs pinned Artifact accounting/confidential/Auth scopes; `tool_dsml`/`tool_dsml_stream` + Streamer states + upstream-named tests; speech http_body trailer frames; T1477 images expansion supersedes T1476 duplicate with adapted callers; +56 server tests; live TLS/streaming/startup gaps documented (ADR-217).
+
+## Gate follow-up to the three-thousand-one-hundred-and-sixty-first through sixty-sixth tranches
+
+T1472–T1477 were merged together on the integration branch with T1471 and gated as one combined tree.
+
+Gate: lanes 897 / 0, core 1717 / 0 (1 ignored), engine 69 / 0, server 1042 / 0, workspace 6689 / 0, strict all-target clippy clean, check clean, doc clean.

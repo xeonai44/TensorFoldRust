@@ -237,6 +237,45 @@ fn dimensions(key: &str) -> Option<[usize; 2]> {
     Some([tail[..at].parse().ok()?, tail[at + 1..].parse().ok()?])
 }
 
+
+/// One runtime-compiled library as the witness hashes it (upstream `kernels.libraries`).
+#[derive(Clone)]
+pub struct LibraryDef {
+    pub source: &'static str,
+    pub functions: Vec<&'static str>,
+    pub columns: u64,
+    pub threads: u64,
+}
+
+/// Every library `load` compiles: its source, its functions in pipeline order and a projection's tile.
+///
+/// Upstream: `families/qwen3_5/kernels.zig` `libraries`.
+#[must_use]
+pub fn libraries() -> Vec<LibraryDef> {
+    let mut out: Vec<LibraryDef> = ALL
+        .iter()
+        .map(|def| LibraryDef {
+            source: def.source,
+            functions: vec![def.function],
+            columns: def.columns as u64,
+            threads: def.threads as u64,
+        })
+        .collect();
+    out.push(LibraryDef {
+        source: LAYOUT,
+        functions: LAYOUT_NAMES.to_vec(),
+        columns: 0,
+        threads: 0,
+    });
+    out
+}
+
+/// The compile options every library takes on this OS (`kernels.zig` options).
+#[must_use]
+pub fn options() -> CompileOptions {
+    CompileOptions::mlx()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -19,6 +19,8 @@ pub enum Error {
     NoGrammarLibrary,
     /// The library refused the tokenizer or the compiler handle.
     GrammarSetup,
+    /// A test matcher's injected failure, carried by its upstream error name.
+    Other(&'static str),
 }
 
 impl std::fmt::Display for Error {
@@ -29,6 +31,7 @@ impl std::fmt::Display for Error {
             Error::GrammarBudgetUnsupported => "GrammarBudgetUnsupported",
             Error::NoGrammarLibrary => "NoGrammarLibrary",
             Error::GrammarSetup => "GrammarSetup",
+            Error::Other(name) => name,
         })
     }
 }
@@ -58,6 +61,15 @@ pub trait Rules {
     fn budget(&mut self, _words: &mut [u32], _left: u32) -> Result<bool, Error> {
         Ok(false)
     }
+    /// Distinct matchers can be walked concurrently, including accept,
+    /// rollback, drafts and budget (upstream `Rules.parallel_walk`).
+    fn parallel_walk(&self) -> bool {
+        false
+    }
+    /// An identity for `Rules.ptr` aliasing checks (0: no key exposed).
+    fn rules_key(&self) -> usize {
+        0
+    }
 }
 
 /// A window as the grammar keeps it: the rows an accepted path can use, in
@@ -83,6 +95,9 @@ pub struct Window {
 /// Upstream: `grammar.zig:235  pub const Constraint`. The optional timing
 /// profile (`grammar_time.zig`) is not ported; it only records durations.
 pub struct Constraint {
+    /// A borrowed timing profile while a constraining walk runs (upstream
+    /// `Constraint.profile`); null outside `grammar_time::window`.
+    pub(crate) profile: Option<*mut crate::grammar_time::Profile>,
     rules: Box<dyn Rules>,
     words: usize,
     /// With thinking on, the grammar starts at the token after this one.
@@ -113,6 +128,7 @@ impl Constraint {
     /// Upstream: `grammar.zig:252  pub fn init`.
     pub fn init(rules: Box<dyn Rules>, words: usize, after: Option<u32>) -> Constraint {
         Constraint {
+            profile: None,
             rules,
             words,
             after,
@@ -146,6 +162,24 @@ impl Constraint {
     #[must_use]
     pub fn after(&self) -> Option<u32> {
         self.after
+    }
+
+    /// Whether a timing profile is currently borrowed.
+    #[must_use]
+    pub fn profile_active(&self) -> bool {
+        self.profile.is_some()
+    }
+
+    /// Upstream `Rules.parallel_walk`.
+    #[must_use]
+    pub fn parallel_walk(&self) -> bool {
+        self.rules.parallel_walk()
+    }
+
+    /// Upstream `Rules.ptr` identity.
+    #[must_use]
+    pub fn rules_key(&self) -> usize {
+        self.rules.rules_key()
     }
 
     /// Draws the reply may still make at the row `depth` past the matcher,
@@ -262,14 +296,29 @@ impl Constraint {
     ///
     /// Upstream: `grammar.zig:323  fn fill`.
     fn fill(&mut self, bits: &mut [u32], left: Option<u32>) -> Result<(), Error> {
-        self.rules.fill(bits)?;
-        if let Some(l) = left {
-            self.rules.budget(bits, l)?;
+        let began = match self.profile {
+            // Safety: the profile pointer is set by `grammar_time::window` for
+            // the duration of this walk and cleared before it returns.
+            Some(p) => unsafe { (*p).now() },
+            None => 0,
+        };
+        let result = (|| {
+            self.rules.fill(bits)?;
+            if let Some(l) = left {
+                self.rules.budget(bits, l)?;
+            }
+            if bits.iter().any(|&w| w != 0) {
+                return Ok(());
+            }
+            Err(Error::GrammarDeadEnd)
+        })();
+        if let Some(p) = self.profile {
+            // Safety: as above; fill runs on the constraint's own walk.
+            let p = unsafe { &mut *p };
+            p.total.fills += 1;
+            p.total.fill_ns += p.since(began);
         }
-        if bits.iter().any(|&w| w != 0) {
-            return Ok(());
-        }
-        Err(Error::GrammarDeadEnd)
+        result
     }
 
     /// Rows of `tokens` (row 0 pending) an accepted path can use, with bits;
@@ -1102,6 +1151,14 @@ impl Rules for LibMatcher {
         // the buffer; the drafts are u32 ids of the same width.
         let got = unsafe { (self.f.drafts)(self.h, out.as_mut_ptr().cast(), n) };
         usize::try_from(got).map_err(|_| Error::Grammar)
+    }
+
+    fn parallel_walk(&self) -> bool {
+        true
+    }
+
+    fn rules_key(&self) -> usize {
+        self.h as usize
     }
 
     fn budget(&mut self, words: &mut [u32], left: u32) -> Result<bool, Error> {

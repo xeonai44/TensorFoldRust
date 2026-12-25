@@ -37,22 +37,33 @@ pub mod stop;
 pub mod cortheon;
 pub mod device;
 pub mod speech_tempo;
+pub mod drama_admission;
 pub mod drama_allow;
+pub mod drama_cfg;
 pub mod drama_prompt;
+pub mod drama_voice;
+pub mod drama_voice_routes;
+pub mod drama_voice_store;
+pub mod zonos_speech;
 pub mod speech_plain;
 pub mod speech_metadata;
 pub mod speech_redraw;
 pub mod speech_cli;
 pub mod rerank;
 pub mod rerank_route;
+pub mod score_routes;
 pub mod status_routes;
 pub mod speech;
 pub mod speech_sampling;
 pub mod speech_stream;
 pub mod speech_route;
 pub mod responses_background;
+pub mod cancel_ids;
+pub mod image_key;
+pub mod image_pieces;
 pub mod images;
 pub mod images_generations;
+pub mod media_fetch;
 pub mod images_route;
 pub mod video_jobs_types;
 pub mod video_jobs;
@@ -169,6 +180,8 @@ pub mod toml_flat;
 pub mod tool_params;
 pub mod tool_kinds;
 pub mod tool_schema;
+pub mod tool_dsml;
+pub mod tool_dsml_stream;
 pub mod tool_lfm2;
 pub mod tool_stream;
 pub mod tool_glm_stream;
@@ -200,6 +213,33 @@ use std::net::SocketAddr;
 pub enum CompactAt {
     Auto,
     Fraction(f64),
+}
+
+/// The served speech voice catalog's settings: --voices DIR,
+/// --default-voice NAME and the --request-voices / --manage-voices flags.
+///
+/// Upstream: `voice_cli.Config` (voice_cli.zig:11).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceConfig {
+    /// --voices DIR; None keeps voice changes in memory.
+    pub dir: Option<std::path::PathBuf>,
+    /// --default-voice, else "default".
+    pub default: String,
+    /// --request-voices: a speech request's `voice` may be an attested object.
+    pub inline_voices: bool,
+    /// --manage-voices: admin keys add and delete catalog voices.
+    pub manage: bool,
+}
+
+impl Default for VoiceConfig {
+    fn default() -> VoiceConfig {
+        VoiceConfig {
+            dir: None,
+            default: "default".to_string(),
+            inline_voices: false,
+            manage: false,
+        }
+    }
 }
 
 /// The server's fixed configuration, built from the serve flags once at startup.
@@ -273,6 +313,24 @@ pub struct Config {
     pub redraw: speech_redraw::Policy,
     /// The video job store's limits (upstream `video_jobs.setLimits`).
     pub video_jobs_limits: video_jobs_types::Limits,
+    /// With --vision, inline PDF document parts too (upstream `vision_pdf`).
+    pub vision_pdf: bool,
+    /// With --vision, public HTTPS image URLs too (upstream `vision_urls`).
+    pub vision_urls: bool,
+    /// --cortheon: Cortheon's reasoning program and server-run web tools for
+    /// chat requests (upstream server_config.zig:82).
+    pub cortheon: bool,
+    /// BRAVE_SEARCH_API_KEY: Cortheon searches through Brave instead of
+    /// DuckDuckGo (upstream server_config.zig:84).
+    pub cortheon_search_key: Option<String>,
+    /// The served voice catalog's settings (upstream `config.voice`).
+    pub voice: VoiceConfig,
+    /// Reference-conditioned semantic CFG options (upstream `config.cfg`);
+    /// None: guidance off, the X-Cfg-Gamma header ignored.
+    pub cfg: Option<drama_cfg::Options>,
+    /// --confidential: keeps no request content on disk and refuses stored
+    /// or external-media features.
+    pub confidential: bool,
 }
 
 impl Config {
@@ -314,6 +372,13 @@ impl Config {
             silence_guard: false,
             redraw: speech_redraw::Policy::default(),
             video_jobs_limits: video_jobs_types::Limits::default(),
+            vision_pdf: false,
+            vision_urls: false,
+            cortheon: false,
+            cortheon_search_key: None,
+            voice: VoiceConfig::default(),
+            cfg: None,
+            confidential: false,
         }
     }
 }
@@ -329,12 +394,18 @@ pub async fn serve(
     if let Some(on_listen) = on_listen {
         on_listen(listener.local_addr()?.port());
     }
-    let app = routes::router(state);
-    axum::serve(listener, app)
+    #[cfg(target_os = "macos")]
+    state.ensure_inflight();
+    let app = routes::router(state.clone());
+    let result = axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
-        .await
+        .await;
+    // background jobs stop and end before the server state goes (upstream
+    // server.zig:219 srv.background_jobs.shutdown)
+    state.background_jobs.shutdown();
+    result
 }
 pub mod cached_tokens;
 pub mod gguf_refusal;

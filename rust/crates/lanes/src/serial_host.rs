@@ -248,6 +248,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             decode_tokens_per_second: queue.decode_rate,
             preemptions: None,
             warming: false,
+            ..Status::default()
         }
     }
 

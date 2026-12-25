@@ -120,6 +120,7 @@ pub fn state(e: &mut Engine<'_>) -> Result<(), Error> {
     if e.log.is_none() {
         return Ok(());
     }
+    crate::grammar_time::report(e);
     let arena = e.arena();
     let overhead: &'static mut [Value<'static>] =
         arena.alloc_slice_copy(&e.rule.overhead.iter().map(|o| {

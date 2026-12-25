@@ -11,6 +11,10 @@ use crate::Config;
 use std::sync::Arc;
 use tensorfold_engine::{Engine, Info};
 
+/// The outbound HTTP fetcher seam: url to bytes; the error text is the
+/// refusal shown to the client.
+pub type Fetcher = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
+
 /// The model text a request's messages pass through: the tokenizer, the chat
 /// template and the stop tokens (upstream's `model_text.zig` Text).
 pub struct Text {
@@ -157,8 +161,16 @@ pub struct AppState {
     /// The newest stored responses, for GET, DELETE and
     /// ``previous_response_id`` (responses.zig:44's srv.store).
     pub responses: crate::responses::Store,
+    /// The background Responses jobs queued or running (upstream
+    /// `server.zig:89 srv.background_jobs`).
+    pub background_jobs: crate::responses_background::Manager,
     /// The bounded async /v1/videos job store (video_jobs.zig's Manager).
     pub video_jobs: crate::video_jobs::Manager,
+    /// The speech voice catalog (upstream `srv.voices`).
+    pub voices: crate::drama_voice_store::Store,
+    /// A ZONOS3 Mini release's voices, when the checkpoint is one
+    /// (upstream `srv.zonos`).
+    pub zonos: Option<crate::zonos_speech::State>,
     /// The engine's request ids, one a request (the cancel queue keys
     /// them; upstream's ``input.id`` carries the reply's own).
     next_request_id: std::sync::atomic::AtomicU64,
@@ -179,6 +191,21 @@ pub struct AppState {
     /// lock — one /learn at a time, the teacher's sections under it.
     #[cfg(target_os = "macos")]
     pub teacher: std::sync::Mutex<crate::slide_lesson::Teacher>,
+    /// Non-blocking in-flight chat learner for Folded Memory Weights
+    /// (upstream `server.zig:120 srv.inflight`).
+    #[cfg(target_os = "macos")]
+    pub inflight: crate::slide_inflight::Worker,
+    /// The folder's snapshot made or hashed whole by this process
+    /// (upstream `server.zig:123 snapshot_checked`).
+    #[cfg(target_os = "macos")]
+    pub snapshot_checked: std::sync::atomic::AtomicBool,
+    /// The server's outbound fetcher seam for --vision-urls / Cortheon's web
+    /// tools. None: no network stack attached (the port's axum server has no
+    /// TLS client dependency; tests inject a stand-in closure).
+    pub fetcher: Option<Fetcher>,
+    /// Cortheon's web reader state when --cortheon is on (upstream
+    /// server.zig:124 `srv.cortheon`).
+    pub cortheon: Option<Arc<crate::cortheon::cortheon::State>>,
 }
 
 impl AppState {
@@ -194,7 +221,31 @@ impl AppState {
         // The none-backend message, the engine-less build's refusal (none.zig:14).
         let engineless_problem = "the native engine has no backend for this checkpoint yet; the Python engine 0.6.6 may serve them: python -m pip install git+https://github.com/ashhart/TensorFold.git@v0.6.6".to_string();
         let video_jobs = crate::video_jobs::Manager::new(config.video_jobs_limits);
+        let voices = crate::drama_voice_store::Store::new(config.voice.dir.clone());
+        if let Some(dir) = config.voice.dir.as_deref() {
+            let _ = voices.load(dir);
+        }
+        let zonos = config
+            .model_dir
+            .as_deref()
+            .and_then(|dir| {
+                crate::zonos_speech::load(
+                    &dir.to_string_lossy(),
+                    &config.voice.default,
+                )
+                .ok()
+                .flatten()
+            });
         let slide_graph = crate::slide_graph::Graph::init(config.slide_graph.clone());
+        // upstream server.zig:156: --cortheon builds its State over the live web
+        let cortheon = if config.cortheon {
+            Some(Arc::new(crate::cortheon::cortheon::State::live(
+                "TensorFold-Cortheon (+https://github.com/ashhart/TensorFold)",
+                config.cortheon_search_key.clone(),
+            )))
+        } else {
+            None
+        };
         // A crash's temporaries beside the note and the graph (server.zig:143).
         crate::stale_temps::discard(&config);
         AppState {
@@ -208,14 +259,91 @@ impl AppState {
             load: crate::load_ledger::Ledger::new(),
             chunk_plan: crate::chunk_plan::Plan::default(),
             responses: crate::responses::Store::default(),
+            background_jobs: crate::responses_background::Manager::new(),
             video_jobs,
+            voices,
+            zonos,
             next_request_id: std::sync::atomic::AtomicU64::new(0),
             slide: slide_graph,
             memory: None,
             keepalive: std::sync::Mutex::new(None),
             #[cfg(target_os = "macos")]
             teacher: std::sync::Mutex::new(crate::slide_lesson::Teacher::default()),
+            #[cfg(target_os = "macos")]
+            inflight: crate::slide_inflight::Worker::default(),
+            #[cfg(target_os = "macos")]
+            snapshot_checked: std::sync::atomic::AtomicBool::new(false),
+            fetcher: None,
+            cortheon,
         }
+    }
+
+    /// Start the in-flight chat learner when Folded Memory is served and
+    /// `TF_SLIDE_AUTO` did not turn it off (upstream `server.zig:209`).
+    #[cfg(target_os = "macos")]
+    pub fn ensure_inflight(self: &Arc<Self>) {
+        let folded = self
+            .engine_info
+            .as_ref()
+            .is_some_and(|i| i.folded_memory);
+        if !folded {
+            return;
+        }
+        let on = tensorfold_core::environment_read::read("TF_SLIDE_AUTO", true)
+            .unwrap_or(true);
+        if !on || self.inflight.enabled() {
+            return;
+        }
+        self.inflight.start(Arc::downgrade(self));
+    }
+
+    /// Attach the outbound HTTP fetcher seam.
+    pub fn with_fetcher(
+        mut self,
+        fetcher: Fetcher,
+    ) -> AppState {
+        self.fetcher = Some(fetcher);
+        self
+    }
+
+    /// Attach Cortheon's state (--cortheon).
+    pub fn with_cortheon(
+        mut self,
+        cortheon: Arc<crate::cortheon::cortheon::State>,
+    ) -> AppState {
+        self.cortheon = Some(cortheon);
+        self
+    }
+
+    /// The media parts this server's engine accepts (messages.zig `Media.of`).
+    pub fn media(&self) -> crate::messages::Media<'static> {
+        match self.engine_info.as_ref().and_then(|i| i.vision.as_ref()) {
+            Some(v) => crate::messages::Media {
+                images: true,
+                image_type: if v.part_type() == "image_url" {
+                    "image_url"
+                } else {
+                    "image"
+                },
+                max_images: v.max_images(),
+            },
+            None => crate::messages::Media::default(),
+        }
+    }
+
+    /// Fetch one URL through the attached fetcher seam; a configured server
+    /// without one reports the network request failed (the port has no TLS
+    /// client stack), and an off server reports the --vision-urls refusal.
+    pub fn fetch_url(&self, url: &str) -> Result<Vec<u8>, String> {
+        match &self.fetcher {
+            Some(f) => f(url),
+            None => Err(format!("the network request failed for {url}")),
+        }
+    }
+
+    /// Whether the server offers the URL fetch seam at all.
+    pub fn fetches_urls(&self) -> bool {
+        self.config.vision_urls
     }
 
     /// Attach the Folded Memory engine-thread operations.
@@ -250,6 +378,18 @@ impl AppState {
         self.engine_info = Some(info);
         self.engine = Some(engine);
         self.text = Some(text);
+        self
+    }
+
+    /// Attach a voice catalog (tests load a temporary directory's).
+    pub fn with_voices(mut self, voices: crate::drama_voice_store::Store) -> AppState {
+        self.voices = voices;
+        self
+    }
+
+    /// Attach a ZONOS3 release's voices (tests use a fixture state).
+    pub fn with_zonos(mut self, zonos: crate::zonos_speech::State) -> AppState {
+        self.zonos = Some(zonos);
         self
     }
 

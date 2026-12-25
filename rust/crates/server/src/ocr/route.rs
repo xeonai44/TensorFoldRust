@@ -1,12 +1,28 @@
 //! POST /v1/ocr and POST /ocr: the body read once, the /ocr dialect chosen
 //! (docs/api.md OCR), then its handler.
 //!
-//! Port of `zig/src/server/ocr/route.zig` (122 lines): the pure dialect
-//! selection (`select`, `mixed`, `mixed_parts`) is ported; the HTTP `post`
-//! handler waits for the OCR routes to join the axum router.
+//! Port of `zig/src/server/ocr/route.zig` (122 lines): the dialect selection
+//! (`select`, `mixed`, `mixed_parts`) and the HTTP `post` handler over the
+//! axum router, dispatching each dialect to its ported decoder, page loop
+//! and encoder.
 
+use super::budget;
+use super::doctr;
+use super::liteparse;
+use super::mistral;
+use super::mistral_reply;
+use super::paddlex;
+use super::paddlex_reply;
+use super::run;
+use super::types::{Class, Fault, StepError};
 use crate::multipart;
 use crate::query;
+use axum::body::Body;
+use axum::extract::{OriginalUri, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use serde_json::{json, Value};
+use std::sync::Arc;
 
 /// The client contracts POST /ocr answers in.
 ///
@@ -195,6 +211,378 @@ fn ends_ignore_case(s: &[u8], suffix: &[u8]) -> bool {
     s.len() >= suffix.len() && s[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
 }
 
+/// The OpenAI error shape for refusals made before a dialect is known
+/// (upstream `route.zig:116 sendOpenAi`).
+pub fn send_openai(status: u16, kind: crate::errors::Kind, message: &str) -> Response {
+    let refused = crate::errors::Refused {
+        kind,
+        message: message.to_string(),
+    };
+    let body = crate::errors::wrap_error(crate::errors::error_body(&refused, "body"));
+    json_response(status, &serde_json::to_string(&body).unwrap_or_else(|_| {
+        "{\"error\": {\"message\": \"out of memory\"}}".into()
+    }))
+}
+
+fn json_response(status: u16, body: &str) -> Response {
+    let code = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    Response::builder()
+        .status(code)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+use axum::response::IntoResponse;
+
+fn fault_response(
+    dialect: Dialect,
+    fault: &Fault,
+    log_id: Option<&str>,
+) -> Response {
+    let (status, body) = match dialect {
+        Dialect::Paddlex => (
+            paddlex_reply::status(fault.class),
+            paddlex_reply::error_body(log_id.unwrap_or(""), fault),
+        ),
+        Dialect::Doctr => (
+            doctr::status(fault.class),
+            doctr::error_body(&fault.message),
+        ),
+        Dialect::Liteparse => (
+            liteparse::status(fault.class),
+            liteparse::error_body(&fault.message),
+        ),
+    };
+    let retry = (fault.class == Class::Capacity).then(|| fault.retry_after.unwrap_or(1));
+    response_with_retry(status, &body, retry)
+}
+
+fn response_with_retry(status: u16, body: &str, retry: Option<u32>) -> Response {
+    let code = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut builder = Response::builder()
+        .status(code)
+        .header("content-type", "application/json");
+    if let Some(secs) = retry {
+        builder = builder.header("retry-after", secs.to_string());
+    }
+    builder
+        .body(Body::from(body.to_string()))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn mistral_fault(fault: &Fault) -> Response {
+    let status = mistral_reply::status(fault.class);
+    let retry = (fault.class == Class::Capacity).then(|| fault.retry_after.unwrap_or(1));
+    response_with_retry(status, &mistral_reply::error_body(fault), retry)
+}
+
+fn fresh_log_id() -> String {
+    let id = crate::ids::uuid4();
+    String::from_utf8_lossy(&id).into_owned()
+}
+
+fn cancelled() -> Response {
+    Response::builder()
+        .status(StatusCode::from_u16(499).unwrap_or(StatusCode::BAD_REQUEST))
+        .header("connection", "close")
+        .body(Body::empty())
+        .unwrap_or_else(|_| StatusCode::BAD_REQUEST.into_response())
+}
+
+/// POST /ocr and POST /v1/ocr: the body read once, the /ocr dialect chosen,
+/// then its handler. Upstream `route.zig:33 post`.
+pub async fn post(
+    State(state): State<Arc<crate::state::AppState>>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let route_path = uri.path().trim_end_matches('/');
+    let is_mistral = route_path == "/v1/ocr";
+    let raw_path = uri
+        .path_and_query()
+        .map(|p| p.as_str().to_string())
+        .unwrap_or_else(|| uri.path().to_string());
+    let bytes = match axum::body::to_bytes(body, crate::ocr::HTTP_BODY_LIMIT).await {
+        Ok(b) => b,
+        Err(_) => {
+            let message = "request body exceeds the 32 MiB limit";
+            if is_mistral {
+                let fault = Fault {
+                    class: Class::BadInput,
+                    message: message.into(),
+                    ..Fault::default()
+                };
+                return mistral_fault(&fault);
+            }
+            return send_openai(400, crate::errors::Kind::Request, message);
+        }
+    };
+    if is_mistral {
+        return tokio::task::block_in_place(|| mistral_post(&state, &bytes));
+    }
+    let ct = headers.get("content-type").and_then(|v| v.to_str().ok());
+    let selected = select(&raw_path, ct, &bytes);
+    match selected {
+        Selection::Refused(r) => {
+            // a model that cannot read pages says so first, whatever the body
+            if let Some(m) = run::gate_refusal_state(&state) {
+                return send_openai(400, crate::errors::Kind::Request, m);
+            }
+            send_openai(r.status, crate::errors::Kind::Request, &r.message)
+        }
+        Selection::Ok(s) => {
+            let selected_parts = s.parts;
+            let dialect = s.dialect;
+            tokio::task::block_in_place(|| match dialect {
+                Dialect::Paddlex => paddlex_post(&state, &raw_path, &bytes),
+                Dialect::Doctr => {
+                    doctr_post(&state, &raw_path, ct, selected_parts.as_deref(), &bytes)
+                }
+                Dialect::Liteparse => {
+                    liteparse_post(&state, ct, selected_parts.as_deref(), &bytes)
+                }
+            })
+        }
+    }
+}
+
+fn paddlex_post(state: &Arc<crate::state::AppState>, path: &str, body: &[u8]) -> Response {
+    let mut fault = Fault::internal();
+    let mut log_id = String::new();
+    match paddlex_handle(state, path, body, &mut fault, &mut log_id) {
+        Ok(out) => json_response(200, &out),
+        Err(StepError::Cancelled) => cancelled(),
+        Err(StepError::Faulted(_)) => {
+            if log_id.is_empty() {
+                log_id = fresh_log_id();
+            }
+            fault_response(Dialect::Paddlex, &fault, Some(&log_id))
+        }
+    }
+}
+
+fn paddlex_handle(
+    state: &Arc<crate::state::AppState>,
+    _path: &str,
+    body: &[u8],
+    fault: &mut Fault,
+    log_id: &mut String,
+) -> Result<String, StepError> {
+    let raw: Value = match crate::json_parse::parse(body) {
+        Ok(v) => v,
+        Err(m) => {
+            let issues = json!([{
+                "type": "json_invalid",
+                "loc": "body",
+                "msg": format!("the body is not valid JSON: {m}"),
+            }]);
+            fault.fail(Class::BadInput, serde_json::to_string(&issues).unwrap_or_default())?;
+            unreachable!()
+        }
+    };
+    if let Some(v) = raw.get("logId").and_then(Value::as_str) {
+        if !v.is_empty() {
+            *log_id = v.to_string();
+        }
+    }
+    run::gate_state(state, fault)?;
+    let fetch_closure = |url: &str, _max: usize, _deadline: i128, _media: &[&str]| state.fetch_url(url);
+    let fetch_obj = crate::images::Fetch { get: &fetch_closure };
+    let fetch: Option<crate::images::Fetch<'_>> = if state.config.vision_urls {
+        Some(fetch_obj)
+    } else {
+        None
+    };
+    let facts = paddlex::Facts::of(state.config.vision_pdf, state.config.vision_urls);
+    let req = paddlex::decode_with(raw, facts, fetch, fault)?;
+    let geometry = state
+        .engine_info
+        .as_ref()
+        .and_then(|i| i.ocr.as_ref())
+        .map(|o| o.geometry())
+        .unwrap_or(tensorfold_engine::ocr::Geometry::None);
+    let mut enc = paddlex_reply::Encoder::new(req.options, geometry);
+    let mut generator = run::ChatGenerator { state };
+    let gone = || false;
+    let is_pdf = req.source.kind == super::types::SourceKind::Pdf;
+    run::run(
+        state,
+        std::slice::from_ref(&req.source),
+        &mut enc,
+        &mut generator,
+        fault,
+        &gone,
+    )?;
+    if log_id.is_empty() {
+        *log_id = fresh_log_id();
+    }
+    Ok(enc.reply(log_id, is_pdf))
+}
+
+fn doctr_post(
+    state: &Arc<crate::state::AppState>,
+    path: &str,
+    content_type: Option<&str>,
+    parts_in: Option<&[multipart::Part<'_>]>,
+    body: &[u8],
+) -> Response {
+    let mut fault = Fault::internal();
+    match doctr_handle(state, path, content_type, parts_in, body, &mut fault) {
+        Ok(out) => json_response(200, &out),
+        Err(StepError::Cancelled) => cancelled(),
+        Err(StepError::Faulted(_)) => fault_response(Dialect::Doctr, &fault, None),
+    }
+}
+
+fn doctr_handle(
+    state: &Arc<crate::state::AppState>,
+    path: &str,
+    content_type: Option<&str>,
+    parts_in: Option<&[multipart::Part<'_>]>,
+    body: &[u8],
+    fault: &mut Fault,
+) -> Result<String, StepError> {
+    run::gate_state(state, fault)?;
+    let o = doctr::options(path, fault)?;
+    let parsed_parts;
+    let parts: &[multipart::Part<'_>] = match parts_in {
+        Some(p) => p,
+        None => {
+            parsed_parts = doctr::parts_of(content_type, body, fault)?;
+            &parsed_parts
+        }
+    };
+    let sources = doctr::files(parts, state.config.vision_pdf, fault)?;
+    let geometry = state
+        .engine_info
+        .as_ref()
+        .and_then(|i| i.ocr.as_ref())
+        .map(|o| o.geometry())
+        .unwrap_or(tensorfold_engine::ocr::Geometry::None);
+    let mut enc = doctr::Encoder::new(o, geometry, sources.clone());
+    let mut generator = run::ChatGenerator { state };
+    let gone = || false;
+    run::run(state, &sources, &mut enc, &mut generator, fault, &gone)?;
+    let value = Value::Array(enc.pages.clone());
+    Ok(serde_json::to_string(&value).unwrap_or_default())
+}
+
+fn liteparse_post(
+    state: &Arc<crate::state::AppState>,
+    content_type: Option<&str>,
+    parts_in: Option<&[multipart::Part<'_>]>,
+    body: &[u8],
+) -> Response {
+    let mut fault = Fault::internal();
+    match liteparse_handle(state, content_type, parts_in, body, &mut fault) {
+        Ok(out) => json_response(200, &out),
+        Err(StepError::Cancelled) => cancelled(),
+        Err(StepError::Faulted(_)) => fault_response(Dialect::Liteparse, &fault, None),
+    }
+}
+
+fn liteparse_handle(
+    state: &Arc<crate::state::AppState>,
+    content_type: Option<&str>,
+    parts_in: Option<&[multipart::Part<'_>]>,
+    body: &[u8],
+    fault: &mut Fault,
+) -> Result<String, StepError> {
+    run::gate_state(state, fault)?;
+    let geometry = state
+        .engine_info
+        .as_ref()
+        .and_then(|i| i.ocr.as_ref())
+        .map(|o| o.geometry())
+        .unwrap_or(tensorfold_engine::ocr::Geometry::None);
+    if geometry == tensorfold_engine::ocr::Geometry::None {
+        fault.fail(Class::BadInput, liteparse::NO_BOXES)?;
+    }
+    let parsed_parts;
+    let parts: &[multipart::Part<'_>] = match parts_in {
+        Some(p) => p,
+        None => {
+            parsed_parts = liteparse::parse_parts(content_type, body, fault)?;
+            &parsed_parts
+        }
+    };
+    let source = liteparse::decode(parts, fault)?;
+    let mut enc = liteparse::Encoder::new(geometry);
+    let mut generator = run::ChatGenerator { state };
+    let gone = || false;
+    run::run(
+        state,
+        std::slice::from_ref(&source),
+        &mut enc,
+        &mut generator,
+        fault,
+        &gone,
+    )?;
+    Ok(enc.reply())
+}
+
+fn mistral_post(state: &Arc<crate::state::AppState>, body: &[u8]) -> Response {
+    let mut fault = Fault::internal();
+    match mistral_handle(state, body, &mut fault) {
+        Ok(out) => json_response(200, &out),
+        Err(StepError::Cancelled) => cancelled(),
+        Err(StepError::Faulted(_)) => mistral_fault(&fault),
+    }
+}
+
+fn mistral_handle(
+    state: &Arc<crate::state::AppState>,
+    body: &[u8],
+    fault: &mut Fault,
+) -> Result<String, StepError> {
+    run::gate_state(state, fault)?;
+    let raw: Value = match crate::json_parse::parse(body) {
+        Ok(v) => v,
+        Err(m) => {
+            fault.class = Class::BadInput;
+            fault.message = m;
+            fault.loc = vec!["body".into()];
+            return Err(StepError::Faulted(super::types::Faulted));
+        }
+    };
+    let geometry = state
+        .engine_info
+        .as_ref()
+        .and_then(|i| i.ocr.as_ref())
+        .map(|o| o.geometry())
+        .unwrap_or(tensorfold_engine::ocr::Geometry::None);
+    let facts = mistral::Facts::of(
+        geometry,
+        state.config.vision_pdf,
+        state.config.vision_urls,
+        budget::Pages::init().left,
+    );
+    let fetch_closure = |url: &str, _max: usize, _deadline: i128, _media: &[&str]| state.fetch_url(url);
+    let fetch_obj = crate::images::Fetch { get: &fetch_closure };
+    let fetch: Option<crate::images::Fetch<'_>> = if state.config.vision_urls {
+        Some(fetch_obj)
+    } else {
+        None
+    };
+    let req = mistral::decode_with(raw.clone(), facts, fetch, fault)?;
+    let mut enc = mistral_reply::Encoder::new(req.options);
+    let mut generator = run::ChatGenerator { state };
+    let gone = || false;
+    let result = run::run_salted(
+        state,
+        std::slice::from_ref(&req.source),
+        &mut enc,
+        &mut generator,
+        fault,
+        &gone,
+        0,
+    );
+    result?;
+    Ok(enc.reply(&crate::chat::reply_model(state, &raw), req.doc_size))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,5 +704,353 @@ mod tests {
             }
             Selection::Ok(_) => panic!("should refuse"),
         }
+    }
+}
+
+#[cfg(test)]
+mod route_http_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use std::sync::Mutex;
+    use tensorfold_engine::engine::{EventSink, Info, Status, SubmitError};
+    use tensorfold_engine::event::{Event, Finished, Reason, Stats};
+    use tensorfold_engine::vision::{PrepareError, PreparedImage, Size, Vision};
+    use tensorfold_engine::ocr::{Geometry, Ocr, OcrBlock, ParseError};
+    use tensorfold_engine::{Engine, Id, Request as EngineRequest};
+    use tower::util::ServiceExt;
+
+    struct FakeVision {
+        frame: Option<Size>,
+    }
+    impl Vision for FakeVision {
+        fn prepare(&self, _bytes: &[u8], _max_tokens: u32) -> Result<PreparedImage, PrepareError> {
+            Ok(PreparedImage {
+                pixels: Vec::new(),
+                gh: 1,
+                gw: 1,
+                tokens: 1,
+                hash: 7,
+                frame: self.frame,
+                ..Default::default()
+            })
+        }
+        fn image_token(&self) -> u32 {
+            256
+        }
+        fn image_tokens(&self) -> u32 {
+            64
+        }
+        fn max_images(&self) -> u32 {
+            4
+        }
+    }
+
+    struct FakeOcr;
+    impl Ocr for FakeOcr {
+        fn prompt(&self) -> &str {
+            "Read the page."
+        }
+        fn geometry(&self) -> Geometry {
+            Geometry::Block
+        }
+        fn parse(&self, text: &[u8], original: Size, frame: Size) -> Result<Vec<OcrBlock>, ParseError> {
+            crate::ocr::test_support::parse(text, original, frame)
+                .map_err(|e| -> ParseError { e.into() })
+        }
+    }
+
+    struct FakeEngine {
+        replies: Mutex<std::collections::VecDeque<String>>,
+        vision: bool,
+        ocr: bool,
+    }
+    impl FakeEngine {
+        fn make(reply: &str) -> std::sync::Arc<dyn Engine> {
+            std::sync::Arc::new(FakeEngine {
+                replies: Mutex::new(std::collections::VecDeque::from([reply.to_string()])),
+                vision: true,
+                ocr: true,
+            })
+        }
+    }
+    impl Engine for FakeEngine {
+        fn info(&self) -> Info {
+            Info {
+                context_window: 4096,
+                ocr: self.ocr.then(|| std::sync::Arc::new(FakeOcr) as std::sync::Arc<dyn Ocr>),
+                vision: self.vision.then(|| {
+                    std::sync::Arc::new(FakeVision {
+                        frame: Some(Size { width: 100, height: 50 }),
+                    }) as std::sync::Arc<dyn Vision>
+                }),
+                ..Info::default()
+            }
+        }
+        fn submit(
+            &self,
+            id: Id,
+            _request: Box<EngineRequest<'static>>,
+            mut sink: Box<dyn EventSink + Send>,
+        ) -> Result<(), SubmitError> {
+            let reply = self
+                .replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| "OK".into());
+            let tokens: Vec<u32> = reply.bytes().map(u32::from).collect();
+            sink.event(id, Event::Prefilled(0));
+            if !tokens.is_empty() {
+                sink.event(id, Event::Tokens(&tokens));
+            }
+            sink.event(
+                id,
+                Event::Finished(Finished {
+                    reason: Reason::Stop,
+                    stats: Stats::default(),
+                    message: String::new(),
+                    failure_code: None,
+                }),
+            );
+            Ok(())
+        }
+        fn cancel(&self, _id: Id) {}
+        fn status(&self, _tokens: &mut [u32]) -> Status {
+            Status::default()
+        }
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+
+    fn byte_tokenizer(image_token: bool) -> tensorfold_core::Tokenizer {
+        let mut cs: Vec<char> = Vec::with_capacity(256);
+        let mut bs: Vec<u8> = Vec::with_capacity(256);
+        for b in b'!'..=b'~' {
+            bs.push(b);
+        }
+        for b in 0xA1..=0xACu8 {
+            bs.push(b);
+        }
+        for b in 0xAE..=0xFFu8 {
+            bs.push(b);
+        }
+        let mut n: u32 = 0;
+        for b in 0u8..=255 {
+            if bs.contains(&b) {
+                cs.push(b as char);
+            } else {
+                bs.push(b);
+                cs.push(char::from_u32(256 + n).unwrap());
+                n += 1;
+            }
+        }
+        let mut vocab = ahash::HashMap::<String, u32>::with_capacity_and_hasher(
+            256,
+            ahash::RandomState::default(),
+        );
+        for (b, c) in cs.iter().enumerate() {
+            vocab.insert(c.to_string(), b as u32);
+        }
+        let bpe = tokenizers::models::bpe::BPE::builder()
+            .vocab_and_merges(vocab, Vec::new())
+            .build()
+            .expect("the byte vocab builds");
+        let mut inner = tokenizers::Tokenizer::new(bpe);
+        inner.with_pre_tokenizer(Some(tokenizers::pre_tokenizers::byte_level::ByteLevel::new(
+            false, false, false,
+        )));
+        inner.with_decoder(Some(tokenizers::pre_tokenizers::byte_level::ByteLevel::new(
+            false, false, true,
+        )));
+        if image_token {
+            inner.add_special_tokens(&[tokenizers::AddedToken::from("<|image|>", true)]);
+        }
+        tensorfold_core::Tokenizer::for_tests(inner)
+    }
+
+    fn fixture_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-ocr-fixture-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("chat_template.jinja"),
+            "{% for m in messages %}{% if m['role'] == 'user' %}{% if m['content'] is string %}{{ m['content'] }}{% else %}{% for p in m['content'] %}{% if p['type'] == 'text' %}{{ p['text'] }}{% elif p['type'] == 'image_url' or p['type'] == 'image' %}<|image|>{% endif %}{% endfor %}{% endif %}{% endif %}{% endfor %}",
+        )
+        .unwrap();
+        dir
+    }
+
+    fn harness(tag: &str, reply: &str) -> Arc<crate::state::AppState> {
+        let engine = FakeEngine::make(reply);
+        let tokenizer = byte_tokenizer(true);
+        let template = tensorfold_core::ChatTemplate::open(&fixture_dir(tag)).unwrap();
+        let text = Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let config = crate::Config::new("m".into());
+        Arc::new(crate::state::AppState::new(config).with_engine(engine, text))
+    }
+
+    async fn send(
+        state: Arc<crate::state::AppState>,
+        path: &str,
+        content_type: Option<&str>,
+        body: Vec<u8>,
+    ) -> (u16, Value) {
+        let app = crate::routes::router(state);
+        let mut builder = Request::builder().method("POST").uri(path);
+        if let Some(ct) = content_type {
+            builder = builder.header("content-type", ct);
+        }
+        let response = app
+            .oneshot(builder.body(Body::from(body)).unwrap())
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, value)
+    }
+
+    fn png_url() -> String {
+        let png = crate::ocr::test_support::png(4, 3);
+        crate::pdf::make_data_url("image/png", &png)
+    }
+
+    fn multipart_body(part_name: &str, filename: &str, mime: &str, bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(
+            format!(
+                "--XyZ\r\nContent-Disposition: form-data; name=\"{part_name}\"; filename=\"{filename}\"\r\nContent-Type: {mime}\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(bytes);
+        out.extend_from_slice(b"\r\n--XyZ--\r\n");
+        out
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn port_added_ocr_routes_answer_openaid_refusal_without_an_ocr_engine() {
+        let state = Arc::new(crate::state::AppState::new(crate::Config::new("m".into())));
+        let (status, body) = send(state, "/ocr", Some("text/csv"), b"{}".to_vec()).await;
+        assert_eq!(status, 400);
+        assert_eq!(body["error"]["message"], run::NO_READER);
+        // with an OCR reader but no vision the gate names --vision
+        let engine = Arc::new(FakeEngine {
+            replies: Mutex::new(Default::default()),
+            vision: false,
+            ocr: true,
+        });
+        let tokenizer = byte_tokenizer(false);
+        let template = tensorfold_core::ChatTemplate::open(&fixture_dir("gate")).unwrap();
+        let text = Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let state = Arc::new(
+            crate::state::AppState::new(crate::Config::new("m".into()))
+                .with_engine(engine, text),
+        );
+        let (status, body) = send(state, "/ocr", Some("text/csv"), b"{}".to_vec()).await;
+        assert_eq!(status, 400);
+        assert_eq!(body["error"]["message"], run::NO_VISION);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn port_added_paddlex_json_route_reads_a_page_through_the_chat_seam() {
+        let state = harness("paddlex", "text 0 0 100 50\nHello");
+        let body = serde_json::json!({"file": png_url(), "visualize": false, "logId": "log-1"});
+        let (status, json) = send(
+            state,
+            "/ocr",
+            Some("application/json"),
+            serde_json::to_vec(&body).unwrap(),
+        )
+        .await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(json["logId"], "log-1");
+        assert_eq!(json["result"]["dataInfo"]["type"], "image");
+        let pruned = &json["result"]["ocrResults"][0]["prunedResult"];
+        assert_eq!(pruned["rec_texts"][0], "Hello");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn port_added_vision_urls_fetch_seam_feeds_a_url_document() {
+        let png = crate::ocr::test_support::png(4, 3);
+        let mut state = harness("urls", "text 0 0 100 50\nHello");
+        let s = Arc::get_mut(&mut state).unwrap();
+        s.config.vision_urls = true;
+        let fetched = png.clone();
+        s.fetcher = Some(Arc::new(move |url: &str| -> Result<Vec<u8>, String> {
+            if url == "https://example.com/a.png" {
+                Ok(fetched.clone())
+            } else {
+                Err("unexpected url".into())
+            }
+        }));
+        let body = serde_json::json!({
+            "file": "https://example.com/a.png",
+            "visualize": false,
+        });
+        let (status, json) = send(
+            state,
+            "/ocr",
+            Some("application/json"),
+            serde_json::to_vec(&body).unwrap(),
+        )
+        .await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(
+            json["result"]["ocrResults"][0]["prunedResult"]["rec_texts"][0],
+            "Hello"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn port_added_doctr_liteparse_and_mistral_routes_encode_their_shapes() {
+        let png = crate::ocr::test_support::png(4, 3);
+        let state = harness("doctr", "text 0 0 100 50\nHello");
+        let body = multipart_body("files", "p.png", "image/png", &png);
+        let (status, json) = send(
+            state,
+            "/ocr",
+            Some("multipart/form-data; boundary=XyZ"),
+            body,
+        )
+        .await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(json[0]["name"], "p.png");
+        assert_eq!(json[0]["items"][0]["blocks"][0]["lines"][0]["words"][0]["value"], "Hello");
+
+        let state = harness("liteparse", "text 0 0 100 50\nHello");
+        let body = multipart_body("file", "p.png", "image/png", &png);
+        let (status, json) = send(
+            state,
+            "/ocr",
+            Some("multipart/form-data; boundary=XyZ"),
+            body,
+        )
+        .await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(json["results"][0]["text"], "Hello");
+
+        let state = harness("mistral", "text 0 0 100 50\nHello");
+        let body = serde_json::json!({
+            "model": "m",
+            "document": {"type": "image_url", "image_url": png_url()},
+        });
+        let (status, json) = send(
+            state,
+            "/v1/ocr",
+            Some("application/json"),
+            serde_json::to_vec(&body).unwrap(),
+        )
+        .await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(json["pages"][0]["markdown"], "Hello");
     }
 }

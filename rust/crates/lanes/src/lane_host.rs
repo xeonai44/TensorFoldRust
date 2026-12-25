@@ -2077,6 +2077,7 @@ struct Facts {
     loop_guard: bool,
     chunks: &'static [u32],
     logprobs: Option<u8>,
+    penalties: crate::sampling::Penalties,
 }
 
 impl Facts {
@@ -2095,6 +2096,10 @@ impl Facts {
             loop_guard: r.loop_guard,
             chunks: r.chunks,
             logprobs: r.logprobs,
+            penalties: crate::sampling::Penalties {
+                presence: r.penalties.presence,
+                frequency: r.penalties.frequency,
+            },
         }
     }
 }
@@ -2168,6 +2173,7 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
                             crate::lane_cache_queue::keep(&host, &job, stream, at);
                         }
                     })),
+                    generation: 0,
                 };
             }
         }
@@ -2229,6 +2235,7 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
         loop_guard: r_facts.loop_guard,
         chunks: r_facts.chunks,
         logprobs: r_facts.logprobs,
+        penalties: r_facts.penalties,
         ..Spec::new(ID, r_facts.prompt, r_facts.max_tokens)
     }));
     let ptr: *mut Stream<'static> = &mut *stream as *mut Stream<'static>;

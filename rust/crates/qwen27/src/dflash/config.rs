@@ -12,6 +12,7 @@ pub enum Error {
     BadDraftConfig,
     UnsupportedDraftTaps,
     NotStockDFlash2,
+    DraftForAnotherTarget,
 }
 
 impl std::fmt::Display for Error {
@@ -20,6 +21,7 @@ impl std::fmt::Display for Error {
             Error::BadDraftConfig => "bad draft config",
             Error::UnsupportedDraftTaps => "the draft taps are unsupported",
             Error::NotStockDFlash2 => "the drafter is not the stock DFlash2",
+            Error::DraftForAnotherTarget => "the drafter drafts for another target",
         };
         write!(f, "{text}")
     }
@@ -32,9 +34,19 @@ pub const REPOSITORY: &str = "z-lab/Qwen3.8-27B-DFlash2";
 /// block slots).
 pub const TAP_IDS: [u32; 5] = [5, 19, 33, 47, 61];
 
+/// DFlash2 or the z-lab v1 layout (`config.zig:13  Variant`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Variant {
+    #[default]
+    Dflash2,
+    V1,
+}
+
 /// The drafter's shape (upstream dflash/config.zig:6  Config).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Config {
+    pub variant: Variant,
+    pub causal: bool,
     pub hidden: u32,
     pub intermediate: u32,
     pub layers: u32,
@@ -53,11 +65,18 @@ pub struct Config {
     pub eps: f32,
     pub theta: f64,
     pub taps: [u32; 5],
+    pub tap_count: u32,
+    /// v1: the layers whose layer_types entry is full_attention.
+    pub full: [bool; 8],
+    /// v1: positions a stream's drafter context keeps (0: window).
+    pub history: u32,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Config {
+            variant: Variant::Dflash2,
+            causal: false,
             hidden: 5120,
             intermediate: 17408,
             layers: 5,
@@ -76,6 +95,9 @@ impl Default for Config {
             eps: 1e-6,
             theta: 10_000_000.0,
             taps: TAP_IDS,
+            tap_count: 5,
+            full: [false; 8],
+            history: 0,
         }
     }
 }
@@ -90,7 +112,39 @@ impl Config {
     }
 
     pub fn tap_width(&self) -> u32 {
-        self.hidden * 5
+        self.hidden * self.tap_count
+    }
+
+    /// The drafters name in the serving and startup lines.
+    pub fn kind(&self) -> &'static str {
+        if self.variant == Variant::V1 { "DFlash" } else { "DFlash2" }
+    }
+
+    /// A draft reads one target's taps and vocabulary: its width, vocabulary and tapped depth.
+    pub fn bind(&self, hidden: usize, vocab: usize, layers: usize) -> Result<(), Error> {
+        if hidden != self.hidden as usize
+            || vocab != self.vocab as usize
+            || layers != self.target_layers as usize
+        {
+            return Err(Error::DraftForAnotherTarget);
+        }
+        Ok(())
+    }
+
+    pub fn span(&self) -> u32 {
+        if self.variant == Variant::V1 && self.history > self.window {
+            self.history
+        } else {
+            self.window
+        }
+    }
+
+    pub fn layer_window(&self, i: usize) -> u32 {
+        if self.full[i] { self.span() } else { self.window }
+    }
+
+    pub fn ring_width(&self) -> u32 {
+        if self.variant == Variant::V1 { self.hidden } else { self.tap_width() }
     }
 
     pub fn dynamic_width(&self) -> u32 {
@@ -285,7 +339,9 @@ pub fn parse(raw: &[u8]) -> Result<Config, Error> {
         eps: number(o, "rms_norm_eps")? as f32,
         theta: number(rope, "rope_theta")?,
         taps: TAP_IDS,
+        ..Config::default()
     };
+    c.tap_count = 5;
     let taps = d.get("target_layer_ids").ok_or(Error::BadDraftConfig)?;
     let Some(tap_list) = taps.as_array() else {
         return Err(Error::BadDraftConfig);

@@ -398,6 +398,19 @@ pub fn block_type(kind: Kind) -> &'static str {
     }
 }
 
+impl super::run::PageSink for Encoder {
+    fn page(
+        &mut self,
+        _source: u32,
+        page: &OcrPage,
+        rgb: &Rgb,
+        enc: &mut Encodes,
+        fault: &mut Fault,
+    ) -> Result<(), StepError> {
+        self.on_page(page, rgb, enc, fault)
+    }
+}
+
 /// `{key: name, top_left_x, top_left_y, bottom_right_x, bottom_right_y}`
 /// from an integer box.
 ///

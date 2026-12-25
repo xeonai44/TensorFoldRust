@@ -28,6 +28,8 @@ pub mod producer;
 pub mod rdma;
 pub mod registration;
 pub mod roce_multi_guard;
+pub mod roce_relay;
+pub mod roce_relay_collectives;
 pub mod roce_guard;
 pub mod sendrecv;
 pub mod sendrecv_fake;

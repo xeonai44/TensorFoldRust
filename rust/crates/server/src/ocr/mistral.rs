@@ -78,6 +78,16 @@ fn bad<T>(
 ///
 /// Upstream: `mistral.zig:75  pub fn decode`.
 pub fn decode(body: Value, facts: Facts, fault: &mut Fault) -> Result<Request, StepError> {
+    decode_with(body, facts, None, fault)
+}
+
+/// `decode` with the server's URL fetch seam (port-added, for the HTTP route).
+pub fn decode_with(
+    body: Value,
+    facts: Facts,
+    fetch: Option<crate::images::Fetch<'_>>,
+    fault: &mut Fault,
+) -> Result<Request, StepError> {
     if !body.is_object() {
         return bad(fault, &["body"], "the body must be a JSON object");
     }
@@ -150,7 +160,7 @@ pub fn decode(body: Value, facts: Facts, fault: &mut Fault) -> Result<Request, S
         Some(v) => Some(page_list(v, facts.pages_left, fault)?),
         None => None,
     };
-    let bytes = document(&body, facts, fault)?;
+    let bytes = document(&body, facts, fetch, fault)?;
     let image = matches!(
         images::sniff(&bytes),
         images::Format::Png | images::Format::Jpeg | images::Format::Webp
@@ -364,7 +374,12 @@ fn index(text: &[u8], fault: &mut Fault) -> Result<u32, StepError> {
 /// --vision-urls is on.
 ///
 /// Upstream: `mistral.zig:240  fn document`.
-fn document(body: &Value, facts: Facts, fault: &mut Fault) -> Result<Vec<u8>, StepError> {
+fn document(
+    body: &Value,
+    facts: Facts,
+    fetch: Option<crate::images::Fetch<'_>>,
+    fault: &mut Fault,
+) -> Result<Vec<u8>, StepError> {
     let Some(doc) = json::field(body, "document") else {
         return bad(fault, &["body", "document"], "document is required");
     };
@@ -433,10 +448,14 @@ fn document(body: &Value, facts: Facts, fault: &mut Fault) -> Result<Vec<u8>, St
             Err(refused) => bad(fault, &loc, refused.message),
         };
     }
-    let fetcher =
-        |u: &str| Err::<Vec<u8>, String>(format!("the network request failed for {u}"));
     let got = if facts.fetch {
-        fetch::https(Some(&fetcher), &url, facts.pdf)
+        match fetch {
+            Some(f) => {
+                let getter = |u: &str| (f.get)(u, crate::images::MAX_IMAGE_BYTES, 0, &[]);
+                fetch::https(Some(&getter), &url, facts.pdf)
+            }
+            None => fetch::https(None, &url, facts.pdf),
+        }
     } else {
         fetch::https(None, &url, facts.pdf)
     };

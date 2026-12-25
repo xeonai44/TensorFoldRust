@@ -1998,6 +1998,12 @@ dependencies = [
 [[package]]
 name = "tensorfold-hip"
 version = "0.1.0-phase0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+]
 
 [[package]]
 name = "tensorfold-hy4flash"
@@ -2211,14 +2217,17 @@ dependencies = [
  "ahash",
  "axum",
  "getrandom 0.3.4",
+ "http-body",
  "libc",
  "serde",
  "serde_json",
  "sha2",
  "tensorfold-core",
  "tensorfold-engine",
+ "tensorfold-lanes",
  "tensorfold-living",
  "tensorfold-uocr",
+ "tensorfold-zonos3",
  "tokenizers",
  "tokio",
  "tokio-stream",

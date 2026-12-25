@@ -33,6 +33,8 @@ pub mod checkpoint_weights;
 pub mod chunked_write;
 pub mod cuda_pool_sizing;
 pub mod cuda_kv_pool;
+pub mod cuda_kv_room;
+pub mod cuda_kv_host;
 pub mod cuda_ledger;
 #[cfg(target_os = "macos")]
 pub mod dfloat11_config;
@@ -53,6 +55,7 @@ mod digest_fixture;
 pub mod digest_key;
 pub mod digest_lock;
 pub mod digest_cache;
+pub mod disk_identity;
 pub mod embed_ref;
 pub mod embedding_vector;
 pub mod engine_admission;
@@ -415,6 +418,8 @@ pub mod wait_reason;
 pub mod weight_only;
 #[cfg(target_os = "macos")]
 pub mod weight_only_metal_impl;
+pub use sha2;
+pub mod weights_witness;
 pub mod wyhash;
 pub mod xxhash64;
 

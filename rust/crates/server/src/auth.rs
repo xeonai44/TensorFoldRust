@@ -17,7 +17,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 /// The label of the key a request carries, or `None`.
-type Key = ([u8; 32], String);
+type Key = ([u8; 32], String, crate::auth_scope::Scopes);
 
 /// SIGHUP's request: reread the key file (auth.zig:9).
 pub static RELOAD_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -98,19 +98,6 @@ fn header_digest(value: &[u8]) -> [u8; 32] {
     digest(&text).unwrap_or_else(empty_digest)
 }
 
-/// Upstream: `validLabel` (auth.zig:307).
-fn valid_label(label: &str) -> bool {
-    (1..=64).contains(&label.len())
-        && label
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
-    || {
-        // A label's length is its bytes' upstream (the 1-64 over the
-        // ASCII letters) — non-ASCII cannot appear
-        false
-    }
-}
-
 /// The timing-safe comparison (upstream: `std.crypto.timing_safe.eql`).
 fn timing_safe_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
     let mut diff = 0u8;
@@ -134,7 +121,7 @@ impl Auth {
             let Some(d) = digest(key) else {
                 return Err("API keys must be nonempty text without whitespace".into());
             };
-            static_keys.push((d, format!("cli-{}", i + 1)));
+            static_keys.push((d, format!("cli-{}", i + 1), crate::auth_scope::FULL));
         }
         for (i, raw) in environment.split(',').enumerate() {
             let key = raw.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{b}' | '\u{c}'));
@@ -144,7 +131,7 @@ impl Auth {
             let Some(d) = digest(key) else {
                 return Err("API keys must be nonempty text without whitespace".into());
             };
-            static_keys.push((d, format!("env-{}", i + 1)));
+            static_keys.push((d, format!("env-{}", i + 1), crate::auth_scope::FULL));
         }
         let auth = Auth {
             static_keys,
@@ -182,7 +169,7 @@ impl Auth {
     /// test's assertion (the port's keys are private).
     #[cfg(test)]
     pub(crate) fn static_labels(&self) -> Vec<String> {
-        self.static_keys.iter().map(|(_, label)| label.clone()).collect()
+        self.static_keys.iter().map(|(_, label, _)| label.clone()).collect()
     }
 
     /// Whether any key source stands. Upstream: `enabled` (auth.zig:58).
@@ -249,23 +236,44 @@ impl Auth {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let (label, key) = match line.find(':') {
+            let (label, key, scopes) = match line.find(':') {
                 Some(colon) => {
-                    let label = line[..colon].trim_matches(|c: char| matches!(c, ' ' | '\t'));
+                    let raw_label = line[..colon].trim_matches(|c: char| matches!(c, ' ' | '\t'));
                     let key = line[colon + 1..].trim_matches(|c: char| matches!(c, ' ' | '\t'));
-                    if !valid_label(label) {
-                        *problem = "API key labels need 1-64 letters, digits, dots, underscores or hyphens".into();
-                        return Err(problem.clone());
-                    }
-                    (label.to_string(), key)
+                    let parsed = match crate::auth_scope::parse_label(raw_label) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            *problem = if e == crate::auth_scope::ParseError::InvalidLabel {
+                                "API key labels need 1-64 letters, digits, dots, underscores or hyphens".to_string()
+                            } else {
+                                "API key scopes are [inference], [read], [inference,read] or [admin]".to_string()
+                            };
+                            return Err(problem.clone());
+                        }
+                    };
+                    (parsed.name.to_string(), key, parsed.scopes)
                 }
-                None => (format!("file-{}", keys.len() + 1), line),
+                None => (format!("file-{}", keys.len() + 1), line, crate::auth_scope::FULL),
             };
             let Some(d) = digest(key) else {
                 *problem = "API keys must be nonempty text without whitespace".into();
                 return Err(problem.clone());
             };
-            keys.push((d, label));
+            // one key, one set of scopes: a restricted line cannot be
+            // shadowed by a full copy of the same key
+            let existing = self
+                .static_keys
+                .iter()
+                .chain(keys.iter())
+                .find(|(digest, _, _)| timing_safe_eq(digest, &d))
+                .map(|(_, _, scopes)| *scopes);
+            if let Some(old) = existing {
+                if old != scopes {
+                    *problem = "the same API key cannot have different scopes".into();
+                    return Err(problem.clone());
+                }
+            }
+            keys.push((d, label, scopes));
         }
         if keys.is_empty() {
             *problem = "API key file contains no keys".into();
@@ -335,6 +343,17 @@ impl Auth {
     /// The label of the key a request carries (Authorization: Bearer, or
     /// x-api-key), or None. Upstream: `match` (auth.zig:141).
     pub fn match_(&self, authorization: Option<&str>, x_api_key: Option<&str>) -> Option<String> {
+        self.match_identity(authorization, x_api_key).map(|(label, _, _)| label)
+    }
+
+    /// The key a request carries with its scopes; the first configured key
+    /// wins when both headers hold one.
+    /// Upstream: `matchIdentity` (auth.zig:199).
+    pub fn match_identity(
+        &self,
+        authorization: Option<&str>,
+        x_api_key: Option<&str>,
+    ) -> Option<(String, [u8; 32], crate::auth_scope::Scopes)> {
         self.refresh();
         let mut candidates = [empty_digest(), empty_digest()];
         if let Some(value) = authorization {
@@ -365,14 +384,14 @@ impl Auth {
             None => empty_digest(),
         };
         let file = self.file.lock().unwrap();
-        let mut label: Option<&str> = None;
+        let mut selected: Option<&Key> = None;
         for keys in [&self.static_keys, &file.keys] {
-            for (digest, key_label) in keys {
+            for key in keys {
                 let matched = candidates
                     .iter()
-                    .any(|c| timing_safe_eq(digest, c));
-                if matched && label.is_none() {
-                    label = Some(key_label);
+                    .any(|c| timing_safe_eq(&key.0, c));
+                if matched && selected.is_none() {
+                    selected = Some(key);
                 }
             }
         }
@@ -380,7 +399,7 @@ impl Auth {
             return None;
         }
         // The request's own copy: a reload frees the file's labels
-        label.map(str::to_string)
+        selected.map(|key| (key.1.clone(), key.0, key.2))
     }
 
 
@@ -415,9 +434,9 @@ impl Auth {
             return None;
         }
         for keys in [&self.static_keys, &file.keys] {
-            for (digest, _) in keys {
-                if candidates.iter().any(|c| timing_safe_eq(digest, c)) {
-                    return Some(*digest);
+            for key in keys {
+                if candidates.iter().any(|c| timing_safe_eq(&key.0, c)) {
+                    return Some(key.0);
                 }
             }
         }
@@ -432,6 +451,18 @@ impl Auth {
             .and_then(|v| v.to_str().ok());
         let x_api_key = headers.get("x-api-key").and_then(|v| v.to_str().ok());
         self.match_(authorization, x_api_key)
+    }
+
+    /// The same with the matched key's scopes.
+    pub fn match_identity_headers(
+        &self,
+        headers: &HeaderMap,
+    ) -> Option<(String, [u8; 32], crate::auth_scope::Scopes)> {
+        let authorization = headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok());
+        let x_api_key = headers.get("x-api-key").and_then(|v| v.to_str().ok());
+        self.match_identity(authorization, x_api_key)
     }
 }
 
@@ -462,6 +493,7 @@ pub fn gated(raw_path: &str, metrics_open: bool) -> bool {
         "/rerank",
         "/score",
         "/v2/rerank",
+        "/ocr",
     ] {
         if path == p {
             return true;

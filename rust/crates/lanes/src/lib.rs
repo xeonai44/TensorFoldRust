@@ -37,10 +37,16 @@ pub mod copy_price;
 pub mod copy_rule;
 pub mod cost_context;
 pub mod cost_identity;
+pub mod context_copy;
 pub mod depth_constants;
+pub mod draft_tree;
 pub mod drafter_attention;
 pub mod metal_cost_heal;
+pub mod grammar_parallel;
 pub mod grammar_readiness;
+pub mod grammar_time;
+pub mod grammar_window;
+pub mod handover;
 pub mod hold_price;
 pub mod lane_trace;
 pub mod lone_costs;
@@ -96,7 +102,10 @@ pub mod fake;
 pub mod fill;
 pub mod gpu_full;
 pub mod grammar;
+pub mod penalty_rows;
 pub mod plan_lanes;
+pub mod recorder;
+pub mod late_draft;
 pub mod learned_dirs;
 pub mod learned_disk;
 #[cfg(unix)]
@@ -281,6 +290,8 @@ pub mod stagger;
 pub mod stream;
 pub mod table;
 pub mod trail;
+pub mod trim;
+pub mod window_cut;
 pub mod windows;
 
 pub use allocate::Cost;
@@ -297,6 +308,7 @@ pub use lane_host::LaneHost;
 pub use proposer::{Proposer, SuffixLookup};
 pub use stream::{Held, Mode, Reason, Spec, Stream};
 pub use table::Table;
+pub use trim::Trim;
 
 /// The core's errors, one flat set like the Zig error unions it mirrors; family
 /// backends carry their own words through `Backend`.
@@ -308,6 +320,14 @@ pub enum Error {
     LogprobRowsMismatch,
     /// Tree parents must precede their children.
     ParentAfterChild,
+    /// A lane tree's rows or candidate ranks exceed the held window.
+    BadLanes,
+    /// A tree choice's parent was not among the kept nodes.
+    ParentNotKept,
+    /// A trim policy listed nodes for a chain or a held tree.
+    TrimNodesNeedTree,
+    /// Held device drafts could not be read for a grammar window.
+    HeldDraftsUnreadable,
     BadMaxRows,
     BadNgram,
     MinMatchBelowNgram,
@@ -372,6 +392,10 @@ impl std::fmt::Display for Error {
             Error::Cancelled => f.write_str("the request was cancelled"),
             Error::LogprobRowsMismatch => f.write_str("logprob rows must arrive one a committed token"),
             Error::ParentAfterChild => f.write_str("a tree's parents must precede its children"),
+            Error::BadLanes => f.write_str("BadLanes"),
+            Error::ParentNotKept => f.write_str("ParentNotKept"),
+            Error::TrimNodesNeedTree => f.write_str("TrimNodesNeedTree"),
+            Error::HeldDraftsUnreadable => f.write_str("HeldDraftsUnreadable"),
             Error::BadMaxRows => f.write_str("max rows must be one or more"),
             Error::BadNgram => f.write_str("the n-gram size is out of range"),
             Error::MinMatchBelowNgram => f.write_str("the minimum match is below the n-gram"),

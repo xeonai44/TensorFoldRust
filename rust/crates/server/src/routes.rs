@@ -40,6 +40,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/slide/learn", post(crate::slide::learn))
         .route("/v1/slide/consolidate", post(crate::slide::consolidate))
         .route("/v1/slide/facts", post(crate::slide_forget_many::route))
+        .route("/v1/slide/inflight", get(crate::slide::inflight))
         .route(
             "/v1/slide/fact/{id}",
             axum::routing::delete(crate::slide_forget::route),
@@ -69,6 +70,10 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .post(crate::responses::id_post),
         )
         .route(
+            "/v1/responses/{id}/cancel",
+            post(crate::responses_background::cancel),
+        )
+        .route(
             "/responses",
             post(crate::responses::post)
                 .get(crate::responses::collection_get)
@@ -80,12 +85,42 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .delete(crate::responses::delete_one)
                 .post(crate::responses::id_post),
         )
+        .route(
+            "/responses/{id}/cancel",
+            post(crate::responses_background::cancel),
+        )
+        .route(
+            "/v1/requests/{id}/cancel",
+            post(crate::responses_background::cancel_request),
+        )
+        .route(
+            "/requests/{id}/cancel",
+            post(crate::responses_background::cancel_request),
+        )
         .route("/v1/messages", post(crate::anthropic::messages))
         .route("/v1/messages/count_tokens", post(crate::anthropic::count_tokens))
         .route("/v1/audio/speech", post(crate::speech_route::speech))
-        .route("/rerank", post(crate::rerank_route::post))
-        .route("/v1/rerank", post(crate::rerank_route::post))
-        .route("/v2/rerank", post(crate::rerank_route::post))
+        .route("/ocr", post(crate::ocr::route::post))
+        .route("/v1/ocr", post(crate::ocr::route::post))
+        .route(
+            "/v1/voices",
+            get(crate::drama_voice_routes::listing).post(crate::drama_voice_routes::post),
+        )
+        .route(
+            "/v1/voices/{name}",
+            axum::routing::delete(crate::drama_voice_routes::delete),
+        )
+        .route(
+            "/rerank",
+            post(crate::score_routes::post).put(crate::score_routes::post),
+        )
+        .route(
+            "/v1/rerank",
+            post(crate::score_routes::post).put(crate::score_routes::post),
+        )
+        .route("/v2/rerank", post(crate::score_routes::post))
+        .route("/score", post(crate::score_routes::post))
+        .route("/v1/score", post(crate::score_routes::post))
         .route(
             "/v1/images/generations",
             post(crate::images_route::generations),
@@ -225,8 +260,58 @@ pub async fn auth_and_count(
     let gated_path = state.auth.enabled()
         && req.method() != axum::http::Method::OPTIONS
         && crate::auth::gated(req.uri().path(), state.auth.metrics_open);
+    let mut scopes = None;
     if state.auth.enabled() && req.method() != axum::http::Method::OPTIONS {
-        label = state.auth.match_headers(req.headers());
+        if let Some((matched, _digest, matched_scopes)) =
+            state.auth.match_identity_headers(req.headers())
+        {
+            label = Some(matched);
+            scopes = Some(matched_scopes);
+        }
+    }
+    if let Some(s) = scopes {
+        if gated_path
+            && !crate::auth_scope::allows(s, req.method().as_str(), req.uri().path())
+            && !(req.method() == axum::http::Method::GET
+                && req
+                    .headers()
+                    .get("upgrade")
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+                && crate::auth_scope::allows_upgrade(s))
+        {
+            let path = crate::auth::route_path(req.uri().path());
+            let messages = [
+                "/v1/messages",
+                "/v1/messages/count_tokens",
+                "/messages",
+                "/messages/count_tokens",
+            ]
+            .contains(&path);
+            let body = if messages {
+                crate::json_write::dumps(&json!({
+                    "type": "error",
+                    "error": {"type": "permission_error", "message": "This API key does not permit this operation"}
+                }))
+            } else {
+                crate::json_write::dumps(&json!({
+                    "error": {"message": "This API key does not permit this operation",
+                              "type": "permission_error", "param": null, "code": "insufficient_scope"}
+                }))
+            };
+            state
+                .metrics
+                .http_request(label.as_deref().unwrap_or("unauthenticated"), 403);
+            return (
+                StatusCode::FORBIDDEN,
+                [
+                    ("content-type", "application/json"),
+                    ("connection", "close"),
+                ],
+                body,
+            )
+                .into_response();
+        }
     }
     if gated_path && label.is_none() {
         let path = crate::auth::route_path(req.uri().path());
@@ -505,6 +590,17 @@ fn stats_snapshot(
         "generation_tokens_running".into(),
         json!(status.generation_tokens),
     );
+    if let Some(total) = status.fill_prompt_tokens {
+        o.insert("fill_prompt_tokens".into(), json!(total));
+        o.insert(
+            "fill_tokens_left".into(),
+            json!(status.fill_tokens_left.unwrap_or(0)),
+        );
+        o.insert("fill_run".into(), json!(status.fill_run));
+    } else if status.fill_unknown {
+        o.insert("fill_unknown".into(), json!(true));
+        o.insert("fill_run".into(), json!(status.fill_run));
+    }
     o.insert("prompt_tokens_total".into(), json!(prompt));
     o.insert("cached_tokens_total".into(), json!(cached));
     o.insert("preemptions_total".into(), json!(preemptions));
@@ -3194,4 +3290,109 @@ mod tests {
         );
         assert!(bytes_of(&last.1).contains("TAIL"), "the reply carries the kept tail");
     }
+    /// Port-added: GET /v1/slide/inflight answers the worker's status JSON
+    /// (enabled false while Folded Memory is not served).
+    #[tokio::test]
+    async fn the_slide_inflight_route_reports_worker_status() {
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/slide/inflight")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["enabled"], false);
+        assert_eq!(body["pending"], 0);
+        assert_eq!(body["learned"], 0);
+        assert_eq!(body["implicit_corrections"], 0);
+        assert_eq!(body["last_id"], 0);
+    }
+
+    /// Port-added: /stats carries a prefill's token counters while one runs
+    /// and marks an unknown-progress fill without counts (upstream
+    /// stats_snapshot.zig tests).
+    #[test]
+    fn stats_snapshot_carries_fill_progress_and_marks_unknown_progress() {
+        let status = tensorfold_engine::Status {
+            fill_prompt_tokens: Some(900),
+            fill_tokens_left: Some(300),
+            fill_run: 4,
+            ..Default::default()
+        };
+        let body = stats_snapshot(
+            status,
+            None,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            "m",
+            "v",
+            "b",
+            "d",
+        );
+        assert_eq!(body["fill_prompt_tokens"], 900);
+        assert_eq!(body["fill_tokens_left"], 300);
+        assert_eq!(body["fill_run"], 4);
+        let unknown = stats_snapshot(
+            tensorfold_engine::Status {
+                fill_unknown: true,
+                fill_run: 7,
+                ..Default::default()
+            },
+            None,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            "m",
+            "v",
+            "b",
+            "d",
+        );
+        assert_eq!(unknown["fill_unknown"], true);
+        assert_eq!(unknown["fill_run"], 7);
+        assert!(unknown.get("fill_prompt_tokens").is_none());
+        let idle = stats_snapshot(
+            tensorfold_engine::Status::default(),
+            None,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            "m",
+            "v",
+            "b",
+            "d",
+        );
+        assert!(idle.get("fill_prompt_tokens").is_none());
+        assert!(idle.get("fill_unknown").is_none());
+    }
+
 }

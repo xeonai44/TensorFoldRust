@@ -517,6 +517,33 @@ fn unknown() -> Value {
     Value::Object(o)
 }
 
+impl super::run::PageSink for Encoder {
+    fn page(
+        &mut self,
+        source: u32,
+        page: &OcrPage,
+        _rgb: &tensorfold_core::picture::Rgb,
+        _enc: &mut super::budget::Encodes,
+        fault: &mut Fault,
+    ) -> Result<(), StepError> {
+        let name = self
+            .sources
+            .get(source as usize)
+            .map(|s| s.name.clone())
+            .unwrap_or_default();
+        match self.encode_page(&name, page) {
+            Ok(out) => {
+                self.pages.push(out);
+                Ok(())
+            }
+            Err(_) => fault.fail(
+                Class::Unreadable,
+                format!("page {}: the model's output has a box that is not finite", page.index),
+            ),
+        }
+    }
+}
+
 /// The HTTP status of each fault class (docs/api.md OCR: Failures).
 ///
 /// Upstream: `doctr.zig:310  pub fn status`.

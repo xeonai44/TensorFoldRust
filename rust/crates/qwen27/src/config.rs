@@ -73,6 +73,18 @@ pub struct Config {
     pub eos: Vec<u32>,
     pub max_position: usize,
     pub mrope_interleaved: bool,
+    /// Tensor-parallel rank and world (one Mac: 0/1).
+    pub rank: u32,
+    pub ranks: u32,
+    pub split_attention: bool,
+    pub looped: bool,
+    /// Routed experts (MoE), their picks and width; 0: dense MLP.
+    pub experts: usize,
+    pub top_k: usize,
+    pub moe_intermediate: usize,
+    pub renorm: bool,
+    /// The head is the embedding.
+    pub tied_head: bool,
 }
 
 impl Default for Config {
@@ -101,6 +113,15 @@ impl Default for Config {
             eos: Vec::new(),
             max_position: 262_144,
             mrope_interleaved: true,
+            rank: 0,
+            ranks: 1,
+            split_attention: false,
+            looped: false,
+            experts: 0,
+            top_k: 0,
+            moe_intermediate: 0,
+            renorm: false,
+            tied_head: false,
         }
     }
 }
@@ -354,6 +375,15 @@ pub fn parse(json: &[u8], generation: Option<&[u8]>) -> Result<Config, Error> {
         eos: Vec::new(),
         max_position: 262_144,
         mrope_interleaved: true,
+        rank: 0,
+        ranks: 1,
+        split_attention: false,
+        looped: false,
+        experts: 0,
+        top_k: 0,
+        moe_intermediate: 0,
+        renorm: false,
+        tied_head: false,
     };
     if let Some(v) = t.get("max_position_embeddings") {
         c.max_position = integer(v, false)?;

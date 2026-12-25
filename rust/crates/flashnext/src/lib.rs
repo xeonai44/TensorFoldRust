@@ -17,6 +17,8 @@ pub mod tfq3_files;
 pub mod tp_settings;
 // The runner binds the Metal host, macOS alone.
 pub mod config;
+pub mod constraint_state;
+pub mod constraint_run;
 pub mod cuda_config;
 pub mod cuda_modelopt_experts;
 pub mod cuda_modelopt_threads;

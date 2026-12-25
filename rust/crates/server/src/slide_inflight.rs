@@ -1,12 +1,16 @@
 //! In-flight learning from chat: explicit facts, documents, policies and
 //! corrections; ephemeral turns skipped.
 //!
-//! Port of `zig/src/server/slide_inflight.zig` (578 lines). The detector
-//! (`Detected`, `detect`, `detectExchange`) and its test are ported here;
-//! the background `Worker` queue rides the Folded Memory chat route and
-//! remains for that tranche.
+//! Port of `zig/src/server/slide_inflight.zig` (578 lines): the detector
+//! (`Detected`, `detect`, `detectExchange`), its test and the background
+//! `Worker` queue wired into `AppState` and the Folded Memory chat route.
 
 use crate::slide_memory_cues::{contains_ci, starts_with_ci};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::thread::JoinHandle;
 
 /// Upstream `slide_inflight.zig:11 Detected`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -344,6 +348,357 @@ pub fn detect_exchange(
         }
     }
     None
+}
+
+/// One queued user statement or correction (`slide_inflight.zig:294 Item`).
+#[derive(Clone, Debug)]
+struct Item {
+    text: String,
+    prev_assistant: Option<String>,
+    source: String,
+    standing: bool,
+    is_update: bool,
+    needs_distill: bool,
+}
+
+struct QueueState {
+    queue: VecDeque<Item>,
+    recent_hashes: [u64; 32],
+    recent_at: usize,
+}
+
+struct Shared {
+    state: Mutex<QueueState>,
+    wake: Condvar,
+    enabled: AtomicBool,
+    stopping: AtomicBool,
+    pending: AtomicU32,
+    learned: AtomicU32,
+    revisions: AtomicU32,
+    implicit_corrections: AtomicU32,
+    last_id: AtomicU32,
+}
+
+/// The background chat learner shared by `AppState` and its worker thread
+/// (upstream `slide_inflight.zig:309 Worker`).
+pub struct Worker {
+    shared: Arc<Shared>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Default for Worker {
+    fn default() -> Worker {
+        Worker {
+            shared: Arc::new(Shared {
+                state: Mutex::new(QueueState {
+                    queue: VecDeque::new(),
+                    recent_hashes: [0; 32],
+                    recent_at: 0,
+                }),
+                wake: Condvar::new(),
+                enabled: AtomicBool::new(false),
+                stopping: AtomicBool::new(false),
+                pending: AtomicU32::new(0),
+                learned: AtomicU32::new(0),
+                revisions: AtomicU32::new(0),
+                implicit_corrections: AtomicU32::new(0),
+                last_id: AtomicU32::new(0),
+            }),
+            thread: Mutex::new(None),
+        }
+    }
+}
+
+/// A deterministic 64-bit hash of the detected text and its flags (the
+/// upstream Wyhash seed is `(standing << 1) | needs_distill`).
+fn text_hash(seed: u64, text: &str) -> u64 {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(seed.to_le_bytes());
+    h.update(text.as_bytes());
+    let d = h.finalize();
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&d[..8]);
+    let v = u64::from_le_bytes(b);
+    if v == 0 { 1 } else { v }
+}
+
+fn byte_clip(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut n = max;
+    while n > 0 && !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    &s[..n]
+}
+
+impl Worker {
+    /// Whether the worker was enabled by `start`. Upstream: `enabled`.
+    pub fn enabled(&self) -> bool {
+        self.shared.enabled.load(Ordering::Acquire)
+    }
+
+    /// Starts the background thread once (upstream `slide_inflight.zig:332
+    /// start`). The caller checks `folded_memory` and `TF_SLIDE_AUTO`.
+    pub fn start(&self, state: Weak<crate::state::AppState>) {
+        let mut thread = self.thread.lock().unwrap_or_else(|e| e.into_inner());
+        if thread.is_some() {
+            return;
+        }
+        self.shared.enabled.store(true, Ordering::Release);
+        self.shared.stopping.store(false, Ordering::Release);
+        let shared = Arc::clone(&self.shared);
+        match std::thread::Builder::new()
+            .name("tf-slide-inflight".into())
+            .spawn(move || run_worker(state, shared))
+        {
+            Ok(handle) => *thread = Some(handle),
+            Err(e) => {
+                crate::log::line(&format!(
+                    "slide(v6): in-flight worker failed to start ({e})"
+                ));
+                self.shared.enabled.store(false, Ordering::Release);
+            }
+        }
+    }
+
+    /// Drains and stops the worker (upstream `Worker.shutdown`).
+    pub fn shutdown(&self) {
+        if !self.enabled() {
+            return;
+        }
+        self.shared.stopping.store(true, Ordering::Release);
+        self.shared.wake.notify_all();
+        let handle = self
+            .thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(h) = handle {
+            let _ = h.join();
+        }
+        let mut q = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        q.queue.clear();
+        drop(q);
+        self.shared.pending.store(0, Ordering::Release);
+        self.shared.enabled.store(false, Ordering::Release);
+    }
+
+    /// Inspects one user statement and enqueues it without blocking
+    /// (upstream `Worker.maybeEnqueue`).
+    pub fn maybe_enqueue(&self, user_text: &str, fields: &Value) {
+        self.maybe_enqueue_exchange(None, user_text, fields);
+    }
+
+    /// Inspects a finished `(prev_assistant, user_text)` exchange and
+    /// optional `living_learn`, then enqueues without blocking (upstream
+    /// `Worker.maybeEnqueueExchange`).
+    pub fn maybe_enqueue_exchange(
+        &self,
+        prev_assistant: Option<&str>,
+        user_text: &str,
+        fields: &Value,
+    ) {
+        if !self.enabled() || self.shared.stopping.load(Ordering::Acquire) {
+            return;
+        }
+        let mut force = false;
+        if let Some(v) = fields.get("living_learn") {
+            if let Some(on) = v.as_bool() {
+                if !on {
+                    return;
+                }
+                force = true;
+            }
+        }
+        let Some(det) = detect_exchange(prev_assistant, user_text, force) else {
+            return;
+        };
+        let seed = (u64::from(det.standing) << 1) | u64::from(det.needs_distill);
+        let hash = text_hash(seed, &det.text);
+        let mut q = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        if self.shared.stopping.load(Ordering::Acquire) {
+            return;
+        }
+        if q.recent_hashes.iter().any(|h| *h == hash && hash != 0) {
+            return;
+        }
+        if q.queue.len() >= 32 {
+            return;
+        }
+        let prev_copy = if det.needs_distill {
+            prev_assistant.map(|pa| byte_clip(pa, 360).to_string())
+        } else {
+            None
+        };
+        q.queue.push_back(Item {
+            text: det.text,
+            prev_assistant: prev_copy,
+            source: det.source.to_string(),
+            standing: det.standing,
+            is_update: det.is_update,
+            needs_distill: det.needs_distill,
+        });
+        let at = q.recent_at % q.recent_hashes.len();
+        q.recent_hashes[at] = hash;
+        q.recent_at += 1;
+        drop(q);
+        self.shared.pending.fetch_add(1, Ordering::AcqRel);
+        self.shared.wake.notify_one();
+    }
+
+    /// Moves the consolidation revision counter (upstream `noteRevision`).
+    pub fn note_revision(&self) {
+        self.shared.revisions.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// The JSON body of `GET /v1/slide/inflight` (upstream
+    /// `Worker.statusJson`).
+    pub fn status_json(&self) -> Value {
+        json!({
+            "enabled": self.enabled(),
+            "pending": self.shared.pending.load(Ordering::Acquire),
+            "learned": self.shared.learned.load(Ordering::Acquire),
+            "revisions": self.shared.revisions.load(Ordering::Acquire),
+            "implicit_corrections": self.shared.implicit_corrections.load(Ordering::Acquire),
+            "last_id": self.shared.last_id.load(Ordering::Acquire),
+        })
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn run_worker(state: Weak<crate::state::AppState>, shared: Arc<Shared>) {
+    loop {
+        let item = {
+            let mut q = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            while q.queue.is_empty() && !shared.stopping.load(Ordering::Acquire) {
+                q = shared.wake.wait(q).unwrap_or_else(|e| e.into_inner());
+            }
+            if q.queue.is_empty() && shared.stopping.load(Ordering::Acquire) {
+                return;
+            }
+            q.queue.pop_front()
+        };
+        let Some(item) = item else { return };
+        let Some(state) = state.upgrade() else {
+            shared.pending.fetch_sub(1, Ordering::AcqRel);
+            return;
+        };
+        process_item(&state, &item, &shared);
+        drop(state);
+        shared.pending.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn distill_exchange(
+    state: &crate::state::AppState,
+    prev_asst: &str,
+    user_turn: &str,
+) -> Option<Detected> {
+    let prompt = format!(
+        "Extract ONE durable standalone fact, update, or standing preference from this user correction.\nReply with EXACTLY ONE line starting with:\n- UPDATE: <standalone factual sentence>\n- FACT: <standalone factual sentence>\n- POLICY: <standalone standing instruction>\n- NONE (if conversational chatter or temporary turn-only request)\n\nPrevious assistant: {prev_asst}\nUser reply: {user_turn}\nExtracted:"
+    );
+    let reply = crate::slide_ask::ask_in(state, &[], &prompt, 56, true).ok()?;
+    let mut line = reply
+        .content
+        .trim_matches([' ', '\t', '\r', '\n']);
+    if let Some(nl) = line.find('\n') {
+        line = line[..nl].trim_matches([' ', '\t', '\r', '\n']);
+    }
+    if let Some(rest) = line.strip_prefix("- ") {
+        line = rest.trim_matches([' ', '\t', '\r', '\n']);
+    }
+    if line.len() < 6 || starts_with_ci(line, "none") {
+        return None;
+    }
+    if starts_with_ci(line, "policy:") {
+        let payload = line[7..].trim_matches([' ', '\t', '\r', '\n']);
+        if payload.len() < 6 {
+            return None;
+        }
+        let mut d = Detected::new(payload, "policy", true, true);
+        d.needs_distill = false;
+        return Some(d);
+    }
+    if starts_with_ci(line, "update:") || starts_with_ci(line, "fact:") {
+        let skip = if starts_with_ci(line, "update:") { 7 } else { 5 };
+        let payload = line[skip..].trim_matches([' ', '\t', '\r', '\n']);
+        if payload.len() < 6 {
+            return None;
+        }
+        let mut d = Detected::new(payload, "correction", false, true);
+        d.needs_distill = false;
+        return Some(d);
+    }
+    if !is_question_or_command(line) && !is_ephemeral(line) {
+        let mut d = Detected::new(
+            line,
+            "correction",
+            is_standing_directive(line),
+            true,
+        );
+        d.needs_distill = false;
+        return Some(d);
+    }
+    None
+}
+
+fn process_item(
+    state: &crate::state::AppState,
+    item: &Item,
+    shared: &Shared,
+) {
+    #[cfg(target_os = "macos")]
+    {
+        use crate::slide_memory::LearnOpts;
+        let mut final_text = item.text.clone();
+        let mut final_source = item.source.clone();
+        let mut final_standing = item.standing;
+        let mut final_update = item.is_update;
+        let mut was_implicit = false;
+        if item.needs_distill {
+            let Some(pa) = item.prev_assistant.as_deref() else {
+                return;
+            };
+            let Some(distilled) = distill_exchange(state, pa, &item.text) else {
+                return;
+            };
+            final_text = distilled.text;
+            final_source = distilled.source.to_string();
+            final_standing = distilled.standing;
+            final_update = distilled.is_update;
+            was_implicit = true;
+        }
+        if let Some(fid) = crate::slide_memory::learn_background(
+            state,
+            &final_text,
+            &final_source,
+            LearnOpts {
+                standing: final_standing,
+                consolidate: true,
+                is_update: final_update,
+                ..LearnOpts::default()
+            },
+        ) {
+            shared.last_id.store(fid, Ordering::Release);
+            shared.learned.fetch_add(1, Ordering::AcqRel);
+            if was_implicit {
+                shared.implicit_corrections.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (state, item, shared);
+    }
 }
 
 #[cfg(test)]

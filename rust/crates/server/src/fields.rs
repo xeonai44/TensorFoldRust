@@ -132,6 +132,13 @@ pub fn thinking_fields(body: &Value, levels: &[&str]) -> Result<Thinking, String
             enable = Some(Value::Bool(sw));
         }
     }
+    // DeepSeek's own API (and GLM's and Kimi's) switches thinking with a
+    // top-level ``thinking``; the kwargs win (fields.zig:220).
+    let top: Option<bool> = if enable.is_none() {
+        thinking_switch(body.get("thinking"))
+    } else {
+        None
+    };
     let mut effort = body.get("reasoning_effort");
     if effort.is_none() {
         effort = kwargs.and_then(|k| k.get("reasoning_effort"));
@@ -152,6 +159,12 @@ pub fn thinking_fields(body: &Value, levels: &[&str]) -> Result<Thinking, String
             if out.enable == Some(true) && out.effort.as_deref() == Some("none") {
                 out.effort = None;
             }
+        }
+    }
+    if let Some(on) = top {
+        out.enable = Some(on);
+        if on && out.effort.as_deref() == Some("none") {
+            out.effort = None;
         }
     }
     Ok(out)

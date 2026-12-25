@@ -33,11 +33,7 @@ const PASSED: [&str; 15] = [
 
 /// Fields a Responses request must not send. Upstream: `refused`
 /// (responses_translate.zig:14).
-const REFUSED: [(&str, &str); 4] = [
-    (
-        "background",
-        "background responses are not supported: send the request and wait for it",
-    ),
+const REFUSED: [(&str, &str); 3] = [
     (
         "conversation",
         "conversations are not supported: send previous_response_id or the items",
@@ -57,6 +53,9 @@ pub struct Request {
     pub added: Vec<Value>,
     pub store: bool,
     pub stream: bool,
+    /// `background: true`: the turn runs on after its POST returns and GET
+    /// polls it (upstream `responses_translate.zig:26`).
+    pub background: bool,
 }
 
 /// An item's `type` field. Upstream: `kindOf` (responses_translate.zig:28).
@@ -467,6 +466,16 @@ pub fn translate(
     body: &Value,
     store: &crate::responses::Store,
 ) -> Result<Request, Refused> {
+    translate_owned(body, store, None)
+}
+
+/// `translate` under the creating key identity, which chooses the stored
+/// conversation's owner.
+pub fn translate_owned(
+    body: &Value,
+    store: &crate::responses::Store,
+    owner: Option<[u8; 32]>,
+) -> Result<Request, Refused> {
     if !body.is_object() {
         return Err(Refused::request("the request body must be a JSON object"));
     }
@@ -554,7 +563,7 @@ pub fn translate(
     let added = messages(input)?;
     let parent = field(body, "previous_response_id");
     let earlier = match parent {
-        Some(p) => store.conversation(p)?,
+        Some(p) => store.conversation_owned(p, owner)?,
         None => Vec::new(),
     };
     let offered = tools(body.get("tools"))?;
@@ -654,13 +663,18 @@ pub fn translate(
     echo.insert("top_p".into(), body.get("top_p").cloned().unwrap_or(Value::Null));
     echo.insert("truncation".into(), json!("disabled"));
     echo.insert("user".into(), body.get("user").cloned().unwrap_or(Value::Null));
-    echo.insert("background".into(), json!(false));
+    let background = truthy_field(body, "background");
+    if background {
+        crate::responses_background_request::validate(body, store)?;
+    }
+    echo.insert("background".into(), json!(background));
     Ok(Request {
         chat: Value::Object(chat),
         echo,
         added,
         store,
         stream: truthy_field(body, "stream"),
+        background,
     })
 }
 
@@ -681,8 +695,16 @@ mod tests {
     #[test]
     fn the_refusal_wordings() {
         assert_eq!(
-            refused(&json!({"input": "x", "background": true})),
-            "background responses are not supported: send the request and wait for it"
+            refused(&json!({"input": "x", "background": 1})),
+            "background must be a boolean"
+        );
+        assert_eq!(
+            refused(&json!({"input": "x", "background": true, "stream": true})),
+            "background: true with stream: true is not supported: send stream: false and poll GET /v1/responses/{id}"
+        );
+        assert_eq!(
+            refused(&json!({"input": "x", "background": true, "store": false})),
+            "background: true needs store: true (the default): GET /v1/responses/{id} polls the stored response"
         );
         assert_eq!(
             refused(&json!({"input": "x", "conversation": "c"})),

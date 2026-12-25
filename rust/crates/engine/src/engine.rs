@@ -580,6 +580,15 @@ pub struct Status {
     pub streams: usize,
     /// Generated tokens held by live streams, excluding their prompts.
     pub generation_tokens: u64,
+    /// Filling prompts' total tokens and those still to prefill (None: no
+    /// prompt is going in). Upstream `engine_status.zig:52`.
+    pub fill_prompt_tokens: Option<u32>,
+    pub fill_tokens_left: Option<u32>,
+    /// A prompt pass is running whose backend reports no fill progress: the
+    /// totals stay None rather than guessed.
+    pub fill_unknown: bool,
+    /// Changes whenever the filling set does. Upstream `engine_status.zig:57`.
+    pub fill_run: u64,
 }
 
 /// Upstream: `engine_api.zig:273  pub const SubmitError = error{ Closed, Busy, InvalidSpans, Stale, InvalidRequest, MemoryPressure };`.

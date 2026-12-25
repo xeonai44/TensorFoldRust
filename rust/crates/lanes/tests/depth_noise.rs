@@ -28,6 +28,11 @@ fn a_lone_window_keeps_the_probe_a_depth_rule_asked_for() {
         recalled: false,
         lanes: None,
         masks: &[],
+        context_copy: false,
+        copy_trusted: true,
+        deferred_copy: &[],
+        grammar_from: 0,
+        graft_recalled: &[],
     };
     let mut counts = [1u32];
     win::keep_probe(&probed, &mut counts);
