@@ -9972,3 +9972,9 @@ Gate: lanes 769 / 0, core 1521 / 0, workspace 4615 / 0, strict all-target clippy
 `metal/{built,first_touch,resident}.zig` → `metal::{built,first_touch,resident}.rs` with library/device/sync/residency wiring (9+4+7+1 new tests; metal lib 67); `metal/{command,residency}` pieces into sync/residency; `platform/{machine,optional_libraries,windows_library,isolate,tune_catalog}.zig` → core platform modules (tune_catalog re-exports `core::tune_catalog` deduped) plus `environment_read` missing tests and the 31-literal `environment_rules` trim bug fix; 22 new core tests (core lib 1543); Metal 4/ANE-share/ObjC recorder/stream-resident host structs and Windows-only shims documented skipped (ADR-187).
 
 Gate: lanes 769 / 0, core 1543 / 0, workspace 4658 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fortieth tranche of the synced census -- Vulkan host command/descriptor/plan state and XPU host logic crate)
+
+`vulkan/{vk,runtime,device,memory,commands,dispatch,tensor,ops,ops_q4,norm_mlp,tfq6_a8,qwen4_dense}.zig` + `commands_test.zig` → `crates/vulkan/src/*` (58 new tests; vulkan 66; hardware init/device runs skipped); `xpu/*` host-visible config/device-id/rope/attn-round/cand/drafter-tree/fp64/bias/pool/bounds/context → new `crates/xpu` workspace crate (41 tests; Level Zero hardware/FFI walks skipped) (ADR-188).
+
+Gate: lanes 769 / 0, core 1543 / 0, workspace 4757 / 0, strict all-target clippy clean, check clean, doc clean.
