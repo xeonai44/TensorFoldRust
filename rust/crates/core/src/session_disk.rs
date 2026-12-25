@@ -674,7 +674,7 @@ impl Disk<'_> {
                 let c = s.chunk_at(ci);
                 let sb = self.staging.get();
                 let at = u64::from(ci) * u64::from(s.chunk);
-                let buf = self.staging.buf(sb);
+                let buf = &mut self.staging.buf(sb)[..c.data as usize];
                 if s.kind == format::SegKind::IDS {
                     buf[..c.data as usize]
                         .copy_from_slice(&id_bytes[at as usize..][..c.data as usize]);
@@ -861,7 +861,10 @@ impl Disk<'_> {
                 break;
             }
         }
-        let waited = op.wait().map_err(Error::Lane);
+        let waited = op.wait().map_err(|e| match e {
+            crate::session_lanes::OpError::ChecksumMismatch => Error::ChecksumMismatch,
+            other => Error::Lane(other),
+        });
         // a failed restore still owns the finished reads' staging: give each
         // back, or the next pump waits for it forever
         while let Some(j) = op.next() {

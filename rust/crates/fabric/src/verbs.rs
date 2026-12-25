@@ -19,6 +19,7 @@ pub enum VerbsError {
     VerbsFailed,
     BadDeviceList,
     NoUsableGid,
+    VerbsUnavailable,
 }
 
 /// Bond lists' ceiling (upstream verbs.zig:7 max_links).

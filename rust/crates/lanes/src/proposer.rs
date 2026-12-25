@@ -16,7 +16,27 @@ use std::collections::HashMap;
 pub trait Proposer {
     /// Tokens valid until the next `propose`.
     fn propose(&mut self, context: &[u32], max_draft: i64) -> Result<&[u32], Error>;
+    /// Match history followed by a drafted tail (proposer.zig:227). The
+    /// default ignores the tail.
+    fn propose_after(
+        &mut self,
+        context: &[u32],
+        _tail: &[u32],
+        max_draft: i64,
+    ) -> Result<&[u32], Error> {
+        self.propose(context, max_draft)
+    }
     fn last_match(&self) -> i64;
+    /// The history index the last match's continuation starts at, when the
+    /// proposer reports one (proposer.zig:98).
+    fn last_end(&self) -> Option<usize> {
+        None
+    }
+    /// A priced proposer's drafts are as it gives them, no width or match gate
+    /// (proposer.zig:161).
+    fn priced(&self) -> bool {
+        false
+    }
     fn observe(&mut self, proposed: i64, accepted: i64);
     /// The trail's proposer state, when this proposer reports one.
     fn state_fields<'s>(&'s self) -> Option<Vec<(String, crate::events::Value<'s>)>> {
@@ -373,8 +393,21 @@ impl Proposer for SuffixLookup {
         SuffixLookup::propose(self, context, max_draft)
     }
 
+    fn propose_after(
+        &mut self,
+        context: &[u32],
+        tail: &[u32],
+        max_draft: i64,
+    ) -> Result<&[u32], Error> {
+        SuffixLookup::propose_after(self, context, tail, max_draft)
+    }
+
     fn last_match(&self) -> i64 {
         self.last_match
+    }
+
+    fn last_end(&self) -> Option<usize> {
+        Some(self.last_end)
     }
 
     fn observe(&mut self, proposed: i64, accepted: i64) {

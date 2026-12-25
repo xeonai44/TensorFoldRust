@@ -11,3 +11,4 @@ pub mod engram_trellis;
 pub mod index_groups;
 pub mod route_window;
 pub mod serve_snapshot_layout;
+pub mod vision_config;

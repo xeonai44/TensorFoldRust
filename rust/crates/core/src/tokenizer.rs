@@ -130,6 +130,14 @@ impl Tokenizer {
         self.inner.id_to_token(id)
     }
 
+    /// Whether a token is in the tokenizer's added-token table (special or
+    /// not). Upstream: `isAdded` (hf_text.zig / model_text.zig's `added`).
+    pub fn is_added(&self, id: u32) -> bool {
+        self.inner
+            .get_added_tokens_decoder()
+            .contains_key(&id)
+    }
+
     /// Whether a token is one of the tokenizer's added special tokens.
     /// Upstream: `isSpecial` (hf_text.zig:215) — the piece in the specials
     /// set; the crate's added-tokens decoder carries the flag.

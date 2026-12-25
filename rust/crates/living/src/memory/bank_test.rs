@@ -6,6 +6,8 @@
 
 use super::bank::Bank;
 use super::quant;
+use std::cell::RefCell;
+use std::rc::Rc;
 use super::types::{ArchSpec, Backend, Family, RawState, SnapHandle, TeachChunkInput};
 use super::{gate, Error};
 
@@ -14,6 +16,8 @@ use super::{gate, Error};
 /// Upstream: `safety_test.zig:13  pub const Mock`.
 pub struct Mock {
     pub arch: ArchSpec,
+    /// When set, each composed state's bytes are appended here.
+    pub composed: Option<Rc<RefCell<Vec<u8>>>>,
 }
 
 impl Mock {
@@ -38,7 +42,18 @@ impl Mock {
     }
 
     pub fn new() -> Mock {
-        Mock { arch: Mock::spec() }
+        Mock {
+            arch: Mock::spec(),
+            composed: None,
+        }
+    }
+
+    /// A mock sharing a composed-byte capture buffer with the caller.
+    pub fn with_capture(capture: Rc<RefCell<Vec<u8>>>) -> Mock {
+        Mock {
+            arch: Mock::spec(),
+            composed: Some(capture),
+        }
     }
 }
 
@@ -123,6 +138,29 @@ impl Backend for Mock {
         composed: &RawState,
         suffix_ids: &[u32],
     ) -> Result<SnapHandle, String> {
+        if let Some(out) = &self.composed {
+            let mut out = out.borrow_mut();
+            for k in &composed.kv_k {
+                for v in k {
+                    out.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            for v in &composed.kv_v {
+                for x in v {
+                    out.extend_from_slice(&x.to_le_bytes());
+                }
+            }
+            for r in &composed.rec_state {
+                for x in r {
+                    out.extend_from_slice(&x.to_le_bytes());
+                }
+            }
+            for c in &composed.rec_conv {
+                for x in c {
+                    out.extend_from_slice(&x.to_le_bytes());
+                }
+            }
+        }
         Ok(SnapHandle {
             saved: std::ptr::null_mut(),
             at: composed.len + suffix_ids.len() as u32,
@@ -132,13 +170,13 @@ impl Backend for Mock {
     fn drop_snap(&mut self, _snap: SnapHandle) {}
 }
 
-const CAL_IDS: [&[u32]; 3] = [
+pub const CAL_IDS: [&[u32]; 3] = [
     &[0, 1, 2, 3, 4, 5],
     &[6, 7, 8, 9, 10, 11],
     &[12, 13, 14, 15, 16, 17],
 ];
-const PREF_IDS: [u32; 4] = [1, 2, 3, 4];
-const SUF_IDS: [u32; 2] = [5, 6];
+pub const PREF_IDS: [u32; 4] = [1, 2, 3, 4];
+pub const SUF_IDS: [u32; 2] = [5, 6];
 pub const FACT_IDS: [u32; 5] = [30, 31, 32, 33, 34];
 
 /// A calibrated bank with one taught fact (parent 7).
@@ -156,6 +194,59 @@ pub fn taught() -> Bank {
     })
     .unwrap();
     b
+}
+
+/// A calibrated bank in `dir` with one taught fact (parent 7) and, when `saved`, its file written.
+///
+/// Upstream: `safety_test.zig:113  pub fn taught`.
+pub fn taught_in(dir: &str, saved: bool) -> Bank {
+    taught_with(dir, saved, Mock::new())
+}
+
+/// `taught_in` with a caller-supplied backend mock.
+pub fn taught_with(dir: &str, saved: bool, mock: Mock) -> Bank {
+    let mut b = Bank::new(dir, Box::new(mock));
+    b.ensure_calibrated(&CAL_IDS, &PREF_IDS, &SUF_IDS).unwrap();
+    b.teach_chunk(TeachChunkInput {
+        parent_id: 7,
+        body_ids: &FACT_IDS,
+        gate_ids: &FACT_IDS,
+        is_small_fact: true,
+        ..TeachChunkInput::default()
+    })
+    .unwrap();
+    if saved {
+        b.save().unwrap();
+    }
+    b
+}
+
+/// A unique temporary directory removed when dropped.
+pub struct TempDir {
+    pub path: String,
+}
+
+impl TempDir {
+    pub fn new(tag: &str) -> TempDir {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "tensorfold-living-{tag}-{}-{n}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        TempDir {
+            path: path.to_string_lossy().into_owned(),
+        }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
 }
 
 fn hits(b: &mut Bank, q: &[u32]) -> bool {

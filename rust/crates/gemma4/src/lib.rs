@@ -3,6 +3,8 @@
 //! Port of `zig/src/families/gemma4`, module by module; see
 //! docs/ZIG-TO-RUST-MAP.md for status.
 
+pub mod attention_backward;
+pub mod attention_backward_reference;
 pub mod config;
 #[cfg(target_os = "macos")]
 pub mod fused_lane;
