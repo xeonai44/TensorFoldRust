@@ -29,7 +29,9 @@ pub struct Format {
 impl Format {
     /// Upstream: lane_projection.zig:13  validate.
     pub fn validate(&self) -> Result<(), Error> {
-        if self.bits != 4 && self.bits != 6 && self.bits != 8 {
+        // upstream lane_projection.zig:13 Format.validate: every affine
+        // width 2-8 except the unsupported 7-bit packing.
+        if !(2..=8).contains(&self.bits) || self.bits == 7 {
             return Err(Error::UnsupportedBits);
         }
         if self.group != 32 && self.group != 64 && self.group != 128 {
@@ -404,6 +406,36 @@ pub fn reg_order(device: &Device, jobs: &[Order<'_>]) -> Result<(), Error> {
     o.run(jobs)
 }
 
+/// Rewrites host-visible tile-order 8-bit g64 words in place into the 8-bit
+/// reg layout (the 4-bit reg order, bytes).
+///
+/// Upstream: lane_projection.zig:243  regOrder8.
+pub fn reg_order8(words: &mut [u32], n: usize, k: usize) -> Result<(), Error> {
+    if n == 0 || n % 32 != 0 || k == 0 || k % 64 != 0 || words.len() != n * k / 4 {
+        return Err(Error::InvalidShape);
+    }
+    let mut block = [0u32; 512];
+    let mut at: usize = 0;
+    while at < words.len() {
+        {
+            let tiled = &mut words[at..][..512]; // [32 columns][16 words], word i: codes 4i..4i+3
+            for lane in 0..32 {
+                for w in 0..8 {
+                    let col = ((lane >> 1) & 3) + 4 * ((lane >> 4) & 1) + 8 * (w >> 1);
+                    let first = 2 * (((lane >> 3) & 1) + 4 * (w & 1)) + (lane & 1);
+                    let q = w >> 1;
+                    let j = 2 * (w & 1);
+                    block[(q * 32 + lane) * 4 + j] = tiled[col * 16 + first];
+                    block[(q * 32 + lane) * 4 + j + 1] = tiled[col * 16 + first + 4];
+                }
+            }
+        }
+        words[at..][..512].copy_from_slice(&block);
+        at += 512;
+    }
+    Ok(())
+}
+
 /// Upstream: lane_projection.zig:194  regBlock — reg_layout for one
 /// 32-column x 64-code block, in the tensor op's right-input register order
 /// (lane_order.metal).
@@ -654,7 +686,7 @@ mod tests {
         let s = source(&good).unwrap();
         assert!(s.contains("#define TF_BITS 4\n#define TF_GROUP 64\n"));
         let mut bad = Layout::new(64, 256, 4, 64);
-        bad.format.bits = 5;
+        bad.format.bits = 7;
         assert_eq!(Err(Error::UnsupportedBits), bad.validate());
         bad = Layout::new(64, 256, 4, 64);
         bad.format.group = 16;

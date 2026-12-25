@@ -1813,3 +1813,27 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Wrap the encoder borrow and its immediate use in explicit blocks in `crates/qwen27/src/dflash/runtime_backend.rs` (quant pass, topk encode, both `barrier()` calls) so each `Encoder` drops before mutating `self.frame`. No behavior change.
 
 **Consequences:** Workspace all-target check compiles again; the re-gate restores the GPU-counter tranche counts (**4329 / 0**, core 1468, lanes 627).
+
+## ADR-168: EXL3 Metal projection views clone Buffer handles, use compile-time checked kernel sources, and keep row/kernel smoke tests on real Metal
+
+**Context:** `exl3_projection.zig` orchestrates EXL3 Metal projection: view/matrix geometry and strides, tile storage, routes/experts/rows groups/take thresholds, `exl3_projection_units`/`exl3_gate_up` kernels, `exl3_metal_load` owned buffer parts, and scalar row reference. Zig uses retaining Buffer structs/opaque pointers, pointers/allocators and `kernel_sources` generated strings; Rust metal crate has safe Buffer/Device/Pipeline wrappers but lacked the projection kernels/sources.
+
+**Decision:** Port `exl3_projection.rs`, `exl3_projection_units.rs`, `exl3_gate_up.rs`, `exl3_metal_load.rs`, and `exl3_projection_row_ref.rs` (unconditional row_ref; Metal modules macOS-gated), copying byte-identical `exl3_projection.metal`/`exl3_rows.metal` into rust/kernels/metal/core and using existing `tensorfold_metal` safe wrappers with `View` owning cloned `Buffer` handles; no unsafe/new deps/allocator args. Preserve shape/stride/aliasing/overflow/unsupported errors, pipeline selection/load, prefill/row/rows/route32 selection, LUTs, scratch/tile math, units/gate-up encode. Port 5 inline projection walks + row_ref compensated-chain walk plus live Metal source-load and a 128×128 inst3 single-row encode compared against scalar decode. Separate upstream GPU test files/mock encoder stages remain unported and reported.
+
+**Consequences:** Projection geometry/pipeline/units/gate-up/load and scalar row-reference paths are gated with 7 new core tests (33 exl3 tests total), including live Metal checks on this M4; GPU test-suite expansion remains follow-up.
+
+## ADR-169: DFly2 projection splits/rows/lanes use owned buffer accounting and safe Metal buffer preparation without unsafe
+
+**Context:** `dflash_projection.zig` packs/splits affine projection weights for Metal lane/row/tensor-unit paths: split/prompt/m5/lane tables, shape/metadata/format checks, `prepare`/`prepare_rows`/`prepare_lanes`, member/ref/linear/run/triple/split and inline tests. Upstream refers to SnMat/SnLinear/Exlr8Weight types not yet ported and uses raw pointers/allocators; `lane_projection` lacked `reg_order8` and its format validation excluded bits differently; `row_projection` lacks 3/5-bit support.
+
+**Decision:** Port into `crates/core/src/dflash_projection.rs` (macOS-gated) using owned Vec<Buffer> accounting, safe byte-slice copies, staged host word vector on non-4/64 lane path (no unsafe), safe `Buffer` handles for SnMat/SnLinear/Exlr8Weight shapes, and exact tables/checks/errors. Add `lane_projection::reg_order8`, align `Format::validate` bits (2..=8 except 7), update its refusal test. Port all 4 inline walks plus 2 production-path walks (`prepare_rows`, `prepare_lanes` including 8-bit g64 reg order). Document that tensor-unit `prepare_lanes` was exercised via internal helper on this M4 (no tensor units) and `row_projection` 3/5-bit support remains follow-up; older qwen27 duplicate projection code unchanged.
+
+**Consequences:** DFlash projection splitting/packing/preparation/validation are gated with 6 new core tests (22 dflash tests, qwen27/metal suites stay green); shared core rewiring and 3/5-bit row support remain follow-up.
+
+## ADR-170: Metal runtime kernel wrappers use safe metal Pipes with byte-identical copied kernel sources and owning Pass seam
+
+**Context:** `pair_rows_layout.zig` (seam window layout/bf16 frame ABI, Pass signal/wait/fence reopen), `block_rows.zig` (block products, gate_up/down pipelines), `row_glue.zig` (embed/RMS/add-RMS/qk), and `nvfp4_round_metal.zig` (NVFP4 round-trip) are small Metal runtime modules needing kernel source strings not yet copied into `rust/kernels/metal/core/`. Upstream uses allocator-built source prefixes (`TF_CTL`/`TF_OUT`), raw pointers, and exlr8_projection Ref not yet ported in Rust.
+
+**Decision:** Copy exact `block_rows.metal`/`row_glue.metal`/`nvfp4_round.metal` from zig to rust/kernels/metal/core and port the four modules (macOS-gated) to safe Rust using existing `tensorfold_metal` device/Pipeline/Buffer/Pass wrappers, `CompileOptions::plain()` for upstream precise math, owned Ref `{buf, off}` local layout for pair_rows_layout, source selection/prefixes, arg validation checks, pipeline caching and dispatch helpers; no unsafe/new deps/allocator args. Port each module's inline test (bf16 frame elements, block shape/item bounds, head layout, NVFP4 width). Split/prepare helper `Pipes` remain per-module; GPU-specific kernel tests beyond inline pure checks are follow-up.
+
+**Consequences:** Pair-rows layout/frame helpers, block-row/GLU/down wrappers, row-glue function wrappers and NVFP4 round-trip wrapper compile and are gated with 4 new core tests; existing metal/kernel tests stay green.
