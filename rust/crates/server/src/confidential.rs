@@ -570,6 +570,7 @@ pub fn enforce(args: &Args, env: Option<&Env>) -> Option<String> {
         return Some(why);
     }
     tensorfold_core::platform::load_policy::confine();
+    crate::confidential_output::confine();
     None
 }
 

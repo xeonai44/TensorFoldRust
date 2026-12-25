@@ -338,6 +338,9 @@ pub struct Config {
     /// --confidential: keeps no request content on disk and refuses stored
     /// or external-media features.
     pub confidential: bool,
+    /// Opt-in request admission (in-flight caps and per-key rates; upstream
+    /// `config.admission`). All zero: admission off.
+    pub admission: request_admission::Limits,
 }
 
 impl Config {
@@ -386,6 +389,7 @@ impl Config {
             voice: VoiceConfig::default(),
             cfg: None,
             confidential: false,
+            admission: request_admission::Limits::default(),
         }
     }
 }
@@ -404,11 +408,14 @@ pub async fn serve(
     #[cfg(target_os = "macos")]
     state.ensure_inflight();
     let app = routes::router(state.clone());
-    let result = axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await;
+    let result = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await;
     // background jobs stop and end before the server state goes (upstream
     // server.zig:219 srv.background_jobs.shutdown)
     state.background_jobs.shutdown();
@@ -438,6 +445,7 @@ pub mod chat_cli;
 pub mod start_cli;
 pub mod chat_cli_child;
 pub mod slide_pin_cli;
+pub mod slide_cli;
 pub mod cli_gpu_flags;
 pub mod connection_cli;
 pub mod admission_cli;

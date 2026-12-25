@@ -61,6 +61,7 @@ pub use learn::{
     LearnSink, Learner, LearnerStep, Neuron, NeuronKey, OwnedExample, OwnedLesson, QueuedLesson,
     Shrink, SinkRef, Step,
 };
+pub use pocket_audit::{OwnedAudit, Peak, Peaks, Probe};
 pub use logprob::{LogprobRow, MAX_TOP, ROW_WORDS};
 pub use request::{
     CallGate, CodecError, CopyCodec, Request, Span, StopCheck, Structure, StructureKind,

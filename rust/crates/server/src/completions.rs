@@ -11,7 +11,7 @@
 
 use crate::state::AppState;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{KeepAlive, Sse};
 use axum::response::sse::Event as SseEvent;
 use axum::response::IntoResponse;
@@ -22,6 +22,7 @@ use std::sync::Arc;
 /// POST /v1/completions (openai.zig:218's run with `is_chat = false`).
 pub async fn completions(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
     if state.engine.is_none() || state.text.is_none() {
@@ -81,6 +82,9 @@ pub async fn completions(
         }
     };
     let id = crate::ids::make("cmpl-", 32);
+    let owner = state.auth.key_digest(&headers);
+    let cancellation = crate::cancel_ids::Registration::new(&[id.as_str()], owner);
+    let cancel_entry = cancellation.entry();
     let created = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -91,7 +95,12 @@ pub async fn completions(
         // completion shape, the usage a chunk of its own when asked, the
         // context refusal inside the stream
         let start = match tokio::task::block_in_place(|| {
-            crate::chat::submit_prepared_streaming(&state, prepared, Value::Null)
+            crate::chat::submit_prepared_streaming_cancel(
+                &state,
+                prepared,
+                Value::Null,
+                Some(cancel_entry.clone()),
+            )
         }) {
             Ok(start) => start,
             Err(refused) if refused.kind == crate::errors::Kind::ContextLength => {
@@ -115,6 +124,7 @@ pub async fn completions(
         let tools = Vec::new();
         let policy = crate::tool_stream::Policy::new(false);
         std::thread::spawn(move || {
+            let _cancellation = cancellation;
             let _ = crate::chat::bridge(
                 start,
                 chunk_tx,
@@ -151,7 +161,9 @@ pub async fn completions(
     }
     // The whole reply (openai.zig:355's whole): the completion body from
     // the chat reply, its extras the same
-    let reply = tokio::task::block_in_place(|| crate::chat::generate_prepared(&state, prepared));
+    let reply = tokio::task::block_in_place(|| {
+        crate::chat::generate_prepared_cancel(&state, prepared, Some(cancel_entry))
+    });
     if let Some(refused) = &reply.failed {
         let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
         return (

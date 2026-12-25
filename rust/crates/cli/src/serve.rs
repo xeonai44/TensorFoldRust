@@ -518,6 +518,10 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
         let keep_warm_s = server_config.keep_warm_s;
         let mut state = AppState::new(server_config);
         state = state.with_engine(engine, text);
+        if let Some(e) = state.speech_startup_error() {
+            eprintln!("tensorfold: {}", e);
+            return 1;
+        }
         state = state.with_auth(auth);
         // The idle keepalive on the engine's queue, armed by --keep-warm
         // (server.zig:93 — the ticker commits while idle and stops once
@@ -788,6 +792,10 @@ fn serve_metal_glm(
         engine_arc,
         std::sync::Arc::new(tensorfold_server::Text::read(tokenizer, template, eos)),
     );
+    if let Some(e) = state.speech_startup_error() {
+        eprintln!("tensorfold: {}", e);
+        return 1;
+    }
     state = state.with_auth(auth);
     if let Some(graph) = &flags.slide_graph {
         state.config.slide_graph = Some(graph.clone());
@@ -986,6 +994,10 @@ fn serve_metal_qwen27(
         host.clone(),
         std::sync::Arc::new(tensorfold_server::Text::read(tokenizer, template, eos)),
     );
+    if let Some(e) = state.speech_startup_error() {
+        eprintln!("tensorfold: {}", e);
+        return 1;
+    }
     state = state.with_auth(auth);
     if keep_warm_s > 0 {
         if let Some(tick) = state.engine.as_ref().and_then(|e| e.keepalive()) {
@@ -1373,6 +1385,10 @@ fn serve_metal_nemotron(
     state = state.with_engine(engine, std::sync::Arc::new(tensorfold_server::Text::read(
         tokenizer, template, eos,
     )));
+    if let Some(e) = state.speech_startup_error() {
+        eprintln!("tensorfold: {}", e);
+        return 1;
+    }
     state = state.with_auth(auth);
     // The Folded Memory engine-thread operations (engine.memoryOp).
     state = state.with_memory(std::sync::Arc::new(HostMemory(host.clone())));
@@ -1752,6 +1768,10 @@ fn serve_linux_cuda(
     let keep_warm_s = server_config.keep_warm_s;
     let mut state = AppState::new(server_config);
     state = state.with_engine(engine, text);
+    if let Some(e) = state.speech_startup_error() {
+        eprintln!("tensorfold: {}", e);
+        return 1;
+    }
     state = state.with_auth(auth);
     // The idle keepalive, armed by --keep-warm when the engine has a
     // queue target (server.zig:93).

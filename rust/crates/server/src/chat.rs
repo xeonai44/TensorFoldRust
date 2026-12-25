@@ -12,7 +12,7 @@
 
 use crate::state::AppState;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{KeepAlive, Sse};
 use axum::response::IntoResponse;
 use serde_json::{json, Value};
@@ -287,6 +287,17 @@ pub fn submit_streaming(
     state: &AppState,
     raw: &Value,
 ) -> Result<StreamStart, crate::errors::Refused> {
+    submit_streaming_cancel(state, raw, None)
+}
+
+/// `submit_streaming` with the request's cancel registry entry: the
+/// engine's request is cancelled when the entry is asked (upstream
+/// `openai.runNamed`'s `input.cancel` check).
+pub fn submit_streaming_cancel(
+    state: &AppState,
+    raw: &Value,
+    cancel: Option<Arc<crate::cancel_ids::Entry>>,
+) -> Result<StreamStart, crate::errors::Refused> {
     // The same prepared request the non-streaming path runs — through
     // compaction when the server compacts (openai.zig:465's compact.prepare):
     // the stream only differs in its mailbox
@@ -297,7 +308,7 @@ pub fn submit_streaming(
         },
         None => (prepare(state, raw)?, Value::Null),
     };
-    submit_prepared_streaming(state, prepared, compaction)
+    submit_prepared_streaming_cancel(state, prepared, compaction, cancel)
 }
 
 /// The streaming submit over an already-prepared request (the completions
@@ -307,6 +318,16 @@ pub fn submit_prepared_streaming(
     state: &AppState,
     prepared: Prepared,
     compaction: Value,
+) -> Result<StreamStart, crate::errors::Refused> {
+    submit_prepared_streaming_cancel(state, prepared, compaction, None)
+}
+
+/// `submit_prepared_streaming` with a cancel registry entry.
+pub fn submit_prepared_streaming_cancel(
+    state: &AppState,
+    prepared: Prepared,
+    compaction: Value,
+    cancel: Option<Arc<crate::cancel_ids::Entry>>,
 ) -> Result<StreamStart, crate::errors::Refused> {
     let Prepared {
         request,
@@ -351,10 +372,12 @@ pub fn submit_prepared_streaming(
         )),
         sender,
     };
-    state
+    let engine = state
         .engine
-        .as_ref()
-        .ok_or_else(|| crate::errors::Refused::other("the scheduler is closed"))?
+        .clone()
+        .ok_or_else(|| crate::errors::Refused::other("the scheduler is closed"))?;
+    let done_shared = Arc::clone(&mailbox.shared);
+    engine
         .submit(id, request, Box::new(mailbox))
         .map_err(|e| match e {
             // The engine's own failures (chat.zig:238-242)
@@ -371,6 +394,24 @@ pub fn submit_prepared_streaming(
                 crate::errors::Refused::request("the request does not match the loaded model")
             }
         })?;
+    if let Some(entry) = cancel {
+        let engine = Arc::clone(&engine);
+        std::thread::Builder::new()
+            .name("tf-stream-cancel".into())
+            .spawn(move || loop {
+                if done_shared.0.lock().unwrap().finished {
+                    break;
+                }
+                if entry.is_asked() {
+                    if !done_shared.0.lock().unwrap().finished {
+                        engine.cancel(id);
+                    }
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            })
+            .ok();
+    }
     Ok(StreamStart {
         id,
         receiver,
@@ -2307,6 +2348,7 @@ pub(crate) fn generate_prepared_cancel(
 /// usage's final chunk, as OpenAI's stream_options.usage shapes it).
 pub async fn chat_completions(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
     #[cfg(target_os = "macos")]
@@ -2369,6 +2411,11 @@ pub async fn chat_completions(
     // The reply's id: the prefix then 32 random hex digits (openai.zig:220's
     // ids.make)
     let id = crate::ids::make("chatcmpl-", 32);
+    // The reply's public id is in the cancel registry while it runs
+    // (upstream openai.zig:230 runNamed's registry.add + defer remove).
+    let owner = state.auth.key_digest(&headers);
+    let cancellation = crate::cancel_ids::Registration::new(&[id.as_str()], owner);
+    let cancel_entry = cancellation.entry();
     let created = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -2437,8 +2484,9 @@ pub async fn chat_completions(
         // The real stream (upstream chat.zig's streaming): the role chunk, one
         // content chunk a round through the incremental decode, the last chunk
         // with the finish reason and the usage, then [DONE].
-        let start = match tokio::task::block_in_place(|| submit_streaming(&state, &body))
-        {
+        let start = match tokio::task::block_in_place(|| {
+            submit_streaming_cancel(&state, &body, Some(cancel_entry.clone()))
+        }) {
             Ok(parts) => parts,
             // A context refusal reaches the client inside the stream the way
             // upstream's does (openai.zig:348 streamedContext): the stream
@@ -2484,6 +2532,7 @@ pub async fn chat_completions(
         let tools = tools.clone();
         let policy = policy.clone();
         std::thread::spawn(move || {
+            let _cancellation = cancellation;
             let separate_usage = body
                 .get("stream_options")
                 .and_then(Value::as_object)
@@ -2551,7 +2600,9 @@ pub async fn chat_completions(
         cortheon_tools = Some(input.tools.clone());
         (reply, calls)
     } else {
-        let mut reply = match tokio::task::block_in_place(|| generate_with(&state, &body)) {
+        let mut reply = match tokio::task::block_in_place(|| {
+            generate_with_cancel(&state, &body, Some(cancel_entry))
+        }) {
             Ok(reply) => reply,
             Err(refused) => {
                 let code =

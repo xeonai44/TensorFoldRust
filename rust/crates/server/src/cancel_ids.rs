@@ -10,6 +10,7 @@
 use axum::http::HeaderMap;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -114,6 +115,49 @@ impl Registry {
     }
 }
 
+/// A request's registration in the cancel registry, held until dropped.
+/// The foreground chat/completion/Responses routes keep one beside their
+/// reply work so `/v1/requests/{id}/cancel` finds each public id while it
+/// runs and the names leave when the reply ends (upstream `openai.runNamed`
+/// `registry.add` + defer `remove`).
+pub struct Registration {
+    names: Vec<String>,
+    entry: Arc<Entry>,
+}
+
+impl Registration {
+    /// Register a fresh entry under each nonempty name in `names`.
+    pub fn new(names: &[&str], owner: Option<[u8; 32]>) -> Registration {
+        let entry = Entry::new(owner);
+        registry().add(names, &entry);
+        Registration {
+            names: names
+                .iter()
+                .filter(|n| !n.is_empty())
+                .map(|n| (*n).to_string())
+                .collect(),
+            entry,
+        }
+    }
+
+    /// The entry the cancel route asks.
+    pub fn entry(&self) -> Arc<Entry> {
+        Arc::clone(&self.entry)
+    }
+
+    /// The names this registration holds.
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        let refs: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        registry().remove(&refs, &self.entry);
+    }
+}
+
 /// The id in `route` when it is `/v1/requests/{id}/cancel` (or without
 /// `/v1`), else None (upstream `cancel_ids.zig:68 match`).
 pub fn match_route(route: &str) -> Option<&str> {
@@ -168,14 +212,36 @@ const RELAYED: [&str; 7] = [
     "true-client-ip",
 ];
 
-/// Who may cancel or flush the prompt cache: with keys, a matched key; without,
-/// a caller not relayed by a proxy. The loopback peer check is omitted here
-/// because axum's route handlers carry no socket peer.
-pub fn allowed(keyed: bool, key_matched: bool, headers: &HeaderMap) -> bool {
-    if keyed {
-        return key_matched;
+/// Whether `ip` is a loopback address, including IPv4-mapped IPv6.
+/// Upstream `listener.peerText` writes a mapped loopback as `::ffff:7f00:1`,
+/// which `loopbackAddress` accepts.
+pub fn loopback_addr(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
     }
-    !RELAYED.iter().any(|name| headers.contains_key(*name))
+}
+
+/// Who may cancel or flush the prompt cache: with keys, an admin key;
+/// without, a direct loopback peer no proxy relayed (upstream
+/// `cancel_ids.zig:110 allowed`). `peer` is the socket's address, never a
+/// header.
+pub fn allowed(
+    keyed: bool,
+    key_matched: bool,
+    admin: bool,
+    peer: Option<IpAddr>,
+    headers: &HeaderMap,
+) -> bool {
+    if keyed {
+        return key_matched && admin;
+    }
+    if RELAYED.iter().any(|name| headers.contains_key(*name)) {
+        return false;
+    }
+    peer.is_some_and(loopback_addr)
 }
 
 /// The 403 a keyless server gives a caller behind a proxy (upstream
@@ -227,15 +293,63 @@ mod tests {
 
     #[test]
     fn cancel_allowed_refuses_relayed_headers_and_requires_a_key_when_keyed() {
+        use std::net::{Ipv4Addr, Ipv6Addr};
         let mut h = HeaderMap::new();
-        assert!(allowed(false, false, &h));
-        assert!(!allowed(true, false, &h));
-        assert!(allowed(true, true, &h));
+        let loopback = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert!(allowed(false, false, false, loopback, &h));
+        assert!(!allowed(true, false, false, loopback, &h));
+        assert!(!allowed(true, true, false, loopback, &h));
+        assert!(allowed(true, true, true, None, &h));
+        // no keys: non-loopback, missing peer, and mapped/non-mapped addresses
+        assert!(!allowed(
+            false,
+            false,
+            false,
+            Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5))),
+            &h
+        ));
+        assert!(!allowed(false, false, false, None, &h));
+        assert!(allowed(
+            false,
+            false,
+            false,
+            Some(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+            &h
+        ));
+        assert!(allowed(
+            false,
+            false,
+            false,
+            Some(IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped())),
+            &h
+        ));
         h.insert("x-forwarded-for", "127.0.0.1".parse().unwrap());
-        assert!(!allowed(false, false, &h));
+        assert!(!allowed(false, false, false, loopback, &h));
         let (status, body) = answer_with("req_1", false);
         assert_eq!(status, 404);
         assert_eq!(body["error"]["code"], "request_not_found");
         assert_eq!(refusal()["error"]["code"], "loopback_only");
+    }
+
+    /// Port-added: a Registration holds its names until dropped, asks the
+    /// entry, and leaves other entries' names alone.
+    #[test]
+    fn registration_holds_names_and_drops_them_when_the_reply_ends() {
+        let owner = Some([7u8; 32]);
+        let reg = Registration::new(&["chatcmpl-reg-test", "", "resp_reg-test"], owner);
+        assert_eq!(
+            reg.names(),
+            &["chatcmpl-reg-test".to_string(), "resp_reg-test".to_string()]
+        );
+        let entry = reg.entry();
+        assert!(registry().cancel("chatcmpl-reg-test", owner));
+        assert!(entry.is_asked());
+        assert!(!registry().cancel("chatcmpl-reg-test", Some([8u8; 32])));
+        let held = registry().held();
+        assert!(held.contains(&"resp_reg-test".to_string()));
+        drop(reg);
+        let held = registry().held();
+        assert!(!held.contains(&"chatcmpl-reg-test".to_string()));
+        assert!(!held.contains(&"resp_reg-test".to_string()));
     }
 }

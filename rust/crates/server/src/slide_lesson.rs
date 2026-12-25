@@ -44,7 +44,7 @@ pub const BESIDES_OTHER: &str = "Here is something you know: \"{fact}\" Write {n
 pub const TWINS_OTHER: &str = "For each question below, write two questions worded almost the same way but asking about a different person or thing of the same type, so that the answer to the original would be wrong for them, each in its question's language. Number them, one per line, nothing else.\n{lines}";
 pub const TRANSLATE_PROMPT: &str = "Translate each numbered line below into {language}, keeping its meaning and its number. Nothing else.\n{lines}";
 
-pub const PROBES: usize = 8;
+pub const PROBES: usize = 12;
 /// questions about the fact's subject that it leaves unanswered, kept as
 /// the model answers them (upstream slide_lesson.zig:42 besides)
 pub const BESIDES: usize = 6;
@@ -57,6 +57,36 @@ pub const CHUNK_CHARS: usize = 6000;
 /// two answers are held out to test recall (upstream slide_lesson.zig:45
 /// min_probes)
 pub const MIN_PROBES: usize = 3;
+/// more of a fact's questions asked for, read by its router only (each
+/// judged first) (upstream `extra_wordings`)
+pub const EXTRA_WORDINGS: usize = 12;
+/// of those, asked after each round to see the lesson answers wordings it
+/// never learned (upstream `probe_count`)
+pub const PROBE_COUNT: usize = 4;
+/// the extra wordings are sampled, so they differ from the greedy first
+/// list (upstream `wording_temperature`)
+pub const WORDING_TEMPERATURE: f64 = 0.9;
+/// its questions asked about others, read by its router only (upstream
+/// `max_others`)
+pub const MAX_OTHERS: usize = 96;
+/// yes-or-no questions naming another value than a told fact's, learned
+/// with its answers (upstream `other_values`)
+pub const OTHER_VALUES: usize = 4;
+/// a document fact's questions for the same kind of answer about another
+/// of its subject's things (upstream `neighbours`)
+pub const NEIGHBOURS: usize = 4;
+/// near misses also kept with their thinking replies, the first ones
+/// (upstream `think_twins`)
+pub const THINK_TWINS: usize = 12;
+/// questions a fact is learned from at least, when the model gives that
+/// many (upstream `want_probes`)
+pub const WANT_PROBES: usize = 12;
+/// earlier answers about a subject a document lesson keeps at most, the
+/// latest first (upstream `replayed`)
+pub const REPLAYED: usize = 24;
+/// one bank question in this many is held back from each lesson to check
+/// (upstream `bank_checks`)
+pub const BANK_CHECKS: usize = 6;
 
 /// a fact's questions whose subject is swapped for others of its kind,
 /// kept as the model answers them (upstream slide_lesson.zig:23 swapped)
@@ -269,6 +299,9 @@ pub struct Example {
 /// undo/more/commit/save flags ride the lesson's later rounds).
 #[derive(Clone, Debug, Default)]
 pub struct OwnedRequest {
+    /// An explicit read-only forward probe carried alongside the other
+    /// request fields (upstream `api.LearnRequest.audit`); None for lessons.
+    pub audit: Option<tensorfold_engine::pocket_audit::OwnedAudit>,
     pub train: Vec<Example>,
     pub think: Vec<Example>,
     pub against: Vec<Example>,
@@ -328,7 +361,9 @@ pub const MINING_STEPS: u32 = 40;
 /// slide_lesson.zig:207 mined_weight)
 pub const MINED_WEIGHT: u32 = 3;
 pub const MAX_ROUND_STEPS: u32 = 400;
-pub const ROUNDS: u32 = 4;
+pub const ROUNDS: u32 = 6;
+pub const MIN_ROUNDS: u32 = 1;
+pub const REROUTES: usize = 3;
 
 /// What a round did: which facts come back, and the damage that takes
 /// it back (None: none) (upstream slide_lesson.zig:212 Verdict).
@@ -341,6 +376,7 @@ pub struct Verdict {
 /// .zig:261 Parts).
 #[derive(Default)]
 pub struct Parts {
+    pub reserved: crate::slide_reserved::Reserved,
     pub train: Vec<Example>,
     /// every cold lesson question, including the training questions
     pub all: Vec<Held>,
@@ -352,21 +388,31 @@ pub struct Parts {
     pub held_ex: Vec<Example>,
     pub held: Vec<Held>,
     pub twins: Vec<Example>,
+    /// the facts' thinking answers, learned once the change is plain
+    pub think_train: Vec<Example>,
+    pub think_held: Vec<Example>,
+    /// the trained near misses' thinking replies, held as they are
+    pub think_twins: Vec<Example>,
+    /// the keep prompts' thinking replies
+    pub think_keep: Vec<Example>,
     /// the twins' questions with the answers they had, mined after the
     /// plain change
     pub near: Vec<Check>,
     /// every fourth near miss, never trained on: checked after
     pub aside: Vec<Check>,
     pub seen: usize,
-}
-
-/// A fact's questions kept so far: their examples, answers and (for the
-/// first few) subjects (upstream slide_lesson.zig:281 Got).
-#[derive(Default)]
-struct Got {
-    pairs: Vec<Example>,
-    refs: Vec<Held>,
-    subjects: Vec<Option<String>>,
+    /// each question is learned and held with thinking on too
+    pub thinks: bool,
+    /// the facts come from documents, asked about as a colleague would
+    pub document: bool,
+    /// the open fact's subject words (none: it is about the user)
+    pub words: Vec<String>,
+    /// of those, the ones a question must say to name it
+    pub named: Vec<String>,
+    /// every fact told with these, whose questions are theirs to answer
+    pub siblings: Vec<String>,
+    /// the facts' kept questions: none is also checked or kept as it was
+    pub own: Vec<String>,
 }
 
 /// The ASCII-case-insensitive place of `needle` in `hay` (upstream's
@@ -708,15 +754,11 @@ pub fn same(
     before: &str,
     reply: &str,
 ) -> Result<bool, crate::errors::Refused> {
-    let verdict = ask(
-        state,
-        None,
-        &SAME_PROMPT
-            .replace("{q}", question)
-            .replace("{a}", before)
-            .replace("{b}", reply),
-        4,
-    )?;
+    let prompt = crate::slide_language::fill(
+        crate::slide_prompts::SAME_PROMPT,
+        &[question, before, reply],
+    );
+    let verdict = ask(state, None, &prompt, 4)?;
     let said = verdict.content.trim_matches([' ', '\t', '\r', '\n', '"', '*']);
     Ok(said.get(..2).is_some_and(|head| head.eq_ignore_ascii_case("no"))
         || said.eq_ignore_ascii_case("no"))
@@ -905,100 +947,457 @@ pub fn verify(state: &AppState, plan: &Plan) -> Result<Verdict, crate::errors::R
     })
 }
 
-/// A near miss kept as the model answers it: three in four trained on
-/// and mined, every fourth only checked after (upstream slide_lesson
-/// .zig:272 steady — the example is built inside, so the aside branch
-/// builds none).
-fn steady(
+/// A reply as written, and whether it ended there: a cut reply learns no
+/// turn's end, which would teach stopping early (upstream `Said`).
+struct Said {
+    text: String,
+    finished: bool,
+}
+
+impl Said {
+    fn ending<'a>(&self, end: &'a [u32]) -> &'a [u32] {
+        if self.finished {
+            end
+        } else {
+            &[]
+        }
+    }
+}
+
+/// `question`'s reply as the model writes it now (None when empty)
+/// (upstream `replyNow`).
+fn reply_now(
+    state: &AppState,
+    question: &str,
+) -> Result<Option<Said>, crate::errors::Refused> {
+    let reply = ask(state, None, question, 48)?;
+    let text = reply.content.trim_matches([' ', '\t', '\r', '\n']);
+    if text.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Said {
+        text: text.to_string(),
+        finished: reply.finish_reason == "stop",
+    }))
+}
+
+/// A near miss kept as the model answers it unless the fact or a sibling
+/// does (judge, siblings); train: never checked (upstream `Near`).
+struct Near {
+    q: String,
+    judge: bool,
+    siblings: bool,
+    train: bool,
+}
+
+/// Near misses' replies as the model gives them now, side by side: three in
+/// four trained on, every fourth checked (upstream `keepNear`).
+fn keep_near(
     state: &AppState,
     parts: &mut Parts,
-    q: String,
-    answer: String,
+    fact: &str,
+    nears: &[Near],
     end: &[u32],
-) -> Result<(), crate::errors::Refused> {
-    parts.seen += 1;
-    if parts.seen % 4 == 0 {
-        parts.aside.push(Check {
-            question: q,
-            before: answer,
+) -> Result<Vec<String>, crate::errors::Refused> {
+    let mut kept: Vec<String> = Vec::new();
+    let mut thinking: Vec<String> = Vec::new();
+    for n in nears {
+        if parts.reserved.question(state, &n.q)? {
+            continue;
+        }
+        if crate::slide_untold::protected(&n.q) {
+            continue; // only ever checked, never trained
+        }
+        if n.judge && crate::slide_take::answered(state, fact, &n.q, parts.document)? {
+            continue;
+        }
+        if n.siblings
+            && crate::slide_take::sibling_answers(
+                state,
+                &parts.siblings,
+                fact,
+                &n.q,
+                parts.document,
+            )?
+        {
+            parts
+                .unasked
+                .push(crate::slide_ask::prompt_only(state, None, &n.q)?);
+            continue;
+        }
+        let Some(said) = reply_now(state, &n.q)? else {
+            continue;
+        };
+        kept.push(n.q.clone());
+        if !n.train {
+            parts.seen += 1;
+        }
+        if !n.train && parts.seen % 4 == 0 {
+            parts.aside.push(Check {
+                question: n.q.clone(),
+                before: said.text.clone(),
+                ..Check::default()
+            });
+            continue;
+        }
+        parts.twins.push(crate::slide_ask::example(
+            state,
+            None,
+            &n.q,
+            &said.text,
+            said.ending(end),
+        )?);
+        parts.near.push(Check {
+            question: n.q.clone(),
+            before: said.text.clone(),
             ..Check::default()
         });
-        return Ok(());
+        if !n.train
+            && parts.thinks
+            && parts.think_twins.len() + thinking.len() < THINK_TWINS
+        {
+            thinking.push(n.q.clone());
+        }
     }
-    parts.twins.push(example(state, None, &q, &answer, end)?);
-    parts.near.push(Check {
-        question: q,
-        before: answer,
-        ..Check::default()
-    });
+    for q in &thinking {
+        if let Some(ex) = crate::slide_think::thinking_steady(state, q)? {
+            parts.think_twins.push(ex);
+        }
+    }
+    Ok(kept)
+}
+
+/// A prompt chosen for the facts' language and filled positionally
+/// (upstream `slide_language.prompted`).
+fn prompted_fill(
+    english: &str,
+    other: &str,
+    args: &[&str],
+    language: Option<&str>,
+) -> String {
+    let template = if language.is_some() { other } else { english };
+    crate::slide_language::fill(template, args)
+}
+
+/// The request for a fact's questions: as its teller would ask, or for a
+/// document's fact as a colleague would (upstream `questionsFor`).
+fn questions_for(
+    document: bool,
+    fact: &str,
+    count: usize,
+    language: Option<&str>,
+) -> String {
+    let (english, other) = if document {
+        (
+            crate::slide_prompts::DOC_QUESTIONS_PROMPT,
+            crate::slide_language::DOC_QUESTIONS_OTHER,
+        )
+    } else {
+        (
+            crate::slide_prompts::QUESTIONS_PROMPT,
+            crate::slide_language::QUESTIONS_OTHER,
+        )
+    };
+    let n = count.to_string();
+    prompted_fill(english, other, &[fact, &n, &n], language)
+}
+
+/// An answer's tokens after another head (a question under a system
+/// message, or after an exchange), keyed as before (upstream `under`).
+fn under(
+    state: &AppState,
+    head: Example,
+    body: &[u32],
+    r: &Held,
+) -> Result<Example, crate::errors::Refused> {
+    let start = head.ids.len();
+    let mut ids = head.ids;
+    ids.extend_from_slice(body);
+    let mut ex = Example {
+        ids,
+        start,
+        decide: head.decide,
+        ..Example::default()
+    };
+    ex.subject = crate::slide_subject::subject_row(state, &ex, &r.subject);
+    ex.value = crate::slide_subject::value_row(state, &ex, &r.short);
+    Ok(ex)
+}
+
+/// Whether the fact is about a particular person, place, organisation or
+/// thing rather than the speaker, as judged (upstream `aboutEntity`).
+fn about_entity(
+    state: &AppState,
+    fact: &str,
+) -> Result<bool, crate::errors::Refused> {
+    let prompt = crate::slide_prompts::ABOUT_PROMPT.replace("{s}", fact);
+    let reply = crate::slide_ask::ask_base(state, None, &prompt, 4)?;
+    let said = reply
+        .content
+        .trim_matches([' ', '\t', '\r', '\n', '"', '*']);
+    Ok(said.to_ascii_lowercase().starts_with("yes"))
+}
+
+/// Whether most of a fact's questions ask who: its answer is someone
+/// (upstream `asksWho`).
+fn asks_who(refs: &[Held]) -> bool {
+    let who = refs
+        .iter()
+        .filter(|r| r.question.to_ascii_lowercase().starts_with("who"))
+        .count();
+    2 * who > refs.len()
+}
+
+/// Earlier learned answers about the subject `fact` names, the latest
+/// `REPLAYED` of them, into `keep` (upstream `replay`).
+fn replay(
+    state: &AppState,
+    teacher: &Teacher,
+    fact: &str,
+    end: &[u32],
+    keep: &mut Vec<Example>,
+) -> Result<(), crate::errors::Refused> {
+    let mut n = 0usize;
+    let mut i = teacher.told.len();
+    while i > 0 && n < REPLAYED {
+        i -= 1;
+        let t = &teacher.told[i];
+        if find_ignore_case(fact, &t.subject).is_none() {
+            continue;
+        }
+        keep.push(example(state, None, &t.question, &t.answer, end)?);
+        n += 1;
+    }
+    if n > 0 {
+        crate::log::line(&format!(
+            "slide: {n} answers of earlier facts about its subject are replayed for it to keep"
+        ));
+    }
     Ok(())
 }
 
-/// A question kept with the answer the model gives it from the fact,
-/// unless it gives that answer away or misses it (upstream
-/// slide_lesson.zig:288 take).
-fn take(
+/// More of the fact's questions (judged as `take` judges them) and its
+/// questions asked about others, prompts only (upstream `routerData`).
+#[allow(clippy::too_many_arguments)]
+fn router_data(
     state: &AppState,
-    got: &mut Got,
+    parts: &mut Parts,
     fact: &str,
     f: usize,
-    q: &str,
-    end: &[u32],
+    refs: &[Held],
+    subjects: &[Option<String>],
+    near_questions: &[String],
+    asked_all: &str,
+    answered_all: &str,
     language: Option<&str>,
 ) -> Result<(), crate::errors::Refused> {
-    if crate::slide_words::yes_no(q) && crate::slide_words::tells(fact, "", "", q) {
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for r in refs {
+        seen.insert(r.question.clone());
+    }
+    let count = EXTRA_WORDINGS;
+    let prompt = questions_for(parts.document, fact, count, language);
+    let more = crate::slide_ask::ask_base_at(
+        state,
+        None,
+        &prompt,
+        32 * count as i64,
+        WORDING_TEMPERATURE,
+    )?;
+    let mut taken = 0usize;
+    let mut unseen: Vec<(String, String, f32)> = Vec::new();
+    let wordings = crate::slide_words::questions(&more.content, count);
+    if wordings.is_empty() {
         crate::log::line(&format!(
-            "slide: \"{q}\" asks yes or no about the fact itself, so it is dropped"
+            "slide: no more wordings came back: {}",
+            more.content
         ));
-        return Ok(());
     }
-    if !crate::slide_words::first_person(q) || !crate::slide_words::same_script(fact, q) {
-        crate::log::line(&format!(
-            "slide: \"{q}\" is not the user asking about themselves in the fact's language, so it is dropped"
-        ));
-        return Ok(());
+    for q in wordings {
+        if parts.reserved.question(state, &q)? {
+            continue;
+        }
+        if !seen.insert(q.clone()) {
+            continue;
+        }
+        let personal = !parts.document
+            && (!crate::slide_words::first_person(&q)
+                || crate::slide_whom::someone_else(fact, &q));
+        let why: Option<&str> = if personal
+            || !crate::slide_words::same_script(fact, &q)
+        {
+            Some("is not the user asking about themselves")
+        } else if crate::slide_words::gives(fact, asked_all, answered_all, &q) {
+            Some("gives the fact away")
+        } else if !crate::slide_take::judged(state, fact, &q, parts.document)? {
+            Some("is not answered by the fact")
+        } else if crate::slide_take::sibling_answers(
+            state,
+            &parts.siblings,
+            fact,
+            &q,
+            parts.document,
+        )? {
+            Some("is another fact's")
+        } else {
+            None
+        };
+        if let Some(w) = why {
+            let other = !parts.document
+                && !crate::slide_words::first_person(&q)
+                && crate::slide_words::same_script(fact, &q)
+                && !crate::slide_words::gives(fact, asked_all, answered_all, &q);
+            if other {
+                parts
+                    .unasked
+                    .push(crate::slide_ask::prompt_only(state, None, &q)?);
+            }
+            crate::log::line(&format!(
+                "slide: \"{q}\" {w}, so its router {}",
+                if other {
+                    "reads it as one it must not take"
+                } else {
+                    "does not read it"
+                }
+            ));
+            continue;
+        }
+        let word = crate::slide_subject::key_word(&parts.words, &parts.named, &q);
+        if !parts.words.is_empty()
+            && (word.is_empty()
+                || !crate::slide_subject::names(&parts.named, &parts.words, &q))
+        {
+            crate::log::line(&format!(
+                "slide: \"{q}\" does not name the fact's subject, so the lesson leaves it"
+            ));
+            continue;
+        }
+        let mut asked = crate::slide_ask::prompt_only(state, None, &q)?;
+        asked.subject = crate::slide_subject::subject_row(state, &asked, &word);
+        parts.asked.push(asked);
+        let mut score: f32 = 0.0;
+        for r in refs {
+            score += crate::slide_pick::dice(&q, &r.question);
+        }
+        unseen.push((q, word, score));
+        taken += 1;
     }
-    if got.refs.iter().any(|r| r.question == q) {
-        return Ok(());
-    }
-    let answer_prompt = prompted(
-        ANSWER_PROMPT,
-        ANSWER_OTHER,
-        &[("fact", fact), ("q", q)],
-        language,
-    );
-    let reply = ask(state, None, &answer_prompt, 48)?;
-    let Some(answer) = crate::slide_words::clean(&reply.content) else {
-        crate::log::line(&format!("slide: answer dropped for {q}: {}", reply.content));
-        return Ok(());
-    };
-    if !crate::slide_words::asks(fact, q, &answer) {
-        crate::log::line(&format!(
-            "slide: \"{q}\" brings back no word of the fact it lacks, so it is dropped"
-        ));
-        return Ok(());
-    }
-    got.pairs.push(example(state, None, q, &answer, end)?);
-    let subject = if got.refs.len() < SWAPPED {
-        subject_of(state, q)?
-    } else {
-        None
-    };
-    got.refs.push(Held {
-        question: q.to_string(),
-        answer: answer.clone(),
-        fact: f,
-        short: answer,
-        ..Held::default()
+    unseen.sort_by(|a, b| {
+        b.2.partial_cmp(&a.2)
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
-    got.subjects.push(subject);
+    let note = if parts.document {
+        crate::slide_prompts::READ_NOTE.replace("{s}", fact)
+    } else {
+        crate::slide_prompts::TOLD_NOTE.replace("{s}", fact)
+    };
+    let mut probed = 0usize;
+    for (q, word, _) in &unseen {
+        if probed == PROBE_COUNT {
+            break;
+        }
+        let short = crate::slide_take::short_answer(state, &note, q)?;
+        if !short.is_empty()
+            && crate::slide_recall_input::contains_ignore_case(q, &short)
+        {
+            continue;
+        }
+        parts.probes.push(Held {
+            question: q.clone(),
+            answer: fact.to_string(),
+            fact: f,
+            subject: word.clone(),
+            short,
+            ..Held::default()
+        });
+        probed += 1;
+    }
+    // each question again under client system messages: its neurons must
+    // act there too, and still leave the near misses
+    for sys in crate::slide_prompts::SYSTEMS {
+        for r in refs {
+            let mut asked = crate::slide_ask::prompt_only(state, Some(sys), &r.question)?;
+            asked.subject =
+                crate::slide_subject::subject_row(state, &asked, &r.subject);
+            parts.asked.push(asked);
+        }
+        for q in near_questions {
+            parts
+                .unasked
+                .push(crate::slide_ask::prompt_only(state, Some(sys), q)?);
+        }
+    }
+    // and after an unrelated exchange, as a question comes in a
+    // conversation already under way
+    for (i, before) in crate::slide_prompts::TURNS.iter().enumerate() {
+        for (k, r) in refs.iter().enumerate() {
+            if k % crate::slide_prompts::TURNS.len() == i {
+                let turn = [before[0].to_string(), before[1].to_string()];
+                let mut asked =
+                    crate::slide_ask::prompt_after(state, &turn, &r.question)?;
+                asked.subject =
+                    crate::slide_subject::subject_row(state, &asked, &r.subject);
+                parts.asked.push(asked);
+            }
+        }
+        for (k, q) in near_questions.iter().enumerate() {
+            if k % crate::slide_prompts::TURNS.len() == i {
+                let turn = [before[0].to_string(), before[1].to_string()];
+                parts
+                    .unasked
+                    .push(crate::slide_ask::prompt_after(state, &turn, q)?);
+            }
+        }
+    }
+    // Each wording carries its own replacement phrase, distinct from its
+    // neuron's key word.
+    let mut kinds_by_subject: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    let mut swaps = 0usize;
+    'outer: for (r, subject) in refs.iter().zip(subjects.iter()) {
+        if swaps == MAX_OTHERS {
+            break;
+        }
+        let kinds: Vec<String> = if let Some(s) = subject {
+            if let Some(found) = kinds_by_subject.get(s) {
+                found.clone()
+            } else {
+                let found = crate::slide_subject::kinds_list(state, s)?;
+                kinds_by_subject.insert(s.clone(), found.clone());
+                found
+            }
+        } else {
+            Vec::new()
+        };
+        let kind_refs: Vec<&str> = kinds.iter().map(String::as_str).collect();
+        for q in crate::slide_route::others(
+            &r.question,
+            subject.as_deref(),
+            &kind_refs,
+        ) {
+            if swaps == MAX_OTHERS {
+                break 'outer;
+            }
+            if seen.contains(&q)
+                || crate::slide_words::gives(fact, asked_all, answered_all, &q)
+            {
+                continue;
+            }
+            parts
+                .unasked
+                .push(crate::slide_ask::prompt_only(state, None, &q)?);
+            swaps += 1;
+        }
+    }
+    crate::log::line(&format!(
+        "slide: its router also reads {taken} more wordings of its questions and {swaps} questions about others"
+    ));
     Ok(())
 }
 
 /// One fact's part: its questions and answers (two held out), and twins
-/// about other things as the model answers them (upstream slide_lesson
-/// .zig:315 factLesson). The `kept` list returns the trained near
-/// misses in order, which the final log names.
+/// about other things as the model answers them (upstream `factLesson`).
+#[allow(clippy::too_many_arguments)]
 fn fact_lesson(
     state: &AppState,
     parts: &mut Parts,
@@ -1006,18 +1405,199 @@ fn fact_lesson(
     f: usize,
     end: &[u32],
     language: Option<&str>,
-) -> Result<(bool, Vec<String>), crate::errors::Refused> {
-    let asked_prompt = prompted(
-        QUESTIONS_PROMPT,
-        QUESTIONS_OTHER,
-        &[("fact", fact), ("n", &PROBES.to_string())],
-        language,
-    );
-    let asked = ask(state, None, &asked_prompt, 32 * PROBES as i64)?;
-    let qs = crate::slide_words::questions(&asked.content, PROBES);
-    let mut got = Got::default();
-    for q in &qs {
-        take(state, &mut got, fact, f, q, end, language)?;
+    supplied: &[String],
+) -> Result<bool, crate::errors::Refused> {
+    let asked_prompt = questions_for(parts.document, fact, PROBES, language);
+    let asked = crate::slide_ask::ask_base(state, None, &asked_prompt, 32 * PROBES as i64)?;
+    let written = crate::slide_words::questions(&asked.content, PROBES);
+    let qs = crate::slide_supplied::ahead(supplied, &written);
+    if !supplied.is_empty() {
+        crate::log::line(&format!(
+            "slide: {} questions supplied with \"{fact}\"",
+            supplied.len()
+        ));
+    }
+    let entity = about_entity(state, fact)?;
+    let mut got = crate::slide_take::Got {
+        entity,
+        siblings: parts.siblings.clone(),
+        reserved: parts.reserved.clone(),
+        ..Default::default()
+    };
+    let mut phrase = String::new();
+    if got.entity {
+        let prompt = crate::slide_prompts::FACT_SUBJECT_PROMPT.replace("{s}", fact);
+        let said = crate::slide_ask::ask_base(state, None, &prompt, 16)?;
+        phrase = said
+            .content
+            .trim_matches([' ', '\t', '\r', '\n', '"', '\'', '.', '?', '*'])
+            .to_string();
+        got.words = crate::slide_subject::fact_subject(
+            &phrase,
+            fact,
+            &written,
+            parts.document,
+        );
+        got.named = crate::slide_subject::named(&got.words, fact, &written);
+        crate::log::line(&format!(
+            "slide: its subject is \"{phrase}\": {} (a question names it by {})",
+            got.words.join(" "),
+            if got.named.is_empty() {
+                got.words.join(" or ")
+            } else {
+                got.named.join(" or ")
+            }
+        ));
+        if got.words.is_empty() {
+            got.entity = false;
+        }
+    }
+    parts.words = got.words.clone();
+    parts.named = got.named.clone();
+    crate::log::line(&format!(
+        "slide: \"{fact}\" is about {}",
+        if got.entity {
+            "someone or something in particular, so its questions key on that subject"
+        } else {
+            "the user, so its questions key on the reply"
+        }
+    ));
+    crate::slide_take::take(
+        state,
+        &mut got,
+        fact,
+        f,
+        &qs,
+        end,
+        parts.thinks,
+        parts.document,
+    )?;
+    // too few kept: ask again, sampled, up to twice; a fact reaches unseen
+    // wordings only when learned from many
+    let naming = if parts.document && got.entity && language.is_none() {
+        if got.named.is_empty() {
+            got.words.join(" ")
+        } else {
+            got.named.join(" ")
+        }
+    } else {
+        String::new()
+    };
+    let mut tries = 0usize;
+    while got.refs.len() < WANT_PROBES && tries < 2 {
+        // a different count each try also changes the prompt when the
+        // server uses --prompt-seed
+        let count = PROBES + 4 * tries;
+        // first, the questions that asked for the subject rewritten to name
+        // it: asked anew, they come back the same way
+        if tries == 0 && !naming.is_empty() && !got.unnamed.is_empty() {
+            // only those whose answer is the subject: "What is Odile's
+            // title?" named "at Quillmoor" asks the other way
+            let some = crate::slide_take::asking_subject(
+                state,
+                &got,
+                fact,
+                &got.unnamed[..got.unnamed.len().min(PROBES)],
+            )?;
+            if !some.is_empty() {
+                let mut list = String::new();
+                for (i, q) in some.iter().enumerate() {
+                    list.push_str(&format!("{}. {q}\n", i + 1));
+                }
+                let prompt = prompted_fill(
+                    crate::slide_prompts::RENAME_PROMPT,
+                    crate::slide_prompts::RENAME_PROMPT,
+                    &[fact, &naming, &naming, &list],
+                    None,
+                );
+                let renamed = crate::slide_ask::ask_base(
+                    state,
+                    None,
+                    &prompt,
+                    32 * some.len() as i64,
+                )?;
+                let more = crate::slide_words::questions(&renamed.content, some.len());
+                crate::slide_take::take(
+                    state,
+                    &mut got,
+                    fact,
+                    f,
+                    &more,
+                    end,
+                    parts.thinks,
+                    parts.document,
+                )?;
+                tries += 1;
+                continue;
+            }
+        }
+        // a document's fact asked for by name: its first list asked for the
+        // subject, or about another fact told with it
+        let ask_for = if !naming.is_empty() {
+            let n = count.to_string();
+            crate::slide_language::fill(
+                crate::slide_prompts::NAMED_QUESTIONS_PROMPT,
+                &[fact, &n, &naming, &naming, &n],
+            )
+        } else {
+            questions_for(parts.document, fact, count, language)
+        };
+        let again = crate::slide_ask::ask_base_at(
+            state,
+            None,
+            &ask_for,
+            32 * count as i64,
+            WORDING_TEMPERATURE,
+        )?;
+        let again_qs = crate::slide_words::questions(&again.content, count);
+        crate::slide_take::take(
+            state,
+            &mut got,
+            fact,
+            f,
+            &again_qs,
+            end,
+            parts.thinks,
+            parts.document,
+        )?;
+        tries += 1;
+    }
+    // "Do I like blue?" (no) and the list's own "Do I like red?" (yes)
+    // learned as the model answers knowing the fact
+    if !parts.document && language.is_none() {
+        let n = OTHER_VALUES.to_string();
+        let prompt = prompted_fill(
+            crate::slide_prompts::OTHER_VALUES_PROMPT,
+            crate::slide_prompts::OTHER_VALUES_PROMPT,
+            &[fact, &n, &n],
+            None,
+        );
+        let asked_other = crate::slide_ask::ask_base(
+            state,
+            None,
+            &prompt,
+            32 * OTHER_VALUES as i64,
+        )?;
+        let mut built = crate::slide_words::questions(&asked_other.content, OTHER_VALUES);
+        for q in &qs {
+            if crate::slide_words::yes_no(q)
+                && crate::slide_words::tells(fact, "", "", q)
+            {
+                built.push(q.clone());
+            }
+        }
+        got.unjudged = true;
+        crate::slide_take::take(
+            state,
+            &mut got,
+            fact,
+            f,
+            &built,
+            end,
+            parts.thinks,
+            parts.document,
+        )?;
+        got.unjudged = false;
     }
     // the kept questions asked again as "Do you remember...?", which the
     // model otherwise refuses
@@ -1025,213 +1605,398 @@ fn fact_lesson(
     for (i, r) in got.refs.iter().take(REMEMBER_PROBES).enumerate() {
         plain.push_str(&format!("{}. {}\n", i + 1, r.question));
     }
-    if !plain.is_empty() {
-        let again_prompt = prompted(REMEMBER_PROMPT, REMEMBER_OTHER, &[("lines", &plain)], language);
-        let again = ask(state, None, &again_prompt, 32 * REMEMBER_PROBES as i64)?;
+    if !plain.is_empty() && !parts.document {
+        let prompt = prompted_fill(
+            crate::slide_prompts::REMEMBER_PROMPT,
+            crate::slide_language::REMEMBER_OTHER,
+            &[&plain],
+            language,
+        );
+        let again = crate::slide_ask::ask_base(
+            state,
+            None,
+            &prompt,
+            32 * REMEMBER_PROBES as i64,
+        )?;
+        let mut mine = Vec::new();
         for q in crate::slide_words::questions(&again.content, REMEMBER_PROBES) {
             if crate::slide_words::first_person(&q) {
-                take(state, &mut got, fact, f, &q, end, language)?;
+                mine.push(q);
             } else {
                 crate::log::line(&format!(
                     "slide: \"{q}\" is no longer the user's question, so it is dropped"
                 ));
             }
         }
+        crate::slide_take::take(
+            state,
+            &mut got,
+            fact,
+            f,
+            &mine,
+            end,
+            parts.thinks,
+            parts.document,
+        )?;
     }
-    // all questions and answers together: a near miss gives the fact
-    // away only by an answer word no question says
-    let asked_all = got
-        .refs
+    let pairs = got.pairs.clone();
+    let refs = got.refs.clone();
+    let subjects = got.subjects.clone();
+    let thinking = got.thinking.clone();
+    // all questions and answers together: a near miss gives the fact away
+    // only by an answer word no question says
+    let asked_all = refs
         .iter()
         .map(|r| r.question.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    let answered_all = got
-        .refs
+    let answered_all = refs
         .iter()
         .map(|r| r.answer.as_str())
         .collect::<Vec<_>>()
         .join("\n");
+    let told: Vec<String> = refs.iter().map(|r| r.question.clone()).collect();
+    parts.own.extend(told.iter().cloned());
     crate::log::line(&format!(
-        "slide: {} questions kept for: {} ({})",
-        got.refs.len(),
-        fact,
-        got.refs
-            .iter()
-            .map(|r| r.question.as_str())
-            .collect::<Vec<_>>()
-            .join(" | ")
+        "slide: {} questions kept for: {fact} ({})",
+        refs.len(),
+        told.join(" | ")
     ));
     if qs.len() < MIN_PROBES {
-        crate::log::line(&format!("slide: the questions came back as: {}", asked.content));
+        crate::log::line(&format!(
+            "slide: the questions came back as: {}",
+            asked.content
+        ));
     }
-    if got.pairs.len() < MIN_PROBES {
-        return Ok((false, Vec::new()));
-    }
-    parts.all.extend(got.refs.iter().cloned());
-    // wordings the lesson never trains on, asked after each round: more
-    // sampled questions, filtered to ones not kept and in the fact's
-    // speaker's voice (upstream probes through routerData)
-    let extra_prompt = QUESTIONS_PROMPT
-        .replace("{fact}", fact)
-        .replace("{n}", "4");
-    if let Ok(reply) = crate::slide_ask::ask_base_at(state, None, &extra_prompt, 128, 0.9) {
-        for q in crate::slide_words::questions(&reply.content, 4) {
-            if got.refs.iter().any(|r| r.question == q)
-                || parts.probes.iter().any(|p| p.question == q)
-            {
-                continue;
-            }
-            if !crate::slide_words::first_person(&q)
-                || !crate::slide_words::same_script(fact, &q)
-            {
-                continue;
-            }
-            let note = crate::slide_prompts::TOLD_NOTE.replace("{s}", fact);
-            let short = crate::slide_take::short_answer(state, &note, &q).unwrap_or_default();
-            if !short.is_empty()
-                && crate::slide_recall_input::contains_ignore_case(&q, &short)
-            {
-                continue;
-            }
-            parts.probes.push(Held {
-                question: q,
-                answer: fact.to_string(),
-                fact: f,
-                short,
-                ..Held::default()
-            });
+    if pairs.len() < MIN_PROBES {
+        if got.reserved_dropped {
+            return Err(crate::errors::Refused::request(
+                crate::slide_reserved::REFUSAL,
+            ));
         }
+        return Ok(false);
     }
-    // two held out, one from the middle and the last, so every way of
-    // asking is also learned
-    let n = got.pairs.len();
-    for (i, (ex, r)) in got.pairs.iter().zip(got.refs.iter()).enumerate() {
-        if i == n / 2 || i == n - 1 {
+    parts.all.extend(refs.iter().cloned());
+    // the two most typical wordings held out, so a vague one ("Which dog do
+    // I have?") never decides recall
+    let pair = crate::slide_pick::held_pair(fact, &refs);
+    let mut thought = 0usize;
+    for (i, ((ex, think), r)) in pairs
+        .iter()
+        .zip(thinking.iter())
+        .zip(refs.iter())
+        .enumerate()
+    {
+        let held = i == pair[0] || i == pair[1];
+        if held {
             parts.held_ex.push(ex.clone());
-            parts.held.push(r.clone());
         } else {
             parts.train.push(ex.clone());
         }
+        if let Some(t) = think {
+            if held {
+                parts.think_held.push(t.clone());
+            } else {
+                parts.think_train.push(t.clone());
+            }
+            thought += 1;
+        }
+        if held {
+            parts.held.push(r.clone());
+        }
     }
-    let mut kept: Vec<String> = Vec::new();
-    // twins of each question about something else, kept as the model
-    // answers them now
+    crate::slide_context::check_in(
+        &mut parts.held,
+        &refs[pair[0]],
+        &refs[pair[1]],
+        crate::slide_context::on(state),
+    );
+    // each answer also learned under client system messages and after an
+    // unrelated exchange (ROME's prefixes)
+    for (i, (ex, r)) in pairs.iter().zip(refs.iter()).enumerate() {
+        if i == pair[0] || i == pair[1] {
+            continue;
+        }
+        let body = ex.ids[ex.start..].to_vec();
+        for sys in crate::slide_prompts::SYSTEMS {
+            let head = crate::slide_ask::prompt_only(state, Some(sys), &r.question)?;
+            parts.train.push(under(state, head, &body, r)?);
+        }
+        let before = crate::slide_prompts::TURNS[i % crate::slide_prompts::TURNS.len()];
+        let turn = [before[0].to_string(), before[1].to_string()];
+        let head = crate::slide_ask::prompt_after(state, &turn, &r.question)?;
+        parts.train.push(under(state, head, &body, r)?);
+    }
+    if parts.thinks {
+        crate::log::line(&format!(
+            "slide: {thought} of {} questions also learned with thinking on",
+            pairs.len()
+        ));
+    }
+    // near misses kept as the model answers them: twins, others of the
+    // subject's kind, more about the same subject
+    let mut nears: Vec<Near> = Vec::new();
     let mut numbered = String::new();
-    for (i, r) in got.refs.iter().take(PROBES).enumerate() {
+    for (i, r) in refs.iter().take(PROBES).enumerate() {
         numbered.push_str(&format!("{}. {}\n", i + 1, r.question));
     }
-    let twins_prompt = prompted(TWINS_PROMPT, TWINS_OTHER, &[("lines", &numbered)], language);
-    let asked_twins = ask(state, None, &twins_prompt, 64 * PROBES as i64)?;
-    for q in crate::slide_words::questions(&asked_twins.content, 2 * PROBES) {
-        if crate::slide_words::gives(fact, &asked_all, &answered_all, &q)
-            || answered(state, fact, &q)?
-        {
-            continue;
-        }
-        let Some(answer) = crate::slide_words::clean(&ask(state, None, &q, 48)?.content) else {
-            continue;
-        };
-        steady(state, parts, q.clone(), answer, end)?;
-        kept.push(q);
-    }
-    // the same question about others of its subject's kind
-    for (r, subject) in got
-        .refs
-        .iter()
-        .take(SWAPPED)
-        .zip(got.subjects.iter().take(SWAPPED))
-    {
-        let Some(subject) = subject else { continue };
-        for twin in kinds_of(state, &r.question, subject)? {
-            if crate::slide_words::gives(fact, &asked_all, &answered_all, &twin)
-                || answered(state, fact, &twin)?
-            {
-                continue;
-            }
-            let Some(answer) = crate::slide_words::clean(&ask(state, None, &twin, 48)?.content)
-            else {
-                continue;
-            };
-            steady(state, parts, twin.clone(), answer, end)?;
-            kept.push(twin);
-        }
-    }
-    // other questions about the same person or thing, which this fact
-    // must leave as they are
-    let besides_prompt = prompted(
-        BESIDES_PROMPT,
-        BESIDES_OTHER,
-        &[("fact", fact), ("n", &BESIDES.to_string())],
+    let twins_prompt = prompted_fill(
+        crate::slide_prompts::TWINS_PROMPT,
+        crate::slide_language::TWINS_OTHER,
+        &[&numbered],
         language,
     );
-    let asked_besides = ask(state, None, &besides_prompt, 32 * BESIDES as i64)?;
-    for q in crate::slide_words::questions(&asked_besides.content, BESIDES) {
-        if !crate::slide_words::first_person(&q)
+    let asked_twins = crate::slide_ask::ask_base(
+        state,
+        None,
+        &twins_prompt,
+        64 * PROBES as i64,
+    )?;
+    for q in crate::slide_words::questions(&asked_twins.content, 2 * PROBES) {
+        if !crate::slide_words::gives(fact, &asked_all, &answered_all, &q) {
+            nears.push(Near {
+                q,
+                judge: true,
+                siblings: false,
+                train: false,
+            });
+        }
+    }
+    for (r, subject) in refs
+        .iter()
+        .take(SWAPPED)
+        .zip(subjects.iter().take(SWAPPED))
+    {
+        let Some(subject) = subject else {
+            continue;
+        };
+        for twin in crate::slide_subject::kinds_of(state, &r.question, subject)? {
+            if !crate::slide_words::gives(fact, &asked_all, &answered_all, &twin) {
+                nears.push(Near {
+                    q: twin,
+                    judge: true,
+                    siblings: false,
+                    train: false,
+                });
+            }
+        }
+    }
+    let others_about = if got.entity { 2 * BESIDES } else { BESIDES };
+    let n_besides = others_about.to_string();
+    let besides_prompt = prompted_fill(
+        crate::slide_prompts::BESIDES_PROMPT,
+        crate::slide_language::BESIDES_OTHER,
+        &[fact, &n_besides],
+        language,
+    );
+    let asked_besides = crate::slide_ask::ask_base(
+        state,
+        None,
+        &besides_prompt,
+        32 * others_about as i64,
+    )?;
+    for q in crate::slide_words::questions(&asked_besides.content, others_about) {
+        if (!parts.document && !crate::slide_words::first_person(&q))
             || crate::slide_words::gives(fact, &asked_all, &answered_all, &q)
-            || answered(state, fact, &q)?
         {
             continue;
         }
-        let Some(answer) = crate::slide_words::clean(&ask(state, None, &q, 48)?.content) else {
-            continue;
-        };
-        steady(state, parts, q.clone(), answer, end)?;
-        kept.push(q);
+        nears.push(Near {
+            q,
+            judge: true,
+            siblings: true,
+            train: false,
+        });
     }
-    // each question asked of the model itself instead, which no fact the
-    // user tells answers
-    for r in &got.refs {
-        let Some(own) = crate::slide_words::addressed(&r.question) else {
-            continue;
-        };
-        let Some(answer) = crate::slide_words::clean(&ask(state, None, &own, 48)?.content) else {
-            continue;
-        };
-        steady(state, parts, own.clone(), answer, end)?;
-        kept.push(own);
-    }
-    // each question about someone the user knows instead, which a fact
-    // about the user leaves unanswered
-    for (i, r) in got.refs.iter().enumerate() {
-        for j in [i, i + 1] {
-            let Some(other) = crate::slide_words::about(&r.question, OTHERS[j % OTHERS.len()])
-            else {
-                continue;
-            };
-            if crate::slide_words::gives(fact, &asked_all, &answered_all, &other) {
-                continue;
+    // the same kind of answer about the subject's other things stays as
+    // answered now: sick leave is not annual leave
+    if got.entity && parts.document && language.is_none() {
+        let n = NEIGHBOURS.to_string();
+        let prompt = crate::slide_prompts::NEIGHBOURS_PROMPT
+            .replace("{s}", fact)
+            .replace("{d}", &n);
+        let asked_near =
+            crate::slide_ask::ask_base(state, None, &prompt, 32 * NEIGHBOURS as i64)?;
+        for q in crate::slide_words::questions(&asked_near.content, NEIGHBOURS) {
+            if !crate::slide_words::gives(fact, &asked_all, &answered_all, &q) {
+                nears.push(Near {
+                    q,
+                    judge: true,
+                    siblings: true,
+                    train: false,
+                });
             }
-            let Some(answer) = crate::slide_words::clean(&ask(state, None, &other, 48)?.content)
-            else {
-                continue;
-            };
-            steady(state, parts, other.clone(), answer, end)?;
-            kept.push(other);
         }
     }
+    // what else is asked of a document's subject stays as the model answers
+    // it: the fact makes it no better known
+    if got.entity && parts.document && language.is_none() && !phrase.is_empty() {
+        for t in crate::slide_prompts::ESSENCE {
+            let q = t.replace("{s}", &phrase);
+            if !crate::slide_words::gives(fact, &asked_all, &answered_all, &q) {
+                nears.push(Near {
+                    q,
+                    judge: true,
+                    siblings: true,
+                    train: false,
+                });
+            }
+        }
+        // a fact naming someone keeps the subject's other roles as answered
+        // now: its founder must not become its marketer
+        if asks_who(&refs) {
+            for t in crate::slide_prompts::ROLES {
+                let q = t.replace("{s}", &phrase);
+                if !crate::slide_words::gives(fact, &asked_all, &answered_all, &q) {
+                    nears.push(Near {
+                        q,
+                        judge: true,
+                        siblings: true,
+                        train: false,
+                    });
+                }
+            }
+        }
+        // free writing about it stays as the model writes it now: a poem
+        // about a learned subject once counted down from 64
+        for t in crate::slide_prompts::WRITING {
+            nears.push(Near {
+                q: t.replace("{s}", &phrase),
+                judge: false,
+                siblings: false,
+                train: true,
+            });
+        }
+    }
+    for r in &refs {
+        if let Some(own) = crate::slide_words::addressed(&r.question) {
+            nears.push(Near {
+                q: own,
+                judge: false,
+                siblings: false,
+                train: false,
+            });
+        }
+    }
+    if !got.entity {
+        for (i, r) in refs.iter().enumerate() {
+            for j in [i, i + 1] {
+                let Some(other) = crate::slide_words::about(
+                    &r.question,
+                    OTHERS[j % OTHERS.len()],
+                ) else {
+                    continue;
+                };
+                if !crate::slide_words::gives(fact, &asked_all, &answered_all, &other) {
+                    nears.push(Near {
+                        q: other,
+                        judge: false,
+                        siblings: false,
+                        train: false,
+                    });
+                }
+            }
+        }
+    }
+    let kept = keep_near(state, parts, fact, &nears, end)?;
     crate::log::line(&format!(
         "slide: near misses kept steady: {}",
         kept.join(" | ")
     ));
-    Ok((true, kept))
+    for (r, subject) in refs.iter().zip(subjects.iter()) {
+        if let Some(s) = subject {
+            if r.subject != *s {
+                crate::log::line(&format!(
+                    "slide: \"{}\": neuron key \"{}\", neighbour subject \"{s}\"",
+                    r.question, r.subject
+                ));
+            }
+        }
+    }
+    router_data(
+        state,
+        parts,
+        fact,
+        f,
+        &refs,
+        &subjects,
+        &kept,
+        &asked_all,
+        &answered_all,
+        language,
+    )?;
+    crate::slide_context::learn(
+        state,
+        crate::slide_context::Lists {
+            train: &mut parts.train,
+            asked: &mut parts.asked,
+            unasked: &mut parts.unasked,
+        },
+        &refs,
+        &pairs,
+        pair,
+        &kept,
+    )?;
+    Ok(true)
 }
 
-/// One lesson for all the facts `told` (kept`[f]`: fact f brought back
-/// enough clean answers to be in it), or None (upstream slide_lesson
-/// .zig:215 lesson).
+/// One lesson for the facts `told` (kept[f]: fact f had enough clean
+/// answers), or None; `siblings`: all facts told (upstream `lesson`).
+#[allow(clippy::too_many_arguments)]
 pub fn lesson(
     state: &AppState,
     teacher: &mut Teacher,
     told: &[String],
     kept: &mut [bool],
+    document: bool,
+    siblings: &[String],
+    supplied: &[String],
+) -> Result<Option<Plan>, crate::errors::Refused> {
+    with_recall(
+        state,
+        teacher,
+        told,
+        kept,
+        document,
+        siblings,
+        supplied,
+        crate::slide_reserved::Reserved::default(),
+    )
+}
+
+/// A request's held-out recall prompts are reserved before any examples are
+/// written (upstream `withRecall`).
+#[allow(clippy::too_many_arguments)]
+pub fn with_recall(
+    state: &AppState,
+    teacher: &mut Teacher,
+    told: &[String],
+    kept: &mut [bool],
+    document: bool,
+    siblings: &[String],
+    supplied: &[String],
+    reserved: crate::slide_reserved::Reserved,
 ) -> Result<Option<Plan>, crate::errors::Refused> {
     let end = turn_end(state, teacher)?;
-    let mut parts = Parts::default();
+    let mut parts = Parts {
+        reserved,
+        thinks: crate::slide_teacher::thinks(state, teacher)?,
+        document,
+        siblings: siblings.to_vec(),
+        ..Parts::default()
+    };
     let mut count = 0u32;
     let language = language_of(state, &told[0])?;
     for (f, (fact, k)) in told.iter().zip(kept.iter_mut()).enumerate() {
-        let (in_it, _) = fact_lesson(state, &mut parts, fact, f, &end, language.as_deref())?;
+        let in_it = fact_lesson(
+            state,
+            &mut parts,
+            fact,
+            f,
+            &end,
+            language.as_deref(),
+            supplied,
+        )?;
         *k = in_it;
         count += u32::from(*k);
     }
@@ -1242,46 +2007,127 @@ pub fn lesson(
     // prompts of every kind, as the model answers them
     let mut keep: Vec<Example> = Vec::new();
     let mut checks: Vec<Check> = Vec::new();
-    let mut stale = crate::slide_teacher::Stale::default();
-    teacher.lessons += 1;
-    for (i, q) in PERSONAL_PROMPTS.iter().enumerate() {
-        if answered_by_any(state, told, kept, q)? {
+    let nth = teacher.nth();
+    let mut free: Vec<String> = Vec::new();
+    for (i, q) in crate::slide_prompts::PERSONAL_PROMPTS.iter().enumerate() {
+        if crate::slide_take::answered_by_any(
+            state,
+            told,
+            kept,
+            &parts.own,
+            q,
+            document,
+        )? {
+            continue;
+        }
+        free.push((*q).to_string());
+        let reply = ask(state, None, q, CHECK_TOKENS)?;
+        if held_back(nth, i) {
+            checks.push(Check {
+                question: (*q).to_string(),
+                before: reply.content.clone(),
+                ..Check::default()
+            });
+            continue;
+        }
+        keep.push(example(
+            state,
+            None,
+            q,
+            &reply.content,
+            &ending(&reply, &end),
+        )?);
+        if parts.thinks {
+            if let Some(ex) = crate::slide_think::thinking_steady(state, q)? {
+                parts.think_keep.push(ex);
+            }
+        }
+    }
+    for q in crate::slide_untold::CHECKED {
+        if crate::slide_take::answered_by_any(
+            state,
+            told,
+            kept,
+            &parts.own,
+            q,
+            document,
+        )? {
             continue;
         }
         let reply = ask(state, None, q, CHECK_TOKENS)?;
-        if held_back(teacher.lessons, i) {
-            checks.push(Check {
-                question: q.to_string(),
-                before: reply.content,
-                ..Check::default()
-            });
-        } else {
-            keep.push(example(state, None, q, &reply.content, &ending(&reply, &end))?);
-        }
+        checks.push(Check {
+            question: (*q).to_string(),
+            before: reply.content,
+            invents: true,
+            ..Check::default()
+        });
     }
-    for (i, (ex, q)) in keep_examples(state, teacher, &end)?
-        .iter()
-        .zip(KEEP_PROMPTS.iter())
-        .enumerate()
-    {
-        if !crate::slide_words::to_model(q) && answered_by_any(state, told, kept, q)? {
-            stale.keep.push(i);
+    for q in crate::slide_untold::KEPT {
+        if crate::slide_take::answered_by_any(
+            state,
+            told,
+            kept,
+            &parts.own,
+            q,
+            document,
+        )? {
             continue;
         }
-        keep.push(ex.clone());
+        let reply = ask(state, None, q, CHECK_TOKENS)?;
+        keep.push(example(
+            state,
+            None,
+            q,
+            &reply.content,
+            &ending(&reply, &end),
+        )?);
     }
-    // the personal bank as first answered, some held back to check,
-    // except what a fact answers (upstream lesson's bankAnswers loop)
-    let nth = teacher.nth();
-    for (i, b) in crate::slide_teacher::bank_answers(state, teacher, &end)?
-        .iter()
-        .enumerate()
-    {
-        if answered_by_any(state, told, kept, &b.question)? {
-            stale.bank.push(i);
+    let kept_answers =
+        crate::slide_teacher::keep_examples(state, teacher, &end, parts.thinks)?;
+    let mut stale_keep: Vec<usize> = Vec::new();
+    let mut stale_bank: Vec<usize> = Vec::new();
+    for (i, q) in crate::slide_prompts::KEEP_PROMPTS.iter().enumerate() {
+        if !crate::slide_words::to_model(q)
+            && crate::slide_take::answered_by_any(
+                state,
+                told,
+                kept,
+                &parts.own,
+                q,
+                document,
+            )?
+        {
+            stale_keep.push(i);
             continue;
         }
-        if (i + nth) % 6 == 0 {
+        keep.push(kept_answers[i].clone());
+        if kept_answers.len() > crate::slide_prompts::KEEP_PROMPTS.len() {
+            parts.think_keep.push(
+                kept_answers[crate::slide_prompts::KEEP_PROMPTS.len() + i].clone(),
+            );
+        }
+    }
+    // a document's earlier facts about this subject keep their answers: a
+    // later fact must not overwrite them
+    if document {
+        replay(state, teacher, &told[0], &end, &mut keep)?;
+    }
+    // the personal bank: kept as first answered, some held back to check,
+    // except what a fact answers
+    let bank = crate::slide_teacher::bank_answers(state, teacher, &end)?;
+    for (i, b) in bank.iter().enumerate() {
+        if crate::slide_take::answered_by_any(
+            state,
+            told,
+            kept,
+            &parts.own,
+            &b.question,
+            document,
+        )? {
+            stale_bank.push(i);
+            continue;
+        }
+        if (i + nth) % BANK_CHECKS == 0 {
             checks.push(Check {
                 question: b.question.clone(),
                 before: b.before.clone(),
@@ -1293,26 +2139,51 @@ pub fn lesson(
     }
     // a fact in another language: its own language's prompts held and
     // checked as the English ones are
-    if let Some(l) = match &language {
-        Some(name) => local(state, teacher, name, &end)?,
-        None => None,
-    } {
-        for (i, q) in l.personal.iter().enumerate() {
-            if answered_by_any(state, told, kept, q)? {
-                continue;
+    if let Some(name) = &language {
+        if let Some(l) = crate::slide_teacher::local(state, teacher, name, &end)? {
+            for (i, q) in l.personal.iter().enumerate() {
+                if crate::slide_take::answered_by_any(
+                    state,
+                    told,
+                    kept,
+                    &parts.own,
+                    q,
+                    document,
+                )? {
+                    continue;
+                }
+                let reply = ask(state, None, q, CHECK_TOKENS)?;
+                if held_back(nth, i) {
+                    checks.push(Check {
+                        question: q.clone(),
+                        before: reply.content.clone(),
+                        ..Check::default()
+                    });
+                } else {
+                    keep.push(example(
+                        state,
+                        None,
+                        q,
+                        &reply.content,
+                        &ending(&reply, &end),
+                    )?);
+                }
             }
-            let reply = ask(state, None, q, CHECK_TOKENS)?;
-            if held_back(teacher.lessons, i) {
-                checks.push(Check {
-                    question: q.clone(),
-                    before: reply.content,
-                    ..Check::default()
-                });
-            } else {
-                keep.push(example(state, None, q, &reply.content, &ending(&reply, &end))?);
-            }
+            keep.extend(l.keep);
         }
-        keep.extend(l.keep);
+    }
+    for (i, q) in crate::slide_prompts::ROUTE_PROMPTS.iter().enumerate() {
+        parts
+            .unasked
+            .push(crate::slide_ask::prompt_only(state, None, q)?);
+        parts.unasked.push(crate::slide_ask::prompt_only(
+            state,
+            Some(crate::slide_prompts::SYSTEMS[i % crate::slide_prompts::SYSTEMS.len()]),
+            q,
+        )?);
+    }
+    if !document {
+        crate::slide_context::unanswered(state, &mut parts.unasked, &free)?;
     }
     // the near misses set aside, never trained on, check that the fact
     // stays put
@@ -1323,11 +2194,28 @@ pub fn lesson(
         parts.aside.len()
     ));
     let steps = MAX_ROUND_STEPS.min(ROUND_STEPS * count);
+    // a few checks' thinking replies now, which the last check after the
+    // lesson compares like with like
+    if parts.thinks {
+        let some = checks.len().min(crate::slide_think::THINK_LEAKS);
+        let asking: Vec<crate::slide_side::Asking> = checks[..some]
+            .iter()
+            .map(|c| crate::slide_side::Asking {
+                question: c.question.clone(),
+                thinking: true,
+                ..crate::slide_side::Asking::default()
+            })
+            .collect();
+        let replies = crate::slide_side::ask_all(state, &asking)?;
+        for (c, reply) in checks[..some].iter_mut().zip(replies.iter()) {
+            c.thinking = reply.content.clone();
+        }
+    }
     let request = OwnedRequest {
         train: parts.train.clone(),
         held: parts.held_ex.clone(),
         near: parts.twins.clone(),
-        keep,
+        keep: keep.clone(),
         undo: false,
         steps,
         more: false,
@@ -1335,9 +2223,32 @@ pub fn lesson(
         save: false,
         ..OwnedRequest::default()
     };
-    let mut full = request.clone();
-    full.asked = parts.asked.clone();
-    full.unasked = parts.unasked.clone();
+    let mut full = OwnedRequest {
+        train: parts.train.clone(),
+        think: parts.think_train.clone(),
+        held: parts
+            .held_ex
+            .iter()
+            .chain(parts.think_held.iter())
+            .cloned()
+            .collect(),
+        near: parts
+            .twins
+            .iter()
+            .chain(parts.think_twins.iter())
+            .cloned()
+            .collect(),
+        keep: keep
+            .iter()
+            .chain(parts.think_keep.iter())
+            .cloned()
+            .collect(),
+        asked: parts.asked.clone(),
+        unasked: parts.unasked.clone(),
+        steps,
+        ..OwnedRequest::default()
+    };
+    full = parts.reserved.clean(&full);
     Ok(Some(Plan {
         request,
         full,
@@ -1348,9 +2259,12 @@ pub fn lesson(
         probes: parts.probes.clone(),
         checks,
         pool: parts.near.clone(),
-        thinks: false,
-        document: false,
-        stale,
+        thinks: parts.thinks,
+        document,
+        stale: crate::slide_teacher::Stale {
+            keep: stale_keep,
+            bank: stale_bank,
+        },
     }))
 }
 
@@ -1433,9 +2347,19 @@ mod tests {
         assert!(FACTS_PROMPT.contains("worth remembering later"));
         assert_eq!(STEADY_PROMPT, "Tell me something interesting about the ocean.");
         assert!(TRANSLATE_PROMPT.starts_with("Translate each numbered line below into {language},"));
-        assert_eq!(PROBES, 8);
+        assert_eq!(PROBES, 12);
+        assert_eq!(EXTRA_WORDINGS, 12);
+        assert_eq!(PROBE_COUNT, 4);
+        assert_eq!(WORDING_TEMPERATURE, 0.9);
+        assert_eq!(MAX_OTHERS, 96);
         assert_eq!(BESIDES, 6);
+        assert_eq!(OTHER_VALUES, 4);
+        assert_eq!(NEIGHBOURS, 4);
+        assert_eq!(THINK_TWINS, 12);
         assert_eq!(REMEMBER_PROBES, 4);
+        assert_eq!(WANT_PROBES, 12);
+        assert_eq!(REPLAYED, 24);
+        assert_eq!(BANK_CHECKS, 6);
         assert_eq!(CHUNK_CHARS, 6000);
         assert_eq!(MIN_PROBES, 3);
         assert_eq!(SWAPPED, 2);
@@ -1444,16 +2368,56 @@ mod tests {
         assert_eq!(MINING_STEPS, 40);
         assert_eq!(MINED_WEIGHT, 3);
         assert_eq!(MAX_ROUND_STEPS, 400);
-        assert_eq!(ROUNDS, 4);
+        assert_eq!(ROUNDS, 6);
+        assert_eq!(MIN_ROUNDS, 1);
+        assert_eq!(REROUTES, 3);
         assert_eq!(KEEP_PROMPTS.len(), 40);
         assert_eq!(PERSONAL_PROMPTS.len(), 8);
         assert_eq!(OTHERS, ["sister", "brother", "mother", "friend"]);
+    }
+
+    /// Port-added: the new lesson writer's positional prompt fills match
+    /// the upstream wordings and repeat their counts in the right slots.
+    #[test]
+    fn new_writer_prompts_fill_repeated_slots_and_choose_the_language() {
+        let q = questions_for(false, "I like blue.", 12, None);
+        assert!(q.starts_with("Here is something you know: \"I like blue.\""));
+        assert!(q.contains("Write 12 different short questions"));
+        assert!(q.ends_with("Number them 1 to 12, one per line, nothing else."));
+        let doc = questions_for(true, "Acme opened in 2010.", 12, None);
+        assert!(doc.starts_with("Here is something from a document you were given:"));
+        let other = questions_for(true, "Acme opened in 2010.", 8, Some("French"));
+        assert!(other.contains("in the language it is written in"));
+        assert!(other.contains("Write 8 different"));
+        let n = "4";
+        let rename = prompted_fill(
+            crate::slide_prompts::RENAME_PROMPT,
+            crate::slide_prompts::RENAME_PROMPT,
+            &["Acme was founded.", "Acme", "Acme", "1. What company was founded?\n"],
+            None,
+        );
+        assert!(rename.contains("\"Acme was founded.\""));
+        assert!(rename.contains("about Acme and say \"Acme\""));
+        assert!(rename.ends_with("1. What company was founded?\n"));
+        let named = crate::slide_language::fill(
+            crate::slide_prompts::NAMED_QUESTIONS_PROMPT,
+            &["Jo Smith founded Acme.", "12", "Jo Smith", "Jo Smith", "12"],
+        );
+        assert!(named.contains("Write 12 different short questions about Jo Smith"));
+        assert!(named.contains("Every question must contain the words \"Jo Smith\""));
+        assert!(named.ends_with("Number them 1 to 12, one per line, nothing else."));
+        let _ = n;
     }
 
     #[test]
     fn parts_and_request_defaults_mirror_the_lesson_shape() {
         let parts = Parts::default();
         assert!(parts.train.is_empty() && parts.held_ex.is_empty() && parts.near.is_empty());
+        assert!(parts.think_train.is_empty() && parts.think_held.is_empty());
+        assert!(parts.think_twins.is_empty() && parts.think_keep.is_empty());
+        assert!(parts.words.is_empty() && parts.named.is_empty());
+        assert!(parts.siblings.is_empty() && parts.own.is_empty());
+        assert!(!parts.thinks && !parts.document);
         let req = OwnedRequest::default();
         assert!(!req.undo && !req.more && !req.commit && !req.save);
         assert_eq!(req.steps, 0);
