@@ -4,9 +4,9 @@
 //! Port of `zig/src/core/lanes/engine.zig`. Stream pointers follow the crate's
 //! invariants (lib.rs); the arena's contract is on `Engine::arena`.
 
-use crate::backend::{Backend, Clock, DraftRequest, Feed, Verified, Window};
+use crate::backend::{Backend, Clock, DraftRequest, Feed, Verified};
 use crate::config::Config;
-use crate::depth::{self, Rule};
+use crate::depth::Rule;
 use crate::events::{f, Log, Value};
 use crate::fill;
 use crate::lone_costs;
@@ -19,12 +19,12 @@ use bumpalo::Bump;
 use tensorfold_engine::LogprobRow;
 
 /// Upstream: `engine.zig:23-25` — the round's outcome records.
-struct Outcome {
+pub(crate) struct Outcome {
     #[allow(dead_code)]
-    got: &'static [u32],
-    path: &'static [u32],
-    cut: Option<usize>,
-    follow: &'static [u32],
+    pub(crate) got: &'static [u32],
+    pub(crate) path: &'static [u32],
+    pub(crate) cut: Option<usize>,
+    pub(crate) follow: &'static [u32],
 }
 
 #[derive(Clone, Copy)]
@@ -36,6 +36,14 @@ struct Result_ {
 pub(crate) struct Unread {
     pub(crate) event: usize,
     pub(crate) handle: u64,
+}
+
+/// How a stream's first drafts are sized: the depth rule, or the head's whole
+/// reach under node probabilities. Upstream: `open.zig:33  pub const Reach`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenReach {
+    Rule,
+    Head,
 }
 
 /// Upstream: `engine.zig:27  pub const Engine`.
@@ -53,6 +61,11 @@ pub struct Engine<'a> {
     pub grammar_round: tensorfold_engine::grammar_time::Round,
     /// A lone draft deferred to the next host step (`late_draft.zig State`).
     pub late: crate::late_draft::State,
+    /// `TF_SHARED_PRICE_LOG`, read at the first priced shared round
+    /// (`price_log.zig`).
+    pub price_log: Option<bool>,
+    /// Preemption queue and counters (`preempt.zig State`).
+    pub preempt: crate::preempt::State,
     pub rule: Rule,
     /// Admitted streams in admission order (Python `_live`).
     pub live: Vec<*mut Stream<'a>>,
@@ -97,6 +110,12 @@ impl<'a> Engine<'a> {
             cfg.batch_rows,
         );
         rule.confidence_floor = cfg.draft_confidence;
+        rule.copy_guard = cfg.copy_guard;
+        rule.shared_cap = cfg.shared_mtp_cap;
+        rule.granted_depth = cfg.granted_depth;
+        rule.batched_heads = cfg.draft_streams;
+        rule.plain_streams = cfg.plain_streams;
+        rule.draft_step_ms = cfg.draft_step_ms;
         Engine {
             cfg,
             backend,
@@ -106,6 +125,8 @@ impl<'a> Engine<'a> {
             grammar_workers: crate::grammar_parallel::State::default(),
             grammar_round: tensorfold_engine::grammar_time::Round::default(),
             late: crate::late_draft::State::default(),
+            price_log: None,
+            preempt: crate::preempt::State::default(),
             rule,
             live: Vec::new(),
             drafted: 0,
@@ -133,7 +154,7 @@ impl<'a> Engine<'a> {
 
     /// Upstream: `_ = e.arena.reset(.retain_capacity)` — the round's temporaries
     /// die with the round.
-    fn reset_arena(&mut self) {
+    pub(crate) fn reset_arena(&mut self) {
         self.arena.reset();
     }
 
@@ -175,7 +196,7 @@ impl<'a> Engine<'a> {
     /// its release (the crate's invariants, lib.rs).
     pub unsafe fn add_stream(&mut self, s: *mut Stream<'a>) -> Result<(), Error> {
         // Safety: the stream pointer, under the crate invariants.
-        unsafe { self.add_stream_with(s, &mut |_, _, _| {}) }
+        unsafe { self.add_stream_noted(s, None, &mut |_, _, _| {}, None) }
     }
 
     /// [`Engine::add_stream`] reporting each stepped prompt chunk's
@@ -188,6 +209,33 @@ impl<'a> Engine<'a> {
         &mut self,
         s: *mut Stream<'a>,
         progress: &mut dyn FnMut(u32, u32, u32),
+    ) -> Result<(), Error> {
+        unsafe { self.add_stream_noted(s, None, progress, None) }
+    }
+
+    /// [`Engine::add_stream`] with the handoff hook called after the first
+    /// token commits and before initial drafts are prepared. Upstream:
+    /// `open.addCommitted` (open.zig:19).
+    ///
+    /// # Safety
+    ///
+    /// As [`Engine::add_stream`].
+    pub unsafe fn add_stream_committed(
+        &mut self,
+        s: *mut Stream<'a>,
+        hook: &mut dyn FnMut(),
+    ) -> Result<(), Error> {
+        unsafe { self.add_stream_noted(s, Some(hook), &mut |_, _, _| {}, None) }
+    }
+
+    /// `add_stream_committed` with a completion flag set once the prompt pass
+    /// completes, before the first token can fail. Upstream: `open.addNoted`.
+    unsafe fn add_stream_noted(
+        &mut self,
+        s: *mut Stream<'a>,
+        hook: Option<&mut dyn FnMut()>,
+        progress: &mut dyn FnMut(u32, u32, u32),
+        done: Option<&mut bool>,
     ) -> Result<(), Error> {
         self.reset_arena();
         // Safety: the stream pointer, under the crate invariants.
@@ -203,12 +251,12 @@ impl<'a> Engine<'a> {
             match self.backend.prefill_step(s, 0) {
                 Ok(Some(true)) => {
                     stepped = true;
-                    let done = stream
+                    let done_rows = stream
                         .fill_at
                         .load(std::sync::atomic::Ordering::Relaxed)
                         .max(stream.cached)
                         .min(stream.prompt_len as u32);
-                    progress(done, stream.prompt_len as u32, stream.cached);
+                    progress(done_rows, stream.prompt_len as u32, stream.cached);
                 }
                 Ok(Some(false)) => {
                     stepped = true;
@@ -234,8 +282,104 @@ impl<'a> Engine<'a> {
                 Err(e) => return Err(e),
             }
         }
+        if let Some(d) = done {
+            *d = true;
+        }
         // Safety: the stream pointer, under the crate invariants.
-        unsafe { self.open_after_prefill(s) }
+        unsafe { self.open_after_prefill_with(s, OpenReach::Rule, hook) }
+    }
+
+    /// Whether the backend prefills several prompts in one pass
+    /// (`add_streams` batches them). Upstream: `engine.zig:109  batchesPrompts`.
+    pub fn batches_prompts(&self) -> bool {
+        self.backend.has_prefill_many()
+    }
+
+    /// Whether `s` may join a batched prompt pass beside chunked fills: short,
+    /// text only, nothing kept to resume from. Upstream: `open.zig:57  batchable`.
+    ///
+    /// # Safety
+    ///
+    /// `s` is a live stream.
+    pub unsafe fn batchable(&self, s: *const Stream<'_>) -> bool {
+        let n = self.backend.many_rows();
+        // Safety: the caller's live stream.
+        let x = unsafe { &*s };
+        n > 0
+            && x.prompt_len <= n as usize
+            && x.reuse.saved.is_null()
+    }
+
+    /// Streams a backend prefills in one pass at most. Upstream: `open.zig:36
+    /// pub const max_together`.
+    pub const MAX_TOGETHER: usize = 16;
+
+    /// `add_stream` for several streams, in one pass when the backend takes
+    /// them; `errs[i]`: its error; `done[i]`: its prompt ran.
+    /// Upstream: `open.zig:40  pub fn addStreams`.
+    ///
+    /// # Safety
+    ///
+    /// Every `s` per the crate invariants; on `Ok(())` each error is in `errs`,
+    /// never returned.
+    pub unsafe fn add_streams(
+        &mut self,
+        ss: &[*mut Stream<'a>],
+        errs: &mut [Option<Error>],
+        done: &mut [bool],
+    ) {
+        for x in errs.iter_mut() {
+            *x = None;
+        }
+        for d in done.iter_mut() {
+            *d = false;
+        }
+        if !self.backend.has_prefill_many()
+            || ss.len() < 2
+            || ss.len() > Engine::MAX_TOGETHER
+        {
+            return unsafe { self.add_each(ss, errs, done) };
+        }
+        self.reset_arena();
+        for &s in ss {
+            // Safety: the stream pointer.
+            let id = unsafe { (*s).id };
+            let _ = crate::trail::event(
+                self,
+                &[f("ev", Value::Str("add")), f("stream", Value::Str(id))],
+            );
+        }
+        // one stream's refusal is its own: each goes alone
+        let together = self.backend.prefill_many(ss).unwrap_or_default();
+        if !together {
+            return unsafe { self.add_each(ss, errs, done) };
+        }
+        for d in done.iter_mut() {
+            *d = true;
+        }
+        for (i, &s) in ss.iter().enumerate() {
+            // Safety: the stream pointer.
+            if let Err(err) = unsafe { self.open_after_prefill_with(s, OpenReach::Rule, None) } {
+                errs[i] = Some(err);
+            }
+        }
+    }
+
+    unsafe fn add_each(
+        &mut self,
+        ss: &[*mut Stream<'a>],
+        errs: &mut [Option<Error>],
+        done: &mut [bool],
+    ) {
+        for (i, &s) in ss.iter().enumerate() {
+            let mut d = false;
+            if let Err(err) = unsafe {
+                self.add_stream_noted(s, None, &mut |_, _, _| {}, Some(&mut d))
+            } {
+                errs[i] = Some(err);
+            }
+            done[i] = d;
+        }
     }
 
     /// One chunk of a stream's prompt pass (`first`: its opening); false while
@@ -252,7 +396,7 @@ impl<'a> Engine<'a> {
         max_rows: u32,
     ) -> Result<bool, Error> {
         // Safety: the stream pointer, under the crate invariants.
-        unsafe { self.fill_stream_committed(s, first, max_rows) }
+        unsafe { self.fill_stream_committed_with(s, first, None, max_rows) }
     }
 
     /// [`Engine::fill_stream`] with `max_rows` (0: the engine's own cut).
@@ -264,6 +408,21 @@ impl<'a> Engine<'a> {
         &mut self,
         s: *mut Stream<'a>,
         first: bool,
+        max_rows: u32,
+    ) -> Result<bool, Error> {
+        unsafe { self.fill_stream_committed_with(s, first, None, max_rows) }
+    }
+
+    /// `fill_stream_committed` with the admission handoff hook.
+    ///
+    /// # Safety
+    ///
+    /// As [`Engine::add_stream`].
+    pub unsafe fn fill_stream_committed_with(
+        &mut self,
+        s: *mut Stream<'a>,
+        first: bool,
+        hook: Option<&mut dyn FnMut()>,
         max_rows: u32,
     ) -> Result<bool, Error> {
         self.reset_arena();
@@ -295,8 +454,52 @@ impl<'a> Engine<'a> {
             Err(e) => return Err(e),
         }
         // Safety: the stream pointer, under the crate invariants.
-        unsafe { self.open_after_prefill(s)? };
+        unsafe { self.open_after_prefill_with(s, OpenReach::Rule, hook)? };
         Ok(true)
+    }
+
+    /// The first token's draw: among the grammar's allowed tokens when the
+    /// stream has one that constrains it. Upstream: `engine.zig  drawFirst`.
+    pub(crate) unsafe fn draw_first(
+        &mut self,
+        s: *mut Stream<'a>,
+        position: u64,
+    ) -> Result<u64, Error> {
+        // Safety: the stream pointer.
+        let grammar = unsafe { (*s).grammar };
+        let Some(g) = grammar else {
+            return self.backend.first(s, position);
+        };
+        // Safety: the constraint belongs to the stream and is live.
+        let mask = unsafe { &mut *g }.next()?;
+        let Some(bits) = mask else {
+            return self.backend.first(s, position);
+        };
+        self.backend.first_masked(s, position, &bits)
+    }
+
+    /// The first drafts' depth for `reach`. Upstream: `open.zig:142
+    /// pub fn firstDepth`.
+    pub(crate) fn first_depth(
+        &mut self,
+        s: *mut Stream<'a>,
+        reach: OpenReach,
+    ) -> Result<u32, Error> {
+        // Safety: the stream pointer.
+        let mut who = unsafe { windows::who(s) };
+        who.draft_room -= 1; // the first token takes one of the room
+        let probe = windows::probe(self);
+        let d = if reach == OpenReach::Head && self.cfg.node_probabilities {
+            self.rule.head_depth(&who, None, probe)?
+        } else {
+            self.rule.depth(who)?
+        };
+        let d = if self.cfg.shared_mtp_cap > 0 && !self.live.is_empty() {
+            d.min(i64::from(self.cfg.shared_mtp_cap))
+        } else {
+            d
+        };
+        Ok(d as u32)
     }
 
     /// After the prompt pass: the first token drawn and committed, the first
@@ -306,9 +509,17 @@ impl<'a> Engine<'a> {
     /// # Safety
     ///
     /// As [`Engine::add_stream`].
-    unsafe fn open_after_prefill(&mut self, s: *mut Stream<'a>) -> Result<(), Error> {
+    pub(crate) unsafe fn open_after_prefill_with(
+        &mut self,
+        s: *mut Stream<'a>,
+        reach: OpenReach,
+        hook: Option<&mut dyn FnMut()>,
+    ) -> Result<(), Error> {
         // Safety: the stream pointer, under the crate invariants.
         let stream = unsafe { &mut *s };
+        if self.backend.first_before_draft() && self.cfg.family_mtp && stream.drafts {
+            return crate::open_first::opened(self, s, reach, hook);
+        }
         if stream.is_cancelled() {
             // Cancelled in its last chunk: no first token.
             self.backend.release(s);
@@ -319,38 +530,43 @@ impl<'a> Engine<'a> {
         stream.pending = None;
         stream.cache_len = stream.prompt_len as u64;
         let position: u64 = stream.prompt_len as u64;
-        let drawn = match stream.grammar {
-            Some(g) => {
-                // SAFETY: the constraint is the creator's, live for the stream.
-                match unsafe { &mut *g }.next()? {
-                    Some(bits) => self.backend.first_masked(s, position, &bits)?,
-                    None => self.backend.first(s, position)?,
-                }
-            }
-            None => self.backend.first(s, position)?,
-        };
+        // Safety: the stream pointer.
+        let drawn = unsafe { self.draw_first(s, position) }?;
         let mut feed = Feed::Handle(drawn);
+        // Safety: the stream pointer.
         if let Some(t) = self.forced_next(s)? {
             feed = Feed::Value(t);
         }
         let mut asked: Option<u32> = None;
         if self.cfg.family_mtp && stream.drafts {
-            // The head reads the prompt's last row and the first token, and drafts
-            // the one after it.
-            // Safety: the stream pointer.
-            let who = unsafe { windows::who(s) };
-            let d = self.rule.depth(who)? as u32;
+            // the head reads the prompt's last row and the first token, and
+            // drafts the one after it
+            let wanted = self.first_depth(s, reach)?;
+            let base = DraftRequest {
+                first: Some(feed),
+                rows: None,
+                start: stream.prompt_len as u64,
+                position: position + 1,
+                ..DraftRequest::new(s, &[], stream.prompt_len as u64, position + 1, wanted)
+            };
+            let requests = crate::root_copy::prepare(self, &[base])?;
+            let d = requests[0].depth;
             asked = Some(d);
-            let mut request = DraftRequest::new(s, &[], stream.prompt_len as u64, position + 1, d);
-            // Upstream: `.first = feed` — the head reads the drawn first token.
-            request.first = Some(feed);
-            self.backend.draft(&[request])?;
+            self.backend.draft(&requests[0..1])?;
+            // Safety: the stream pointer.
+            let stream = unsafe { &mut *s };
             stream.drop_held();
-            stream.next = Some(Held { count: d, ..Held::default() });
-            if let Some(held) = self.backend.tree(s)? {
-                // A tree head's first drafts as host tokens, as every later
-                // round's.
-                stream.next = Some(held);
+            stream.next = Some(Held {
+                count: d,
+                ..Held::default()
+            });
+            if d > 0 && self.backend.has_tree() {
+                if let Some(held) = self.backend.tree(s)? {
+                    // Safety: the stream pointer.
+                    unsafe {
+                        (*s).next = Some(held);
+                    }
+                }
             }
         } else if self.cfg.pipelined && stream.logprobs.is_none() && stream.grammar.is_none() {
             // A pipelined stream queues its next draw ahead; a grammar's rows
@@ -358,12 +574,17 @@ impl<'a> Engine<'a> {
             self.queue_next(s, feed)?;
         }
         let value = self.read_feed(feed)?;
+        // Safety: the stream pointer.
+        let (id, wants_rows) = unsafe {
+            let x = &*s;
+            (x.id, x.logprobs.is_some())
+        };
         if let Some(d) = asked {
             crate::trail::event(
                 self,
                 &[
                     f("ev", Value::Str("draft")),
-                    f("stream", Value::Str(stream.id)),
+                    f("stream", Value::Str(id)),
                     f("depth", Value::Int(d as i64)),
                     f("position", Value::Int((position + 1) as i64)),
                     f("follow", Value::U32s(&[value])),
@@ -380,7 +601,7 @@ impl<'a> Engine<'a> {
                 self,
                 &[
                     f("ev", Value::Str("first")),
-                    f("stream", Value::Str(stream.id)),
+                    f("stream", Value::Str(id)),
                     f("position", Value::Int(position as i64)),
                     f("drawn", Value::Int(first as i64)),
                     f("token", Value::Int(value as i64)),
@@ -388,20 +609,110 @@ impl<'a> Engine<'a> {
             )?;
         }
         let mut first_row = [LogprobRow::default(); 1];
-        if stream.logprobs.is_some() {
+        if wants_rows {
             first_row[0] = self.backend.first_row(s)?.for_token(value);
         }
-        let rows: &[LogprobRow] = if stream.logprobs.is_some() { &first_row } else { &[] };
-        stream.commit(&[value], rows)?;
-        stream.pending = Some(value);
+        let rows: &[LogprobRow] = if wants_rows { &first_row } else { &[] };
+        // Safety: the stream pointer.
+        unsafe {
+            let x = &mut *s;
+            x.commit(&[value], rows)?;
+            x.pending = Some(value);
+        }
         crate::trail::resolve(self)?;
-        if stream.finished {
+        // Safety: the stream's finish flag.
+        if unsafe { (*s).finished } {
             crate::trail::finish(self, s)?;
             self.release(s);
             return Ok(());
         }
         self.live.push(s);
         Ok(())
+    }
+
+    /// Compatibility wrapper for the default `Rule` reach.
+    ///
+    /// # Safety
+    ///
+    /// As [`Engine::add_stream`].
+    #[allow(dead_code)]
+    unsafe fn open_after_prefill(&mut self, s: *mut Stream<'a>) -> Result<(), Error> {
+        // Safety: the stream pointer.
+        unsafe { self.open_after_prefill_with(s, OpenReach::Rule, None) }
+    }
+
+    /// A stream whose prompt runs in pieces between rounds: its first piece and
+    /// begin outcome. Upstream: `Engine.beginStream` (`pieces.zig:15`).
+    ///
+    /// # Safety
+    ///
+    /// `s` is a live, boxed stream this engine adopts.
+    pub unsafe fn begin_stream(
+        &mut self,
+        s: *mut Stream<'a>,
+    ) -> Result<crate::backend::Begun, Error> {
+        crate::pieces::begin_stream(self, s)
+    }
+
+    /// Prompt rows `[start, end)` of a begun stream (`save`: the prompt's
+    /// snapshot right after them). Upstream: `Engine.piece` (`pieces.zig:24`).
+    ///
+    /// # Safety
+    ///
+    /// As [`Engine::begin_stream`].
+    pub unsafe fn piece(
+        &mut self,
+        s: *mut Stream<'a>,
+        start: u64,
+        end: u64,
+        save: bool,
+    ) -> Result<(), Error> {
+        crate::pieces::piece(self, s, start, end, save)
+    }
+
+    /// A round's pieces of several streams in one backend call when
+    /// `Config::piece_runs` holds. Upstream: `Engine.pieces` (`pieces.zig:30`).
+    ///
+    /// # Safety
+    ///
+    /// As [`Engine::begin_stream`].
+    pub unsafe fn pieces(&mut self, list: &[crate::backend::Piece<'a>]) -> Result<(), Error> {
+        crate::pieces::pieces(self, list)
+    }
+
+    /// A round's finished prompts before their `finish_stream` calls when
+    /// `Config::replay_runs` holds. Upstream: `Engine.prepareFinals`.
+    ///
+    /// # Safety
+    ///
+    /// As [`Engine::begin_stream`].
+    pub unsafe fn prepare_finals(&mut self, streams: &[*mut Stream<'a>]) -> Result<(), Error> {
+        crate::pieces::prepare_finals(self, streams)
+    }
+
+    /// A begun stream's prompt is in: first token and drafts.
+    /// Upstream: `Engine.finishStream` (`pieces.zig:44`).
+    ///
+    /// # Safety
+    ///
+    /// As [`Engine::begin_stream`].
+    pub unsafe fn finish_stream(&mut self, s: *mut Stream<'a>) -> Result<(), Error> {
+        crate::pieces::finish_stream(self, s)
+    }
+
+    /// A round's finished prompts as `finish_stream`, joined ones' first drafts
+    /// in one call when `Config::join_drafts` holds; returns how many joined.
+    /// Upstream: `Engine.finishStreams` (`pieces.zig:59`).
+    ///
+    /// # Safety
+    ///
+    /// As [`Engine::begin_stream`].
+    pub unsafe fn finish_streams(
+        &mut self,
+        streams: &[*mut Stream<'a>],
+        errs: &mut [Option<Error>],
+    ) -> Result<usize, Error> {
+        crate::pieces::finish_streams(self, streams, errs)
     }
 
     /// A stream another driver prefilled and drew `token` for: drafts asked, the
@@ -470,7 +781,10 @@ impl<'a> Engine<'a> {
     pub unsafe fn detach(&mut self, s: *mut Stream<'a>) -> bool {
         // Safety: the stream pointer.
         let stream = unsafe { &mut *s };
-        if stream.inflight.is_some() || stream.finished || stream.paused {
+        if stream.inflight.is_some()
+            || stream.finished
+            || (stream.paused && self.preempt.holds(unsafe { &*s }))
+        {
             return false;
         }
         let Some(i) = self.live.iter().position(|&x| x == s) else {
@@ -500,6 +814,9 @@ impl<'a> Engine<'a> {
             self.live.remove(i);
         }
         self.release(s);
+        // Its release may have ended another (a backend's paused stream that
+        // could not move); tracing failure cannot interrupt cleanup.
+        let _ = crate::handover::sweep(self);
     }
 
     /// One round for every live stream (Python `_family_step`).
@@ -511,6 +828,7 @@ impl<'a> Engine<'a> {
             &[f("ev", Value::Str("step")), f("index", Value::Int(self.steps as i64))],
         )?;
         self.steps += 1;
+        crate::preempt::readmit(self)?;
         let arena = self.arena();
         // Safety: every live pointer, under the crate invariants.
         let mut live: Vec<*mut Stream<'a>> = self
@@ -571,13 +889,15 @@ impl<'a> Engine<'a> {
                     self.pipelined_round(s)?
                 };
                 // Safety: the stream pointer.
-                unsafe {
-                    let x = &mut *s;
-                    x.min_rows = if x.min_rows == 0 {
-                        r.rows
-                    } else {
-                        x.min_rows.min(r.rows)
-                    };
+                if r.rows > 0 {
+                    unsafe {
+                        let x = &mut *s;
+                        x.min_rows = if x.min_rows == 0 {
+                            r.rows
+                        } else {
+                            x.min_rows.min(r.rows)
+                        };
+                    }
                 }
                 let _ = (logprobs, drafts);
                 let _ = arena;
@@ -661,6 +981,7 @@ impl<'a> Engine<'a> {
         copied: Option<windows::Copy>,
     ) -> Result<Result_, Error> {
         self.clock.start();
+        self.flush_late()?;
         // Safety: the stream pointer.
         let priced = unsafe { (*s).priced.take() };
         let mut plans = [self.plan_one(s, copied)?];
@@ -704,7 +1025,9 @@ impl<'a> Engine<'a> {
             drafts: out_drafts,
             rows: out_rows,
         }];
-        self.backend.verify(&[window], &mut verified)?;
+        if !crate::outgrown::one(self, s, &plans[0], &[window], &mut verified)? {
+            return Ok(Result_ { rows: 0, keep: 0 });
+        }
         // The 'static muts move back out, so the round can read what the backend
         // wrote without borrowing the local.
         let [Verified { sampled: o_sampled, drafts: o_drafts, rows: o_rows }] = verified;
@@ -739,6 +1062,14 @@ impl<'a> Engine<'a> {
         }
         // Safety: the stream pointer.
         let held_levels = unsafe { (*s).held_levels };
+        let timed_copy = self.cfg.family_mtp
+            && unsafe { (*s).drafts }
+            && crate::lone_copy::records(self, unsafe { &*s }, plan_kind);
+        let verified_ms = if timed_copy {
+            Some(self.clock.elapsed_ms(Mark::Cost))
+        } else {
+            None
+        };
         if self.cfg.family_mtp && unsafe { (*s).drafts } {
             if early && o.cut.is_none() {
                 // Safety: the stream pointer.
@@ -784,6 +1115,9 @@ impl<'a> Engine<'a> {
                 // Safety: the stream pointer.
                 lone_costs::observe(unsafe { &mut *s }, plan_cost_probe_rows, rows, ms);
             }
+        }
+        if self.cfg.copy_guard {
+            crate::lone_copy::time(self, s, plan_kind, rows, verified_ms)?;
         }
         // Safety: the stream pointer.
         let (graft_room, rounds) = unsafe { ((*s).graft_room, (*s).rounds) };
@@ -836,157 +1170,13 @@ impl<'a> Engine<'a> {
     /// The stream windows of a shared round in one forward, then each verified,
     /// committed and drafted on its own. Upstream: `roundStreams` (engine.zig:315).
     fn round_streams(&mut self, entries: &[*mut Stream<'a>]) -> Result<(), Error> {
-        self.clock.start();
-        let arena = self.arena();
-        let mut plans: Vec<Plan<'a>> = Vec::with_capacity(entries.len());
-        for &s in entries {
-            plans.push(self.plan_one(s, None)?);
-        }
-        windows::allocate(self, &mut plans)?;
-        // The grammar walks every plan's rows before the windows are built
-        // (shared_round.zig:41's `grammar_parallel.constrain` after the
-        // allocate).
-        crate::grammar_parallel::constrain(self, &mut plans)?;
-        let mut windows_out: Vec<Window<'static>> = Vec::with_capacity(plans.len());
-        // Safety: the plan's stream pointers.
-        let mut verified: Vec<Verified<'static>> = Vec::with_capacity(plans.len());
-        let mut total: u64 = 0;
-        for p in &plans {
-            let w = windows::build(self, p, false)?;
-            let rows = w.rows();
-            let sampled: &'static mut [u32] = arena.alloc_slice_fill_default(rows);
-            let drafts: &'static mut [u32] = arena.alloc_slice_fill_default(rows - 1);
-            let rows_lp: &'static mut [LogprobRow] =
-                if unsafe { (*p.stream).logprobs.is_some() } {
-                    arena.alloc_slice_fill_default(rows)
-                } else {
-                    &mut []
-                };
-            total += rows as u64;
-            windows_out.push(w);
-            verified.push(Verified { sampled, drafts, rows: rows_lp });
-        }
-        self.backend.verify(&windows_out, &mut verified)?;
-        let mut outcomes: Vec<Outcome> = Vec::with_capacity(plans.len());
-        let mut paths: Vec<&[u32]> = Vec::with_capacity(plans.len());
-        for (p, (w, o)) in plans.iter().zip(windows_out.iter().zip(verified)) {
-            // The 'static muts move back out of the Verified, so the round reads
-            // what the backend wrote without borrowing the local.
-            let Verified { sampled, drafts, rows: rows_lp } = o;
-            let tokens = windows::tokens(self, w, &Verified { sampled, drafts, rows: rows_lp });
-            let parents = windows::row_parents(self, w)?;
-            let sampled: &'static [u32] = sampled;
-            let rows_lp: &'static [LogprobRow] = rows_lp;
-            let outcome = self.conclude(
-                p.stream,
-                p.kind,
-                p.recalled,
-                p.parents.is_some(),
-                p.lanes.is_some(),
-                p.position,
-                p.forced,
-                p.branch_from,
-                p.tried,
-                p.lanes,
-                sampled,
-                rows_lp,
-                tokens,
-                parents,
-                w.positions,
-            )?;
-            paths.push(outcome.path);
-            outcomes.push(outcome);
-            let rows = w.rows() as u32;
-            // Safety: the stream pointer.
-            unsafe {
-                let x = &mut *p.stream;
-                x.min_rows = if x.min_rows == 0 { rows } else { x.min_rows.min(rows) };
-            }
-        }
-        let mut heads: Vec<usize> = Vec::new();
-        for (i, p) in plans.iter().enumerate() {
-            // Safety: the stream pointer.
-            if self.cfg.family_mtp && unsafe { (*p.stream).drafts } {
-                heads.push(i);
-            }
-        }
-        let mut whos: Vec<depth::Who> = Vec::with_capacity(heads.len());
-        for &i in &heads {
-            // Safety: the stream pointer.
-            whos.push(unsafe { windows::who(plans[i].stream) });
-        }
-        let mut budgets = vec![0i64; heads.len()];
-        {
-            let probe = windows::probe(self);
-            let sampled = whos.iter().any(|w| w.sampled);
-            self.rule.budgets(&whos, probe, sampled, &mut budgets)?;
-        }
-        if self.log.is_some() {
-            let ids: Vec<Value<'_>> = heads
-                .iter()
-                .map(|&i| Value::Str(unsafe { (*plans[i].stream).id }))
-                .collect();
-            crate::trail::event(
-                self,
-                &[
-                    f("ev", Value::Str("budgets")),
-                    f("streams", Value::List(arena.alloc_slice_copy(&ids))),
-                    f("depths", Value::I64s(arena.alloc_slice_copy(&budgets))),
-                ],
-            )?;
-        }
-        if !heads.is_empty() && self.cfg.draft_streams {
-            // Every stream's head in one batch (the backend drafts a depth for all
-            // of them at once).
-            let mut requests: Vec<DraftRequest<'_, 'a>> = Vec::with_capacity(heads.len());
-            for (i, (&h, &d)) in heads.iter().zip(budgets.iter()).enumerate() {
-                let s = plans[h].stream;
-                let mut r = DraftRequest::new(
-                    s,
-                    outcomes[h].follow,
-                    plans[h].position,
-                    unsafe { (*s).cache_len + 1 },
-                    d.max(0) as u32,
-                );
-                r.rows = Some(outcomes[h].path);
-                requests.push(r);
-                let _ = i;
-            }
-            self.ask_drafts(&mut requests)?;
-        } else {
-            for (&h, &d) in heads.iter().zip(budgets.iter()) {
-                self.draft_late(
-                    plans[h].stream,
-                    plans[h].position,
-                    outcomes[h].follow,
-                    outcomes[h].path,
-                    Some(d),
-                )?;
-            }
-        }
-        self.backend.keep(&windows_out, &paths)?;
-        let ms = self.clock.elapsed_ms(Mark::Overhead);
-        crate::trail::event(
-            self,
-            &[
-                f("ev", Value::Str("overhead")),
-                f("streams", Value::Int(plans.len() as i64)),
-                f("rows", Value::Int(total as i64)),
-                f("ms", crate::events::bits(ms)),
-            ],
-        )?;
-        let sampled = plans
-            .iter()
-            .any(|p| unsafe { (*p.stream).sampling.is_some() });
-        self.rule
-            .observe_overhead(plans.len() as u32, total, ms, sampled, 0.0)?;
-        Ok(())
+        crate::shared_round::run(self, entries)
     }
 
     /// Commit the target-sampled path (after the thinking budget's cut), each token
     /// with its path row's logprob row. Upstream: `conclude` (engine.zig:368).
     #[allow(clippy::too_many_arguments)]
-    fn conclude(
+    pub(crate) fn conclude(
         &mut self,
         s: *mut Stream<'a>,
         kind: Kind,
@@ -1032,22 +1222,10 @@ impl<'a> Engine<'a> {
                     x.accepted += kept as u64;
                 }
                 if kind == Kind::Copy {
-                    // Safety: the stream's recall reader or proposer observation.
-                    if recalled {
-                        unsafe {
-                            if let Some(r) = (*s).recall.as_mut() {
-                                let r: &mut crate::recall::Reader = &mut **r;
-                                r.observe((rows - 1) as i64, kept as i64, (*s).rounds);
-                            }
-                        }
-                    } else {
-                        // Safety: the proposer observation.
-                        unsafe {
-                            if let Some(p) = (*s).proposer.as_mut() {
-                                p.observe((rows - 1) as i64, kept as i64);
-                            }
-                        }
-                    }
+                    // Safety: the stream's copy history, recall reader or
+                    // proposer observation.
+                    let e_ref: &Engine<'a> = unsafe { &*(self as *const Engine<'a>) };
+                    windows::observe_copied(e_ref, unsafe { &mut *s }, recalled, kept, rows - 1);
                     if self.alone {
                         // Safety: the copy ramp.
                         unsafe {
@@ -1171,6 +1349,12 @@ impl<'a> Engine<'a> {
                 path = &path[..got.len() + 1];
             }
         }
+        if self.cfg.root_copies {
+            // Safety: the stream pointer.
+            unsafe {
+                (*s).root_copy_miss = kind == Kind::Copy && path.len() < rows;
+            }
+        }
         let keep = path.len();
         // Safety: cache_len and pending.
         unsafe {
@@ -1233,7 +1417,7 @@ impl<'a> Engine<'a> {
 
     /// Read the kept rows with their following tokens and ask the head for the next
     /// round's drafts. Upstream: `draftLate` (engine.zig:453).
-    fn draft_late(
+    pub(crate) fn draft_late(
         &mut self,
         s: *mut Stream<'a>,
         start: u64,
@@ -1247,11 +1431,52 @@ impl<'a> Engine<'a> {
         let d = self.rule.head_depth(&who, budget, probe)? as u32;
         let mut request = DraftRequest::new(s, follow, start, unsafe { (*s).cache_len + 1 }, d);
         request.rows = Some(path);
-        self.ask_drafts(&mut [request])
+        let deferred = self.backend.defer_lone_draft() && self.alone;
+        if !self.late.put(deferred, &request) {
+            self.ask_drafts(&mut [request])?;
+        }
+        Ok(())
+    }
+
+    /// Flush a lone draft deferred to this host step (`late_draft.zig flush`).
+    #[allow(clippy::unnecessary_cast)]
+    pub(crate) fn flush_late(&mut self) -> Result<(), Error> {
+        if !self.late.has_request() {
+            return Ok(());
+        }
+        let mut late = std::mem::take(&mut self.late);
+        let live = self.live.clone();
+        let res = late.flush(&live, |r| {
+            let req = DraftRequest {
+                stream: r.stream as *mut Stream<'a>,
+                follow: r.follow,
+                first: r.first,
+                rows: r.rows,
+                start: r.start,
+                position: r.position,
+                depth: r.depth,
+                early: r.early,
+                lanes: r.lanes,
+                ranks: r.ranks,
+                plan: r.plan,
+            };
+            self.ask_drafts(&mut [req])
+        });
+        self.late = late;
+        res
     }
 
     /// Upstream: `askDrafts` (engine.zig:459).
-    fn ask_drafts(&mut self, requests: &mut [DraftRequest<'_, 'a>]) -> Result<(), Error> {
+    pub(crate) fn ask_drafts(&mut self, requests: &mut [DraftRequest<'_, 'a>]) -> Result<(), Error> {
+        let mut prepared = if self.cfg.root_copies {
+            Some(crate::root_copy::prepare(self, requests)?)
+        } else {
+            None
+        };
+        let requests: &mut [DraftRequest<'_, 'a>] = match prepared.as_deref_mut() {
+            Some(ready) => ready,
+            None => requests,
+        };
         for r in requests.iter() {
             crate::trail::event(
                 self,
@@ -1486,6 +1711,12 @@ impl<'a> Engine<'a> {
         }
         let landed = unsafe { (*s).commit(&[token], &[])? };
         unsafe { (*s).pending = Some(token) };
+        if self.cfg.root_copies {
+            // Safety: the stream pointer.
+            unsafe {
+                (*s).root_copy_miss = false;
+            }
+        }
         // Safety: the stream's Recall reader, its step's own rounds set the bar.
         unsafe {
             if let Some(r) = (*s).recall.as_mut() {
@@ -1520,7 +1751,7 @@ impl<'a> Engine<'a> {
 
     /// Land the queued token without queuing another (a shared round is
     /// synchronous). Upstream: `landInflight` (engine.zig:558).
-    fn land_inflight(&mut self, s: *mut Stream<'a>) -> Result<(), Error> {
+    pub(crate) fn land_inflight(&mut self, s: *mut Stream<'a>) -> Result<(), Error> {
         let mut current = Feed::Handle(unsafe { (*s).inflight }.expect("the stream holds a queued draw"));
         unsafe { (*s).inflight = None };
         if let Some(t) = self.forced_next(s)? {
@@ -1573,7 +1804,7 @@ impl<'a> Engine<'a> {
 
     /// The thinking budget's or a forced fix's token at the next position instead
     /// of the draw. Upstream: `forcedNext` (engine.zig:582).
-    fn forced_next(&mut self, s: *mut Stream<'a>) -> Result<Option<u32>, Error> {
+    pub(crate) fn forced_next(&mut self, s: *mut Stream<'a>) -> Result<Option<u32>, Error> {
         // Safety: the stream's own queues.
         unsafe {
             if let Some(t) = (*s).pop_force() {
@@ -1587,7 +1818,7 @@ impl<'a> Engine<'a> {
     }
 
     /// Upstream: `readFeed`.
-    fn read_feed(&mut self, feed: Feed) -> Result<u32, Error> {
+    pub(crate) fn read_feed(&mut self, feed: Feed) -> Result<u32, Error> {
         match feed {
             Feed::Handle(h) => self.backend.read(h),
             Feed::Value(v) => Ok(v),
@@ -1600,6 +1831,11 @@ impl<'a> Engine<'a> {
     }
 
     pub(crate) fn release(&mut self, s: *mut Stream<'a>) {
+        self.preempt.drop_stream(self.backend, s);
+        self.late.cancel(unsafe { &*s });
+        if self.cfg.copy_guard {
+            crate::lone_copy::keep(self, unsafe { &*s });
+        }
         if self.cfg.lone_cost_tile > 0 {
             // Safety: the stream is live until this release drops its state.
             let sref = unsafe { &*s };
@@ -1608,6 +1844,9 @@ impl<'a> Engine<'a> {
         }
         // Safety: the stream's round state.
         unsafe {
+            if let Some(h) = (*s).inflight.take() {
+                let _ = self.backend.read(h); // frees the backend's ring slot
+            }
             (*s).drop_round_state();
         }
         self.backend.release(s);
@@ -1615,11 +1854,21 @@ impl<'a> Engine<'a> {
 
     /// `windows::plan` without the middle-man borrow: the engine method callers
     /// upstream reach through `win.plan(e, s, copied)`.
-    fn plan_one(
+    pub(crate) fn plan_one(
         &mut self,
         s: *mut Stream<'a>,
         copied: Option<windows::Copy>,
     ) -> Result<Plan<'a>, Error> {
         windows::plan(self, s, copied)
+    }
+}
+
+
+impl Drop for Engine<'_> {
+    fn drop(&mut self) {
+        // Free any preemption swaps still owned by a paused lane; the streams'
+        // own flags live with their owners (upstream `deinit`).
+        self.preempt.drain(self.backend);
+        self.grammar_workers.deinit();
     }
 }

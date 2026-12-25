@@ -49,6 +49,7 @@ pub struct Copy {
 
 /// One stream's window as planned, then as allocated (Python's plan lists).
 /// Upstream: `windows.zig:19  pub const Plan`.
+#[derive(Clone, Copy)]
 pub struct Plan<'s> {
     pub stream: *mut Stream<'s>,
     /// The stream's cache length when the round started.
@@ -157,7 +158,7 @@ where
         p.forced = forced;
         p.tokens = forced;
     } else {
-        let copy: Copy = match copied {
+        let mut copy: Copy = match copied {
             Some(c) => c,
             None => {
                 if stream.drafts {
@@ -167,7 +168,16 @@ where
                 }
             }
         };
-        if !copy.tokens.is_empty() {
+        let extend = !e.cfg.root_copies
+            && e.alone
+            && e.cfg.context_copies
+            && !copy.recalled
+            && queued.as_ref().is_some_and(|q| q.count > 0);
+        if !extend && crate::lone_copy::enabled(e, stream) {
+            let keep = crate::lone_copy::rows(e, s, copy, true)?;
+            copy.tokens = &copy.tokens[..keep];
+        }
+        if !copy.tokens.is_empty() && !extend {
             p.kind = Kind::Copy;
             p.recalled = copy.recalled;
             p.tokens = arena.alloc_slice_copy(copy.tokens);
@@ -199,6 +209,16 @@ where
             }
             if p.count() > 0 {
                 p.kind = Kind::Head;
+            }
+            if extend && !copy.tokens.is_empty() {
+                crate::context_copy::extend(e, &mut p, copy.tokens)?;
+                if !p.context_copy && e.cfg.node_probabilities {
+                    p.deferred_copy = arena.alloc_slice_copy(copy.tokens);
+                }
+            }
+            if p.context_copy {
+                // Safety: the stream pointer.
+                p.copy_trusted = trusted_copy(unsafe { &*p.stream });
             }
         }
     }
@@ -353,7 +373,10 @@ pub fn copy_proposal(e: &mut Engine<'_>, s: *mut Stream<'_>) -> Result<Copy, Err
     // does not re-enter the stream.
     unsafe {
         let stream = &mut *s;
-        if e.cfg.max_copy == 0 || !stream.force.is_empty() {
+        if e.cfg.max_copy == 0
+            || !stream.force.is_empty()
+            || (e.cfg.root_copies && stream.root_copy_miss)
+        {
             return Ok(Copy::default());
         }
         let width: u32 = if e.alone {
@@ -365,21 +388,29 @@ pub fn copy_proposal(e: &mut Engine<'_>, s: *mut Stream<'_>) -> Result<Copy, Err
         let draft_room = stream.max_new as i64 - (stream.context.len() - stream.prompt_len) as i64;
         let max_draft = (width as i64).min(draft_room - 1);
         if let Some(proposer) = stream.proposer.as_deref_mut() {
-            let proposer: *mut dyn crate::proposer::Proposer = proposer;
-            // The proposer's own contract keeps its buffer valid until the next
-            // propose (proposer.zig:17); the transmute mirrors that lifetime the way
-            // upstream's pointer parameters do.
-            let copied: &'static [u32] =
-                std::mem::transmute::<&[u32], &'static [u32]>(match (*proposer)
-                    .propose(&stream.context, max_draft)
-                {
-                    Ok(c) => c,
-                    Err(_) => &[],
-                });
-            let len = copied.len();
-            let last_match = (*proposer).last_match();
-            if len >= 2 && last_match >= e.cfg.enter_match {
-                return Ok(Copy { tokens: copied, recalled: false });
+            if !e.alone || e.cfg.lone_copies {
+                let proposer: *mut dyn crate::proposer::Proposer = proposer;
+                let priced = (*proposer).priced();
+                // The proposer's own contract keeps its buffer valid until the
+                // next propose (proposer.zig:17); the transmute mirrors that
+                // lifetime the way upstream's pointer parameters do.
+                let copied: &'static [u32] = std::mem::transmute::<&[u32], &'static [u32]>(
+                    if priced {
+                        let most = (e.cfg.max_copy as i64).min(draft_room - 1);
+                        (*proposer).propose(&stream.context, most)
+                    } else {
+                        (*proposer).propose_after(&stream.context, &[], max_draft)
+                    }
+                    .unwrap_or(&[]),
+                );
+                if priced {
+                    return Ok(Copy { tokens: copied, recalled: false });
+                }
+                let len = copied.len();
+                let least = if e.alone && e.cfg.context_copies { 1 } else { 2 };
+                if len >= least && (*proposer).last_match() >= e.cfg.enter_match {
+                    return Ok(Copy { tokens: copied, recalled: false });
+                }
             }
         }
         // Recall's continuation when its price says it should pay.
@@ -411,9 +442,20 @@ pub unsafe fn copy_ahead(ptr: *mut core::ffi::c_void, who: *mut Who) -> bool {
     unsafe {
         let e = &mut *(ptr as *mut Engine<'_>);
         let stream = (*who).stream.expect("the probe sees a stream");
-        copy_proposal(e, stream)
-            .map(|c| !c.tokens.is_empty())
-            .unwrap_or(false)
+        if e.cfg.root_copies {
+            return false;
+        }
+        let copied = match copy_proposal(e, stream) {
+            Ok(c) => c,
+            Err(_) => return false,
+        };
+        // a copy its price leaves off takes no round: the head drafts its own depth
+        if crate::lone_copy::enabled(e, &*stream) {
+            return crate::lone_copy::rows(e, stream, copied, false)
+                .map(|keep| keep > 0)
+                .unwrap_or(!copied.tokens.is_empty());
+        }
+        !copied.tokens.is_empty()
     }
 }
 
@@ -451,6 +493,135 @@ pub unsafe fn who(s: *mut Stream<'_>) -> Who {
     }
 }
 
+/// The weight a stream's copy history keeps a round, so its copies' landing
+/// rate follows its content (windows.zig:378).
+const COPY_DECAY: f64 = 0.9;
+
+/// A context match this long earns `cfg.copy_rate`'s prior (windows.zig:381).
+pub const LONG_MATCH: i64 = 20;
+/// A copy out of the prompt this early in the reply earns it too.
+pub const EARLY_REPLY: usize = 64;
+/// Any other copy's prior (windows.zig:386).
+const SHORT_RATE: f64 = 0.08;
+
+/// A copy window's history weighs this many rows of `cfg.copy_rate`'s prior
+/// before the stream's own copies teach it (windows.zig:421).
+const COPIED_PRIOR: f64 = 4.0;
+
+/// A copy after a long match, or out of the prompt within the reply's first
+/// `EARLY_REPLY` tokens. Upstream: `windows.zig:388  fn trustedCopy`.
+fn trusted_copy(s: &Stream<'_>) -> bool {
+    let Some(pr) = s.proposer.as_deref() else {
+        return true;
+    };
+    if pr.last_match() >= LONG_MATCH {
+        return true;
+    }
+    let Some(at) = pr.last_end() else {
+        return false;
+    };
+    at <= s.prompt_len && s.context.len().saturating_sub(s.prompt_len) < EARLY_REPLY
+}
+
+/// A stream's copy history from its prior: sixteen rows' worth, `cfg.copy_rate`'s
+/// share (trusted) or `SHORT_RATE`'s landed. Upstream: `windows.zig:396`.
+fn copy_prime(e: &Engine<'_>, s: &mut Stream<'_>, trusted: bool) {
+    let i = usize::from(trusted);
+    if s.copy_landed[i] >= 0.0 {
+        return;
+    }
+    let rate = if trusted { e.cfg.copy_rate } else { SHORT_RATE };
+    s.copy_landed[i] = 16.0 * rate;
+    s.copy_broke[i] = 16.0 * (1.0 - rate);
+}
+
+/// A copied row's landing rate for this stream's trusted copies or the others'.
+/// Upstream: `windows.zig:404  pub fn copyRate`.
+pub fn copy_rate(e: &Engine<'_>, s: &mut Stream<'_>, trusted: bool) -> f64 {
+    copy_prime(e, s, trusted);
+    let i = usize::from(trusted);
+    s.copy_landed[i] / (s.copy_landed[i] + s.copy_broke[i])
+}
+
+/// A verified copy of `offered` rows (anchor landed), `kept` landing; a trusted
+/// one teaches both histories. Upstream: `windows.zig:412  pub fn observeCopy`.
+///
+/// # Safety
+///
+/// `s` is a live stream, not shared with another mutable reference.
+pub unsafe fn observe_copy(
+    e: &Engine<'_>,
+    s: *mut Stream<'_>,
+    trusted: bool,
+    kept: u64,
+    offered: u64,
+) {
+    // Safety: the caller holds the live stream.
+    let stream = unsafe { &mut *s };
+    for which in [false, true] {
+        if which && !trusted {
+            continue;
+        }
+        copy_prime(e, stream, which);
+        let i = usize::from(which);
+        stream.copy_landed[i] =
+            COPY_DECAY * stream.copy_landed[i] + kept as f64;
+        stream.copy_broke[i] = COPY_DECAY * stream.copy_broke[i]
+            + f64::from(kept < offered);
+    }
+}
+
+/// A copy window's row landing rate for this stream and source.
+/// Upstream: `windows.zig:427  pub fn copiedRate`.
+pub fn copied_rate(e: &Engine<'_>, s: &mut Stream<'_>, recalled: bool) -> f64 {
+    let i = usize::from(recalled);
+    if s.copied_landed[i] < 0.0 {
+        s.copied_landed[i] = COPIED_PRIOR * e.cfg.copy_rate;
+        s.copied_broke[i] = COPIED_PRIOR * (1.0 - e.cfg.copy_rate);
+    }
+    s.copied_landed[i] / (s.copied_landed[i] + s.copied_broke[i])
+}
+
+/// A verified copy window of `offered` rows, `kept` landing: its source's
+/// counters, then its own rate's history. Upstream: `windows.zig:438
+/// pub fn observeCopied`.
+pub fn observe_copied(
+    e: &Engine<'_>,
+    s: &mut Stream<'_>,
+    recalled: bool,
+    kept: usize,
+    offered: usize,
+) {
+    if recalled {
+        if let Some(r) = s.recall {
+            // Safety: the stream's recall reader, live with the stream.
+            unsafe {
+                (*r).observe(offered as i64, kept as i64, s.rounds);
+            }
+        }
+    } else if let Some(pr) = s.proposer.as_deref_mut() {
+        pr.observe(offered as i64, kept as i64);
+    }
+    // a lone priced stream keeps the history its copies' chances come from
+    if !e.cfg.own_copy_rates && !crate::lone_copy::enabled(e, s) {
+        return;
+    }
+    let _ = copied_rate(e, s, recalled);
+    let i = usize::from(recalled);
+    s.copied_landed[i] = COPY_DECAY * s.copied_landed[i] + kept as f64;
+    s.copied_broke[i] = COPY_DECAY * s.copied_broke[i]
+        + f64::from(kept < offered);
+}
+
+/// Whether any of a round's streams draws keyed samples (its rows carry their
+/// host work). Upstream: `windows.zig:249  pub fn anySampled`.
+pub fn any_sampled(plans: &[Plan<'_>]) -> bool {
+    plans.iter().any(|p| {
+        // Safety: the plan's stream is live under the crate invariants.
+        unsafe { (*p.stream).sampling.is_some() }
+    })
+}
+
 /// Trim draft prefixes by landing probability to the shared width with the most
 /// expected tokens a ms. Upstream: `windows.zig:159  pub fn allocate`.
 pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error> {
@@ -469,7 +640,13 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
             owned.push(Vec::new());
         } else if p.kind == Kind::Copy {
             fixed.push(1);
-            owned.push(allocate::chain_probabilities(&[e.cfg.copy_rate], n));
+            let rate = if e.cfg.own_copy_rates {
+                // Safety: the plan's stream is live under the crate invariants.
+                copied_rate(e, unsafe { &mut *p.stream }, p.recalled)
+            } else {
+                e.cfg.copy_rate
+            };
+            owned.push(allocate::chain_probabilities(&[rate], n));
         } else {
             fixed.push(1);
             owned.push(Vec::new());
@@ -479,7 +656,26 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
     // fixed pass (the copy chances are already in `owned`).
     for (i, p) in plans.iter().enumerate() {
         if p.kind != Kind::Forced && p.kind != Kind::Copy && p.count() > 0 {
-            owned[i] = node_chances(e, p.stream, p.count())?;
+            owned[i] = plan_chances(e, p, p.count())?;
+        }
+    }
+    if e.cfg.allocate_shared_drafts {
+        for (p, chances) in plans.iter().zip(owned.iter()) {
+            // Safety: the plan's stream is live under the crate invariants.
+            let s = unsafe { &mut *p.stream };
+            if p.kind == Kind::Copy || p.context_copy {
+                s.draft_chances.clear();
+                s.draft_chances_cut = None;
+                continue;
+            }
+            if p.kind != Kind::Head || chances.is_empty() {
+                continue;
+            }
+            s.draft_chances.clear();
+            s.draft_chances.extend_from_slice(chances);
+            if let Some(c) = s.draft_chances_cut {
+                s.draft_chances_cut = Some(c.min(chances.len()));
+            }
         }
     }
     let probs: Vec<&[f64]> = owned.iter().map(|v| v.as_slice()).collect();
@@ -549,7 +745,16 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
         if p.kind == Kind::Head {
             // Safety: the stream pointer.
             unsafe {
-                (*p.stream).granted = Some(c);
+                let s = &mut *p.stream;
+                s.granted = Some(c);
+                if e.cfg.granted_depth {
+                    s.grant_short = c < p.count() as u32;
+                    let mut gain = 0.0;
+                    for chance in &chances[..(c as usize).min(chances.len())] {
+                        gain += *chance;
+                    }
+                    s.grant_gain = Some(gain);
+                }
             }
         }
         if chances.is_empty() || c == chances.len() as u32 {
@@ -568,6 +773,19 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
             p.held = c;
         } else {
             p.tokens = &p.tokens[..c as usize];
+        }
+    }
+    if plans.len() == 1 && !plans[0].deferred_copy.is_empty() {
+        let copy = plans[0].deferred_copy;
+        plans[0].deferred_copy = &[];
+        let before = plans[0].count();
+        if before > 0 {
+            crate::context_copy::extend(e, &mut plans[0], copy)?;
+        }
+        if plans[0].context_copy {
+            // Safety: the stream pointer.
+            plans[0].copy_trusted = trusted_copy(unsafe { &*plans[0].stream });
+            return allocate(e, plans);
         }
     }
     if e.log.is_some() {
@@ -589,6 +807,27 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
         )?;
     }
     Ok(())
+}
+
+/// A context copy's appended rows: each its parent's chance times the stream's
+/// copy rate; the drafts keep their own. Upstream: `windows.zig:449  fn planChances`.
+fn plan_chances(e: &mut Engine<'_>, p: &Plan<'_>, n: usize) -> Result<Vec<f64>, Error> {
+    if !p.context_copy || p.branch_from == 0 || p.parents.is_none() || n < p.branch_from as usize {
+        return node_chances(e, p.stream, n);
+    }
+    let drafts = p.branch_from as usize - 1;
+    let mut out = vec![0.0f64; n];
+    if drafts > 0 {
+        out[..drafts].copy_from_slice(&node_chances(e, p.stream, drafts)?);
+    }
+    // Safety: the stream pointer.
+    let rate = copy_rate(e, unsafe { &mut *p.stream }, p.copy_trusted);
+    let parents = p.parents.unwrap();
+    for i in drafts..n {
+        let parent = parents[i];
+        out[i] = rate * if parent >= 0 { out[parent as usize] } else { 1.0 };
+    }
+    Ok(out)
 }
 
 /// The head's chance for each held draft, else chain chances from the stream's

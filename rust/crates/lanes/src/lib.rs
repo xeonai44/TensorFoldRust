@@ -48,6 +48,15 @@ pub mod grammar_time;
 pub mod grammar_window;
 pub mod handover;
 pub mod hold_price;
+pub mod price_log;
+pub mod preempt;
+pub mod outgrown;
+pub mod root_copy;
+pub mod shared_drafts;
+pub mod shared_round;
+pub mod lone_copy;
+pub mod pieces;
+pub mod open_first;
 pub mod lane_trace;
 pub mod lone_costs;
 pub mod long_loop;
@@ -141,6 +150,8 @@ pub mod imprint_ops_timing;
 pub mod rows_startup_timing;
 #[cfg(test)]
 pub(crate) mod prompt_cache_fake;
+#[cfg(test)]
+pub(crate) mod preempt_fake;
 #[cfg(test)]
 mod lone_costs_test;
 #[cfg(test)]
@@ -378,6 +389,16 @@ pub enum Error {
     LogprobsUnsupported,
     /// A backend refused a position it does not hold.
     PositionMismatch,
+    /// The backend serves no prompt pieces (upstream `error.NoPieces`).
+    NoPieces,
+    /// The backend has no stepped prompt pass (upstream `error.NoPrefillSteps`).
+    NoPrefillSteps,
+    /// A preempted lane swap failed its content digest (upstream
+    /// `error.SwapDigestMismatch`).
+    SwapDigestMismatch,
+    /// An environment variable held text its rule refuses (upstream
+    /// `error.InvalidEnvironment`).
+    InvalidEnvironment,
     RowsNotHeld,
     NotAtMark,
     NothingToKeep,
@@ -425,6 +446,10 @@ impl std::fmt::Display for Error {
             Error::WindowMismatch => f.write_str("WindowMismatch"),
             Error::LogprobsUnsupported => f.write_str("the backend gives no first-row logprob"),
             Error::PositionMismatch => f.write_str("a backend refused a position it does not hold"),
+            Error::NoPieces => f.write_str("NoPieces"),
+            Error::NoPrefillSteps => f.write_str("NoPrefillSteps"),
+            Error::SwapDigestMismatch => f.write_str("SwapDigestMismatch"),
+            Error::InvalidEnvironment => f.write_str("InvalidEnvironment"),
             Error::RowsNotHeld => f.write_str("the backend holds fewer rows than asked"),
             Error::NotAtMark => f.write_str("the prompt pass does not stand at the mark"),
             Error::NothingToKeep => f.write_str("no recorded round to keep rows of"),

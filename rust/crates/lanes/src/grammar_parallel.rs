@@ -898,4 +898,248 @@ mod tests {
         );
         compare(&serial, &clean);
     }
+    // --- port-added mixed constrained/free engine-step walk (upstream
+    // grammar_parallel_test.zig:300): uses the friendly `Classes` grammar of
+    // engine_test.zig, which had not yet been mirrored in this crate's test
+    // support. The public API and serial-vs-threaded contract are unchanged.
+
+    mod mixed {
+        use super::*;
+        use crate::stream::Reason;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        #[derive(Clone)]
+        struct Classes {
+            length: u32,
+            spell: bool,
+            at: u32,
+            done: bool,
+        }
+
+        impl Classes {
+            fn allows(&self, t: u32) -> bool {
+                if self.done {
+                    return false;
+                }
+                if self.at == self.length {
+                    return t == 96;
+                }
+                if self.spell {
+                    return t == Self::want(self.at);
+                }
+                t != 96
+            }
+            fn want(i: u32) -> u32 {
+                (5 + 7 * i) % 89
+            }
+        }
+
+        #[derive(Clone)]
+        struct Rules_ {
+            inner: Rc<RefCell<Classes>>,
+        }
+
+        impl Rules for Rules_ {
+            fn accept(&mut self, t: u32) -> Result<bool, grammar::Error> {
+                let mut c = self.inner.borrow_mut();
+                if !c.allows(t) {
+                    return Ok(false);
+                }
+                if c.at == c.length {
+                    c.done = true;
+                } else {
+                    c.at += 1;
+                }
+                Ok(true)
+            }
+            fn rollback(&mut self, n: usize) -> Result<(), grammar::Error> {
+                let mut c = self.inner.borrow_mut();
+                for _ in 0..n {
+                    if c.done {
+                        c.done = false;
+                    } else {
+                        c.at = c.at.saturating_sub(1);
+                    }
+                }
+                Ok(())
+            }
+            fn terminated(&self) -> bool {
+                self.inner.borrow().done
+            }
+            fn fill(&mut self, words: &mut [u32]) -> Result<(), grammar::Error> {
+                let c = self.inner.borrow();
+                words.fill(0);
+                for t in 0..crate::fake::VOCAB {
+                    if c.allows(t) {
+                        words[(t / 32) as usize] |= 1u32 << (t % 32);
+                    }
+                }
+                Ok(())
+            }
+            fn drafts(&mut self, out: &mut [u32]) -> Result<usize, grammar::Error> {
+                let c = self.inner.borrow();
+                if !c.spell || c.done {
+                    return Ok(0);
+                }
+                let mut n = 0usize;
+                while n < out.len() && c.at + (n as u32) < c.length {
+                    out[n] = Classes::want(c.at + (n as u32));
+                    n += 1;
+                }
+                Ok(n)
+            }
+            fn parallel_walk(&self) -> bool {
+                true
+            }
+        }
+
+        struct TestClock {
+            parallel: bool,
+        }
+        impl Clock for TestClock {
+            fn start(&mut self) {}
+            fn elapsed_ms(&mut self, _: Mark) -> f64 {
+                0.0
+            }
+            fn host_ns(&self) -> Option<i128> {
+                Some(0)
+            }
+            fn parallel_host_ns(&self) -> bool {
+                self.parallel
+            }
+        }
+
+        struct Outcome {
+            emitted: Vec<Vec<u32>>,
+            reasons: Vec<Reason>,
+            masks: Vec<Vec<u32>>,
+            pool_used: bool,
+            classes_at: Vec<u32>,
+        }
+
+        fn run(threaded: bool) -> Outcome {
+            let costs: Vec<Cost> = (1..=16)
+                .map(|w| Cost {
+                    width: w,
+                    ms: 5.0 + 0.8 * f64::from(w),
+                })
+                .collect();
+            let cfg = Config::new(
+                &Model {
+                    exact_width: 16,
+                    gpu_tokens: true,
+                    mtp: true,
+                    speculate: true,
+                    speculate_early: false,
+                    drafts: 4,
+                    window_costs: &costs,
+                    mtp_step_ms: 0.5,
+                    hidden_rows: true,
+                    batch_rows: 32,
+                    max_streams: 8,
+                    draft_streams: true,
+                    ..Model::default()
+                },
+                16,
+                15,
+            )
+            .unwrap();
+            const P1: [u32; 11] = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5];
+            let mut target = Fake::new();
+            let masks = Arc::new(Mutex::new(vec![Vec::new(); 8]));
+            let addresses = Arc::new(Mutex::new(Vec::<usize>::new()));
+            let mut clock = TestClock { parallel: threaded };
+            // Wire the capture closure through a map keyed by stream address.
+            let masks2 = masks.clone();
+            let addresses2 = addresses.clone();
+            target.verify_windows_hook = Some(Box::new(move |ws: &[crate::backend::Window<'_>]| {
+                let addrs = addresses2.lock().unwrap();
+                let mut m = masks2.lock().unwrap();
+                for w in ws {
+                    if let Some(i) = addrs.iter().position(|&a| a == w.stream as usize) {
+                        m[i] = w.masks.to_vec();
+                    }
+                }
+            }));
+            let mut engine = Engine::init(&cfg, &mut target, &mut clock);
+            let mut handles: Vec<Rc<RefCell<Classes>>> = (0..8)
+                .map(|i| {
+                    Rc::new(RefCell::new(Classes {
+                        length: if i == 0 { 2 } else { 7 },
+                        spell: true,
+                        at: 0,
+                        done: false,
+                    }))
+                })
+                .collect();
+            let mut constraints: Vec<Box<Constraint>> = handles
+                .iter()
+                .map(|h| Box::new(Constraint::init(Box::new(Rules_ { inner: h.clone() }), 4, None)))
+                .collect();
+            let mut streams: Vec<Box<Stream<'_>>> = Vec::new();
+            for (i, constraint) in constraints.iter_mut().enumerate() {
+                let spec = Spec {
+                    eos: &[96],
+                    drafts: false,
+                    grammar: if i < 6 {
+                        Some(&mut **constraint as *mut Constraint)
+                    } else {
+                        None
+                    },
+                    ..Spec::new("mixed", &P1, 12)
+                };
+                streams.push(Box::new(Stream::init(spec)));
+                let ptr: *mut Stream<'_> = &mut **streams.last_mut().unwrap();
+                unsafe { engine.add_stream(ptr) }.unwrap();
+            }
+            *addresses.lock().unwrap() = streams
+                .iter()
+                .map(|s| s.as_ref() as *const Stream<'_> as usize)
+                .collect();
+            let mut steps = 0usize;
+            while engine.active_count() > 0 {
+                assert!(steps < 20);
+                steps += 1;
+                engine.step().unwrap();
+            }
+            let pool_used = engine.grammar_workers.pool.is_some();
+            let emitted: Vec<Vec<u32>> = streams.iter().map(|s| s.emitted().to_vec()).collect();
+            let reasons: Vec<Reason> = streams.iter().map(|s| s.reason).collect();
+            drop(engine);
+            let masks = masks.lock().unwrap().clone();
+            let classes_at = handles.iter().map(|h| h.borrow().at).collect();
+            let _ = &mut handles;
+            Outcome {
+                emitted,
+                reasons,
+                masks,
+                pool_used,
+                classes_at,
+            }
+        }
+
+        /// Mirrors `grammar_parallel_test.zig:300` test "grammar parallel: mixed
+        /// constrained and free streams keep serial bytes when one finishes
+        /// mid-batch".
+        #[test]
+        fn mixed_constrained_and_free_streams_keep_serial_bytes_when_one_finishes_mid_batch() {
+            let serial = run(false);
+            let threaded = run(true);
+            assert_eq!(serial.emitted, threaded.emitted);
+            assert_eq!(serial.reasons, threaded.reasons);
+            assert!(!serial.pool_used);
+            assert!(threaded.pool_used);
+            for i in 0..8 {
+                assert_eq!(serial.masks[i], threaded.masks[i]);
+                if i >= 6 {
+                    assert!(threaded.masks[i].is_empty());
+                }
+            }
+            for i in 0..6 {
+                assert_eq!(serial.classes_at[i], threaded.classes_at[i]);
+            }
+        }
+    }
+
 }

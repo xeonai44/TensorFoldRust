@@ -175,6 +175,44 @@ impl<'a, 's> DraftRequest<'a, 's> {
     }
 }
 
+/// Free and total page counts in a paged KV pool for preemption decisions.
+/// Upstream: `backend.zig:98  pub const PoolStats`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PoolStats {
+    pub free_pages: u32,
+    pub total_pages: u32,
+}
+
+/// An opaque evicted lane snapshot paired with its SHA-256 content digest and
+/// page count. Upstream: `backend.zig:101  pub const SwapHandle`.
+///
+/// Safety: `ptr` is a handle the backend that produced it owns until
+/// `restore_lane` consumes it or `drop_swap` frees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwapHandle {
+    pub ptr: usize,
+    pub digest: [u8; 32],
+    pub pages: u32,
+}
+
+/// One stream's prompt rows `[start, end)` of a round (`save`: the prompt's
+/// snapshot right after them). Upstream: `backend.zig:193  pub const Piece`.
+pub struct Piece<'a> {
+    pub stream: *mut Stream<'a>,
+    pub start: u64,
+    pub end: u64,
+    pub save: bool,
+}
+
+/// `begin`'s outcome: restored prefix tokens, damaged (saved entry failed),
+/// `why` its miss account. Upstream: `backend.zig:196  pub const Begun`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Begun {
+    pub cached: u64,
+    pub damaged: bool,
+    pub why: Option<tensorfold_core::why::Why>,
+}
+
 /// What the round loop asks a backend to compute. Upstream: `backend.zig:61
 /// pub const Backend` — the vtable.
 ///
@@ -383,6 +421,107 @@ pub trait Backend {
     fn first_row(&mut self, _s: *mut Stream<'_>) -> Result<LogprobRow, Error> {
         Err(Error::LogprobsUnsupported)
     }
+    /// Whether the optional `grow` slot stands (upstream `vtable.grow != null`).
+    fn has_grow(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `pieces` batch slot stands.
+    fn has_pieces_run(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `finals` batch slot stands.
+    fn has_finals(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `begin`/`piece`/`finish` slots stand.
+    fn has_pieces(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional `join` slot stands.
+    fn has_join(&self) -> bool {
+        false
+    }
+
+    /// A prompt in pieces between rounds (`Rounds`) instead of `prefill`:
+    /// begin; returns restored prefix tokens and the miss account.
+    /// Upstream: `backend.zig  begin`.
+    fn begin(&mut self, _s: *mut Stream<'_>) -> Result<Begun, Error> {
+        Err(Error::NoPieces)
+    }
+
+    /// Prompt rows `[start, end)` of a begun stream (`save`: the prompt's
+    /// snapshot right after them). Upstream: `backend.zig  piece`.
+    fn piece(
+        &mut self,
+        _s: *mut Stream<'_>,
+        _start: u64,
+        _end: u64,
+        _save: bool,
+    ) -> Result<(), Error> {
+        Err(Error::NoPieces)
+    }
+
+    /// Finish a begun stream's prompt. Upstream: `backend.zig  finish`.
+    fn finish(&mut self, _s: *mut Stream<'_>) -> Result<(), Error> {
+        Err(Error::NoPieces)
+    }
+
+    /// `finish` minus the last row (`Config::join_tail`): true when that
+    /// token is left for the first round. Upstream: `backend.zig  join`.
+    fn join(&mut self, _s: *mut Stream<'_>) -> Result<bool, Error> {
+        Ok(false)
+    }
+
+    /// A round's pieces in one call (`Config::piece_runs`), maybe one
+    /// forward; a failure fails them all. Upstream: `backend.zig  pieces`.
+    fn pieces(&mut self, _list: &[Piece<'_>]) -> Result<(), Error> {
+        Err(Error::NoPieces)
+    }
+
+    /// Before a round's `finish` / `join` calls (`Config::replay_runs`): their
+    /// shared work in one go. Upstream: `backend.zig  finals`.
+    fn finals(&mut self, _streams: &[*mut Stream<'_>]) -> Result<(), Error> {
+        Err(Error::NoPieces)
+    }
+
+    /// Whether the backend implements the preemption slots (`pool_stats`,
+    /// `stream_pages`, `evict_lane`, `restore_lane`, `drop_swap`).
+    fn has_preemption(&self) -> bool {
+        false
+    }
+
+    /// Free and total pages in the KV page pool. Upstream: `backend.zig
+    /// pool_stats`.
+    fn pool_stats(&mut self) -> PoolStats {
+        PoolStats::default()
+    }
+
+    /// Pages currently held on device by `s`. Upstream: `backend.zig
+    /// stream_pages`.
+    fn stream_pages(&mut self, _s: *mut Stream<'_>) -> u32 {
+        0
+    }
+
+    /// Export `s`'s KV and recurrent state with a SHA-256 digest and free its
+    /// device pages. Upstream: `backend.zig  evict_lane`.
+    fn evict_lane(&mut self, _s: *mut Stream<'_>) -> Result<SwapHandle, Error> {
+        Err(Error::Backend("this backend cannot evict lanes".into()))
+    }
+
+    /// Verify `swap.digest` and restore `s` onto device pages (consumes `swap`
+    /// on success; the caller drops it on error). Upstream: `backend.zig
+    /// restore_lane`.
+    fn restore_lane(&mut self, _s: *mut Stream<'_>, _swap: SwapHandle) -> Result<(), Error> {
+        Err(Error::Backend("this backend cannot restore lanes".into()))
+    }
+
+    /// Free an unconsumed swap handle. Upstream: `backend.zig  drop_swap`.
+    fn drop_swap(&mut self, _swap: SwapHandle) {}
+
     /// The stream left the rounds: free its caches and held drafts.
     fn release(&mut self, s: *mut Stream<'_>);
 

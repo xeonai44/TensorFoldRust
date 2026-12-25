@@ -854,6 +854,8 @@ mod tests {
         pipelined: bool,
         shared: bool,
         chunks: usize,
+        batched: bool,
+        memory_lanes: Option<usize>,
     }
     impl Default for Mode {
         fn default() -> Mode {
@@ -862,6 +864,8 @@ mod tests {
                 pipelined: false,
                 shared: true,
                 chunks: 0,
+                batched: false,
+                memory_lanes: None,
             }
         }
     }
@@ -940,14 +944,25 @@ mod tests {
         streams: &mut [Box<Stream<'a>>],
         mode: &Mode,
     ) -> Result<(), Error> {
-        for s in streams.iter_mut() {
-            if mode.chunks > 0 {
-                let mut first = true;
-                while !unsafe { engine.fill_stream(&mut **s, first, 0) }? {
-                    first = false;
+        if mode.batched {
+            let ptrs: Vec<*mut Stream<'a>> =
+                streams.iter_mut().map(|s| &mut **s as *mut Stream<'a>).collect();
+            let mut errs: Vec<Option<Error>> = vec![None; streams.len()];
+            let mut done = vec![false; streams.len()];
+            unsafe { engine.add_streams(&ptrs, &mut errs, &mut done) };
+            if let Some(e) = errs.into_iter().find_map(|e| e) {
+                return Err(e);
+            }
+        } else {
+            for s in streams.iter_mut() {
+                if mode.chunks > 0 {
+                    let mut first = true;
+                    while !unsafe { engine.fill_stream(&mut **s, first, 0) }? {
+                        first = false;
+                    }
+                } else {
+                    unsafe { engine.add_stream(&mut **s) }?;
                 }
-            } else {
-                unsafe { engine.add_stream(&mut **s) }?;
             }
         }
         while engine.active_count() > 0 {
@@ -1013,30 +1028,42 @@ mod tests {
         let cfg = model(mode, &costs);
         let mut target = Fake::new();
         target.prefill_chunks = mode.chunks;
-        if mode.chunks > 0 {
+        target.memory_lanes = mode.memory_lanes;
+        if mode.batched {
+            target.batched();
+        } else if mode.chunks > 0 {
             target.stepped();
         }
         let mut saved = vec![std::ptr::null_mut(); cases.len()];
         save_early(cases, &mut saved, &mut target);
         let mut recorder = Recorder::init(&tmp.0, &[30, 31]).unwrap();
         recorder.floor = 0;
-        let out;
-        if record {
+        let (out, passes) = if record {
             let mut recorded = Recorded::new(&mut target, &mut recorder).unwrap();
             let mut clock = FixedClock::default();
             let mut engine = Engine::init(&cfg, &mut recorded, &mut clock);
             let mut streams = build_streams(cases, &saved);
             drive(&mut engine, &mut streams, mode).unwrap();
-            out = streams.iter().map(|s| s.emitted().to_vec()).collect::<Vec<_>>();
+            let out = streams.iter().map(|s| s.emitted().to_vec()).collect::<Vec<_>>();
+            drop(engine);
             check(&recorder.space, cases, &streams, mode);
             drop(streams);
+            (out, recorded.inner.many_passes)
         } else {
             let mut clock = FixedClock::default();
             let mut engine = Engine::init(&cfg, &mut target, &mut clock);
             let mut streams = build_streams(cases, &saved);
             drive(&mut engine, &mut streams, mode).unwrap();
-            out = streams.iter().map(|s| s.emitted().to_vec()).collect::<Vec<_>>();
+            let out = streams.iter().map(|s| s.emitted().to_vec()).collect::<Vec<_>>();
+            drop(engine);
             drop(streams);
+            (out, target.many_passes)
+        };
+        if mode.batched {
+            assert_eq!(
+                passes,
+                if mode.memory_lanes.is_none() { 1 } else { 0 }
+            );
         }
         for k in saved {
             if !k.is_null() {
@@ -1180,6 +1207,55 @@ mod tests {
                 },
             );
         }
+    }
+
+    /// Mirrors `recorder_test.zig:178` test "batched prompts record each stream's
+    /// own rows, also after a refused batch falls back to solo".
+    #[test]
+    fn batched_prompts_record_each_streams_own_rows_also_after_a_refused_batch_falls_back_to_solo() {
+        let sampled = Sampling {
+            seed: 5,
+            temperature: 0.7,
+            top_k: 0,
+            top_p: 0.95,
+            min_p: 0.0,
+        };
+        let cases = [
+            Case::new(&P1),
+            Case {
+                sampling: Some(sampled),
+                ..Case::new(&P2)
+            },
+            Case {
+                drafts: false,
+                ..Case::new(&LONG)
+            },
+        ];
+        expect_same(
+            &cases,
+            &Mode {
+                batched: true,
+                ..Mode::default()
+            },
+        );
+        let short = [
+            Case {
+                max_new: 1,
+                ..Case::new(&P1)
+            },
+            Case {
+                max_new: 1,
+                ..Case::new(&P2)
+            },
+        ];
+        expect_same(
+            &short,
+            &Mode {
+                batched: true,
+                memory_lanes: Some(1),
+                ..Mode::default()
+            },
+        );
     }
 
     /// Mirrors `recorder_test.zig:146` test "a restored prompt's files start at the

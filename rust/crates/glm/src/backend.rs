@@ -122,6 +122,7 @@ impl<'e> GlmBackend<'e> {
             lane_costs: &[],
             timed: true,
             lone_cost_tile: 0,
+            ..Model::default()
         }
     }
 
