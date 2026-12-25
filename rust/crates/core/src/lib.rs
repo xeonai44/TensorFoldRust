@@ -333,6 +333,10 @@ pub mod qk_projection;
 pub mod simd_qmm_bits;
 #[cfg(target_os = "macos")]
 pub mod tile_qmm;
+#[cfg(target_os = "macos")]
+pub mod exlr8_projection;
+#[cfg(target_os = "macos")]
+pub mod pair_rows_loopback;
 pub mod explain;
 pub mod exl3_load;
 pub mod exl3_layout;

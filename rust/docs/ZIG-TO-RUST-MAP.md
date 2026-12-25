@@ -9895,3 +9895,9 @@ Gate: lanes 639 / 0, core 1497 / 0, workspace 4370 / 0, strict all-target clippy
 `tfq6_moe_layout.zig` → `crates/core/src/tfq6_moe_layout.rs`: Geometry/Activation/activation/Expert/Layer/read with owned entries, merged format/layout errors and mirrored inline walk (1 test) (ADR-174).
 
 Gate: lanes 639 / 0, core 1498 / 0, workspace 4371 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-twenty-seventh tranche of the synced census -- EXLR8 projection and pair-rows loopback/peer)
+
+`exlr8_projection.zig` → core `exlr8_projection.rs` and `pair_rows_loopback.zig` → `pair_rows_loopback.rs` with unified pair_rows_layout Ref/Window and copied kernels (3+2 live-Metal walks); fabric `mcdma` Link mtu/kind/accepts/NeedGidIndex/Drop cleanup + glm literal; `pair_rows.zig` → `crates/cluster/src/pair_rows.rs` + copied `pair_rows.metal` (settings/service/commands/health/limits; 6 walks); real peer MCDMA hardware unrun (ADR-175).
+
+Gate: lanes 639 / 0, core 1503 / 0, workspace 4382 / 0, strict all-target clippy clean, check clean, doc clean.
