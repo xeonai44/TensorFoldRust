@@ -124,7 +124,8 @@ pub trait Vision: Send + Sync {
 pub type DecodeFn<'s> = &'s dyn Fn(&[u32], &mut dyn FrameSink) -> Result<(), PrepareError>;
 
 /// An audio clip's preparer.
-pub type AudioPrepareFn<'v> = &'v dyn Fn(&[u8], u32) -> Result<PreparedAudio, PrepareError>;
+pub type AudioPrepareFn<'v> =
+    &'v (dyn Fn(&[u8], u32) -> Result<PreparedAudio, PrepareError> + Send + Sync);
 
 /// A video's facts as the server's decoder reads them, and its frames on
 /// request.
@@ -218,7 +219,9 @@ pub struct PreparedAudio {
 /// Audio input an engine serves (`Info.audio`): a clip's bytes to encoder
 /// input, and what a request may hold.
 ///
-/// Upstream: `engine_vision.zig:116  pub const AudioOffer`.
+/// Upstream: `engine_vision.zig:116  pub const AudioOffer`. The safe port borrows
+/// the prepare callback as a `Send + Sync` shared closure so `Info` itself stays
+/// `Send + Sync` for the engine trait object.
 pub struct AudioOffer<'v> {
     /// The clip's bytes (a WAV file) at most `max_tokens` rows.
     pub prepare: AudioPrepareFn<'v>,
@@ -231,6 +234,19 @@ pub struct AudioOffer<'v> {
     pub audio_tokens: u32,
     /// Clips one request may hold.
     pub max_audios: u32,
+}
+
+impl<'v> Clone for AudioOffer<'v> {
+    /// The offer's fields are shared references, so a clone copies the seam.
+    fn clone(&self) -> AudioOffer<'v> {
+        AudioOffer {
+            prepare: self.prepare,
+            audio_token: self.audio_token,
+            locator: self.locator,
+            audio_tokens: self.audio_tokens,
+            max_audios: self.max_audios,
+        }
+    }
 }
 
 /// `--vision`'s limits (`Open.vision`); `image_tokens_set`: the flag given;

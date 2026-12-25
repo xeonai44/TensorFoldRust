@@ -260,6 +260,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             reason,
             stats,
             message: message.to_string(),
+            failure_code: None,
         }));
     }
 

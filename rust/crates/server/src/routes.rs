@@ -606,6 +606,7 @@ mod tests {
                     reason: Reason::Stop,
                     stats: Stats::default(),
                     message: String::new(),
+                    failure_code: None,
                 }),
             );
             Ok(())
@@ -1764,6 +1765,7 @@ mod tests {
                     reason: Reason::Stop,
                     stats: Stats::default(),
                     message: String::new(),
+                    failure_code: None,
                 }),
             );
             Ok(())
@@ -1991,6 +1993,7 @@ mod tests {
                     reason: Reason::Stop,
                     stats: Stats::default(),
                     message: String::new(),
+                    failure_code: None,
                 }),
             );
             Ok(())
@@ -2323,6 +2326,7 @@ mod tests {
                     reason: if ended { Reason::Stop } else { Reason::Length },
                     stats: Stats::default(),
                     message: String::new(),
+                    failure_code: None,
                 }),
             );
             Ok(())
@@ -2824,6 +2828,7 @@ mod tests {
                             reason: Reason::Stop,
                             stats: Stats::default(),
                             message: String::new(),
+                            failure_code: None,
                         }),
                     );
                 } else {
@@ -2836,6 +2841,7 @@ mod tests {
                             reason: Reason::Stop,
                             stats: Stats::default(),
                             message: String::new(),
+                            failure_code: None,
                         }),
                     );
                 }

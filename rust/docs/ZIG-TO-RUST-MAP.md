@@ -9947,3 +9947,9 @@ Gate: lanes 727 / 0, core 1519 / 0, workspace 4516 / 0, strict all-target clippy
 `tune_profile.zig`, `tune_runner.zig`, `tune_catalog` → core `{tune_profile,tune_runner,tune_catalog}.rs`; `sha256_blocks.zig` → `sha256_blocks.rs`; `exlr8_dense_gpu.zig`, `exlr8_prompt.zig`, `exlr8_dump.zig` → core modules + 4 byte-identical copied kernels/headers; `rows_startup_timing.zig`/`imprint_ops_timing.zig` deterministic cores → lanes; 29 new tests; digest probe/throughput/eaq_fixture/root audited; tooling drivers/CLIs remain follow-up (ADR-183).
 
 Gate: lanes 729 / 0, core 1546 / 0, workspace 4545 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-thirty-sixth tranche of the synced census -- remaining engine API/request/learning contract fields)
+
+`engine_api.zig`, `engine_request.zig`, `learning_api.zig` gaps, `checkpoint_index.zig` → engine `stream.rs`/`pocket_audit.rs` + Info/Request/Learn/SubmitError/Finished/Memory extensions, core `checkpoint_index.rs`; wired LaneHost validation/drain/audit/failure_code + server/cli/nemotron literals; video/image/vision/capabilities/open/stats/speech/ocr/controls audited already complete; 10 new engine tests (engine 61) (ADR-184).
+
+Gate: lanes 729 / 0, core 1546 / 0, workspace 4555 / 0, strict all-target clippy clean, check clean, doc clean.

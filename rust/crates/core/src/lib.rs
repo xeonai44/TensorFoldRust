@@ -26,6 +26,7 @@ pub mod cache_salt_key;
 pub mod checkpoint_fixture;
 pub mod checkpoint_metal;
 pub mod checkpoint_names;
+pub mod checkpoint_index;
 pub mod checkpoint_identity;
 pub mod runtime_sha256;
 pub mod sha256_blocks;
