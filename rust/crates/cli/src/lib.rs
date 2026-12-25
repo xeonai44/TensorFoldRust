@@ -2,6 +2,14 @@
 pub mod plan_options;
 pub mod cuda_startup;
 pub mod cuda_refusal;
+pub mod metal_refusal;
+pub mod metal_slide;
+pub mod hip_refusal;
+pub mod cuda_disk;
+pub mod cuda_drafted;
+pub mod cuda_witness;
+pub mod cuda_glm_disk;
+pub mod cuda_glm_page_disk;
 pub mod drama_budget;
 pub mod no_backend;
 pub mod tfq3_cli_output;

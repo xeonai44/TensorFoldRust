@@ -8,6 +8,7 @@
 use crate::checkpoint_names;
 use crate::digest_cache;
 use crate::profile::{Class, Entry, Syntax};
+use crate::wyhash::Wyhash;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
@@ -75,9 +76,28 @@ impl From<checkpoint_names::NamesError> for Error {
     }
 }
 
-fn field(h: &mut Sha256, bytes: &[u8]) {
-    h.update((bytes.len() as u64).to_le_bytes());
-    h.update(bytes);
+fn field<H: ByteHash>(h: &mut H, bytes: &[u8]) {
+    h.put(&(bytes.len() as u64).to_le_bytes());
+    h.put(bytes);
+}
+
+/// A hash sink a retention identity is folded into: upstream's `anytype`
+/// hasher (`std.hash.Wyhash` for kept keys, `Sha256` for witnesses).
+pub trait ByteHash {
+    /// Append bytes to the hash state.
+    fn put(&mut self, bytes: &[u8]);
+}
+
+impl ByteHash for Sha256 {
+    fn put(&mut self, bytes: &[u8]) {
+        Digest::update(self, bytes);
+    }
+}
+
+impl ByteHash for Wyhash {
+    fn put(&mut self, bytes: &[u8]) {
+        Wyhash::update(self, bytes);
+    }
 }
 
 /// The tokenizer's and template's bytes: missing optional files leave no entry.
@@ -86,7 +106,7 @@ fn field(h: &mut Sha256, bytes: &[u8]) {
 ///
 /// # Errors
 /// A present file that cannot be read.
-pub fn prompt_files(h: &mut Sha256, dir: &Path) -> Result<(), Error> {
+pub fn prompt_files<H: ByteHash + ?Sized>(h: &mut H, dir: &Path) -> Result<(), Error> {
     for name in PROMPT_FILES {
         let mut file = match File::open(dir.join(name)) {
             Ok(f) => f,
@@ -98,8 +118,8 @@ pub fn prompt_files(h: &mut Sha256, dir: &Path) -> Result<(), Error> {
         if bytes.len() > 1 << 28 {
             return Err(Error::Io(std::io::Error::other("StreamTooLong")));
         }
-        h.update(name.as_bytes());
-        h.update(&bytes);
+        h.put(name.as_bytes());
+        h.put(&bytes);
     }
     Ok(())
 }
@@ -110,13 +130,13 @@ pub fn prompt_files(h: &mut Sha256, dir: &Path) -> Result<(), Error> {
 ///
 /// # Errors
 /// Unreadable files, malformed JSON/index, missing indexed shard, or a digest-cache refusal.
-pub fn checkpoint(h: &mut Sha256, dir: &Path) -> Result<(), Error> {
+pub fn checkpoint<H: ByteHash>(h: &mut H, dir: &Path) -> Result<(), Error> {
     let root = digest_cache::environment_root().ok().flatten();
     checkpoint_mode(h, dir, root.as_deref(), false)
 }
 
-fn checkpoint_mode(
-    h: &mut Sha256,
+fn checkpoint_mode<H: ByteHash>(
+    h: &mut H,
     dir: &Path,
     _root: Option<&Path>,
     verified: bool,
@@ -129,8 +149,8 @@ fn checkpoint_mode(
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e.into()),
         };
-        h.update(name.as_bytes());
-        h.update(&bytes);
+        h.put(name.as_bytes());
+        h.put(&bytes);
         if name == "model.safetensors.index.json" {
             let parsed: serde_json::Value = serde_json::from_slice(&bytes)?;
             let map = checkpoint_names::weight_map(&parsed)?;
@@ -166,8 +186,8 @@ fn checkpoint_mode(
             }
             done += n;
         }
-        h.update(b"tfq3-active-tables-v1");
-        h.update(&bytes);
+        h.put(b"tfq3-active-tables-v1");
+        h.put(&bytes);
     }
     names.sort();
     names.dedup();
@@ -185,11 +205,11 @@ fn checkpoint_mode(
             Err(e) => return Err(e.into()),
         };
         let (size, inode, mtime, ctime) = stamp(&meta);
-        h.update(name.as_bytes());
+        h.put(name.as_bytes());
         if !verified {
             let stamps = [size as i128, inode as i128, mtime, ctime];
             for v in stamps {
-                h.update(v.to_ne_bytes());
+                h.put(&v.to_ne_bytes());
             }
         }
         let known = if verified {
