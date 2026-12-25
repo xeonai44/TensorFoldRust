@@ -9861,3 +9861,7 @@ Gate: lanes 627 / 0, core 1468 / 0, workspace 4322 / 0, strict all-target clippy
 `gpu_counters.zig` + upstream metal `counters.zig` → `crates/metal/src/{gpu_counters,counters}.rs` (capability/mode/clock samples/sample buffer/resolved/compute pass/fence/query/recorder/aggregates/calibration/reuse class, bounded Vec spans, dispatch/stage sampling) with Encoder handle replacement, Fence id, Device responds_to and 15-variant gpu_profile Class/Shape bits; 2 counters + 4 gpu_counters + 1 hardware round-trip tests ported (ADR-166).
 
 Gate: lanes 627 / 0, core 1468 / 0, workspace 4329 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Gate follow-up to the three-thousand-one-hundred-and-twenty-first tranche
+
+Qwen27 dflash runtime encoder borrow scopes fixed for Metal Encoder's Drop (ADR-167); re-gate restores **4329 / 0** (core 1468, lanes 627).
