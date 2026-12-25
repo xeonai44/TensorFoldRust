@@ -10036,3 +10036,7 @@ Gate: lanes 784 / 0, core 1583 / 0, server 663 / 0, workspace 5417 / 0, strict a
 Server `ids` HMAC Key/Calls/uuid4 + `cache_salt`, `kept_probs`, `logprobs`/`logprob_parts`, `image_progress`, `request_journal`, `prompt_list`/`choices`, `tool_parse`/`tool_stream` GLM state + `tool_glm_stream`, `tokens::token_sha256`, `witness`/`witness_reply`; 49 new server tests (server 712); route/HTTP/GPU/fuzz/remaining state gaps documented (ADR-198).
 
 Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5466 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Gate follow-up to the three-thousand-one-hundred-and-forty-ninth tranche
+
+Benchmark server/stop tests acquire a test-only mutex around process-wide stop globals, fixing a parallel-test child-pid race (ADR-199); re-gate restores the expected counts.

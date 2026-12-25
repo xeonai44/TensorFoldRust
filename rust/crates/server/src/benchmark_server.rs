@@ -962,6 +962,7 @@ mod tests {
     /// served, then stopped and reaped; its log is private and unlinked, the lock stays"`.
     #[test]
     fn a_ready_child_is_served_then_stopped_and_reaped_and_locked() {
+        let _serial = crate::benchmark_stop::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp_dir("server-ready");
         let bench = root.join("benchmarks");
         let (f, _) = healthy();
@@ -995,6 +996,7 @@ mod tests {
     /// a timeout names its limit"`.
     #[test]
     fn an_exited_child_hands_back_its_last_lines_and_a_timeout_names_its_limit() {
+        let _serial = crate::benchmark_stop::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp_dir("server-exit");
         let bench = root.join("benchmarks");
         let (outcome, _) = start_script(
@@ -1065,6 +1067,7 @@ mod tests {
     /// finds the lock busy and spawns nothing"`.
     #[test]
     fn a_second_benchmark_finds_the_lock_busy_and_spawns_nothing() {
+        let _serial = crate::benchmark_stop::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp_dir("server-lock");
         let bench = root.join("benchmarks");
         let mut problem = String::new();
@@ -1095,6 +1098,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_lock_path_that_is_a_symlink_is_refused_and_its_target_is_never_created() {
+        let _serial = crate::benchmark_stop::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp_dir("server-symlink");
         let bench = root.join("benchmarks");
         std::fs::create_dir_all(&bench).unwrap();
@@ -1115,6 +1119,7 @@ mod tests {
     /// gets neither"`.
     #[test]
     fn only_a_child_given_a_key_gets_the_api_key_and_probes_with_it() {
+        let _serial = crate::benchmark_stop::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp_dir("server-key");
         let bench = root.join("benchmarks");
         let seen = root.join("key");
@@ -1159,6 +1164,7 @@ mod tests {
     /// name or a starting status time out; an exited child is named without paths"`.
     #[test]
     fn warming_a_missing_name_or_a_starting_status_time_out() {
+        let _serial = crate::benchmark_stop::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp_dir("server-timeout");
         let bench = root.join("benchmarks");
         for (health, model) in [

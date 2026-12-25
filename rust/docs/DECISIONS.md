@@ -2061,3 +2061,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Extend server `ids.rs` (uuid4/HMAC Key/derived/Calls/TEST_KEY_TEXT + 4 net tests), `errors.rs` (PartialEq+Eq kept), `logprobs.rs` (row_value/entries/valid_text/RowError), `tokens.rs` (token_sha256), `tool_parse.rs` (GLM pair/value_key/repair/arguments_close + pub(crate) envelopes/open_call), `tool_stream.rs` (GLM state/step/open/finish/cut/deferred/emit-calls); add `cache_salt.rs` (3), `kept_probs.rs` (5), `logprob_parts.rs` (4), `image_progress.rs` (6), `prompt_list.rs` (3), `choices.rs` (2), `tool_glm_stream.rs` (8), `witness.rs`+`witness_reply.rs` (6), `request_journal.rs` (8). No new deps; one SAFETY-commented libc::flock; 49 new server tests (server 712). Merged cleanly with T1459 (only errors derive conflict resolved keeping Eq; no duplicate lib exports).
 
 **Consequences:** Cache salt HMAC/calls, kept probs admissibility, logprob row/part state, image progress queue/wire, request journal recovery, prompt-list sums/choices seeds, GLM tool delta streamer and witness compose/reply are gated; route/HTTP/GPU/fuzz/remaining streamer states documented follow-up.
+
+## ADR-199: Benchmark server/stop tests serialize around the process-wide stop globals
+
+**Context:** The T1459+T1460 combined gate failed `benchmark_stop::tests::a_second_ctrl_c_kills_the_guarded_child_and_a_released_child_is_left_alone` with `guarded_child() == 67000` instead of 0: `benchmark_server` tests spawn real managed children in parallel threads and call `benchmark_stop::guard_child`, overwriting the process-wide `CHILD` static between the stop test's `abandon()` and its assertion. The bench gate had passed earlier only by scheduling luck; adding more server tests increased concurrency and exposed the race.
+
+**Decision:** Add a test-only `benchmark_stop::TEST_LOCK` mutex and acquire it in the two `benchmark_stop` tests and the six `benchmark_server` tests that spawn real children / touch the stop globals. Production signal handler/globals are unchanged (a mutex is not async-signal-safe).
+
+**Consequences:** Benchmark stop/server tests no longer race on process-wide child/signal state; re-gate restores the T1459+T1460 expected workspace count **5466 / 0** (server 712).
