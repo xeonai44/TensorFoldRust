@@ -255,6 +255,7 @@ pub mod prompt_radix_tree;
 pub mod prompt_radix_why;
 pub mod shared_price;
 pub mod snap_rules;
+pub mod cuda_snaps;
 pub mod stagger;
 pub mod stream;
 pub mod table;

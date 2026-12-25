@@ -34,6 +34,7 @@ pub mod cuda_lanes;
 pub mod cuda_lone;
 pub mod cuda_native;
 pub mod cuda_memory;
+pub mod pool_after_warmup;
 // The prompt-chunk Metal kernels (upstream families/nemotron/prefill_kernels.zig),
 #[cfg(target_os = "macos")]
 pub mod prefill_kernels;

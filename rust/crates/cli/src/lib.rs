@@ -1,6 +1,7 @@
 
 pub mod plan_options;
 pub mod cuda_startup;
+pub mod cuda_refusal;
 pub mod drama_budget;
 pub mod no_backend;
 pub mod tfq3_cli_output;
