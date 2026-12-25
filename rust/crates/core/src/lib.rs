@@ -28,6 +28,7 @@ pub mod checkpoint_metal;
 pub mod checkpoint_names;
 pub mod checkpoint_identity;
 pub mod runtime_sha256;
+pub mod sha256_blocks;
 pub mod checkpoint_weights;
 pub mod chunked_write;
 pub mod cuda_pool_sizing;
@@ -71,7 +72,10 @@ pub mod exlr8_job;
 pub mod exlr8_dense;
 pub mod exlr8_dense_decode;
 pub mod exlr8_dense_files;
+#[cfg(target_os = "macos")]
+pub mod exlr8_dense_gpu;
 pub mod exlr8_descriptions;
+pub mod exlr8_dump;
 pub mod exlr8_profile_file;
 pub mod exlr8_shapes;
 pub mod exlr8_slices;
@@ -82,6 +86,8 @@ pub mod exlr8_metadata;
 pub mod exlr8_native;
 pub mod exlr8_node;
 pub mod exlr8_pack;
+#[cfg(target_os = "macos")]
+pub mod exlr8_prompt;
 pub mod exlr8_unit_decode;
 pub mod exlr8_v4_vectors;
 #[cfg(target_os = "macos")]
@@ -386,6 +392,9 @@ pub mod tfq3_row_signs;
 pub mod tokenizer;
 pub mod tokenizer_qwen2_slow;
 pub mod tuning;
+pub mod tune_catalog;
+pub mod tune_profile;
+pub mod tune_runner;
 #[cfg(target_os = "macos")]
 pub mod tree_commit_gpu;
 pub mod tree_round;
