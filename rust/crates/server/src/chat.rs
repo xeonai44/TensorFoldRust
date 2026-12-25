@@ -425,7 +425,7 @@ impl tensorfold_engine::StopCheck for StopHook {
 
 /// A reply's token SHA: SHA-256 of the comma-joined ids, the first six
 /// bytes as lowercase hex. Upstream: `tokenSha` (tokens.zig:101).
-fn token_sha(tokens: &[u32]) -> String {
+fn token_sha256(tokens: &[u32]) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     for (i, t) in tokens.iter().enumerate() {
@@ -435,7 +435,13 @@ fn token_sha(tokens: &[u32]) -> String {
         h.update(t.to_string().as_bytes());
     }
     let d = h.finalize();
-    d.iter().take(6).map(|b| format!("{b:02x}")).collect()
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A reply's short token SHA: the full hash's first six bytes (upstream
+/// `tokens.zig:101 tokenSha`).
+fn token_sha(tokens: &[u32]) -> String {
+    token_sha256(tokens).chars().take(12).collect()
 }
 
 /// The reply's runtime and speculative objects (chat.zig:513-547): the
@@ -485,6 +491,7 @@ fn runtime_objects(
         "sampling": if exact { "exact" } else { "greedy" },
         "drafts": drafts,
         "token_sha": token_sha(tokens),
+        "token_sha256": token_sha256(tokens),
         "min_rows": stats.min_rows,
     });
     if let Some(t) = stats.grammar {
@@ -1020,6 +1027,9 @@ pub struct Prepared {
     pub ignore_eos: bool,
     pub logprobs_count: Option<u8>,
     pub received: std::time::Instant,
+    /// Include the reply's token ids in `runtime.token_ids` (upstream
+    /// return_token_ids request field, read by slide corrections).
+    pub return_token_ids: bool,
 }
 
 /// The failed Reply every refusal path answers with.
@@ -1733,6 +1743,16 @@ fn finish_prepare(
     logprobs_count: Option<u8>,
     received: std::time::Instant,
 ) -> Result<Prepared, crate::errors::Refused> {
+    let untaught = body.get("untaught").and_then(Value::as_bool).unwrap_or(false);
+    let decide = body
+        .get("decide")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok());
+    let return_token_ids = body
+        .get("return_token_ids")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
     let prompt_len = ids.len();
     // The context window the engine enforces (chat.zig:164-170): the room
     // for the reply, the two refusals, the clamp
@@ -1821,7 +1841,8 @@ fn finish_prepare(
     let request: Box<Request<'static>> = Box::new(Request {
         prompt: Box::leak(ids.into_boxed_slice()),
         return_progress: false,
-        untaught: false,
+        untaught,
+        decide,
         unread: None,
         cache_key: &[],
         salted: false,
@@ -1872,6 +1893,7 @@ fn finish_prepare(
         ignore_eos,
         logprobs_count,
         received,
+        return_token_ids,
     })
 }
 
@@ -1893,6 +1915,7 @@ pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
     let ignore_eos = prepared.ignore_eos;
     let stop_strings = prepared.stops.clone();
     let logprobs_count = prepared.logprobs_count;
+    let return_token_ids = prepared.return_token_ids;
     let fail = failed_reply;
     let Some(text) = state.text.as_ref() else {
         return fail(crate::errors::Refused::request(state.engineless_problem.clone()));
@@ -1951,7 +1974,7 @@ pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
         None,
     );
     // The runtime and speculative objects (chat.zig:513-547)
-    let (runtime, speculative) = runtime_objects(
+    let (mut runtime, speculative) = runtime_objects(
         thinking,
         effort.as_deref(),
         state
@@ -1968,6 +1991,9 @@ pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
         first,
         finished,
     );
+    if return_token_ids {
+        runtime["token_ids"] = json!(tokens);
+    }
     let _ = last; // the metrics' queue-time read, upstream's gen.last_ns
     // The eos the model wrote ends the reply: the strip before the decode
     // (chat.zig:474), the stop strings hiding what they hit after it

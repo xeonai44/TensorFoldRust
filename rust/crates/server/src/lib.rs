@@ -64,6 +64,42 @@ pub mod slide_whom;
 pub mod slide_words;
 pub mod slide;
 pub mod slide_graph;
+pub mod slide_answers;
+pub mod slide_ask;
+pub mod slide_audit;
+pub mod slide_audit_cli;
+pub mod slide_audit_probes;
+pub mod slide_audit_report;
+pub mod slide_context;
+pub mod slide_correction;
+pub mod slide_correction_ask;
+pub mod slide_correction_source;
+pub mod slide_forget;
+pub mod slide_forget_many;
+pub mod slide_graph_delete;
+pub mod slide_inflight;
+pub mod slide_graph_values;
+pub mod slide_language;
+pub mod slide_lesson_parts;
+pub mod slide_memory_cues;
+pub mod slide_shrink;
+pub mod slide_metrics_decode;
+pub mod slide_metrics;
+pub mod slide_metrics_route;
+pub mod slide_metrics_store;
+pub mod slide_recall_input;
+pub mod slide_found;
+pub mod slide_replace;
+pub mod slide_reserved;
+pub mod slide_recheck;
+pub mod slide_teacher;
+pub mod slide_route;
+pub mod slide_side;
+pub mod slide_subject;
+pub mod slide_supplied;
+pub mod slide_talks;
+pub mod slide_usage;
+pub mod slide_verify;
 pub mod slide_lesson;
 pub mod stale_temps;
 pub mod slide_panel;
@@ -81,8 +117,10 @@ pub mod launch_cli;
 pub mod live;
 pub mod process_memory;
 pub mod request_log;
+pub mod request_journal;
 pub mod memory_routes;
 pub mod ids;
+pub mod cache_salt;
 pub mod json;
 pub mod json_parse;
 pub mod log;
@@ -90,6 +128,13 @@ pub mod json_write;
 pub mod loop_stop;
 pub mod native_reply;
 pub mod logprobs;
+pub mod kept_probs;
+pub mod logprob_parts;
+pub mod image_progress;
+pub mod prompt_list;
+pub mod choices;
+pub mod witness;
+pub mod witness_reply;
 pub mod pyrepr;
 pub mod responses;
 pub mod responses_translate;
@@ -103,6 +148,7 @@ pub mod tool_kinds;
 pub mod tool_schema;
 pub mod tool_lfm2;
 pub mod tool_stream;
+pub mod tool_glm_stream;
 pub mod tool_specs;
 pub mod messages;
 pub mod metrics;
@@ -166,6 +212,20 @@ pub struct Config {
     pub compact_memory: Option<std::path::PathBuf>,
     /// The Sliding Weights fact-graph file; None keeps the graph in memory.
     pub slide_graph: Option<std::path::PathBuf>,
+    /// The served model folder (upstream slide_model's folder), when known.
+    pub model_dir: Option<std::path::PathBuf>,
+    /// The server identity hashed into the drift profile (upstream config.identity).
+    pub identity: String,
+    /// Whether extra lesson wordings use the prompt seed policy (upstream --prompt-seed).
+    pub prompt_seed: bool,
+    /// Enables the fixed-panel drift gate and supplied recall sets.
+    pub slide_drift_gate: bool,
+    /// Enables Folded Memory / pocket usage features (upstream slide_forget).
+    pub slide_forget: bool,
+    /// A test build's failing recheck fact id (upstream slide_forget_fail).
+    pub slide_forget_fail: u32,
+    /// Diagnostic take-out check (upstream TF_SLIDE_TAKE_OUT_CHECK).
+    pub slide_take_out_check: bool,
     /// Allow /metrics without a key when API authentication is enabled.
     pub metrics_open: bool,
 }
@@ -192,6 +252,13 @@ impl Config {
             compact_keep: None,
             compact_memory: None,
             slide_graph: None,
+            model_dir: None,
+            identity: String::new(),
+            prompt_seed: false,
+            slide_drift_gate: false,
+            slide_forget: false,
+            slide_forget_fail: 0,
+            slide_take_out_check: false,
             metrics_open: false,
         }
     }

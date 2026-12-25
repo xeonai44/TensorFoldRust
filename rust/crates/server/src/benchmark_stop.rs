@@ -209,6 +209,9 @@ pub fn abandon() {
 }
 
 #[cfg(test)]
+pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -216,6 +219,7 @@ mod tests {
     /// maps to the shell's exit codes"`.
     #[test]
     fn the_first_signal_wins_and_maps_to_the_shells_exit_codes() {
+        let _serial = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         reset();
         assert_eq!(requested(), None);
         request(Sig::Term);
@@ -232,6 +236,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_second_ctrl_c_kills_the_guarded_child_and_a_released_child_is_left_alone() {
+        let _serial = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut kept = std::process::Command::new("/bin/sh")
             .args(["-c", "exec sleep 30"])
             .stdin(std::process::Stdio::null())

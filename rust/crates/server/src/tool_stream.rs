@@ -9,6 +9,7 @@
 
 use crate::reply_text::{after_chars, char_count, find_tag, is_space_byte, py_lstrip, py_rstrip, py_strip};
 use crate::tool_params::{self, Schemas};
+use crate::tool_glm_stream::{self, Glm};
 use crate::tool_parse::{wrap_calls, zig_stringify, CLOSER, OPENER};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -74,33 +75,40 @@ fn typed_schema(schema: &Value) -> bool {
 
 /// The stream state. Upstream: `Streamer`'s `state` enum
 /// (tool_stream.zig:34).
-#[derive(Clone, Copy, PartialEq)]
-enum State {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum State {
     Outside,
     Call,
     Function,
     Value,
     Closing,
+    Glm,
     Abort,
 }
 
 /// Streams Qwen's XML calls as JSON argument deltas matching the final
 /// parser. Upstream: `Streamer` (tool_stream.zig:37).
 pub struct Streamer {
-    schemas: Schemas,
-    known: HashMap<String, String>,
-    current: String,
-    value_schema: Value,
-    typed: bool,
-    buffer: String,
-    pos: usize,
-    state: State,
-    index: i64,
-    args_open: bool,
+    pub(crate) schemas: Schemas,
+    pub(crate) known: HashMap<String, String>,
+    pub(crate) current: String,
+    pub(crate) value_schema: Value,
+    pub(crate) typed: bool,
+    pub(crate) buffer: String,
+    pub(crate) pos: usize,
+    pub(crate) state: State,
+    pub(crate) index: i64,
+    pub(crate) args_open: bool,
     lead: bool,
     held: String,
-    streamed: bool,
-    searched: usize,
+    pub(crate) streamed: bool,
+    pub(crate) searched: usize,
+    pub(crate) tools: Vec<Value>,
+    pub(crate) glm: Glm,
+    pub(crate) buffered_start: usize,
+    pub(crate) buffered_close: String,
+    pub(crate) cutting: bool,
+    pub(crate) deferred: bool,
 }
 
 impl Streamer {
@@ -138,6 +146,12 @@ impl Streamer {
             held: String::new(),
             streamed: false,
             searched: 0,
+            tools: tools.to_vec(),
+            glm: Glm::default(),
+            buffered_start: 0,
+            buffered_close: String::new(),
+            cutting: false,
+            deferred: false,
         }
     }
 
@@ -166,40 +180,47 @@ impl Streamer {
                         self.searched = text.len();
                         return;
                     };
+                    self.buffered_start = j;
+                    self.buffered_close = CLOSER.to_string();
                     self.pos = j + OPENER.len();
+                    self.glm = Glm::at(self.pos);
                     self.state = State::Call;
                 }
                 State::Call => {
-                    let Some((raw, m_len, _)) = opening(rest, "<function=") else {
-                        // A reply that is not writing XML: after 256
-                        // characters, or at any prose lead, the search ends
-                        let trimmed = py_strip(rest);
-                        if char_count(rest) > 256
-                            || (!trimmed.is_empty() && trimmed.as_bytes()[0] != b'<')
-                        {
+                    if let Some((raw, m_len, _)) = opening(rest, "<function=") {
+                        let lower = py_strip(raw).to_ascii_lowercase();
+                        let Some(name) = self.known.get(&lower).cloned() else {
+                            // A function the request did not offer
                             self.state = State::Abort;
+                            return;
+                        };
+                        self.begin(&name, out);
+                        self.pos += m_len;
+                        self.state = State::Function;
+                        continue;
+                    }
+                    let trimmed = py_strip(rest);
+                    // GLM's header waits until its complete envelope passes the same parser as the final reply
+                    if !trimmed.starts_with("<function=") {
+                        if !self.glm_step(text, out) {
+                            return;
                         }
-                        return;
-                    };
-                    let lower = py_strip(raw).to_ascii_lowercase();
-                    let Some(name) = self.known.get(&lower).cloned() else {
-                        // A function the request did not offer
+                        continue;
+                    }
+                    // A reply that is not writing XML: after 256
+                    // characters, or at any prose lead, the search ends
+                    if char_count(rest) > 256
+                        || (!trimmed.is_empty() && trimmed.as_bytes()[0] != b'<')
+                    {
                         self.state = State::Abort;
+                    }
+                    return;
+                }
+                State::Glm => {
+                    if !self.glm_step(text, out) {
                         return;
-                    };
-                    self.current = name.clone();
-                    self.index += 1;
-                    self.streamed = true;
-                    let head = json!({
-                        "index": self.index,
-                        "id": crate::ids::make("call_", 24),
-                        "type": "function",
-                        "function": {"name": name, "arguments": ""},
-                    });
-                    out.push(wrap_calls(head));
-                    self.args_open = false;
-                    self.pos += m_len;
-                    self.state = State::Function;
+                    }
+                    continue;
                 }
                 State::Function => {
                     if let Some((raw, m_len, newline)) = opening(rest, "<parameter=") {
@@ -285,14 +306,177 @@ impl Streamer {
         }
     }
 
+    /// ``text`` as the bytes of a JSON string, its quotes off.
+    /// Upstream: `esc` (tool_stream.zig:104).
+    pub(crate) fn esc(&self, text: &str) -> String {
+        esc(text)
+    }
+
+    /// The delta that opens call `name`: an XML, GLM or DSML call's header, before its arguments.
+    /// Upstream: `begin` (tool_stream.zig:111).
+    pub(crate) fn begin(&mut self, name: &str, out: &mut Vec<Value>) {
+        self.current = name.to_string();
+        self.index += 1;
+        self.streamed = true;
+        let head = json!({
+            "index": self.index,
+            "id": crate::ids::make("call_", 24),
+            "type": "function",
+            "function": {"name": name, "arguments": ""},
+        });
+        out.push(wrap_calls(head));
+        self.args_open = false;
+    }
+
+    /// An envelope this stream cannot stream: with nothing sent yet the finish sends every call.
+    /// Upstream: `giveUp` (tool_stream.zig:400).
+    fn give_up(&mut self) -> bool {
+        self.state = State::Abort;
+        false
+    }
+
+    /// One GLM state-machine step: whether `feed` goes on with the state the step left.
+    /// Upstream: `glmStep` (tool_stream.zig:409).
+    fn glm_step(&mut self, text: &str, out: &mut Vec<Value>) -> bool {
+        if !self.cutting && tool_glm_stream::candidate(&self.glm, text) {
+            let Some(end) = tool_glm_stream::complete(&mut self.glm, text) else {
+                return false;
+            };
+            let parsed = crate::tool_parse::parse(
+                &text[self.buffered_start..end],
+                &self.tools,
+                None,
+            );
+            if let Some(calls) = &parsed.calls {
+                let before = out.len();
+                let index = self.index;
+                let streamed = self.streamed;
+                if tool_glm_stream::feed(self, &text[..end], out) != tool_glm_stream::Next::Outside {
+                    out.truncate(before);
+                    self.index = index;
+                    self.streamed = streamed;
+                    self.buffered_close = CLOSER.to_string();
+                    return self.give_up();
+                }
+                if !same_arguments(calls, &out[before..]) {
+                    out.truncate(before);
+                    self.index = index;
+                    self.streamed = streamed;
+                    self.deferred = true;
+                    self.state = State::Abort;
+                    return false;
+                }
+            }
+            self.pos = end;
+            self.searched = end;
+            self.state = State::Outside;
+            return true;
+        }
+        match tool_glm_stream::feed(self, text, out) {
+            tool_glm_stream::Next::Wait => false,
+            tool_glm_stream::Next::Outside => true,
+            tool_glm_stream::Next::Unstreamable => {
+                self.buffered_close = CLOSER.to_string();
+                self.give_up()
+            }
+            tool_glm_stream::Next::More => unreachable!(),
+        }
+    }
+
+    /// Whether a call the reply's end left open had its name streamed.
+    /// Upstream: `open` (tool_stream.zig:393).
+    pub fn open(&self) -> bool {
+        self.index >= 0
+            && matches!(
+                self.state,
+                State::Glm | State::Function | State::Value | State::Closing
+            )
+    }
+
+    /// `feed` at the reply's end. Upstream: `finish` (tool_stream.zig:497).
+    pub fn finish(&mut self, text: &str, out: &mut Vec<Value>) {
+        if self.deferred {
+            self.deferred_calls(text, out);
+            return;
+        }
+        self.feed(text, out);
+    }
+
+    /// `feed` of the reply's final text; a value it cuts sends the bytes held back for a closer that never came.
+    /// Upstream: `finishCut` (tool_stream.zig:503).
+    pub fn finish_cut(&mut self, text: &str, out: &mut Vec<Value>) {
+        self.cutting = true;
+        if self.deferred {
+            self.deferred_calls(text, out);
+            return;
+        }
+        self.finish(text, out);
+        if self.state == State::Glm {
+            tool_glm_stream::cut(self, text, out);
+        }
+    }
+
+    /// Only calls not already committed: the unchanged whole-reply cut policy wins when the token cap ends it.
+    fn deferred_calls(&mut self, text: &str, out: &mut Vec<Value>) {
+        let parsed = crate::tool_parse::parse(text, &self.tools, None);
+        let sent = (self.index + 1).max(0) as usize;
+        if let Some(calls) = parsed.calls {
+            if calls.len() > sent {
+                self.emit_calls(&calls[sent..], out);
+            }
+        }
+        self.deferred = false;
+        self.pos = text.len();
+        self.searched = text.len();
+        self.state = State::Outside;
+    }
+
+    /// Emits whole calls as opening and argument deltas. Upstream: `emitCalls` (tool_stream.zig:128).
+    fn emit_calls(&mut self, calls: &[Value], out: &mut Vec<Value>) {
+        for mut delta in crate::tool_parse::deltas(calls) {
+            if let Some(one) = delta
+                .get_mut("tool_calls")
+                .and_then(Value::as_array_mut)
+                .and_then(|a| a.first_mut())
+            {
+                if let Some(index) = one.get("index").and_then(Value::as_i64) {
+                    if let Some(obj) = one.as_object_mut() {
+                        obj.insert(
+                            "index".into(),
+                            json!(index + self.index + 1),
+                        );
+                    }
+                }
+            }
+            out.push(delta);
+        }
+        self.index += calls.len() as i64;
+        self.streamed = true;
+    }
+
     /// `{"tool_calls": [{"index", "function": {"arguments"}}]}`: one
     /// argument fragment. Upstream: `args` (tool_stream.zig:56).
-    fn args(&self, fragment: &str) -> Value {
+    pub(crate) fn args(&self, fragment: &str) -> Value {
         wrap_calls(json!({
             "index": self.index,
             "function": {"arguments": fragment},
         }))
     }
+}
+
+/// Repeated keys or repaired spellings can serialize differently; they wait for the final reply policy.
+/// Upstream: `sameArguments` (tool_stream.zig:445).
+fn same_arguments(calls: &[Value], deltas: &[Value]) -> bool {
+    if calls.len() != 1 {
+        return false;
+    }
+    let mut arguments = String::new();
+    for d in deltas {
+        for one in d["tool_calls"].as_array().into_iter().flatten() {
+            arguments.push_str(one["function"]["arguments"].as_str().unwrap_or(""));
+        }
+    }
+    arguments == calls[0]["function"]["arguments"].as_str().unwrap_or("")
 }
 
 /// The JSON string quoting without its outer quotes. Upstream: `esc`

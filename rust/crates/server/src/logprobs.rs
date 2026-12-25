@@ -96,6 +96,98 @@ fn entry(text: &Text, id: u32, logprob: f32) -> Map<String, Value> {
 }
 
 
+/// Why a row could not be rendered: rows out of step with tokens, or a forced token without a logprob.
+///
+/// Upstream: `error.Failed` (logprobs.zig:75).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowError {
+    Failed,
+}
+
+/// One token's entry; a token the reply shows only part of keeps its row but shows those `bytes` and its ``token_id``.
+///
+/// Upstream: `rowValue` (logprobs.zig:105).
+pub fn row_value(
+    text: &Text,
+    id: u32,
+    row: &tensorfold_engine::LogprobRow,
+    bytes: &[u8],
+    cropped: bool,
+    opts: crate::kept_probs::Opts,
+) -> Result<Value, RowError> {
+    let made = entries(text, &[id], &[*row], opts)?;
+    let value = &made[0];
+    if !cropped {
+        return Ok(value.clone());
+    }
+    let mut o = value.as_object().cloned().unwrap_or_default();
+    o.insert("token".into(), json!(valid_text(bytes)));
+    o.insert(
+        "bytes".into(),
+        Value::Array(bytes.iter().map(|b| json!(*b)).collect()),
+    );
+    o.insert("token_id".into(), json!(id));
+    Ok(Value::Object(o))
+}
+
+/// Each token's row as an entry with its top alternatives and, when asked, its kept set.
+///
+/// Upstream: `entries` (logprobs.zig:73).
+fn entries(
+    text: &Text,
+    tokens: &[u32],
+    rows: &[tensorfold_engine::LogprobRow],
+    opts: crate::kept_probs::Opts,
+) -> Result<Vec<Value>, RowError> {
+    let mut content = Vec::with_capacity(tokens.len());
+    for (id, r) in tokens.iter().zip(rows) {
+        if r.token != *id || r.logprob.is_nan() {
+            return Err(RowError::Failed);
+        }
+        let mut o = entry(text, *id, r.logprob);
+        let shown = (r.count as usize).min(opts.shown as usize);
+        let mut top = Vec::with_capacity(shown);
+        for (alt, lp) in r.ids[..shown].iter().zip(&r.logprobs[..shown]) {
+            top.push(Value::Object(entry(text, *alt, *lp)));
+        }
+        o.insert("top_logprobs".into(), Value::Array(top));
+        if opts.kept {
+            let kept = crate::kept_probs::value(text, r, opts.sampling)
+                .map_err(|_| RowError::Failed)?;
+            o.insert("kept_probs".into(), kept);
+        }
+        content.push(Value::Object(o));
+    }
+    Ok(content)
+}
+
+/// `bytes` as text, each byte of an incomplete or invalid UTF-8 sequence as U+FFFD.
+///
+/// Upstream: `validText` (logprobs.zig:127).
+pub fn valid_text(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match std::str::from_utf8(&bytes[i..]) {
+            Ok(rest) => {
+                out.push_str(rest);
+                break;
+            }
+            Err(e) => {
+                let valid = e.valid_up_to();
+                if valid > 0 {
+                    out.push_str(std::str::from_utf8(&bytes[i..i + valid]).unwrap_or(""));
+                    i += valid;
+                    continue;
+                }
+                out.push('\u{fffd}');
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

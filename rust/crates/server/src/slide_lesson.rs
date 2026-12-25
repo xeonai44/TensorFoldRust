@@ -138,10 +138,28 @@ pub struct Local {
     pub personal: Vec<String>,
 }
 
+/// A learned document fact's question and answer, replayed for later
+/// lessons about its subject to keep (upstream slide_teacher.zig:28 Told).
+#[derive(Clone, Debug, Default)]
+pub struct Told {
+    pub subject: String,
+    pub question: String,
+    pub answer: String,
+}
+
+/// A bank question, the model's first answer to it, and that answer as
+/// an example (upstream slide_teacher.zig:91 Banked).
+#[derive(Clone, Debug, Default)]
+pub struct Banked {
+    pub question: String,
+    pub before: String,
+    pub ex: Example,
+}
+
 /// What every lesson shares for the server's life: the keep prompts'
-/// examples and the template's end of a turn (upstream slide_lesson.zig
-/// :108 Teacher). The port's slide route holds the Teacher in a Mutex
-/// (the upstream struct's `mutex` and `learning` locks).
+/// examples and the template's end of a turn (upstream slide_teacher.zig
+/// :31 Teacher — the port holds it in one Mutex, upstream's `mutex` and
+/// `learning` locks).
 #[derive(Default)]
 pub struct Teacher {
     /// the keep prompts' examples (None: not yet asked)
@@ -153,31 +171,97 @@ pub struct Teacher {
     /// lessons so far, which picks the questions about the user a check
     /// asks
     pub lessons: usize,
+    /// the personal bank as first answered (upstream slide_teacher.zig:36)
+    pub bank: Option<Vec<Banked>>,
+    /// whether the template opens the model's reasoning (upstream :38)
+    pub thinks: Option<bool>,
+    /// learned document facts' answers replayed later (upstream :41)
+    pub told: Vec<Told>,
+}
+
+impl Teacher {
+    /// A lesson ended: kept, it counts (upstream slide_teacher.zig:52).
+    pub fn ended(&mut self, kept: bool) {
+        if kept {
+            self.lessons += 1;
+        }
+    }
+
+    /// The number a lesson being written picks its checks by (upstream
+    /// slide_teacher.zig:59 nth).
+    pub fn nth(&self) -> usize {
+        self.lessons + 1
+    }
+
+    /// A kept document lesson's held question and answer (upstream
+    /// slide_teacher.zig:64 remember).
+    pub fn remember(&mut self, subject: &str, question: &str, answer: &str) {
+        self.told.push(Told {
+            subject: subject.to_string(),
+            question: question.to_string(),
+            answer: answer.to_string(),
+        });
+    }
+
+    /// The personal bank written again at the next lesson (upstream
+    /// slide_teacher.zig:72 forgetBank).
+    pub fn forget_bank(&mut self) {
+        self.bank = None;
+    }
+
+    /// The keep prompts' answers and the bank both written again (upstream
+    /// slide_teacher.zig:79 forgetAnswers).
+    pub fn forget_answers(&mut self) {
+        self.keep = None;
+        self.bank = None;
+    }
+
+    /// A deleted fact's replayed answers dropped, and every cached answer
+    /// written again next lesson (upstream slide_teacher.zig:87 forgetFact).
+    pub fn forget_fact(&mut self, questions: &[String]) {
+        self.told.retain(|t| !questions.contains(&t.question));
+        self.keep = None;
+        self.bank = None;
+    }
 }
 
 /// A question about something else and the model's answer before the
-/// lesson (upstream slide_lesson.zig:194 Check).
-#[derive(Clone, Debug)]
+/// lesson (upstream slide_lesson.zig:86 Check).
+#[derive(Clone, Debug, Default)]
 pub struct Check {
     pub question: String,
     pub before: String,
+    /// a thinking reply's content before the lesson (upstream :86)
+    pub thinking: String,
+    /// an untold check (upstream :86 invents)
+    pub invents: bool,
 }
 
 /// A held-out question, the answer the model wrote for it from its
-/// fact, and which fact (upstream slide_lesson.zig:197 Held).
-#[derive(Clone, Debug)]
+/// fact, and which fact (upstream slide_lesson.zig:91 Held).
+#[derive(Clone, Debug, Default)]
 pub struct Held {
     pub question: String,
     pub answer: String,
     pub fact: usize,
+    /// the word an edit keys on
+    pub subject: String,
+    /// the fewest words that answer it
+    pub short: String,
+    /// the conversation it is asked after
+    pub context: String,
 }
 
 /// The plan's own example (upstream's `api.Example` — the port owns the
 /// ids the engine's borrowed form reads at the submit).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Example {
     pub ids: Vec<u32>,
     pub start: usize,
+    pub decide: u32,
+    pub subject: u32,
+    pub value: u32,
+    pub context: u32,
 }
 
 /// The owned `api.LearnRequest` (upstream engine_api.zig:228; the
@@ -186,25 +270,49 @@ pub struct Example {
 #[derive(Clone, Debug, Default)]
 pub struct OwnedRequest {
     pub train: Vec<Example>,
+    pub think: Vec<Example>,
+    pub against: Vec<Example>,
     pub held: Vec<Example>,
     pub near: Vec<Example>,
     pub keep: Vec<Example>,
+    pub asked: Vec<Example>,
+    pub unasked: Vec<Example>,
+    pub kept: Vec<Example>,
     pub undo: bool,
     pub steps: u32,
     pub more: bool,
+    pub reroute: bool,
+    pub drop: bool,
     pub commit: bool,
     pub save: bool,
+    pub shrink: tensorfold_engine::learn::Shrink,
+    pub retire: Vec<tensorfold_engine::learn::Neuron>,
+    pub unretire: bool,
+    pub forget: Vec<tensorfold_engine::learn::Neuron>,
+    pub unforget: bool,
+    pub reuse_deleted: bool,
 }
 
 /// A lesson for the learner, its facts, and what to ask after it: each
 /// fact's held-out questions, answers to keep (upstream slide_lesson
-/// .zig:200 Plan).
+/// .zig:97 Plan).
 pub struct Plan {
     pub request: OwnedRequest,
+    /// every learned question (upstream's `questions`)
+    pub questions: Vec<Held>,
+    /// a correction's captured references (upstream `corrections`)
+    pub corrections: Vec<crate::slide_correction::Entry>,
+    /// the full engine request (upstream's `full`)
+    pub full: OwnedRequest,
     pub facts: Vec<String>,
     pub held: Vec<Held>,
+    /// wordings never trained on (upstream's `probes`)
+    pub probes: Vec<Held>,
     pub checks: Vec<Check>,
     pub pool: Vec<Check>,
+    pub thinks: bool,
+    pub document: bool,
+    pub stale: crate::slide_teacher::Stale,
 }
 
 /// A lesson's rounds: steps each for every fact (at most
@@ -368,6 +476,24 @@ pub fn language_of(
     Ok(Some(name.to_string()))
 }
 
+/// The row where a lesson decides (upstream prompt.zig:19 decideOf): the
+/// token before a closing think opener in the last eight, else two back.
+pub fn decide_of(state: &AppState, ids: &[u32]) -> u32 {
+    if let Some(text) = state.text.as_ref() {
+        let open = text.tokenizer.encode(crate::reply_text::THINK_OPEN);
+        if open.len() == 1 {
+            let target = open[0];
+            let start = ids.len().saturating_sub(8);
+            for i in (start..ids.len()).rev() {
+                if ids[i] == target && i > 0 {
+                    return (i - 1) as u32;
+                }
+            }
+        }
+    }
+    ids.len().saturating_sub(2) as u32
+}
+
 /// `question` as the model reads it when asked (no thinking, after a
 /// system note when given), then `answer` and `end` (upstream
 /// slide_lesson.zig:520 example — the head is the rendered prompt ids,
@@ -408,6 +534,8 @@ pub fn example(
     Ok(Example {
         ids,
         start: head.len(),
+        decide: decide_of(state, &head),
+        ..Example::default()
     })
 }
 
@@ -786,6 +914,7 @@ fn steady(
         parts.aside.push(Check {
             question: q,
             before: answer,
+            ..Check::default()
         });
         return Ok(());
     }
@@ -793,6 +922,7 @@ fn steady(
     parts.near.push(Check {
         question: q,
         before: answer,
+        ..Check::default()
     });
     Ok(())
 }
@@ -849,8 +979,10 @@ fn take(
     };
     got.refs.push(Held {
         question: q.to_string(),
-        answer,
+        answer: answer.clone(),
         fact: f,
+        short: answer,
+        ..Held::default()
     });
     got.subjects.push(subject);
     Ok(())
@@ -1078,6 +1210,7 @@ pub fn lesson(
             checks.push(Check {
                 question: q.to_string(),
                 before: reply.content,
+                ..Check::default()
             });
         } else {
             keep.push(example(state, None, q, &reply.content, &ending(&reply, &end))?);
@@ -1107,6 +1240,7 @@ pub fn lesson(
                 checks.push(Check {
                     question: q.clone(),
                     before: reply.content,
+                    ..Check::default()
                 });
             } else {
                 keep.push(example(state, None, q, &reply.content, &ending(&reply, &end))?);
@@ -1133,13 +1267,21 @@ pub fn lesson(
         more: false,
         commit: false,
         save: false,
+        ..OwnedRequest::default()
     };
     Ok(Some(Plan {
-        request,
+        request: request.clone(),
+        full: request,
+        questions: parts.held.clone(),
+        corrections: Vec::new(),
         facts: told.to_vec(),
         held: parts.held.clone(),
+        probes: Vec::new(),
         checks,
         pool: parts.near.clone(),
+        thinks: false,
+        document: false,
+        stale: crate::slide_teacher::Stale::default(),
     }))
 }
 
