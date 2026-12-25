@@ -16,6 +16,7 @@ pub mod cuda_qpack;
 pub mod cuda_shared_schedule;
 pub mod cuda_warm_deadline;
 pub mod config;
+pub mod cuda_disk_image;
 pub mod dsa_config;
 pub mod dflash_candidates;
 pub mod fit_candidates;

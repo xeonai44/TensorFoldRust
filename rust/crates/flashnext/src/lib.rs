@@ -18,6 +18,8 @@ pub mod tp_settings;
 // The runner binds the Metal host, macOS alone.
 pub mod config;
 pub mod cuda_config;
+pub mod cuda_modelopt_experts;
+pub mod cuda_projection_load;
 pub mod cuda_widths;
 pub mod cuda_gradient_gate;
 pub mod cuda_mtp_plan;

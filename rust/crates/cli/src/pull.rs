@@ -55,6 +55,14 @@ fn try_run(out: &mut dyn Write, spec: &str) -> Result<u8, PullError> {
     let sha = resolve_revision(&endpoint, repo, revision)
         .map_err(err)?;
     let entries = list_tree(&endpoint, repo, &sha).map_err(err)?;
+    for entry in &entries {
+        if !snapshot_path_ok(&entry.path) {
+            return Err(err(format!(
+                "{}: hub tree path {} is not a portable snapshot path; refusing",
+                repo, entry.path
+            )));
+        }
+    }
 
     // The family check runs on model_index.json for a Diffusers pipeline, else
     // config.json, before any weight moves (pull.zig:126).
@@ -540,17 +548,36 @@ fn snapshot_path_ok(path: &str) -> bool {
     if path.is_empty() || path.starts_with('/') {
         return false;
     }
-    !path
-        .split('/')
-        .any(|c| c == "." || c == "..")
+    if path.contains(['\\', ':', '\0']) {
+        return false;
+    }
+    path.split('/').all(|c| {
+        if c.is_empty() || c.ends_with('.') || c.ends_with(' ') {
+            return false;
+        }
+        if c == "." || c == ".." {
+            return false;
+        }
+        // TensorFold's own names in a model folder (snapshot, save marker,
+        // put-back copies) never come from a hub.
+        !(c.to_ascii_lowercase().starts_with(".tensorfold")
+            || c.to_ascii_lowercase().ends_with(".tensorfold-rollback"))
+    })
 }
 
 /// The snapshot's path points at the blob, the way huggingface_hub's
 /// cache links them: a relative symlink into blobs. Upstream:
 /// `linkIntoSnapshot` (pull_file.zig:127).
-fn link_into_snapshot(snapshot_dir: &Path, path: &str, blob_name: &str) -> Result<(), String> {
+pub(crate) fn link_into_snapshot(
+    snapshot_dir: &Path,
+    path: &str,
+    blob_name: &str,
+) -> Result<(), String> {
     if !snapshot_path_ok(path) {
         return Err(format!("{path}: not a path the cache links"));
+    }
+    if !snapshot_path_ok(blob_name) || blob_name.contains('/') {
+        return Err(format!("{blob_name}: not a blob name"));
     }
     let target = snapshot_dir.join(path);
     if let Some(parent) = target.parent() {
@@ -558,19 +585,79 @@ fn link_into_snapshot(snapshot_dir: &Path, path: &str, blob_name: &str) -> Resul
             .map_err(|e| format!("cannot create {}: {}", parent.display(), e))?;
     }
     let _ = fs::remove_file(&target);
-    let link_target = format!("../../blobs/{blob_name}");
+    let mut link_target = "../".repeat(2 + path.matches('/').count());
+    link_target.push_str("blobs/");
+    link_target.push_str(blob_name);
     #[cfg(unix)]
-    let linked: Result<(), String> = std::os::unix::fs::symlink(&link_target, &target)
-        .map_err(|e| format!("cannot link {}: {}", target.display(), e));
+    {
+        // A redirected snapshot directory (a link to another disk) still
+        // reaches the verified blob: the relative target is computed from
+        // the real parent to the real blob.
+        if let (Some(repo_dir), Some(parent)) = (
+            snapshot_dir.parent().and_then(|p| p.parent()),
+            target.parent(),
+        ) {
+            if let (Ok(repo), Ok(real_parent)) = (
+                fs::canonicalize(repo_dir),
+                fs::canonicalize(parent),
+            ) {
+                let expected = repo.join("blobs").join(blob_name);
+                if let Ok(real_blob) = fs::canonicalize(&expected) {
+                    let reached = normalize_path(&real_parent.join(&link_target));
+                    if reached != real_blob {
+                        if let Some(rel) = relative_path(&real_parent, &real_blob) {
+                            link_target = rel;
+                        }
+                    }
+                }
+            }
+        }
+        std::os::unix::fs::symlink(&link_target, &target)
+            .map_err(|e| format!("cannot link {}: {}", target.display(), e))?;
+    }
     #[cfg(not(unix))]
-    let linked: Result<(), String> = fs::copy(
-        snapshot_dir.join("../blobs").join(blob_name),
-        &target,
-    )
-    .map(|_| ())
-    .map_err(|e| format!("cannot copy {}: {}", target.display(), e));
-    linked?;
+    {
+        let repo_dir = snapshot_dir
+            .parent()
+            .and_then(|p| p.parent())
+            .ok_or_else(|| format!("{}: no repo folder", snapshot_dir.display()))?;
+        fs::hard_link(repo_dir.join("blobs").join(blob_name), &target)
+            .map_err(|e| format!("cannot link {}: {}", target.display(), e))?;
+    }
     Ok(())
+}
+
+/// Lexically resolves `.` and `..` without touching the filesystem.
+#[cfg(unix)]
+fn normalize_path(path: &Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// A relative target from directory `from` to `to`, both canonical.
+#[cfg(unix)]
+fn relative_path(from: &Path, to: &Path) -> Option<String> {
+    let f: Vec<_> = from.components().collect();
+    let t: Vec<_> = to.components().collect();
+    let common = f.iter().zip(&t).take_while(|(a, b)| a == b).count();
+    let mut parts: Vec<String> = Vec::new();
+    for _ in common..f.len() {
+        parts.push("..".into());
+    }
+    for c in &t[common..] {
+        parts.push(c.as_os_str().to_string_lossy().into_owned());
+    }
+    Some(parts.join("/"))
 }
 
 fn http_get(url: &str) -> Result<String, String> {
@@ -943,11 +1030,139 @@ mod tests {
         let link = snapshot.join("model/model.safetensors");
         assert_eq!(
             std::fs::read_link(&link).unwrap(),
-            std::path::Path::new("../../blobs/deadbeef"),
+            std::path::Path::new("../../../blobs/deadbeef"),
             "the relative target"
         );
         // A traversal path refuses
         assert!(link_into_snapshot(&snapshot, "../outside", "x").is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Upstream: `pull_file.zig:276  test "security: remote snapshot paths are portable and cannot escape on Windows"`.
+    #[test]
+    fn security_remote_snapshot_paths_are_portable_and_cannot_escape_on_windows() {
+        for path in [
+            "..\\outside",
+            "deep\\..\\outside",
+            "C:/outside",
+            "C:outside",
+            "\\\\host\\share\\file",
+            "config.json:stream",
+            "a\0b",
+            "deep/.. /outside",
+            "deep/../outside",
+            "deep//weights",
+            "deep/weights/",
+        ] {
+            assert!(!snapshot_path_ok(path), "{path:?}");
+        }
+    }
+
+    /// Upstream: `pull_file.zig:289  test "security: a hub repository cannot plant TensorFold's own snapshot, marker or put-back files"`.
+    #[test]
+    fn security_a_hub_repository_cannot_plant_tensorfolds_own_files() {
+        for path in [
+            ".tensorfold-original/SHA256SUMS",
+            ".tensorfold-original/graphs",
+            ".tensorfold-original.partial/config.json",
+            ".tensorfold-save-pending",
+            "config.json.tensorfold-rollback",
+            "nested/.TensorFold-Original/graphs",
+            ".tensorfold-benchmark/run.json",
+            ".TENSORFOLD-SAVE-PENDING",
+        ] {
+            assert!(!snapshot_path_ok(path), "{path}");
+        }
+        for path in [
+            ".gitattributes",
+            "tensorfold/config.json",
+            "model.tensorfold.safetensors",
+            "a.tensorfold-rollback.txt",
+        ] {
+            assert!(snapshot_path_ok(path), "{path}");
+        }
+    }
+
+    /// Upstream: `pull_file.zig:301  test "security: unsafe paths are refused before creating a blob name"`.
+    #[test]
+    fn security_unsafe_paths_are_refused_before_creating_a_blob_name() {
+        for path in ["..\\outside", "C:/outside", "config.json:stream"] {
+            assert!(!snapshot_path_ok(path), "{path}");
+            let snapshot = scratch("blobname");
+            let snap = snapshot.join("snapshots").join("rev");
+            fs::create_dir_all(&snap).unwrap();
+            assert!(link_into_snapshot(&snap, path, "verified").is_err());
+            let _ = fs::remove_dir_all(&snapshot);
+        }
+    }
+
+    /// Upstream: `pull_file.zig:314  test "security: nested snapshot links resolve to the verified blob"`.
+    #[test]
+    fn security_nested_snapshot_links_resolve_to_the_verified_blob() {
+        let dir = scratch("nested-link");
+        let repo = dir.join("repo");
+        fs::create_dir_all(repo.join("blobs")).unwrap();
+        fs::create_dir_all(repo.join("snapshots/revision")).unwrap();
+        fs::write(repo.join("blobs/verified"), "verified content").unwrap();
+        let snapshot = repo.join("snapshots/revision");
+        for (path, target) in [
+            ("config.json", "../../blobs/verified"),
+            ("deep/tokenizer.json", "../../../blobs/verified"),
+            ("deep/nested/weights.safetensors", "../../../../blobs/verified"),
+        ] {
+            link_into_snapshot(&snapshot, path, "verified").unwrap();
+            assert_eq!(
+                std::fs::read_link(snapshot.join(path)).unwrap(),
+                std::path::Path::new(target),
+                "{path}"
+            );
+            assert_eq!(
+                fs::read_to_string(snapshot.join(path)).unwrap(),
+                "verified content"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Upstream: `pull_file.zig:332  test "snapshot links reach verified blobs through redirected directories"`.
+    #[test]
+    fn snapshot_links_reach_verified_blobs_through_redirected_directories() {
+        use std::os::unix::fs::symlink;
+        for redirect in [
+            "snapshots",
+            "snapshots/revision",
+            "snapshots/revision/deep",
+        ] {
+            let dir = scratch(&format!("redirect-{}", redirect.replace('/', "-")));
+            let root = fs::canonicalize(&dir).unwrap();
+            fs::create_dir_all(dir.join("repo/blobs")).unwrap();
+            fs::create_dir_all(dir.join("elsewhere/members")).unwrap();
+            fs::write(dir.join("repo/blobs/verified"), "verified content").unwrap();
+            let link = dir.join("repo").join(redirect);
+            if let Some(parent) = link.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            let target = dir.join("elsewhere/members");
+            let _ = fs::remove_file(&link);
+            symlink(&target, &link).unwrap();
+            let snapshot = root.join("repo/snapshots/revision");
+            for path in [
+                "config.json",
+                "deep/tokenizer.json",
+                "deep/nested/weights.safetensors",
+            ] {
+                link_into_snapshot(&snapshot, path, "verified").unwrap();
+                let member = snapshot.join(path);
+                assert_eq!(
+                    fs::read_to_string(&member).unwrap(),
+                    "verified content",
+                    "{redirect} {path}"
+                );
+                let blob = fs::canonicalize(dir.join("repo/blobs/verified")).unwrap();
+                let resolved = fs::canonicalize(&member).unwrap();
+                assert_eq!(resolved, blob, "{redirect} {path}");
+            }
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 }
