@@ -412,6 +412,7 @@ fn the_learn_queue_walks_a_lesson_when_idle() {
                 1 => LearnerStep {
                     done: false,
                     changed: true,
+                    stale: false,
                     report: Some(LearnReport::Learned {
                         recalled: false,
                         steps: 12,
@@ -421,6 +422,7 @@ fn the_learn_queue_walks_a_lesson_when_idle() {
                 _ => LearnerStep {
                     done: true,
                     changed: false,
+                    stale: false,
                     report: None,
                 },
             }
@@ -442,8 +444,10 @@ fn the_learn_queue_walks_a_lesson_when_idle() {
                     recalled,
                     steps,
                     loss,
+                    ..
                 } => format!("learned {recalled} {steps} {loss}"),
-                LearnEvent::Done { message } => format!("done {message}"),
+                LearnEvent::Done { message, .. } => format!("done {message}"),
+                LearnEvent::Progress(_) => String::new(),
             };
             self.events.lock().unwrap().push(text);
         }
@@ -479,17 +483,7 @@ fn the_learn_queue_walks_a_lesson_when_idle() {
         ..Info::default()
     };
     let bare = LaneHost::new(bare_core, bare_info).start();
-    let borrowed = LearnRequest {
-        train: &[],
-        held: &[],
-        near: &[],
-        keep: &[],
-        undo: false,
-        steps: 0,
-        more: false,
-        commit: false,
-        save: false,
-    };
+    let borrowed = LearnRequest::default();
     let mut sink = Collector::default();
     assert_eq!(
         EngineTrait::learn(bare.as_ref(), &borrowed, &mut sink),

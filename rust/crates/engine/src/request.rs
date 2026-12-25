@@ -4,7 +4,8 @@
 //! (`Stop`, `CallGate`, `Structure`, `Request`).
 
 use crate::engine::Feature;
-use crate::sampling::Sampling;
+use crate::sampling::{Penalties, Sampling};
+use crate::stream::{Audio, Image};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 
@@ -18,6 +19,34 @@ use std::sync::atomic::AtomicU32;
 pub trait StopCheck: Send {
     /// `emitted` is every token committed so far, in order; true ends the reply.
     fn should_stop(&mut self, emitted: &[u32]) -> bool;
+}
+
+/// A codec failure for [`CopyCodec`].
+pub type CodecError = Box<dyn std::error::Error + Send + Sync>;
+
+/// Optional text codec for shadow suffix copies (`Request.copy_codec`).
+///
+/// Upstream: `lanes/proposer.zig:7  pub const TextCodec`, re-exported at
+/// `engine_api.zig:46` as `CopyCodec`. The lanes crate keeps the raw
+/// `{ctx, decode, encode, piece}` record for its proposer; the engine crate
+/// expresses the same contract as an object-safe trait below the lanes crate.
+/// `decode` turns token ids to text, `encode` turns text to token ids, and
+/// `piece` gives one token's bytes when the codec has a table.
+pub trait CopyCodec: Send {
+    /// Decode `ids` to text.
+    ///
+    /// # Errors
+    /// The codec's own refusal.
+    fn decode(&self, ids: &[u32]) -> Result<Vec<u8>, CodecError>;
+    /// Encode `text` to token ids.
+    ///
+    /// # Errors
+    /// The codec's own refusal.
+    fn encode(&self, text: &[u8]) -> Result<Vec<u32>, CodecError>;
+    /// One token's bytes, when the codec can give them.
+    fn piece(&self, _id: u32) -> Option<&[u8]> {
+        None
+    }
 }
 
 /// tool_choice "required" or a named function: outside a think block the answer opens a
@@ -136,6 +165,10 @@ pub struct Span {
 /// No `Clone`/`Copy`: the `stop` field carries a unique callback borrower, exactly one
 /// a request, the way the Zig ctx pointer is.
 pub struct Request<'a> {
+    /// Accounts for an external request when usage collection is enabled.
+    /// Upstream: `usage: ?lanes.pocket_usage.Observer`; carried as an opaque
+    /// [`Feature`] seam for the lanes observer payload.
+    pub usage: Option<Feature>,
     pub prompt: &'a [u32],
     /// The embedding batch, when the engine serves embeddings (upstream
     /// `embedding: ?lanes.embedding.Batch`). Wrapped as an opaque [`Feature`]
@@ -146,10 +179,14 @@ pub struct Request<'a> {
     pub readout: Option<Feature>,
     pub max_tokens: u32,
     pub sampling: Option<Sampling>,
+    /// presence_penalty and frequency_penalty, applied where `Info.penalties`.
+    pub penalties: Penalties,
     /// Tokens that end the reply as `stop` (the token is delivered); empty when the
     /// request ignores EOS.
     pub eos: &'a [u32],
     pub stop: Option<Box<dyn StopCheck + 'a>>,
+    /// Optional text codec for shadow suffix copies (None: raw token suffix lookup only).
+    pub copy_codec: Option<Box<dyn CopyCodec + 'a>>,
     /// false: one token a round and no drafts, the serial reference drafted replies must
     /// equal.
     pub drafts: bool,
@@ -205,6 +242,12 @@ pub struct Request<'a> {
     /// Rows for each prompt token after the first, with ranks and this many
     /// best tokens, when `Info.prompt_logprobs`.
     pub prompt_logprobs: Option<u8>,
+    /// Images whose rows replace placeholder tokens of `prompt`, in order;
+    /// only when `Info.vision` is set.
+    pub images: &'a [Image<'a>],
+    /// Audio clips whose rows replace placeholder tokens of `prompt`, in
+    /// order; only when `Info.audio` is set.
+    pub audios: &'a [Audio<'a>],
     /// Send a progress event after each prompt call that leaves the pass open
     /// (engine_api's `return_progress`).
     pub return_progress: bool,
@@ -287,13 +330,16 @@ impl<'a> Default for Request<'a> {
     /// Mirrors the Zig struct's field defaults (`= true`, `= 0`, `= &.{}` etc.).
     fn default() -> Self {
         Request {
+            usage: None,
             prompt: &[],
             embedding: None,
             readout: None,
             max_tokens: 0,
             sampling: None,
+            penalties: Penalties::default(),
             eos: &[],
             stop: None,
+            copy_codec: None,
             drafts: true,
             background: false,
             born: 0,
@@ -316,6 +362,8 @@ impl<'a> Default for Request<'a> {
             decide: None,
             logprobs: None,
             prompt_logprobs: None,
+            images: &[],
+            audios: &[],
             return_progress: false,
             untaught: false,
             unread: None,
@@ -348,6 +396,65 @@ mod tests {
         assert!(r.prompt_logprobs.is_none());
         assert!(r.message_starts.is_empty() && r.memory_query.is_empty());
         assert_eq!((r.user_end, r.memory_strip), (0, 0));
+        assert!(r.usage.is_none() && r.copy_codec.is_none());
+        assert!(!r.penalties.active());
+        assert!(r.images.is_empty() && r.audios.is_empty());
+    }
+
+    /// Port-added: the request's new fields carry penalties, images, audio
+    /// and the copy codec through the contract.
+    #[test]
+    fn request_media_penalties_and_codec_fields_round_trip() {
+        struct Codec;
+        impl CopyCodec for Codec {
+            fn decode(&self, ids: &[u32]) -> Result<Vec<u8>, CodecError> {
+                Ok(ids.iter().map(|id| *id as u8).collect())
+            }
+            fn encode(&self, text: &[u8]) -> Result<Vec<u32>, CodecError> {
+                Ok(text.iter().map(|b| u32::from(*b)).collect())
+            }
+            fn piece(&self, id: u32) -> Option<&[u8]> {
+                (id == 65).then_some(b"A")
+            }
+        }
+        let pixels = [0.25f32, -0.5];
+        let images = [Image {
+            pixels: &pixels,
+            gh: 1,
+            gw: 2,
+            at: 3,
+            tokens: 2,
+            content_size: Some([2, 1]),
+            hash: 9,
+        }];
+        let audios = [Audio {
+            samples: &pixels,
+            at: 5,
+            tokens: 2,
+            hash: 11,
+        }];
+        let r = Request {
+            penalties: Penalties {
+                presence: 0.5,
+                frequency: 0.25,
+            },
+            images: &images,
+            audios: &audios,
+            copy_codec: Some(Box::new(Codec)),
+            usage: Some(Feature::new(7u8)),
+            ..Request::default()
+        };
+        assert!(r.penalties.active());
+        assert_eq!(r.penalties.of(4), 1.5);
+        assert_eq!(r.images.len(), 1);
+        assert_eq!(r.images[0].content_size, Some([2, 1]));
+        assert_eq!(r.audios[0].hash, 11);
+        assert_eq!(r.usage.as_ref().unwrap().downcast_ref::<u8>(), Some(&7));
+        let codec = r.copy_codec.as_deref().unwrap();
+        assert_eq!(codec.decode(&[1, 2]).unwrap(), vec![1, 2]);
+        assert_eq!(codec.encode(b"AB").unwrap(), vec![65, 66]);
+        assert_eq!(codec.piece(65), Some(&b"A"[..]));
+        assert_eq!(codec.piece(66), None);
     }
 
     #[test]

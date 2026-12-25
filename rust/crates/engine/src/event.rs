@@ -134,6 +134,44 @@ pub struct Stats {
     pub telemetry_json: String,
 }
 
+/// A failed reply's machine-readable cause, independent of its human-facing
+/// message.
+///
+/// Upstream: `engine_api.zig:96  pub const FailureCode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureCode {
+    HandoverNotLoaded,
+}
+
+impl FailureCode {
+    /// The tag name, as Zig's `@tagName` prints it.
+    pub fn name(self) -> &'static str {
+        match self {
+            FailureCode::HandoverNotLoaded => "handover_not_loaded",
+        }
+    }
+
+    /// Parse the public tag name, else None.
+    pub fn parse(name: &str) -> Option<FailureCode> {
+        match name {
+            "handover_not_loaded" => Some(FailureCode::HandoverNotLoaded),
+            _ => None,
+        }
+    }
+}
+
+/// `done` of a prompt's `total` rows are in the cache, `cached` of them restored
+/// from a kept prefix.
+///
+/// Upstream: `engine_api.zig:93  pub const Progress`. The [`Event::Progress`]
+/// variant carries these fields inline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub done: u32,
+    pub total: u32,
+    pub cached: u32,
+}
+
 /// Why a reply ended, with its stats and the failure message when it failed.
 ///
 /// Upstream folds this into `Event.finished`; Rust splits the terminal record out so the
@@ -145,6 +183,8 @@ pub struct Finished {
     pub reason: Reason,
     pub stats: Stats,
     pub message: String,
+    /// A failed reply's machine-readable cause, independent of `message`.
+    pub failure_code: Option<FailureCode>,
 }
 
 /// One event for a submitted request, in order.
@@ -254,5 +294,25 @@ mod tests {
         assert_ne!(Reason::Silence, Reason::Stop);
         let ev = Event::Audio(128);
         assert!(matches!(ev, Event::Audio(128)));
+    }
+
+    /// Port-added: the failure code round-trips through its public tag name
+    /// and the finished record defaults it to None.
+    #[test]
+    fn failure_code_names_and_default_finished() {
+        let code = FailureCode::HandoverNotLoaded;
+        assert_eq!(code.name(), "handover_not_loaded");
+        assert_eq!(FailureCode::parse(code.name()), Some(code));
+        assert_eq!(FailureCode::parse("other"), None);
+        let done = Finished::default();
+        assert_eq!(done.failure_code, None);
+        assert_eq!(done.reason, Reason::Stop);
+        assert_eq!(done.message, "");
+        let p = Progress {
+            done: 2,
+            total: 4,
+            cached: 1,
+        };
+        assert_eq!((p.done, p.total, p.cached), (2, 4, 1));
     }
 }

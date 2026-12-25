@@ -68,6 +68,34 @@ impl Sampling {
     }
 }
 
+/// presence_penalty and frequency_penalty, applied where `Info.penalties`.
+///
+/// Upstream: `lanes/sampling.zig:28  pub const Penalties`, re-exported at
+/// `engine_api.zig:16`. The lanes crate owns its own copy for stream config;
+/// the engine crate keeps this matching contract type below lanes in the
+/// dependency graph.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Penalties {
+    pub presence: f32,
+    pub frequency: f32,
+}
+
+impl Penalties {
+    /// Whether either penalty is set.
+    ///
+    /// Upstream: `lanes/sampling.zig:32  pub fn active`.
+    pub fn active(self) -> bool {
+        self.presence != 0.0 || self.frequency != 0.0
+    }
+
+    /// What a token held `count` times (at least once) loses from its logit.
+    ///
+    /// Upstream: `lanes/sampling.zig:37  pub fn of`.
+    pub fn of(self, count: u32) -> f32 {
+        self.presence + self.frequency * count as f32
+    }
+}
+
 /// A prompt's reproducible seed (`seed_for`), for requests that name none.
 ///
 /// Upstream: `engine_api.zig:13  pub const seedFor = lanes.sampling.seedFor;`
@@ -446,6 +474,25 @@ mod tests {
             choose(&values, &ids, 128, s).unwrap(),
             choose(&values, &ids, 128, s).unwrap()
         );
+    }
+
+    /// Mirrors sampling.zig:42: penalties are off by default, presence once
+    /// and frequency a count.
+    #[test]
+    fn penalties_are_off_by_default_and_presence_and_frequency_apply() {
+        assert!(!Penalties::default().active());
+        let p = Penalties {
+            presence: 1.5,
+            frequency: 0.25,
+        };
+        assert!(p.active());
+        assert_eq!(p.of(1), 1.75);
+        assert_eq!(p.of(4), 2.5);
+        assert!(Penalties {
+            presence: 0.0,
+            frequency: 0.25
+        }
+        .active());
     }
 
     /// numpy's pairwise order: the -0.0 start and the 8-lane shape are numpy's.

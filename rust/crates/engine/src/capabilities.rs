@@ -154,10 +154,14 @@ mod tests {
     /// feature or an extra like `image`).
     fn info_fields_are_accounted_for(info: Info) {
         let Info {
+            draft_kv: _,
+            benchmark_ranks: _,
+            benchmark_group: _,
             name: _,
             lanes: _,
             text_generation: _,
             context_window: _,
+            reported_context_window: _,
             context_fitted: _,
             call_gates: _,
             loop_guard: _,
@@ -172,10 +176,17 @@ mod tests {
             logprobs: _,
             penalties: _,
             prompt_logprobs: _,
+            prefill_step: _,
+            prefill_min_chunk: _,
             prompt_cache: _,
             cache_salt: _,
+            prompt_cache_capacity: _,
+            policy: _,
+            cuda_pool_after_warmup: _,
             warm_turns: _,
+            structured_states: _,
             plain_only: _,
+            draft_sources: _,
             decides: _,
             pictures: _,
             greedy_only: _,
@@ -189,9 +200,14 @@ mod tests {
             image: _,
             video: _,
             vision: _,
-            prefill_step: _,
+            audio: _,
             startup: _,
             prompt_cache_plan: _,
+            decode_share: _,
+            default_decode_share: _,
+            admit: _,
+            ledger: _,
+            witness: _,
         } = info;
     }
 

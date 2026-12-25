@@ -353,22 +353,38 @@ fn run(state: &AppState, request: &crate::slide_lesson::OwnedRequest) -> Outcome
     let train: Vec<BorrowedExample> = request
         .train
         .iter()
-        .map(|e| BorrowedExample { ids: &e.ids, start: e.start as u32 })
+        .map(|e| BorrowedExample {
+            ids: &e.ids,
+            start: e.start as u32,
+            ..BorrowedExample::default()
+        })
         .collect();
     let held: Vec<BorrowedExample> = request
         .held
         .iter()
-        .map(|e| BorrowedExample { ids: &e.ids, start: e.start as u32 })
+        .map(|e| BorrowedExample {
+            ids: &e.ids,
+            start: e.start as u32,
+            ..BorrowedExample::default()
+        })
         .collect();
     let near: Vec<BorrowedExample> = request
         .near
         .iter()
-        .map(|e| BorrowedExample { ids: &e.ids, start: e.start as u32 })
+        .map(|e| BorrowedExample {
+            ids: &e.ids,
+            start: e.start as u32,
+            ..BorrowedExample::default()
+        })
         .collect();
     let keep: Vec<BorrowedExample> = request
         .keep
         .iter()
-        .map(|e| BorrowedExample { ids: &e.ids, start: e.start as u32 })
+        .map(|e| BorrowedExample {
+            ids: &e.ids,
+            start: e.start as u32,
+            ..BorrowedExample::default()
+        })
         .collect();
     let borrowed = Borrowed {
         train: &train,
@@ -380,6 +396,7 @@ fn run(state: &AppState, request: &crate::slide_lesson::OwnedRequest) -> Outcome
         more: request.more,
         commit: request.commit,
         save: request.save,
+        ..tensorfold_engine::learn::LearnRequest::default()
     };
     let box_ = LearnBox::default();
     if let Err(e) = engine.learn(&borrowed, &mut BoxSink(std::ptr::NonNull::from(&box_))) {
@@ -521,12 +538,13 @@ impl LearnBox {
                 recalled,
                 steps,
             },
-            LearnEvent::Done { message } => Copy {
+            LearnEvent::Done { message, .. } => Copy {
                 kind: Kind::Done,
                 text: message.to_string(),
                 recalled: false,
                 steps: 0,
             },
+            LearnEvent::Progress(_) => return,
         };
         let mut s = self.mutex.lock().unwrap();
         let done = matches!(e, LearnEvent::Done { .. });
@@ -583,13 +601,18 @@ mod tests {
             recalled: true,
             steps: 7,
             loss: 0.5,
+            neurons: &[],
+            candidate: false,
         });
         let mut batch = Vec::new();
         assert!(!box_.take(&mut batch));
         assert_eq!(batch.len(), 1);
         assert!(matches!(batch[0].kind, Kind::Learned));
         assert!(batch[0].recalled && batch[0].steps == 7);
-        box_.on_event(LearnEvent::Done { message: "out of memory" });
+        box_.on_event(LearnEvent::Done {
+            message: "out of memory",
+            before_begin: false,
+        });
         batch.clear();
         assert!(box_.take(&mut batch));
         assert_eq!(batch.len(), 1);
@@ -605,7 +628,10 @@ mod tests {
         let b = box_.clone();
         let worker = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(20));
-            b.on_event(LearnEvent::Done { message: "" });
+            b.on_event(LearnEvent::Done {
+                message: "",
+                before_begin: false,
+            });
         });
         let mut batch = Vec::new();
         let started = std::time::Instant::now();
@@ -632,7 +658,11 @@ mod tests {
         let head: Vec<BorrowedExample> = owned
             .train
             .iter()
-            .map(|e| BorrowedExample { ids: &e.ids, start: e.start as u32 })
+            .map(|e| BorrowedExample {
+                ids: &e.ids,
+                start: e.start as u32,
+                ..BorrowedExample::default()
+            })
             .collect();
         assert_eq!(head[0].ids, &[1, 2, 3]);
         assert_eq!(head[0].start, 2);
@@ -647,6 +677,7 @@ mod tests {
             more: true,
             commit: true,
             save: false,
+            ..tensorfold_engine::learn::LearnRequest::default()
         };
         assert_eq!(req.train.len(), 1);
         assert!(req.more && req.commit && !req.save);
