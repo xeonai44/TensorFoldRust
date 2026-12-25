@@ -176,3 +176,50 @@ mod tests {
         ));
     }
 }
+
+/// The reply's token ids hashed: SHA-256 of the decimal ids joined by commas, 64 lowercase hex digits.
+/// Drafted and ``"draft": false`` replies must match.
+///
+/// Upstream: `tokenSha256` (tokens.zig:127).
+pub fn token_sha256(tokens: &[u32]) -> [u8; 64] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for (i, t) in tokens.iter().enumerate() {
+        if i > 0 {
+            h.update(b",");
+        }
+        h.update(t.to_string().as_bytes());
+    }
+    let d = h.finalize();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = [0u8; 64];
+    for (i, b) in d.iter().enumerate() {
+        out[i * 2] = HEX[(b >> 4) as usize];
+        out[i * 2 + 1] = HEX[(b & 0xf) as usize];
+    }
+    out
+}
+
+#[cfg(test)]
+mod token_sha256_tests {
+    use super::*;
+
+    /// Upstream: tokens.zig:145 "full token SHA hashes decimal ids with
+    /// commas and preserves the short fingerprint".
+    #[test]
+    fn full_token_sha_hashes_decimal_ids_with_commas_and_preserves_the_short_fingerprint() {
+        let ids = [1u32, 23, 456, 0xffff_ffff];
+        let sha = token_sha256(&ids);
+        let text = std::str::from_utf8(&sha).unwrap();
+        assert_eq!(
+            text,
+            "59ce3a8d28d46b5fe396be42f190dd3dd26a64b88007ad56d7cd3609fd42bf8c"
+        );
+        assert_eq!(&token_sha256(&ids)[..12], &token_sha256(&ids)[..12]);
+        assert_eq!(
+            std::str::from_utf8(&token_sha256(&[])).unwrap(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_ne!(token_sha256(&[1, 23]), token_sha256(&[12, 3]));
+    }
+}

@@ -49,10 +49,10 @@ struct Call {
 /// (start, end, payload) of each tool-call block. Upstream: `Envelope`
 /// (tool_parse.zig:19).
 #[derive(Clone, Debug)]
-struct Envelope {
-    start: usize,
-    end: usize,
-    payload: String,
+pub(crate) struct Envelope {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) payload: String,
 }
 
 /// What `parse` returns: the content without the calls' markup, and the
@@ -101,7 +101,7 @@ fn all_space(s: &str) -> bool {
 /// earlier one is part of it. Upstream: `envelopes` (tool_parse.zig:52) -
 /// the four families, sorted by start then end then payload, the overlaps
 /// dropped.
-fn envelopes(text: &str) -> Vec<Envelope> {
+pub(crate) fn envelopes(text: &str) -> Vec<Envelope> {
     let mut found: Vec<Envelope> = Vec::new();
     let mut pos: usize = 0;
     // Qwen's markup, any case
@@ -250,6 +250,46 @@ pub fn parse(text: &str, tools: &[Value], max_calls: Option<usize>) -> Parsed {
     }
 }
 
+/// Where the reply's open Qwen call starts: the opener `envelopes` leaves without a closer.
+///
+/// Upstream: `openCall` (tool_parse.zig:228). The port scans the plain
+/// `<tool_call>`/`</tool_call>` pairs (the reply_code/DSML guards are a gap).
+pub(crate) fn open_call(text: &str) -> Option<usize> {
+    let mut pos = 0usize;
+    let mut open: Option<usize> = None;
+    while let Some(s) = find_ci(text, OPENER, pos) {
+        match find_ci(text, CLOSER, s + OPENER.len()) {
+            Some(e) => {
+                if open.is_none() {
+                    pos = e + CLOSER.len();
+                    continue;
+                }
+                // a closer inside a later open pairs with the earlier one in the
+                // simple scanner; advance past the pair
+                pos = e + CLOSER.len();
+            }
+            None => {
+                open = Some(s);
+                pos = s + OPENER.len();
+            }
+        }
+    }
+    // a complete call before an open tail was already stepped over
+    let mut last_open = None;
+    pos = 0;
+    while let Some(s) = find_ci(text, OPENER, pos) {
+        match find_ci(text, CLOSER, s + OPENER.len()) {
+            Some(e) => pos = e + CLOSER.len(),
+            None => {
+                last_open = Some(s);
+                pos = s + OPENER.len();
+            }
+        }
+    }
+    let _ = open;
+    last_open
+}
+
 /// What closes the call `text` ends inside (the model's end token came
 /// before its markup did). Upstream: `closeCall` (tool_parse.zig:154) - the
 /// opener `envelopes` leaves without a closer, so the one appended pairs
@@ -293,6 +333,13 @@ fn arguments_close(body: &str) -> String {
         } else {
             "</function>".into()
         };
+    }
+    // GLM's value the end token left open closes as #285 closed it; the strict parse then decides
+    if let Some(v) = body.rfind(GLM_VS) {
+        let closed = body.rfind(GLM_VE);
+        if closed.is_none_or(|c| c < v) {
+            return GLM_VE.to_string();
+        }
     }
     if body.is_empty() || (body.as_bytes()[0] != b'{' && body.as_bytes()[0] != b'[') {
         return String::new();
@@ -602,50 +649,129 @@ fn parameter_blocks(body: &str) -> Params<'_> {
     Params { items, residue }
 }
 
+const GLM_TAGS: [(&str, &str); 4] = [
+    ("key_open", GLM_KV),
+    ("key_close", GLM_KE),
+    ("value_open", GLM_VS),
+    ("value_close", GLM_VE),
+];
+
+/// The next GLM argument tag at or after `from`: which, and where it starts and ends.
+/// Upstream: `nextGlmTag` (tool_parse.zig:465).
+fn next_glm_tag(block: &str, from: usize) -> Option<(&'static str, usize, usize)> {
+    if from >= block.len() {
+        return None;
+    }
+    let bytes = block.as_bytes();
+    let mut i = from + bytes[from..].iter().position(|&b| b == b'<')?;
+    loop {
+        for (tag, text) in GLM_TAGS {
+            if block[i..].starts_with(text) {
+                return Some((tag, i, i + text.len()));
+            }
+        }
+        i = i + 1 + bytes[i + 1..].iter().position(|&b| b == b'<')?;
+    }
+}
+
+/// A GLM call whose `<arg_key>` the model wrote as whitespace gets it back before the word ahead of each lone tag.
+/// Upstream: `repairGlmKeys` (tool_parse.zig:473).
+pub fn repair_glm_keys(block: &str) -> String {
+    if block.matches(GLM_KE).count() <= block.matches(GLM_KV).count() {
+        return block.to_string();
+    }
+    let mut out = String::new();
+    let mut copied = 0usize;
+    let mut prev: Option<&str> = None;
+    let mut prev_end = 0usize;
+    let mut pos = 0usize;
+    while let Some((tag, start, end)) = next_glm_tag(block, pos) {
+        if tag == "key_close" && (prev.is_none() || prev == Some("value_close")) {
+            let seg = prev_end;
+            let mut e = start;
+            while e > seg && is_space_byte(block.as_bytes()[e - 1]) {
+                e -= 1;
+            }
+            let mut w = e;
+            while w > seg && !is_space_byte(block.as_bytes()[w - 1]) {
+                w -= 1;
+            }
+            if w == e || (prev.is_none() && all_space(&block[seg..w])) {
+                return block.to_string();
+            }
+            out.push_str(&block[copied..w]);
+            out.push_str(GLM_KV);
+            copied = w;
+        }
+        prev = Some(tag);
+        prev_end = end;
+        pos = end;
+    }
+    out.push_str(&block[copied..]);
+    out
+}
+
+/// The first `</arg_key>` at or after `from` that an `<arg_value>` follows, and where that value starts.
+/// Upstream: `valueKey` (tool_parse.zig:539).
+fn value_key(rest: &str, from: usize) -> Option<[usize; 2]> {
+    let mut at = from;
+    while let Some(ke) = find(rest, GLM_KE, at) {
+        let mut j = ke + 10;
+        while j < rest.len() && is_space_byte(rest.as_bytes()[j]) {
+            j += 1;
+        }
+        if rest[j..].starts_with(GLM_VS) {
+            return Some([ke, j + 11]);
+        }
+        at = ke + 1;
+    }
+    None
+}
+
 /// GLM's NAME, then its key and value pairs - values decoded as Qwen's
-/// (without Python spellings). Upstream: `glmCall` (tool_parse.zig:363); it
+/// (without Python spellings). Upstream: `glmCall` (tool_parse.zig:501); it
 /// cannot raise, so the port returns the Option alone.
 fn glm_call(block: &str, schemas: Option<&Schemas>, complete: bool) -> Option<Call> {
+    let fixed = repair_glm_keys(block);
+    let block = fixed.as_str();
     let cut = find(block, GLM_KV, 0).unwrap_or(block.len());
     let name = py_strip(&block[..cut]);
     if name.is_empty() {
         return None;
     }
-    // any one-line name, spaces included: parse keeps a name the request
-    // did not declare as text
+    // any one-line name, spaces included: parse keeps a name the request did not declare as text
     if name.bytes().any(|ch| matches!(ch, b'<' | b'>' | b'\n' | b'\r')) {
         return None;
     }
     let rest = &block[cut..];
     let mut pairs: Vec<Param> = Vec::new();
     let mut residue = String::new();
-    let mut pos: usize = 0;
-    let mut kept: usize = 0;
-    'outer: while let Some(s) = find(rest, GLM_KV, pos) {
+    let mut pos = 0usize;
+    let mut kept = 0usize;
+    let mut key_end = value_key(rest, 9);
+    let mut value_end = find(rest, GLM_VE, 0);
+    while let Some(s) = find(rest, GLM_KV, pos) {
         pos = s + 1;
-        let mut key_end_at = s + 9;
-        while let Some(ke) = find(rest, GLM_KE, key_end_at) {
-            key_end_at = ke + 1;
-            let mut j = ke + 10;
-            while j < rest.len() && is_space_byte(rest.as_bytes()[j]) {
-                j += 1;
-            }
-            if !rest[j..].starts_with(GLM_VS) {
-                continue;
-            }
-            let v_start = j + 11;
-            let Some(ve) = find(rest, GLM_VE, v_start) else {
-                continue 'outer;
-            };
-            pairs.push(Param {
-                key: &rest[s + 9..ke],
-                value: &rest[v_start..ve],
-            });
-            residue.push_str(&rest[kept..s]);
-            kept = ve + 12;
-            pos = kept;
-            continue 'outer;
+        if key_end.is_some_and(|k| k[0] < s + 9) {
+            key_end = value_key(rest, s + 9);
         }
+        let Some(k) = key_end else { continue };
+        if value_end.is_some_and(|ve| ve < k[1]) {
+            value_end = find(rest, GLM_VE, k[1]);
+        }
+        let ve = value_end?; // the value never closes: no call (#2801)
+        if let Some(next) = find(rest, GLM_KV, k[1]) {
+            if next < ve {
+                return None; // nor for one that ran into the next pair
+            }
+        }
+        pairs.push(Param {
+            key: &rest[s + 9..k[0]],
+            value: &rest[k[1]..ve],
+        });
+        residue.push_str(&rest[kept..s]);
+        kept = ve + 12;
+        pos = kept;
     }
     residue.push_str(&rest[kept..]);
     if complete && !all_space(&residue) {
