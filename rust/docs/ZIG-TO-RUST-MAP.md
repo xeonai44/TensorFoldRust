@@ -9907,3 +9907,13 @@ Gate: lanes 639 / 0, core 1503 / 0, workspace 4382 / 0, strict all-target clippy
 `pair.zig` → `crates/cluster/src/pair.rs` + copied `pair.metal` (settings/endpoint/pipelines/HELLO/service thread/posted-queued gates/beats/failure landing/add_rms/argmax/send/next/ready/part/queue/reach/reach_with/health/errors; 3 upstream walks + kernel launch check) and `peer_failure.zig` → `peer_failure.rs` (Probe/sticky notes/Gate/poll/health; 5 tests) with fabric optional peer_status ABI; real peer hardware unrun (ADR-176).
 
 Gate: lanes 639 / 0, core 1503 / 0, workspace 4391 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-twenty-ninth tranche of the synced census -- LaneHost fill/share/load accounting)
+
+`lane_host_fill.zig`, `lane_host_decode_share.zig`, `lane_host_env.zig`, `lane_host_load.zig` → lanes modules + core shared `load_ledger.rs`/server reuse: Share/Policy/env/preference/aging/cap/due/runnable, decode-share resolution, env refusal texts, host load-ledger state/accounting/waits/failures/fallbacks/capacity/pool and LaneHost Job/load hooks; 13+13+8+2 walks ported/adapted, multiplexed fill queue/round handoff/srpt/server LoadHost adapter deferred (ADR-177).
+
+Gate: lanes 675 / 0, core 1503 / 0, workspace 4427 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Gate follow-up to the three-thousand-one-hundred-and-twenty-ninth tranche
+
+`server::process_memory::tests::the_kernel_reading` retries briefly for a self-consistent Darwin rusage pair under parallel allocation (ADR-178); re-gate restores **4427 / 0** (lanes 675).

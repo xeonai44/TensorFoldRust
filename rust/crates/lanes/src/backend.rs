@@ -227,6 +227,12 @@ pub trait Backend {
         false
     }
 
+    /// Whether the backend's prompt chunk arithmetic is invariant under a
+    /// scheduler cut (upstream's `Backend.chunk_invariant`).
+    fn chunk_invariant(&self) -> bool {
+        false
+    }
+
     /// Undo an early speculation whose round was cut (the drafts come from a late
     /// request instead). Upstream: optional `unspeculate`.
     fn unspeculate(&mut self, _s: *mut Stream<'_>) -> Result<(), Error> {

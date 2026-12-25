@@ -125,7 +125,6 @@ struct Lane {
 }
 
 /// Upstream: `fake.zig:40  pub const Fake`.
-#[derive(Default)]
 pub struct Fake {
     lanes: HashMap<usize, Lane>,
     /// Handle -> token.
@@ -141,12 +140,41 @@ pub struct Fake {
     /// The target fills prompts a chunk a call (`prefill_step`), as upstream's
     /// `target.stepped()` (fake.zig:140).
     stepped_prefill: bool,
+    /// The fake's prompt chunk arithmetic is invariant under a scheduler cut
+    /// (upstream's `Fake.stepped().chunk_invariant = true`; the plain fake too).
+    pub chunk_invariant: bool,
+    /// The backend reports fill progress (upstream's `reports_fill = true`; a
+    /// test may hide it to model a backend that reports none).
+    pub reports_fill: bool,
     /// Prefill refuses a sampled stream (Error::Backend("sampling refused")).
     pub refuse_sampled: bool,
     /// A test backend's score hook (upstream's vtable score override).
     pub score_hook: Option<ScoreHook>,
     /// A test backend's decide hook (upstream's vtable decide override).
     pub decide_hook: Option<DecideHook>,
+}
+
+impl Default for Fake {
+    fn default() -> Fake {
+        Fake {
+            lanes: HashMap::new(),
+            drawn: Vec::new(),
+            rounds: 0,
+            cycle_after: None,
+            probe_prompt: 0,
+            pattern: Vec::new(),
+            answer_cycles: false,
+            prefill_chunks: 0,
+            prefill_count: 0,
+            prefill_hook: None,
+            stepped_prefill: false,
+            chunk_invariant: true,
+            reports_fill: true,
+            refuse_sampled: false,
+            score_hook: None,
+            decide_hook: None,
+        }
+    }
 }
 
 impl Fake {
@@ -301,6 +329,14 @@ impl Backend for Fake {
 
     fn has_fill_step(&self) -> bool {
         self.stepped_prefill
+    }
+
+    fn reports_fill(&self) -> bool {
+        self.reports_fill
+    }
+
+    fn chunk_invariant(&self) -> bool {
+        self.chunk_invariant
     }
 
     /// Upstream: `first` (fake.zig:170).

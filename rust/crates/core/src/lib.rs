@@ -338,6 +338,7 @@ pub mod exlr8_projection;
 #[cfg(target_os = "macos")]
 pub mod pair_rows_loopback;
 pub mod explain;
+pub mod load_ledger;
 pub mod exl3_load;
 pub mod exl3_layout;
 pub mod exl3_projection_decode;

@@ -134,6 +134,18 @@ impl<'a> Engine<'a> {
         self.backend.has_fill_step()
     }
 
+    /// Streams a decode round runs: unfinished and not paused (`lane_host_fill.zig:319  pub fn runnable`).
+    pub fn runnable(&self) -> usize {
+        self.live
+            .iter()
+            .filter(|&&s| {
+                // Safety: every live entry is a live boxed stream under the crate invariants.
+                let s = unsafe { &*s };
+                !s.finished && !s.paused
+            })
+            .count()
+    }
+
     /// Prefill a stream, draw its first token and ask for its first drafts; it
     /// takes part from the next round. Upstream: `addStream` (engine.zig:80).
     ///
