@@ -67,6 +67,11 @@ fn tail<'s>(
         recalled: false,
         lanes: None,
         masks: &[],
+        context_copy: false,
+        copy_trusted: true,
+        deferred_copy: &[],
+        grammar_from: 0,
+        graft_recalled: &[],
     }
 }
 
@@ -113,6 +118,11 @@ fn selected(wide_ms: f64, alone: bool, timed: bool, neighbor_ms: Option<f64>) ->
         recalled: false,
         lanes: None,
         masks: &[],
+        context_copy: false,
+        copy_trusted: true,
+        deferred_copy: &[],
+        grammar_from: 0,
+        graft_recalled: &[],
     }];
     win::allocate(&mut e, &mut plans).unwrap();
     plans[0].count()
@@ -430,6 +440,11 @@ fn varying_offers_cannot_phase_lock_a_profitable_unseen_width_out_of_calibration
             recalled: false,
             lanes: None,
             masks: &[],
+            context_copy: false,
+            copy_trusted: true,
+            deferred_copy: &[],
+            grammar_from: 0,
+            graft_recalled: &[],
         }];
         win::allocate(&mut e, &mut plans).unwrap();
         let actual = plans[0].count() + 1;
@@ -486,6 +501,11 @@ fn probe_debt_survives_short_offers_and_unexecuted_selections_then_waits_eight_c
         recalled: false,
         lanes: None,
         masks: &[],
+        context_copy: false,
+        copy_trusted: true,
+        deferred_copy: &[],
+        grammar_from: 0,
+        graft_recalled: &[],
     }];
     win::allocate(&mut e, &mut short).unwrap();
     assert_eq!(short[0].cost_probe_rows, None);
@@ -506,6 +526,11 @@ fn probe_debt_survives_short_offers_and_unexecuted_selections_then_waits_eight_c
         recalled: false,
         lanes: None,
         masks: &[],
+        context_copy: false,
+        copy_trusted: true,
+        deferred_copy: &[],
+        grammar_from: 0,
+        graft_recalled: &[],
     }];
     win::allocate(&mut e, &mut wide).unwrap();
     assert_eq!(wide[0].cost_probe_rows, Some(32));

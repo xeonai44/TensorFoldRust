@@ -145,6 +145,11 @@ fn a_tree_shaped_as_a_chain_takes_the_grammars_own_drafts_as_chain_rows() {
             recalled: false,
             lanes: None,
             masks: &[],
+            context_copy: false,
+            copy_trusted: true,
+            deferred_copy: &[],
+            grammar_from: 0,
+            graft_recalled: &[],
         };
         windows::constrain(&mut engine, &mut p).unwrap();
         assert_eq!(p.tokens, [5, 7, 9, 11]);

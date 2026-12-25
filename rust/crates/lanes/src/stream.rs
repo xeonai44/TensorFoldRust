@@ -7,6 +7,7 @@ use crate::depth::State;
 use crate::grammar;
 use crate::plan_lanes::{self, Measured};
 use crate::proposer::Proposer;
+use crate::sampling::Penalties;
 use crate::shape::{self, Odds, Shape};
 use crate::Error;
 use tensorfold_engine::{LogprobRow, Sampling};
@@ -212,6 +213,8 @@ pub struct Spec<'a> {
     /// The reply's grammar, followed at each committed token (None: free).
     /// The creator frees it.
     pub grammar: Option<*mut grammar::Constraint>,
+    /// OpenAI's presence and frequency penalties (upstream `stream.zig:137`).
+    pub penalties: Penalties,
     /// Recall's reader of the record while the request drafts from it (None:
     /// no record, or a stream that drafts nothing). Its owner is the job's
     /// recall slot, alive until the stream's teardown.
@@ -244,6 +247,7 @@ impl Spec<'_> {
             logprobs: None,
             grammar: None,
             recall: None,
+            penalties: Penalties::default(),
         }
     }
 }
@@ -334,6 +338,12 @@ pub struct Stream<'a> {
     pub memory_active: bool,
     /// The reply's grammar, followed at each committed token.
     pub grammar: Option<*mut grammar::Constraint>,
+    /// Host grammar work over the reply (`grammar_time.zig`).
+    pub grammar_time: tensorfold_engine::grammar_time::Sum,
+    /// Host grammar work in the current step (`grammar_time.zig` Round).
+    pub grammar_round: tensorfold_engine::grammar_time::Round,
+    /// OpenAI's presence and frequency penalties, applied where the backend asks.
+    pub penalties: Penalties,
     /// Why the reply ended, when it was not a stop or a length.
     pub problem: &'static str,
     /// The last routed proposal request's depth (None: legacy; zero until
@@ -466,6 +476,9 @@ impl<'a> Stream<'a> {
             copied_landed: [-1.0, -1.0],
             copied_broke: [0.0, 0.0],
             grammar: spec.grammar,
+            grammar_time: tensorfold_engine::grammar_time::Sum::default(),
+            grammar_round: tensorfold_engine::grammar_time::Round::default(),
+            penalties: spec.penalties,
             problem: "",
             proposal_depth: None,
             fill_at: std::sync::atomic::AtomicU32::new(0),
