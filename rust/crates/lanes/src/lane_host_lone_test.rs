@@ -1,9 +1,10 @@
 //! The lone driver: reclaiming the lane core's last stream between rounds,
 //! the driver's fit rules, and a stream it hands back mid-reply.
 //!
-//! Port of `zig/src/core/lane_host_lone_test.zig`'s walks that fit the port's
-//! fake backend (the halt walk needs the unported `halt`, and the image
-//! opt-out walk needs Request images; both are reported skipped).
+//! Port of `zig/src/core/lane_host_lone_test.zig`: all walks that fit the
+//! port's fake backend. Skipped: the penalized-stream walk (Request carries no
+//! `Penalties`/backend penalty slot) and the image opt-out walk (Request has
+//! no `images` field).
 
 use super::*;
 use crate::backend::{Backend, Feed, FixedClock};
@@ -531,4 +532,382 @@ fn lone_takes_matches_the_drivers_options() {
         }),
     );
     assert!(!lone_takes(&host, &sampled.lock().unwrap()));
+    // prompt logprob rows stay in the lane core too
+    job = host.test_job(
+        8,
+        Box::new(ApiRequest {
+            prompt: p,
+            max_tokens: 4,
+            prompt_logprobs: Some(1),
+            ..ApiRequest::default()
+        }),
+    );
+    assert!(!lone_takes(&host, &job.lock().unwrap()));
+}
+
+
+/// Upstream: `lane_host_lone_test.zig:219  test "halt fails a request in the
+/// lone driver's prompt pass with the reason"`.
+#[test]
+fn halt_fails_a_request_in_the_lone_drivers_prompt_pass_with_the_reason() {
+    let cfg: &'static Config = Box::leak(Box::new(
+        Config::new(
+            &Model {
+                exact_width: 8,
+                gpu_tokens: true,
+                hidden_rows: true,
+                ..Model::default()
+            },
+            8,
+            7,
+        )
+        .expect("the test config"),
+    ));
+    let fake: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+    let back = Back(fake as *mut Fake as u64);
+    let releases = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    {
+        let releases = Arc::clone(&releases);
+        fake.release_hook = Some(Box::new(move || {
+            releases.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+    }
+    let clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+    let core = crate::engine::Engine::init(cfg, fake, clock);
+    // The driver holds its prompt pass until the halt is requested; the pass
+    // then finds the host closing, fails opening with Cancelled and releases
+    // the stream once.
+    struct Held {
+        entered: Arc<(Mutex<bool>, Condvar)>,
+        go: Arc<(Mutex<bool>, Condvar)>,
+    }
+    fn wait_flag(gate: &(Mutex<bool>, Condvar), want: bool) {
+        let mut g = gate.0.lock().unwrap();
+        while *g != want {
+            g = gate.1.wait(g).unwrap();
+        }
+    }
+    let entered = Arc::new((Mutex::new(false), Condvar::new()));
+    let go = Arc::new((Mutex::new(false), Condvar::new()));
+    let held = Held {
+        entered: Arc::clone(&entered),
+        go: Arc::clone(&go),
+    };
+    let host = LaneHost::new(core, Info { lanes: 2, ..Info::default() })
+        .with_lone(LoneDriver {
+            sampled: false,
+            plain: false,
+            logprobs: false,
+            structures: false,
+            images: true,
+            min_budget: 0,
+            resumes: false,
+            run: Box::new(move |s, _hooks| {
+                {
+                    let mut g = held.entered.0.lock().unwrap();
+                    *g = true;
+                    held.entered.1.notify_all();
+                }
+                wait_flag(&held.go, true);
+                // Safety: the leaked fake backend, used alone while the lone
+                // driver holds the live stream.
+                let be = unsafe { &mut *(back.0 as *mut Fake) } as &mut dyn Backend;
+                // Safety: the job's live stream pointer.
+                match unsafe { be.opening(s) } {
+                    Ok(_) => Err(LoneFailure::Failed("not cancelled".into())),
+                    Err(crate::Error::Cancelled) => Err(LoneFailure::Cancelled),
+                    Err(e) => Err(LoneFailure::Failed(e.to_string())),
+                }
+            }),
+        })
+        .start();
+    let boxed = Boxed::new();
+    let request = leak_request(ApiRequest {
+        prompt: prompt(),
+        max_tokens: 24,
+        ..ApiRequest::default()
+    });
+    host.submit(1, Box::new(clone_request(request)), Box::new(boxed.clone_boxed()))
+        .expect("the queue");
+    wait_flag(&entered, true);
+    let halter = {
+        let host = Arc::clone(&host);
+        std::thread::spawn(move || host.halt("server restarting: retry shortly"))
+    };
+    let until = Instant::now() + Duration::from_secs(30);
+    while host.halt_reason().is_none() {
+        assert!(Instant::now() < until, "HaltNeverRecorded");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    {
+        let mut g = go.0.lock().unwrap();
+        *g = true;
+        go.1.notify_all();
+    }
+    halter.join().expect("the halter thread");
+    assert_eq!(Some(ApiReason::Failed), boxed.inner.lock().unwrap().done);
+    assert_eq!("server restarting: retry shortly", boxed.inner.lock().unwrap().message);
+    assert_eq!(0, boxed.tokens().len());
+    // Safety: halt joined the engine thread; the pointer is the leaked fake.
+    assert_eq!(0, unsafe { &*(back.0 as *const Fake) }.lanes_count());
+    assert_eq!(1, releases.load(std::sync::atomic::Ordering::SeqCst));
+    host.stop();
+}
+
+/// The gated verify's state: a shared round waits at the gate.
+struct Gate {
+    inner: Mutex<GateInner>,
+    cv: Condvar,
+}
+
+#[derive(Default)]
+struct GateInner {
+    held: bool,
+    open: bool,
+}
+
+impl Gate {
+    fn new() -> Gate {
+        Gate {
+            inner: Mutex::new(GateInner::default()),
+            cv: Condvar::new(),
+        }
+    }
+    fn set(&self, f: impl FnOnce(&mut GateInner)) {
+        let mut g = self.inner.lock().unwrap();
+        f(&mut g);
+        self.cv.notify_all();
+    }
+    fn wait(&self, mut pred: impl FnMut(&GateInner) -> bool, name: &str) {
+        let mut g = self.inner.lock().unwrap();
+        let until = Instant::now() + Duration::from_secs(60);
+        while !pred(&g) {
+            let left = until.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "{name}");
+            let (ng, _) = self.cv.wait_timeout(g, left).unwrap();
+            g = ng;
+        }
+    }
+}
+
+struct LogBox {
+    inner: Arc<Mutex<LogInner>>,
+}
+
+struct LogInner {
+    seq: Arc<std::sync::atomic::AtomicUsize>,
+    host: Option<Arc<LaneHost>>,
+    peer_id: Option<Id>,
+    peer_at_first: Option<u64>,
+    peer_at_finish: Option<u64>,
+    order: usize,
+    tokens: Vec<u32>,
+    events: Vec<usize>,
+    stats: Stats,
+    done: Option<ApiReason>,
+}
+
+impl LogBox {
+    fn new(
+        seq: &Arc<std::sync::atomic::AtomicUsize>,
+        host: Option<Arc<LaneHost>>,
+        peer_id: Option<Id>,
+    ) -> LogBox {
+        LogBox {
+            inner: Arc::new(Mutex::new(LogInner {
+                seq: Arc::clone(seq),
+                host,
+                peer_id,
+                peer_at_first: None,
+                peer_at_finish: None,
+                order: 0,
+                tokens: Vec::new(),
+                events: Vec::new(),
+                stats: Stats::default(),
+                done: None,
+            })),
+        }
+    }
+    fn clone_boxed(&self) -> LogBox {
+        LogBox { inner: Arc::clone(&self.inner) }
+    }
+    fn peer_rounds(g: &LogInner) -> Option<u64> {
+        let host = g.host.as_ref()?;
+        let id = g.peer_id?;
+        let shared = host.lock();
+        for j in &shared.admitted {
+            // The sink fires under its own job's lock (lane_host's deliver);
+            // skip that job so the peer's lock can be read.
+            let Ok(j) = j.try_lock() else { continue };
+            if j.id == id {
+                return j.stream.as_ref().map(|s| s.rounds);
+            }
+        }
+        None
+    }
+    fn wait(&self) -> ApiReason {
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(r) = self.inner.lock().unwrap().done {
+                return r;
+            }
+            assert!(Instant::now() < until, "ReplyNeverFinished");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    fn tokens(&self) -> Vec<u32> {
+        self.inner.lock().unwrap().tokens.clone()
+    }
+    fn stats(&self) -> Stats {
+        self.inner.lock().unwrap().stats.clone()
+    }
+    fn order(&self) -> usize {
+        self.inner.lock().unwrap().order
+    }
+    fn events(&self) -> Vec<usize> {
+        self.inner.lock().unwrap().events.clone()
+    }
+    fn peer_at_first(&self) -> Option<u64> {
+        self.inner.lock().unwrap().peer_at_first
+    }
+    fn peer_at_finish(&self) -> Option<u64> {
+        self.inner.lock().unwrap().peer_at_finish
+    }
+}
+
+impl EventSink for LogBox {
+    fn event(&mut self, _id: Id, e: Event<'_>) {
+        let mut g = self.inner.lock().unwrap();
+        match e {
+            Event::Tokens(t) => {
+                if g.peer_at_first.is_none() {
+                    g.peer_at_first = Self::peer_rounds(&g);
+                }
+                g.tokens.extend_from_slice(t);
+                g.events.push(t.len());
+            }
+            Event::Finished(f) => {
+                g.peer_at_finish = Self::peer_rounds(&g);
+                g.done = Some(f.reason);
+                g.stats = f.stats;
+                g.order = g.seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn expect_rule(request: &ApiRequest<'_>, got: &[u32]) {
+    let mut history = request.prompt.to_vec();
+    for &t in got {
+        assert_eq!(crate::fake::next(&history, None, history.len() as u64), t);
+        history.push(t);
+    }
+    assert_eq!(request.max_tokens as usize, got.len());
+}
+
+fn expect_solo(request: &'static ApiRequest<'static>, got: &[u32]) {
+    let (_, solo) = serve_with(clone_request(request), true, false, 0);
+    assert_eq!(solo, got);
+}
+
+/// Upstream: `lane_host_lone_test.zig:322  test "lone driver: a third tiny
+/// prompt at two lanes starts within two rounds and shares later rounds"`.
+#[test]
+fn lone_driver_a_third_tiny_prompt_at_two_lanes_starts_within_two_rounds_and_shares_later_rounds() {
+    let cfg: &'static Config = Box::leak(Box::new(drafted_config()));
+    let fake: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+    let back = Back(fake as *mut Fake as u64);
+    let gate = Arc::new(Gate::new());
+    {
+        let gate = Arc::clone(&gate);
+        // Upstream wraps the backend's verify: a shared round (2+ windows)
+        // waits at the gate until opened.
+        fake.verify_hook = Some(Box::new(move |windows| {
+            if windows >= 2 {
+                let mut g = gate.inner.lock().unwrap();
+                if !g.open {
+                    g.held = true;
+                    gate.cv.notify_all();
+                    while !g.open {
+                        g = gate.cv.wait(g).unwrap();
+                    }
+                }
+            }
+        }));
+    }
+    let clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+    let core = crate::engine::Engine::init(cfg, fake, clock);
+    let ctl = Arc::new(Ctl::new());
+    ctl.set(|c| c.hold_open = true);
+    let host = LaneHost::new(core, Info { lanes: 2, ..Info::default() })
+        .with_lone(driver(back, Arc::clone(&ctl)))
+        .start();
+
+    let seq = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let a = LogBox::new(&seq, Some(Arc::clone(&host)), Some(2));
+    let b = LogBox::new(&seq, None, None);
+    let c = LogBox::new(&seq, Some(Arc::clone(&host)), Some(2));
+    let d = LogBox::new(&seq, None, None);
+    let ra = leak_request(ApiRequest { prompt: prompt(), max_tokens: 200, ..ApiRequest::default() });
+    let rb = leak_request(ApiRequest { prompt: prompt(), max_tokens: 400, ..ApiRequest::default() });
+    let rc = leak_request(ApiRequest { prompt: prompt(), max_tokens: 24, ..ApiRequest::default() });
+    let rd = leak_request(ApiRequest { prompt: prompt(), max_tokens: 8, ..ApiRequest::default() });
+    host.submit(1, Box::new(clone_request(ra)), Box::new(a.clone_boxed())).expect("the queue");
+    host.submit(2, Box::new(clone_request(rb)), Box::new(b.clone_boxed())).expect("the queue");
+    host.submit(3, Box::new(clone_request(rc)), Box::new(c.clone_boxed())).expect("the queue");
+    ctl.set(|c| c.open = true);
+
+    // A and B's first shared round waits at the gate: both lanes held, C
+    // queued alone.
+    gate.wait(|g| g.held, "GateNeverReached");
+    {
+        let shared = host.lock();
+        assert_eq!(1, shared.queued.len());
+        let j = shared.queued[0].lock().unwrap();
+        assert_eq!(3, j.id);
+        assert_eq!(tensorfold_core::wait_reason::Wait::EngineBusy, j.wait_reason);
+    }
+    // A fourth request joins behind C and must not pass it.
+    host.submit(4, Box::new(clone_request(rd)), Box::new(d.clone_boxed())).expect("the queue");
+    {
+        let shared = host.lock();
+        assert_eq!(2, shared.queued.len());
+        assert_eq!(3, shared.queued[0].lock().unwrap().id);
+        assert_eq!(4, shared.queued[1].lock().unwrap().id);
+    }
+    gate.set(|g| g.open = true);
+    assert_eq!(ApiReason::Length, a.wait());
+    assert_eq!(ApiReason::Length, c.wait());
+    assert_eq!(ApiReason::Length, d.wait());
+    assert_eq!(ApiReason::Length, b.wait());
+    let cs = c.stats();
+    assert!(cs.queued_seconds > 0.0);
+    assert!(cs.rounds > 0);
+    assert!(c.order() < d.order());
+
+    // Survivor rounds are global scheduling evidence: C must neither wait past
+    // two rounds nor be skipped thereafter.
+    let (a_finish, c_first, c_finish) = (
+        a.peer_at_finish().expect("A's peer rounds at finish"),
+        c.peer_at_first().expect("C's peer rounds at first token"),
+        c.peer_at_finish().expect("C's peer rounds at finish"),
+    );
+    let rounds_to_first = c_first - a_finish;
+    assert!(rounds_to_first <= 2, "rounds_to_first {rounds_to_first}");
+    let survivor_rounds = c_finish - c_first;
+    assert!(survivor_rounds <= cs.rounds + 1);
+    let c_tokens = c.tokens();
+    assert!(cs.rounds <= 2 * c_tokens.len() as u64 + 2);
+
+    expect_rule(rc, &c_tokens);
+    assert!(c.events().len() >= 2);
+    let (at, bt, dt) = (a.tokens(), b.tokens(), d.tokens());
+    for (req, got) in [(ra, &at), (rb, &bt), (rd, &dt)] {
+        expect_rule(req, got);
+    }
+    for (req, got) in [(ra, &at), (rb, &bt), (rc, &c_tokens), (rd, &dt)] {
+        expect_solo(req, got);
+    }
+    host.stop();
 }

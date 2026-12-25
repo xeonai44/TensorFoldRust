@@ -9972,3 +9972,9 @@ Gate: lanes 769 / 0, core 1521 / 0, workspace 4615 / 0, strict all-target clippy
 `metal/{built,first_touch,resident}.zig` → `metal::{built,first_touch,resident}.rs` with library/device/sync/residency wiring (9+4+7+1 new tests; metal lib 67); `metal/{command,residency}` pieces into sync/residency; `platform/{machine,optional_libraries,windows_library,isolate,tune_catalog}.zig` → core platform modules (tune_catalog re-exports `core::tune_catalog` deduped) plus `environment_read` missing tests and the 31-literal `environment_rules` trim bug fix; 22 new core tests (core lib 1543); Metal 4/ANE-share/ObjC recorder/stream-resident host structs and Windows-only shims documented skipped (ADR-187).
 
 Gate: lanes 769 / 0, core 1543 / 0, workspace 4658 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-forty-first tranche of the synced census -- lane compile/projection sums/myelin, prompt-only, thread init and Metal counters)
+
+`lane_compile.zig`, `lane_projection_myelin.zig`, `lane_sums.zig` (encode_own_sums + Layout/Projection expansion), `lane_prompt_only.zig`, `lane_thread.zig`, `lane_host_myelin.zig`, `grammar_mask.zig`, `metal_counter_consumer.zig`, `metal_counters.zig` → core/lanes/metal modules + copied/updated kernels; lone/recall gap fixes and server refusal mapping; 15 new tests (lanes 777, core 1547, metal 70); readouts/embeddings validation, checkpoint_bindings, myelin_host_root, metal_blocks, qwen_vl_tools audited with documented gaps (ADR-189).
+
+Gate: lanes 777 / 0, core 1547 / 0, workspace 4673 / 0, strict all-target clippy clean, check clean, doc clean.

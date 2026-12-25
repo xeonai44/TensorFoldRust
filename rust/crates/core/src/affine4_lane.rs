@@ -62,6 +62,7 @@ impl Adapter {
             precompute_sums: true,
             cooperative: order.is_none(),
             reg: order.is_some(),
+            ..Default::default()
         };
         let _ = layout.validate();
         let options =

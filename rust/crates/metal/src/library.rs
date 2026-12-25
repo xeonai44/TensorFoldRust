@@ -129,7 +129,7 @@ impl Drop for Library {
 impl Library {
     /// Compile `source` on `device` with `options`.
     ///
-    /// Upstream: `metal/library.zig:63  pub fn fromSource` — MTLCompileOptions gets
+    /// Upstream: `metal/library.zig:79  pub fn fromSource` — MTLCompileOptions gets
     /// setMathMode:, setMathFloatingPointFunctions: and setLanguageVersion:, then
     /// newLibraryWithSource:options:error:.
     pub fn from_source(device: &Device, source: &str, options: CompileOptions) -> Result<Library, String> {
@@ -141,6 +141,38 @@ impl Library {
                 options.language as u64,
             ]),
         );
+        Self::compile_source(device, source, options, true).map_err(|message| {
+            format!("source ({} bytes): {}", source.len(), message)
+        })
+    }
+
+    /// The quiet compile whose Metal error text goes into `err_buf`/`err_len`.
+    ///
+    /// Upstream: `metal/library.zig:87  pub fn fromSourceWithLog` — no error
+    /// log, any compiler text copied (truncated to the buffer).
+    pub fn from_source_with_log(
+        device: &Device,
+        source: &str,
+        options: CompileOptions,
+        err_buf: &mut [u8],
+        err_len: &mut usize,
+    ) -> Result<Library, String> {
+        *err_len = 0;
+        Self::compile_source(device, source, options, false).map_err(|message| {
+            let bytes = message.as_bytes();
+            let n = bytes.len().min(err_buf.len());
+            err_buf[..n].copy_from_slice(&bytes[..n]);
+            *err_len = n;
+            "LibraryLoad".to_string()
+        })
+    }
+
+    fn compile_source(
+        device: &Device,
+        source: &str,
+        options: CompileOptions,
+        log_errors: bool,
+    ) -> Result<Library, String> {
         unsafe {
             let source_string = objc::string(source);
             let opts: Id = msg_send![class!(MTLCompileOptions), new];
@@ -168,7 +200,10 @@ impl Library {
                 } else {
                     "unknown compile error".to_string()
                 };
-                return Err(format!("source ({} bytes): {}", source.len(), message));
+                if log_errors {
+                    eprintln!("library source ({} bytes): {}", source.len(), message);
+                }
+                return Err(message);
             }
             Ok(Library { id })
         }
@@ -209,7 +244,7 @@ impl Library {
 
     /// One named function of this library as a runnable pipeline.
     ///
-    /// Upstream: `metal/library.zig:95  Pipeline.init` — the descriptor path
+    /// Upstream: `metal/library.zig:150  Pipeline.init` — the descriptor path
     /// (`MTLComputePipelineDescriptor`, `setSupportIndirectCommandBuffers:`,
     /// `newComputePipelineStateWithDescriptor:options:reflection:error:`), which is
     /// the only creation path the engine uses, including for run-time-compiled
@@ -217,12 +252,53 @@ impl Library {
     /// comptime registry enforced. `indirect` lets indirect command buffers use the
     /// pipeline (upstream passes false from the family loads).
     pub fn pipeline(&self, device: &Device, name: &str, indirect: bool) -> Result<Pipeline, String> {
+        self.pipeline_impl(device, name, indirect, None)
+    }
+
+    /// The quiet pipeline build whose missing-function or compiler error text
+    /// goes into `err_buf`/`err_len`.
+    ///
+    /// Upstream: `metal/library.zig:164  Pipeline.initWithLog`.
+    pub fn pipeline_with_log(
+        &self,
+        device: &Device,
+        name: &str,
+        indirect: bool,
+        err_buf: &mut [u8],
+        err_len: &mut usize,
+    ) -> Result<Pipeline, String> {
+        *err_len = 0;
+        self.pipeline_impl(device, name, indirect, Some((err_buf, err_len)))
+    }
+
+    fn pipeline_impl(
+        &self,
+        device: &Device,
+        name: &str,
+        indirect: bool,
+        capture: Option<(&mut [u8], &mut usize)>,
+    ) -> Result<Pipeline, String> {
+        let quiet = capture.is_some();
+        let mut capture = capture;
         unsafe {
             let name_string = objc::string(name);
             let function: Id = msg_send![self.id, newFunctionWithName: name_string];
             let _: () = msg_send![name_string, release];
             if function.is_null() {
-                return Err(format!("no function {} in the library", name));
+                if let Some((buf, len)) = capture.as_mut() {
+                    let msg = format!("missing kernel entry point: {name}");
+                    let n = msg.len().min(buf.len());
+                    buf[..n].copy_from_slice(&msg.as_bytes()[..n]);
+                    **len = n;
+                }
+                if !quiet {
+                    eprintln!("no function {name} in the library");
+                }
+                return Err(if quiet {
+                    "NoFunction".to_string()
+                } else {
+                    format!("no function {} in the library", name)
+                });
             }
             let desc: Id = msg_send![class!(MTLComputePipelineDescriptor), new];
             if desc.is_null() {
@@ -248,7 +324,19 @@ impl Library {
                 } else {
                     "unknown pipeline error".to_string()
                 };
-                return Err(format!("pipeline {}: {}", name, message));
+                if let Some((buf, len)) = capture.as_mut() {
+                    let n = message.len().min(buf.len());
+                    buf[..n].copy_from_slice(&message.as_bytes()[..n]);
+                    **len = n;
+                }
+                if !quiet {
+                    eprintln!("pipeline {}: {}", name, message);
+                }
+                return Err(if quiet {
+                    "PipelineBuild".to_string()
+                } else {
+                    format!("pipeline {}: {}", name, message)
+                });
             }
             // Adopt the retained object through the crate's own constructor: the
             // owned wrappers are repr(transparent) over the object pointer, and
@@ -257,6 +345,25 @@ impl Library {
             crate::built::report_pipeline(name, indirect);
             Ok(Pipeline::from_state(state))
         }
+    }
+}
+
+impl Pipeline {
+    /// Upstream: `metal/library.zig:150  Pipeline.init`.
+    pub fn init(device: &Device, library: &Library, name: &str, indirect: bool) -> Result<Pipeline, String> {
+        library.pipeline(device, name, indirect)
+    }
+
+    /// Upstream: `metal/library.zig:164  Pipeline.initWithLog`.
+    pub fn init_with_log(
+        device: &Device,
+        library: &Library,
+        name: &str,
+        indirect: bool,
+        err_buf: &mut [u8],
+        err_len: &mut usize,
+    ) -> Result<Pipeline, String> {
+        library.pipeline_with_log(device, name, indirect, err_buf, err_len)
     }
 }
 

@@ -199,6 +199,9 @@ pub(crate) struct Shared {
     pub(crate) admissions: u64,
 }
 
+/// Upstream: `lane_host.zig:99  pub const ThreadInit`.
+pub type ThreadInit = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
 /// Upstream: lane_host.zig:19  pub const LaneHost.
 pub struct LaneHost {
     shared: Arc<(Mutex<Shared>, Condvar)>,
@@ -227,7 +230,7 @@ pub struct LaneHost {
     lone: Mutex<Option<LoneDriver>>,
     /// learn requests waiting for an idle engine (upstream
     /// lane_host.zig:45's `lessons`).
-    lessons: Mutex<Vec<QueuedLesson>>,
+    pub(crate) lessons: Mutex<Vec<QueuedLesson>>,
     /// The recall record later requests draft from and add to (upstream's
     /// `recall`, lane_host.zig:42 -- shared with the server).
     recall: Mutex<Option<Arc<Mutex<recall_store::Store>>>>,
@@ -256,6 +259,13 @@ pub struct LaneHost {
     pub(crate) kv: Mutex<Option<crate::lane_host_ledger::ByteLedger>>,
     /// The engine thread, joined by `stop` (upstream joins its thread there).
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Runs first on the engine thread: binds a per-thread backend such as
+    /// CUDA (upstream `lane_host.zig:81  on_thread`). A failure closes the
+    /// host and ends every queued job (`lane_thread.zig:3`).
+    pub(crate) on_thread: Mutex<Option<ThreadInit>>,
+    /// `--myelin`: live self-evolving Metal 4 runtime and /myelin API; None:
+    /// off (upstream `lane_host.zig:98  myelin`).
+    pub(crate) myelin: Mutex<Option<Box<dyn tensorfold_core::myelin_api::MyelinHook + Send>>>,
     /// Decisions' label scores waiting for the engine thread (upstream
     /// lane_host_score.zig's Queue).
     pub(crate) scores: Mutex<crate::lane_host_score::Queue>,
@@ -352,6 +362,8 @@ impl LaneHost {
             failure: None,
             kv: Mutex::new(None),
             thread: Mutex::new(None),
+            on_thread: Mutex::new(None),
+            myelin: Mutex::new(None),
             scores: Mutex::new(crate::lane_host_score::Queue::default()),
             closing: std::sync::atomic::AtomicBool::new(false),
             halt_reason: Mutex::new(None),
@@ -1034,6 +1046,58 @@ impl LaneHost {
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
         self.shared.0.lock().unwrap()
     }
+
+    pub(crate) fn wake_condvar(&self) -> &std::sync::Condvar {
+        &self.shared.1
+    }
+
+    pub(crate) fn engine_status_start(&self) {
+        self.st.engine_start();
+    }
+
+    /// Set the per-thread initializer that runs first on the engine thread
+    /// (upstream `lane_host.zig:81  on_thread`).
+    pub fn with_on_thread(mut self, init: ThreadInit) -> LaneHost {
+        *self.on_thread.get_mut().unwrap_or_else(|e| e.into_inner()) = Some(init);
+        self
+    }
+
+    /// Set the initializer after construction (`lane_job.zig`'s host field
+    /// is plain upstream; the port's mutex keeps the host Sync).
+    pub fn set_on_thread(&self, init: ThreadInit) {
+        *self.on_thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(init);
+    }
+
+    /// Set the Myelin hook before or after start (upstream `h.myelin = ...`).
+    pub fn with_myelin(
+        mut self,
+        hook: Box<dyn tensorfold_core::myelin_api::MyelinHook + Send>,
+    ) -> LaneHost {
+        *self.myelin.get_mut().unwrap_or_else(|e| e.into_inner()) = Some(hook);
+        self
+    }
+
+    pub fn set_myelin(
+        &self,
+        hook: Box<dyn tensorfold_core::myelin_api::MyelinHook + Send>,
+    ) {
+        *self.myelin.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
+    }
+
+    /// The attached Myelin hook's control surface, if any
+    /// (`lane_host_myelin.zig:5  apiFn`).
+    pub fn with_myelin_api<R>(
+        &self,
+        f: impl FnOnce(Option<&mut dyn tensorfold_core::myelin_api::MyelinApi>) -> R,
+    ) -> R {
+        crate::lane_host_myelin::with_api(self, f)
+    }
+
+    /// Wakes the engine thread when the background Myelin compiler finishes a
+    /// shader candidate (`lane_host_myelin.zig:12  wake`).
+    pub fn wake_for_myelin(&self) {
+        crate::lane_host_myelin::wake(self);
+    }
 }
 
 /// A snapshot of the filling list (callers lock each job as they read it).
@@ -1113,6 +1177,9 @@ impl Engine for LaneHost {
             .collect();
         cache_modes::validate(&spans).map_err(|_| SubmitError::InvalidSpans)?;
         tensorfold_engine::engine::validate_submit(&self.info, &request)?;
+        if crate::lane_prompt_only::refuses(self, &request) {
+            return Err(SubmitError::InvalidRequest);
+        }
         let job = Arc::new(Mutex::new(Job {
             id,
             request,
@@ -1249,6 +1316,9 @@ impl Engine for LaneHost {
 
 /// The engine thread. Upstream: `run` (lane_host.zig:480).
 fn run(h: Arc<LaneHost>) {
+    if !crate::lane_thread::start(&h) {
+        return;
+    }
     loop {
         // holds precede activity: waits are idle
         crate::lane_host_backlog::step(&h);
@@ -1319,6 +1389,13 @@ fn run(h: Arc<LaneHost>) {
                 if learn_now {
                     drop(shared);
                     learn_step(&h);
+                    continue;
+                }
+                // Upstream lane_host_run.zig:75: --myelin only, before an idle
+                // weight release.
+                if crate::lane_host_myelin::ready(&h, &shared) {
+                    drop(shared);
+                    let _ = crate::lane_host_myelin::step(&h);
                     continue;
                 }
                 if shared.cancels.is_empty()
@@ -1516,7 +1593,8 @@ fn lone_takes(h: &LaneHost, j: &Job) -> bool {
         || ((r.think_budget > 0 || r.loop_guard) && !think)
         || r.call.is_some()
         || (r.structure.is_some() && !lone.structures)
-        || (r.logprobs.is_some() && !lone.logprobs))
+        || (r.logprobs.is_some() && !lone.logprobs)
+        || r.prompt_logprobs.is_some())
 }
 
 /// A foreground request is queued ahead of background ones (the caller holds
@@ -1565,6 +1643,7 @@ fn lone_reclaim(h: &Arc<LaneHost>) {
         let shared = h.lock();
         let idle = shared.admitted.len() == 1
             && shared.queued.is_empty()
+            && shared.filling.is_empty()
             && !lone_foreground_waiting(&shared)
             && shared.cancels.is_empty()
             && !shared.closing;
@@ -1588,6 +1667,7 @@ fn lone_reclaim(h: &Arc<LaneHost>) {
             || within
             || crate::lane_host_backlog::behind(h, &j)
             || !lone_takes(h, &j)
+            || h.core.lock().unwrap_or_else(|e| e.into_inner()).active_count() != 1
         {
             return;
         }
@@ -1940,7 +2020,7 @@ pub(crate) fn reported(h: &Arc<LaneHost>, j: &mut Job, stream: *mut Stream<'_>) 
 
 /// The end paths' report (upstream: finish's `job.reported()` at
 /// lane_host.zig:260): the stream read from the job, absent a taken one.
-pub(crate) fn finish_reported(h: &Arc<LaneHost>, j: &mut Job) {
+pub(crate) fn finish_reported(h: &LaneHost, j: &mut Job) {
     let stream = j
         .stream
         .as_ref()
@@ -1948,7 +2028,7 @@ pub(crate) fn finish_reported(h: &Arc<LaneHost>, j: &mut Job) {
     reported_ptr(h, j, stream);
 }
 
-fn reported_ptr(h: &Arc<LaneHost>, j: &mut Job, stream: Option<*mut Stream<'_>>) {
+fn reported_ptr(h: &LaneHost, j: &mut Job, stream: Option<*mut Stream<'_>>) {
     let Some(id) = j.entry.take() else {
         return;
     };
@@ -2538,6 +2618,10 @@ pub(crate) fn stats_with_prefill(stats: Stats, j: &Job) -> Stats {
             stats.prefill_seconds = Some(done.duration_since(began).as_secs_f64());
         }
     }
+    // Upstream lane_host.zig:328: submission to first admission.
+    if let Some(at) = j.admitted_ns {
+        stats.queued_seconds = (at - j.submitted) as f64 / 1e9;
+    }
     stats
 }
 
@@ -2568,7 +2652,7 @@ pub(crate) fn emit_finished(j: &mut Job, reason: Reason, stats: Stats, message: 
 }
 
 /// Upstream: `noteLive` (lane_host.zig:469) — the live streams' token counts.
-pub(crate) fn note_live(h: &Arc<LaneHost>) {
+pub(crate) fn note_live(h: &LaneHost) {
     let jobs: Vec<Arc<Mutex<Job>>> = h.lock().admitted.clone();
     let mut tokens: Vec<u32> = Vec::with_capacity(jobs.len());
     let mut generated: u64 = 0;
@@ -2584,7 +2668,7 @@ pub(crate) fn note_live(h: &Arc<LaneHost>) {
 
 /// Upstream: `haltAll` (lane_halt.zig:17) — between rounds, every request
 /// queued, filling or running fails with `reason` (its stream discarded).
-pub(crate) fn halt_all(h: &Arc<LaneHost>, reason: &str) {
+pub(crate) fn halt_all(h: &LaneHost, reason: &str) {
     let (queued, jobs) = {
         let mut shared = h.lock();
         let queued = std::mem::take(&mut shared.queued);

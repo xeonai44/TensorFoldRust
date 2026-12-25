@@ -433,6 +433,10 @@ impl Kernels {
                 precompute_sums: true,
                 cooperative: false,
                 reg: true,
+                rows: lane::REG_ROWS,
+                row_blocks: false,
+                y_stride: None,
+                inline_sums: false,
             };
             let projection = lane::Projection::init(&self.device, &layout)
                 .map_err(|_| Error::BadLaneProjection)?;

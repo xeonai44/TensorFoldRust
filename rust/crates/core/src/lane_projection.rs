@@ -61,6 +61,9 @@ pub enum Error {
     InvalidRows,
     SumsNeedReg,
     TensorUnitsRequired,
+    UnsupportedPipelineShape,
+    PreparedSumsRequired,
+    InvalidOutputStride,
     GpuFailed,
 }
 
@@ -84,6 +87,9 @@ impl std::fmt::Display for Error {
             Error::InvalidRows => "invalid rows",
             Error::SumsNeedReg => "the sums need the reg kernel",
             Error::TensorUnitsRequired => "the tensor units are required",
+            Error::UnsupportedPipelineShape => "the pipeline's SIMD shape is unsupported",
+            Error::PreparedSumsRequired => "the prepared sums need the reg or external-sums kernel",
+            Error::InvalidOutputStride => "the output row stride is invalid",
             Error::GpuFailed => "the GPU failed",
         };
         write!(f, "{text}")
@@ -110,9 +116,21 @@ pub struct Layout<'a> {
     /// using this projection until GPU completion.
     pub precompute_sums: bool,
     pub cooperative: bool,
-    /// 4-bit g64 codes in reg_layout, unpacked into tensor-op registers;
-    /// every word equals the cooperative kernel's.
+    /// 4-, 5-, 6-, or 8-bit g64 codes in reg_layout, unpacked into tensor-op
+    /// registers.
     pub reg: bool,
+    /// Row capacity for reg layouts and opted-in row blocks; cooperative and
+    /// scalar layouts take 16.
+    pub rows: usize,
+    /// Non-reg prompt callers opt into independent 16-row blocks on the
+    /// grid's y.
+    pub row_blocks: bool,
+    /// Elements between output rows (default N): a member of a fused stack
+    /// writes its columns of the fused rows.
+    pub y_stride: Option<usize>,
+    /// Reg layouts: the kernel adds its rows' group sums with the sums pass's
+    /// loop (no sums dispatch, same words).
+    pub inline_sums: bool,
 }
 
 impl Default for Layout<'_> {
@@ -129,6 +147,10 @@ impl Default for Layout<'_> {
             precompute_sums: false,
             cooperative: false,
             reg: false,
+            rows: REG_ROWS,
+            row_blocks: false,
+            y_stride: None,
+            inline_sums: false,
         }
     }
 }
@@ -146,16 +168,26 @@ impl Layout<'_> {
         if self.cooperative && self.format.bits != 4 {
             return Err(Error::UnsupportedCooperativeFormat);
         }
+        let b = self.format.bits;
+        let reg_bits = b == 4 || b == 5 || b == 6 || b == 8;
         if self.reg
             && (self.cooperative
-                || self.format.bits != 4
+                || !reg_bits
                 || self.format.group != 64
                 || !self.precompute_sums)
         {
             return Err(Error::UnsupportedRegFormat);
         }
+        if (self.cooperative || self.reg) && self.n % 32 != 0 {
+            return Err(Error::InvalidShape);
+        }
+        if let Some(s) = self.y_stride
+            && (s < self.n || s > i32::MAX as usize / 16)
+        {
+            return Err(Error::InvalidOutputStride);
+        }
         if self.n == 0
-            || self.n % 32 != 0
+            || self.n % 16 != 0
             || self.k == 0
             || self.k % self.format.group != 0
             || self.n > i32::MAX as usize / 16
@@ -165,6 +197,16 @@ impl Layout<'_> {
         }
         if self.sk == 0 || self.sk > 32 || (self.pf != 1 && self.pf != 2) {
             return Err(Error::InvalidSchedule);
+        }
+        if self.cooperative {
+            if self.rows != REG_ROWS {
+                return Err(Error::InvalidSchedule);
+            }
+        } else {
+            let floor = if self.reg { REG_ROWS } else { 16 };
+            if self.rows < floor || self.rows % 16 != 0 || self.rows > MAX_REG_ROWS {
+                return Err(Error::InvalidSchedule);
+            }
         }
         let g = self.group_cut();
         if g.1 == 0
@@ -183,7 +225,7 @@ impl Layout<'_> {
         }
         let mut end: usize = 0;
         for &(r0, r1) in self.ranges {
-            if r1 == 0 || r0 < end || r0 >= self.n / 32 || r1 > self.n / 32 - r0 {
+            if r1 == 0 || r0 < end || r0 >= self.tile_count() || r1 > self.tile_count() - r0 {
                 return Err(Error::InvalidTileRange);
             }
             end = r0 + r1;
@@ -197,10 +239,18 @@ impl Layout<'_> {
         self.groups.unwrap_or((0, self.k / self.format.group))
     }
 
-    /// Upstream: lane_projection.zig:67  tiles.
+    /// 32-column tiles over N; a last tile of 16 columns is padded with zero
+    /// codes and never stored.
+    ///
+    /// Upstream: lane_projection.zig:64  tileCount.
+    pub fn tile_count(&self) -> usize {
+        self.n.div_ceil(32)
+    }
+
+    /// Upstream: lane_projection.zig:69  tiles.
     pub fn tiles(&self) -> usize {
         if self.ranges.is_empty() {
-            return self.n / 32;
+            return self.tile_count();
         }
         self.ranges.iter().map(|&(_, r1)| r1).sum()
     }
@@ -211,17 +261,24 @@ impl Layout<'_> {
             + (self.sk.saturating_sub(1)).max(1) * 16 * 32 * std::mem::size_of::<f32>()
     }
 
-    /// Upstream: lane_projection.zig:79  weightWords.
+    /// Upstream: lane_projection.zig:80  weightWords.
     pub fn weight_words(&self) -> usize {
+        self.tile_count() * 32 * (self.k / 32) * self.format.bits as usize
+    }
+
+    /// MLX's packed W for this layout: N rows of K*bits/32 words.
+    ///
+    /// Upstream: lane_projection.zig:85  sourceWords.
+    pub fn source_words(&self) -> usize {
         self.n * (self.k / 32) * self.format.bits as usize
     }
 
-    /// Upstream: lane_projection.zig:83  metadataElements.
+    /// Upstream: lane_projection.zig:90  metadataElements.
     pub fn metadata_elements(&self) -> usize {
         self.n * (self.k / self.format.group) * 2
     }
 
-    /// Upstream: lane_projection.zig:87  packedBytes.
+    /// Upstream: lane_projection.zig:94  packedBytes.
     pub fn packed_bytes(&self) -> usize {
         self.weight_words() * 4 + self.metadata_elements() * 2
     }
@@ -264,8 +321,18 @@ pub fn source(l: &Layout<'_>) -> Result<String, Error> {
         "  return 0;\n}\n"
     });
     text.push_str(&format!("#define TF_PRECOMPUTE_SUMS {}\n", l.precompute_sums as u8));
+    text.push_str(&format!(
+        "#define TF_ROW_BLOCKS {}\n",
+        (l.row_blocks && !l.reg && !l.cooperative && l.rows > 16) as u8
+    ));
     if l.reg {
         text.push_str("#define TF_REG 1\n");
+    }
+    if l.inline_sums {
+        text.push_str("#define TF_INLINE_SUMS 1\n");
+    }
+    if let Some(s) = l.y_stride {
+        text.push_str(&format!("#define TF_YS {s}\n"));
     }
     text.push_str(CORE_LANE_PROJECTION);
     Ok(text)
@@ -287,10 +354,10 @@ pub fn pack(
     let ng = l.k / l.format.group;
     let wp = l.format.group * l.format.bits as usize / 32;
     let row_words = l.k / 32 * l.format.bits as usize;
-    if w.len() != l.weight_words()
+    if w.len() != l.source_words()
         || scales.len() != l.n * ng
         || biases.len() != l.n * ng
-        || out_w.len() != w.len()
+        || out_w.len() != l.weight_words()
         || out_sb.len() != l.metadata_elements()
     {
         return Err(Error::InvalidStorage);
@@ -304,12 +371,16 @@ pub fn pack(
     {
         return Err(Error::OverlappingStorage);
     }
-    for tile in 0..l.n / 32 {
+    for tile in 0..l.tile_count() {
         for g in 0..ng {
             for col in 0..32 {
                 let n = tile * 32 + col;
-                let src = n * row_words + g * wp;
                 let dst = ((tile * ng + g) * 32 + col) * wp;
+                if n >= l.n {
+                    out_w[dst..dst + wp].fill(0);
+                    continue;
+                }
+                let src = n * row_words + g * wp;
                 out_w[dst..dst + wp].copy_from_slice(&w[src..src + wp]);
                 let sb = (g * l.n + n) * 2;
                 out_sb[sb] = scales[n * ng + g];
@@ -463,8 +534,13 @@ pub fn reg_block(tiled: &[u32; 256], out: &mut [u32; 256]) {
 /// Rows one reg encode takes, as 16-row blocks on the grid's y (a prompt
 /// chunk's rows in one weight read).
 ///
-/// Upstream: lane_projection.zig:296  reg_rows.
+/// Upstream: lane_projection.zig:314  reg_rows.
 pub const REG_ROWS: usize = 128;
+/// Rows one reg encode may take when its layout says so (`Layout.rows`): a
+/// whole prompt chunk in one dispatch.
+///
+/// Upstream: lane_projection.zig:316  max_reg_rows.
+pub const MAX_REG_ROWS: usize = 2048;
 
 /// Group sums of a projection's input: XS[group * stride + row], fp32, each
 /// group's values added in order from zero.
@@ -487,38 +563,88 @@ fn check_ref(r: &Ref<'_>, need: usize, alignment: usize) -> Result<(), Error> {
     Ok(())
 }
 
-/// Upstream: lane_projection.zig:105  Projection.
+/// Upstream: lane_projection.zig:338  Projection.
 pub struct Projection {
-    pipe: Pipeline,
-    sums_pipe: Option<Pipeline>,
-    sums_buffer: Option<Buffer>,
+    pub pipe: Pipeline,
+    pub external_sums: bool,
     pub n: usize,
     pub k: usize,
     pub group_count: usize,
     pub weight_bytes: usize,
     pub metadata_bytes: usize,
     pub output_bytes: usize,
+    pub y_stride: usize,
     pub tile_count: usize,
     pub sk: usize,
-    threads_per_slice: usize,
+    pub sums_pipe: Option<Pipeline>,
+    pub sums_buffer: Option<Buffer>,
+    pub threads_per_slice: usize,
     pub reg: bool,
+    pub cooperative: bool,
+    /// The kernel adds its own group sums: encode runs no sums pass, and the
+    /// sums buffer is only bound.
+    pub inline_sums: bool,
+    /// Capacity is the reg or opted-in row count on tensor units, otherwise
+    /// 16.
+    pub max_rows: u32,
+    /// A Myelin schedule's 16-row blocks a threadgroup (1, 2 or 4).
+    pub row_mult: u8,
+    /// Its 32-column tiles a threadgroup (1 or 2).
+    pub tile_mult: u8,
+    /// Its simdgroups along M a threadgroup (1, 2 or 4).
+    pub sg_m: u8,
 }
 
 impl Projection {
+    /// Upstream: lane_projection.zig:357  init.
+    ///
+    /// The allocator argument is dropped (`String` cannot fail). The guarded
+    /// tensor-unit check and the scalar 6-bit g32 fallback follow upstream.
+    pub fn init(device: &Device, l: &Layout<'_>) -> Result<Projection, Error> {
+        l.validate()?;
+        let units = device.tensor_units();
+        if !units
+            && (l.format.bits != 6
+                || l.format.group != 32
+                || l.cooperative
+                || l.reg
+                || l.precompute_sums)
+        {
+            return Err(Error::TensorUnitsRequired);
+        }
+        let capacity: usize = if l.cooperative || !units || (!l.reg && !l.row_blocks) {
+            16
+        } else {
+            l.rows
+        };
+        let mut kernel_layout = *l;
+        if !units && !l.cooperative && !l.reg {
+            kernel_layout.rows = capacity;
+        }
+        let text = source(&kernel_layout)?;
+        crate::lane_compile::projection(
+            device,
+            l,
+            &text,
+            capacity,
+            crate::lane_compile::Schedule::default(),
+            None,
+        )
+    }
+
+    // Upstream `deinit` is the owned drop of the pipeline, sums pipeline and
+    // sums buffer.
+
     /// The compiled kernel (the dense adapters run it on their own
     /// launches; upstream's Projection.pipe field).
     pub fn pipe(&self) -> &tensorfold_metal::Pipeline {
         &self.pipe
     }
 
-    /// Rows one encode takes: the reg kernel's row limit, else 16
-    /// (upstream `lane_projection.zig:357  max_rows`).
+    /// Rows one encode takes: the reg or opted-in row count on tensor units,
+    /// otherwise 16 (upstream `lane_projection.zig:357  max_rows`).
     pub fn max_rows(&self) -> usize {
-        if self.reg {
-            REG_ROWS
-        } else {
-            16
-        }
+        self.max_rows as usize
     }
 
     /// The group sums pipeline, when the layout precomputes sums
@@ -531,64 +657,6 @@ impl Projection {
     /// sums_buffer`).
     pub fn sums_buffer(&self) -> Option<&Buffer> {
         self.sums_buffer.as_ref()
-    }
-
-    /// Upstream: lane_projection.zig:118  init.
-    pub fn init(device: &Device, l: &Layout<'_>) -> Result<Projection, Error> {
-        l.validate()?;
-        if !device.tensor_units() {
-            return Err(Error::TensorUnitsRequired);
-        }
-        let text = source(l)?;
-        let lib = Library::from_source(device, &text, CompileOptions::mlx())
-            .map_err(|_| Error::GpuFailed)?;
-        let p = lib
-            .pipeline(
-                device,
-                if l.reg {
-                    "tf_lane_reg"
-                } else if l.cooperative {
-                    "tf_lane_pair"
-                } else {
-                    "tf_lane"
-                },
-                false,
-            )
-            .map_err(|_| Error::GpuFailed)?;
-        if p.simd_width() != 32
-            || p.max_threads() < l.sk * (if l.cooperative { 64 } else { 32 })
-        {
-            return Err(Error::GpuFailed);
-        }
-        let mut sums_pipe: Option<Pipeline> = None;
-        let mut sums_buffer: Option<Buffer> = None;
-        if l.precompute_sums {
-            sums_pipe = Some(
-                lib.pipeline(device, "tf_lane_sums", false)
-                    .map_err(|_| Error::GpuFailed)?,
-            );
-            // SAFETY: the sums buffer's own allocation.
-            let gpu = Gpu::open().ok_or(Error::GpuFailed)?;
-            sums_buffer = Some(gpu.buffer_with_options(
-                if l.reg { REG_ROWS } else { 16 } * (l.k / l.format.group) * 4,
-                Gpu::shared_untracked(),
-            ));
-        }
-        Ok(Projection {
-            pipe: p,
-            sums_pipe,
-            sums_buffer,
-            n: l.n,
-            k: l.k,
-            group_count: l.k / l.format.group,
-            weight_bytes: l.weight_words() * 4,
-            metadata_bytes: l.metadata_elements() * 2,
-            output_bytes: if l.output == Output::F32 { 4 } else { 2 },
-            tile_count: l.tiles(),
-            sk: l.sk,
-            threads_per_slice: if l.cooperative { 64 } else { 32 },
-            reg: l.reg,
-        })
     }
 
     /// Encodes one window; the caller owns buffers through GPU completion
@@ -607,8 +675,8 @@ impl Projection {
         self.encode_impl(e, x, w, sb, None, y, rows)
     }
 
-    /// The reg kernel on group sums its input's producer wrote (tf_lane_sums'
-    /// order): no sums dispatch, no barrier.
+    /// Prepared group sums from the input producer: reg or 8-bit g64 lanes,
+    /// with no sums dispatch or barrier.
     ///
     /// Upstream: lane_projection.zig:254  encodeSums.
     #[allow(clippy::too_many_arguments)] // upstream's shape
@@ -622,18 +690,49 @@ impl Projection {
         y: Ref<'_>,
         rows: u32,
     ) -> Result<(), Error> {
-        if !self.reg {
-            return Err(Error::SumsNeedReg);
+        if !self.reg && !self.external_sums {
+            return Err(Error::PreparedSumsRequired);
         }
-        if rows == 0 || rows as usize > REG_ROWS || sums.stride < rows {
+        if rows == 0 || rows > self.max_rows || sums.stride < rows {
             return Err(Error::InvalidRows);
         }
         check_ref(
             &sums.r,
-            ((self.k / 64 - 1) * sums.stride as usize + rows as usize) * 4,
+            ((self.group_count - 1) * sums.stride as usize + rows as usize) * 4,
             4,
         )?;
         self.encode_impl(e, x, w, sb, Some(sums), y, rows)
+    }
+
+    /// `tf_lane_sums` of `rows` rows of x into this projection's scratch, and
+    /// a barrier; callers order its reuse.
+    ///
+    /// Upstream: lane_projection.zig:260  encodeOwnSums (through
+    /// `lane_sums.zig:10  encode`).
+    pub fn encode_own_sums<'a>(
+        &'a self,
+        e: &Encoder<'_>,
+        x: Ref<'_>,
+        rows: u32,
+    ) -> Result<Sums<'a>, Error> {
+        let pipe = self.sums_pipe.as_ref().ok_or(Error::SumsNeedReg)?;
+        if rows == 0 || rows > self.max_rows {
+            return Err(Error::InvalidRows);
+        }
+        check_ref(&x, rows as usize * self.k * 2, 2)?;
+        let stride: u32 = 16 * rows.div_ceil(16);
+        e.set_pipeline(pipe);
+        e.set_buffer(x.buf, x.off, 0);
+        e.set_value(&(rows as i32), 1);
+        let sums_buffer = self.sums_buffer.as_ref().ok_or(Error::SumsNeedReg)?;
+        e.set_buffer(sums_buffer, 0, 2);
+        e.set_value(&(stride as i32), 3);
+        e.dispatch(
+            ((stride as usize * self.group_count) as u64, 1, 1),
+            (256, 1, 1),
+        );
+        e.barrier();
+        Ok(Sums { r: Ref { buf: sums_buffer, off: 0 }, stride })
     }
 
     /// Upstream: lane_projection.zig:265  encodeImpl.
@@ -648,7 +747,7 @@ impl Projection {
         y: Ref<'_>,
         rows: u32,
     ) -> Result<(), Error> {
-        if rows == 0 || rows as usize > if self.reg { REG_ROWS } else { 16 } {
+        if rows == 0 || rows > self.max_rows {
             return Err(Error::InvalidRows);
         }
         let blocks = (rows as usize).div_ceil(16);
@@ -659,21 +758,13 @@ impl Projection {
         check_ref(&x, rows as usize * self.k * 2, 2)?;
         check_ref(&w, self.weight_bytes, if self.reg { 16 } else { 8 })?;
         check_ref(&sb, self.metadata_bytes, 16)?;
-        check_ref(&y, rows as usize * self.n * self.output_bytes, self.output_bytes)?;
-        if given.is_none() {
-            if let Some(pipe) = &self.sums_pipe {
-                e.set_pipeline(pipe);
-                e.set_buffer(x.buf, x.off, 0);
-                let rows_i = rows as i32;
-                e.set_value(&rows_i, 1);
-                e.set_buffer(self.sums_buffer.as_ref().unwrap(), 0, 2);
-                e.set_value(&stride, 3);
-                e.dispatch(
-                    (stride as u64 * (self.k as u64 / 64), 1, 1),
-                    (256, 1, 1),
-                );
-                e.barrier();
-            }
+        check_ref(
+            &y,
+            ((rows as usize - 1) * self.y_stride + self.n) * self.output_bytes,
+            self.output_bytes,
+        )?;
+        if given.is_none() && !self.inline_sums && self.sums_pipe.is_some() {
+            let _ = self.encode_own_sums(e, x, rows)?;
         }
         e.set_pipeline(&self.pipe);
         e.set_buffer(x.buf, x.off, 0);
@@ -687,11 +778,21 @@ impl Projection {
         } else if let Some(buffer) = &self.sums_buffer {
             e.set_buffer(buffer, 0, 5);
         }
+        let gx = self.tile_count.div_ceil(self.tile_mult as usize);
+        let gy = if self.cooperative {
+            1
+        } else {
+            blocks.div_ceil(self.row_mult as usize)
+        };
         e.dispatch_groups(
-            (self.tile_count as u64, if self.reg { blocks as u64 } else { 1 }, 1),
-            ((self.threads_per_slice * self.sk) as u64, 1, 1),
+            (gx as u64, gy as u64, 1),
+            (
+                (self.threads_per_slice * self.sk * self.sg_m as usize) as u64,
+                1,
+                1,
+            ),
         );
-        if given.is_none() && self.sums_buffer.is_some() {
+        if given.is_none() && self.sums_buffer.is_some() && !self.inline_sums {
             e.barrier();
         }
         Ok(())
@@ -741,6 +842,56 @@ mod tests {
         assert_eq!(Err(Error::InvalidTileRange), bad.validate());
     }
 
+    /// Upstream: `lane_projection_test.zig:7`'s y-stride, 16-row and
+    /// width/reg-schedule walks (source defines and validate refusals).
+    #[test]
+    fn y_stride_row_blocks_and_reg_widths_follow_upstream_validation() {
+        let good = Layout::new(64, 256, 4, 64);
+        let s = source(&good).unwrap();
+        let head = &s[..s.len() - CORE_LANE_PROJECTION.len()];
+        assert!(!head.contains("TF_YS"));
+        let mut narrow = good;
+        narrow.y_stride = Some(96);
+        assert!(source(&narrow).unwrap().contains("#define TF_YS 96\n"));
+        narrow.y_stride = Some(63);
+        assert_eq!(Err(Error::InvalidOutputStride), narrow.validate());
+        let mut n48 = Layout::new(48, 256, 4, 64);
+        n48.ranges = &[(1, 1)];
+        assert_eq!(Ok(()), n48.validate());
+        assert_eq!(2, n48.tile_count());
+        n48.cooperative = true;
+        assert_eq!(Err(Error::InvalidShape), n48.validate());
+        n48.cooperative = false;
+        n48.reg = true;
+        n48.precompute_sums = true;
+        assert_eq!(Err(Error::InvalidShape), n48.validate());
+        let mut bits = good;
+        bits.reg = true;
+        bits.precompute_sums = true;
+        for b in [4u8, 5, 6, 8] {
+            bits.format.bits = b;
+            assert_eq!(Ok(()), bits.validate());
+        }
+        for b in [2u8, 3] {
+            bits.format.bits = b;
+            assert_eq!(Err(Error::UnsupportedRegFormat), bits.validate());
+        }
+        bits.format = Format { bits: 4, group: 128 };
+        assert_eq!(Err(Error::UnsupportedRegFormat), bits.validate());
+        let mut rows = Layout::new(64, 256, 4, 64);
+        rows.rows = 64;
+        rows.row_blocks = true;
+        let src = source(&rows).unwrap();
+        assert!(src.contains("#define TF_ROW_BLOCKS 1\n"));
+        rows.rows = 16;
+        assert!(source(&rows).unwrap().contains("#define TF_ROW_BLOCKS 0\n"));
+        let mut inline = good;
+        inline.reg = true;
+        inline.precompute_sums = true;
+        inline.inline_sums = true;
+        assert!(source(&inline).unwrap().contains("#define TF_INLINE_SUMS 1\n"));
+    }
+
     /// Upstream: lane_projection.zig:334  "every affine layout packs raw
     /// words and metadata without changing their bits".
     #[test]
@@ -782,6 +933,39 @@ mod tests {
                     // reads before any write refuses them.
                     let aliased = unsafe { std::slice::from_raw_parts_mut(w_ptr, w.len()) };
                     assert_eq!(Err(Error::OverlappingStorage), pack(&l, &w, &s, &b, aliased, &mut sb));
+                }
+            }
+        }
+    }
+
+    /// Upstream: `lane_projection_test.zig:64` "every width, group and
+    /// 16-row member packs ... zero padding without changing a bit" (the
+    /// 48-row last tile's zero pad and source/weight word split).
+    #[test]
+    fn a_16_row_member_pads_its_last_tile_with_zero_codes() {
+        let l = Layout::new(48, 128, 4, 64);
+        let mut w = vec![0u32; l.source_words()];
+        for (i, v) in w.iter_mut().enumerate() {
+            *v = (i as u32).wrapping_mul(0x9e37_79b9) | 1;
+        }
+        let scales = vec![1u16; l.n * 2];
+        let biases = vec![2u16; l.n * 2];
+        let mut out_w = vec![0xffff_ffffu32; l.weight_words()];
+        let mut out_sb = vec![0u16; l.metadata_elements()];
+        pack(&l, &w, &scales, &biases, &mut out_w, &mut out_sb).unwrap();
+        let ng = l.k / 64;
+        let wp = 64 * 4 / 32;
+        let row_words = 128 / 32 * 4;
+        for n in 0..64 {
+            let tile = n / 32;
+            let col = n % 32;
+            for g in 0..ng {
+                let dst = ((tile * ng + g) * 32 + col) * wp;
+                if n < l.n {
+                    let src = n * row_words + g * wp;
+                    assert_eq!(&out_w[dst..dst + wp], &w[src..src + wp]);
+                } else {
+                    assert_eq!(&out_w[dst..dst + wp], &vec![0u32; wp][..]);
                 }
             }
         }
