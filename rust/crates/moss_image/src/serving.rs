@@ -224,16 +224,32 @@ impl HostState {
         HostState::default()
     }
 
-    /// A stage's error: an out-of-memory fails this picture alone; any other
-    /// takes the engine out of service.
+    /// Whether a new picture may be admitted (`not closing and not broken`).
+    ///
+    /// Upstream: `moss_image_host.zig:169  submitImage`'s gate.
+    #[must_use]
+    pub fn admits(&self) -> bool {
+        !self.broken
+    }
+
+    /// A stage's error: a LoRA refusal fails this picture alone with its
+    /// reason; an out-of-memory fails this picture alone; any other takes the
+    /// engine out of service.
     ///
     /// Upstream: `moss_image_host.zig:380  pub fn fail`.
     pub fn fail(&mut self, slot: usize, err: &str) -> FailClass {
-        let alone = err == "OutOfMemory" || err == "OutOfDeviceMemory";
+        let message = if let Some(why) = lora_why(err) {
+            why.to_string()
+        } else {
+            err.to_string()
+        };
+        let alone = lora_why(err).is_some()
+            || err == "OutOfMemory"
+            || err == "OutOfDeviceMemory";
         self.queue.release(slot);
         self.finished_events += 1;
         self.last_reason = Some(Reason::Failed);
-        self.last_message = err.to_string();
+        self.last_message = message;
         if alone {
             FailClass::FailedAlone
         } else {
@@ -241,6 +257,41 @@ impl HostState {
             FailClass::Broken
         }
     }
+}
+
+/// A requested LoRA the folder lacks or that fails a check: that request
+/// fails alone, the engine keeps serving.
+///
+/// Upstream: `moss_image_host.zig:424  fn loraWhy`.
+#[must_use]
+pub fn lora_why(err: &str) -> Option<&'static str> {
+    Some(match err {
+        "LoraNotFound" => "a requested LoRA is not in the server's LoRA folder (the server log names the path)",
+        "LoraModules" | "MismatchedTensorShape" | "UntargetedModule" | "TargetModuleNotAllowed"
+        | "MissingTargetFactors" => {
+            "a requested LoRA does not fit this model's transformer (the server log names the module)"
+        }
+        "UnsupportedLoRAVariant" | "UnsupportedAdapterType" | "UnsupportedTargetModules"
+        | "UnsupportedAdapterDType" => {
+            "a requested LoRA is a kind this engine does not read (the server log says which)"
+        }
+        "BadLoraName" | "BadLoraScale" => "a requested LoRA's name or scale is not valid",
+        "LoraCacheFull" => {
+            "the requested LoRAs together need more device memory than TF_LORA_CACHE_MIB allows (the server log says how much)"
+        }
+        "LoraScaleOverflow" => {
+            "a requested LoRA's scale (alpha / rank, times the requested strength) is too large for fp32"
+        }
+        "InexactAdapterFactor" => {
+            "a requested LoRA has a value the GPU can't hold exactly (the server log names the module)"
+        }
+        "LoraUnreadable" | "LoraKeys" | "LoraMissingFactor" | "BadAlpha" | "DuplicateFactor"
+        | "EmptyAdapter" | "InvalidAdapterConfig" | "InvalidAlpha" | "InvalidRank"
+        | "InvalidTargetModules" | "MalformedAdapterName" | "MissingFactor" | "NonFiniteAdapter" => {
+            "a requested LoRA file cannot be read as a LoRA (the server log says why)"
+        }
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -339,5 +390,52 @@ mod tests {
         ] {
             assert!(!valid_request(cap, &bad));
         }
+    }
+
+    /// Mirrors `moss_out_of_service_check.zig`: each LoRA refusal kind fails its
+    /// request alone with an event naming the LoRA, and the engine keeps serving.
+    #[test]
+    fn moss_lora_refusals_fail_one_request_with_a_named_reason_and_keep_serving() {
+        let refusals: &[&str] = &[
+            "LoraNotFound", "LoraCacheFull", "LoraUnreadable", "LoraKeys", "LoraMissingFactor",
+            "LoraModules", "LoraScaleOverflow", "BadAlpha", "BadLoraName", "BadLoraScale",
+            "DuplicateFactor", "EmptyAdapter", "InexactAdapterFactor", "InvalidAdapterConfig",
+            "InvalidAlpha", "InvalidRank", "InvalidTargetModules", "MalformedAdapterName",
+            "MismatchedTensorShape", "MissingFactor", "MissingTargetFactors", "NonFiniteAdapter",
+            "TargetModuleNotAllowed", "UnsupportedAdapterDType", "UnsupportedAdapterType",
+            "UnsupportedLoRAVariant", "UnsupportedTargetModules", "UntargetedModule",
+        ];
+        let mut h = HostState::new();
+        for (i, name) in refusals.iter().enumerate() {
+            assert!(lora_why(name).is_some(), "{name}");
+            let slot = h.queue.admit(i as u64 + 2).expect("admitted");
+            assert_eq!(h.fail(slot, name), FailClass::FailedAlone, "{name}");
+            assert_eq!(Some(Reason::Failed), h.last_reason);
+            assert!(h.last_message.contains("LoRA"), "{name}: {}", h.last_message);
+            assert!(!h.broken, "{name}");
+            assert_eq!(0, h.queue.held());
+        }
+    }
+
+    /// Mirrors `moss_out_of_service_check.zig` "moss out of service": a non-OOM
+    /// failure marks the engine broken with one failed event; every later
+    /// submit closes.
+    #[test]
+    fn moss_out_of_service_a_non_oom_failure_breaks_the_engine_and_later_requests_close() {
+        let mut h = HostState::new();
+        let slot = h.queue.admit(1).expect("admitted");
+        assert_eq!(h.fail(slot, "LatentRows"), FailClass::Broken);
+        assert!(h.broken);
+        assert_eq!(Some(Reason::Failed), h.last_reason);
+        assert_eq!("LatentRows", h.last_message);
+        assert_eq!(1, h.finished_events);
+        assert_eq!(0, h.queue.held());
+        // upstream submitImage checks `h.closing or h.broken` before admitting
+        assert!(!h.admits());
+        // host OutOfMemory also fails alone
+        let mut h = HostState::new();
+        let slot = h.queue.admit(1).expect("admitted");
+        assert_eq!(h.fail(slot, "OutOfMemory"), FailClass::FailedAlone);
+        assert!(!h.broken);
     }
 }

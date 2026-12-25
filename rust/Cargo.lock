@@ -2117,6 +2117,7 @@ dependencies = [
  "tensorfold-engine",
  "tensorfold-flashnext",
  "tensorfold-glm",
+ "tensorfold-hip",
  "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-nemotron",
@@ -2262,6 +2263,7 @@ version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
  "tensorfold-core",
+ "tensorfold-lanes",
 ]
 
 [[package]]

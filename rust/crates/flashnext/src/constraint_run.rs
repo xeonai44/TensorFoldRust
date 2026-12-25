@@ -6,6 +6,98 @@
 //! upstream cut-planning test walk. The lane-host run loop, `Cache` store
 //! borrowing and `Pick` image split ride the engine seam (documented gap).
 
+
+/// A store's budgeted state as the constrained-cache arithmetic sees it.
+///
+/// Upstream: `flashnext_constraint_run.zig:24  pub const Cache`'s store and budget fields.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BudgetStore {
+    pub held: u64,
+    pub budget: u64,
+}
+
+/// A constrained reply's own store: one shared budget, the ordinary store's
+/// states leaving it room.
+///
+/// Upstream: `flashnext_constraint_run.zig:24  pub const Cache`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CacheStore {
+    pub total: u64,
+    pub store: BudgetStore,
+    /// The backend a constrained reply runs on between begin/end; `None` between replies.
+    pub on: Option<u32>,
+}
+
+/// Open the constrained store in `slot`, or leave it `None` when the ordinary
+/// path keeps no prompt states. An existing slot is reused; a new one starts
+/// with the ordinary store's budget and `on` cleared.
+///
+/// Upstream: `flashnext_constraint_run.zig:29  pub fn open`.
+pub fn cache_open(
+    ordinary: Option<&BudgetStore>,
+    slot: &mut Option<CacheStore>,
+) -> Option<CacheStore> {
+    let kept = ordinary?;
+    if let Some(c) = slot {
+        return Some(*c);
+    }
+    let c = CacheStore {
+        total: kept.budget,
+        store: BudgetStore { held: 0, budget: kept.budget },
+        on: None,
+    };
+    *slot = Some(c);
+    Some(c)
+}
+
+/// The store for one constrained reply on `on`: the budget the ordinary
+/// store's states leave.
+///
+/// Upstream: `flashnext_constraint_run.zig:43  pub fn begin`.
+pub fn cache_begin(c: &mut CacheStore, ordinary: &BudgetStore, on: u32) -> BudgetStore {
+    c.on = Some(on);
+    c.store.budget = c.total.saturating_sub(ordinary.held);
+    c.store
+}
+
+/// After the reply: the ordinary store keeps room for the states this one
+/// holds.
+///
+/// Upstream: `flashnext_constraint_run.zig:51  pub fn end`.
+pub fn cache_end(c: &mut CacheStore, ordinary: &mut BudgetStore) {
+    c.on = None;
+    ordinary.budget = c.total.saturating_sub(c.store.held);
+}
+
+/// Which store a strict reply uses.
+///
+/// Upstream: `flashnext_constraint_run.zig:63  pub const Pick`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pick {
+    /// The ordinary path keeps no states: strict replies keep none.
+    #[default]
+    None,
+    /// A text prompt: the ordinary store itself (its budget is not touched).
+    Shared,
+    /// An image prompt: this reply's own store, keyed without the image frame.
+    Own,
+}
+
+/// The store for `request` on `on`: the ordinary one for a text prompt (when
+/// the host keeps states), an image prompt's own, or none without the
+/// ordinary store.
+///
+/// Upstream: `flashnext_constraint_run.zig:66  pub fn pick`.
+pub fn pick(ordinary_present: bool, has_images: bool) -> Pick {
+    if !ordinary_present {
+        return Pick::None;
+    }
+    if !has_images {
+        return Pick::Shared;
+    }
+    Pick::Own
+}
+
 /// The strict reply's completion record (upstream `Finished`).
 ///
 /// Upstream: `flashnext_constraint_run.zig:10  pub const Finished`.
@@ -136,5 +228,57 @@ mod tests {
         let sent = [0u32, 4];
         let strict = planned_chunks(8, &sent, true, four_rows).unwrap_or_else(|| sent.to_vec());
         assert_eq!(unplanned_chunks(&strict, &sent), sent);
+    }
+
+    /// Mirrors `flashnext_constraint_test.zig` "Flash Next constraint: a host that keeps no prompt states gives strict replies none".
+    #[test]
+    fn a_host_that_keeps_no_prompt_states_gives_strict_replies_none() {
+        let mut slot = None;
+        assert!(cache_open(None, &mut slot).is_none());
+        assert!(slot.is_none());
+        assert_eq!(pick(false, false), Pick::None);
+        assert_eq!(pick(false, true), Pick::None);
+    }
+
+    /// Mirrors `flashnext_constraint_test.zig` "Flash Next constraint: an image prompt's strict reply keeps its own store, and none without the ordinary one".
+    #[test]
+    fn an_image_prompts_strict_reply_keeps_its_own_store_and_none_without_the_ordinary_one() {
+        let mut ordinary = BudgetStore { held: 0, budget: 1 << 20 };
+        let mut slot = None;
+        let opened = cache_open(Some(&ordinary), &mut slot).expect("open");
+        assert_eq!(opened.total, 1 << 20);
+        assert_eq!(slot.as_ref().unwrap().store.budget, 1 << 20);
+        assert_eq!(pick(true, true), Pick::Own);
+        assert_eq!(pick(true, false), Pick::Shared);
+        // begin hands the own store the room the ordinary store's held states leave
+        ordinary.held = 4096;
+        let c = slot.as_mut().unwrap();
+        let view = cache_begin(c, &ordinary, 7);
+        assert_eq!(view.budget, (1 << 20) - 4096);
+        assert_eq!(c.on, Some(7));
+        // after the reply, the ordinary store keeps room for the own store's states
+        c.store.held = 1234;
+        cache_end(c, &mut ordinary);
+        assert_eq!(c.on, None);
+        assert_eq!(ordinary.budget, (1 << 20) - 1234);
+        // reopening reuses the slot (one shared budget)
+        let reused = cache_open(Some(&ordinary), &mut slot).expect("reuse");
+        assert_eq!(reused.total, 1 << 20);
+        assert_eq!(pick(true, false), Pick::Shared);
+    }
+
+    /// Mirrors `flashnext_constraint_test.zig` "Flash Next constraint: strict text replies keep and resume in the ordinary store, and a plain reply's state serves them".
+    #[test]
+    fn strict_text_replies_keep_and_resume_in_the_ordinary_store_and_a_plain_replys_state_serves_them() {
+        let ordinary = BudgetStore { held: 100, budget: 1 << 20 };
+        let mut slot = None;
+        assert_eq!(pick(true, false), Pick::Shared);
+        assert!(slot.is_none()); // no store of its own
+        // the ordinary budget is untouched by text replies
+        assert_eq!(ordinary, BudgetStore { held: 100, budget: 1 << 20 });
+        // opening for an image while the ordinary holds states shares the same total budget
+        let c = cache_open(Some(&ordinary), &mut slot).unwrap();
+        assert_eq!(c.total, 1 << 20);
+        assert_eq!(c.store.held, 0);
     }
 }

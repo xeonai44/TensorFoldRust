@@ -38,6 +38,10 @@ pub trait HipFamily {
     const CONFIDENCE_REFUSAL: Option<&'static str> = None;
     const MTP_CONFIDENCE_RDNA3_5: Option<f64> = None;
     const MTP_MAX_DRAFTS: Option<u32> = None;
+    /// A family whose products include gfx12's WMMA tiles (`matrix_wmma12`).
+    const MATRIX_WMMA12: bool = false;
+    /// A family that replies with a reasoning block (`reasoning`, default true).
+    const REASONING: bool = true;
 
     /// The family's own refusal, before the shared ones.
     fn refusal(_o: &Open<'_>) -> Option<String> {
