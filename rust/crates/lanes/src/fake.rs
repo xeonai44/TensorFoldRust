@@ -143,6 +143,20 @@ pub struct Fake {
     /// The stream-aware hook (upstream's `prefill_hook(ctx, s, chunk)`: a test
     /// walks warm passes and stream fields the chunk index alone cannot name).
     pub prefill_stream_hook: Option<PrefillStreamHook>,
+    /// Upstream: `fake.zig:81  fail_round` — this round's verify fails with
+    /// GpuFailed, as a round the GPU fails does.
+    pub fail_round: Option<u64>,
+    /// Upstream: `fake.zig:79  release_hook` — runs after a stream's release
+    /// (the port drops the ctx/stream parameters the tests do not read).
+    pub release_hook: Option<Box<dyn FnMut() + Send>>,
+    /// A test seam for a backend wrapper's `verify` hook (the lone-driver
+    /// gated walk): called with the window count before the round runs.
+    /// Port-added test hook (upstream wraps the vtable).
+    pub verify_hook: Option<Box<dyn FnMut(usize) + Send>>,
+    /// Whether the optional embedding/readout_finish slots stand
+    /// (upstream test wrappers fill the vtable slots).
+    pub embedding_supported: bool,
+    pub readout_finish_supported: bool,
     /// The target fills prompts a chunk a call (`prefill_step`), as upstream's
     /// `target.stepped()` (fake.zig:140).
     stepped_prefill: bool,
@@ -180,6 +194,11 @@ impl Default for Fake {
             prefill_count: 0,
             prefill_hook: None,
             prefill_stream_hook: None,
+            fail_round: None,
+            release_hook: None,
+            verify_hook: None,
+            embedding_supported: false,
+            readout_finish_supported: false,
             stepped_prefill: false,
             chunk_invariant: true,
             reports_fill: true,
@@ -498,7 +517,13 @@ impl Backend for Fake {
     /// Upstream: `verify` (fake.zig:176) — each row reads the cache and its own
     /// path from the pending row.
     fn verify(&mut self, windows: &[Window<'_>], out: &mut [Verified<'_>]) -> Result<(), Error> {
+        if let Some(hook) = &mut self.verify_hook {
+            hook(windows.len());
+        }
         self.rounds += 1;
+        if self.fail_round == Some(self.rounds) {
+            return Err(Error::Backend("GpuFailed".into()));
+        }
         for (w, o) in windows.iter().zip(out.iter_mut()) {
             // Safety: the window's stream pointer.
             let (sampling, logprobs) = unsafe { ((*w.stream).sampling, (*w.stream).logprobs) };
@@ -664,6 +689,17 @@ impl Backend for Fake {
 
     fn release(&mut self, s: *mut Stream<'_>) {
         self.lanes.remove(&(s as usize));
+        if let Some(hook) = &mut self.release_hook {
+            hook();
+        }
+    }
+
+    fn has_embedding(&self) -> bool {
+        self.embedding_supported
+    }
+
+    fn has_readout_finish(&self) -> bool {
+        self.readout_finish_supported
     }
 
     fn score(

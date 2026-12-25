@@ -291,9 +291,10 @@ impl From<lane::Error> for Error {
             lane::Error::MisalignedBuffer => Error::MisalignedBuffer,
             lane::Error::BufferTooSmall => Error::BufferTooSmall,
             lane::Error::InvalidRows => Error::InvalidRows,
-            lane::Error::SumsNeedReg => Error::SumsNeedReg,
+            lane::Error::SumsNeedReg | lane::Error::PreparedSumsRequired => Error::SumsNeedReg,
             lane::Error::TensorUnitsRequired => Error::TensorUnitsRequired,
-            lane::Error::GpuFailed => Error::GpuFailed,
+            lane::Error::InvalidOutputStride => Error::InvalidShape,
+            lane::Error::UnsupportedPipelineShape | lane::Error::GpuFailed => Error::GpuFailed,
         }
     }
 }

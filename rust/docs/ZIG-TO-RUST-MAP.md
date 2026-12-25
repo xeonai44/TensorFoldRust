@@ -9978,3 +9978,9 @@ Gate: lanes 769 / 0, core 1543 / 0, workspace 4658 / 0, strict all-target clippy
 `vulkan/{vk,runtime,device,memory,commands,dispatch,tensor,ops,ops_q4,norm_mlp,tfq6_a8,qwen4_dense}.zig` + `commands_test.zig` → `crates/vulkan/src/*` (58 new tests; vulkan 66; hardware init/device runs skipped); `xpu/*` host-visible config/device-id/rope/attn-round/cand/drafter-tree/fp64/bias/pool/bounds/context → new `crates/xpu` workspace crate (41 tests; Level Zero hardware/FFI walks skipped) (ADR-188).
 
 Gate: lanes 769 / 0, core 1543 / 0, workspace 4757 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-forty-first tranche of the synced census -- lane compile/projection sums/myelin, prompt-only, thread init and Metal counters)
+
+`lane_compile.zig`, `lane_projection_myelin.zig`, `lane_sums.zig` (encode_own_sums + Layout/Projection expansion), `lane_prompt_only.zig`, `lane_thread.zig`, `lane_host_myelin.zig`, `grammar_mask.zig`, `metal_counter_consumer.zig`, `metal_counters.zig` → core/lanes/metal modules + copied/updated kernels; lone/recall gap fixes and server refusal mapping; 15 new tests (lanes 777, core 1547, metal 70); readouts/embeddings validation, checkpoint_bindings, myelin_host_root, metal_blocks, qwen_vl_tools audited with documented gaps (ADR-189).
+
+Gate: lanes 777 / 0, core 1547 / 0, workspace 4673 / 0, strict all-target clippy clean, check clean, doc clean.

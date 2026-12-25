@@ -359,12 +359,24 @@ pub trait Backend {
         Err(Error::NoFeatures)
     }
 
+    /// Whether the backend implements the optional `embedding` slot
+    /// (upstream `vtable.embedding != null`, read by `lane_prompt_only.zig`).
+    fn has_embedding(&self) -> bool {
+        false
+    }
+
     /// After a readout's prompt work, write its BF16 logits into the request's
     /// slice; its state goes at release.
     ///
     /// Upstream: `backend.zig  readout_finish`.
     fn readout_finish(&mut self, _s: *mut Stream<'_>, _out: &mut [u16]) -> Result<(), Error> {
         Err(Error::NoFeatures)
+    }
+
+    /// Whether the backend implements the optional `readout_finish` slot
+    /// (upstream `vtable.readout_finish != null`, read by `lane_prompt_only.zig`).
+    fn has_readout_finish(&self) -> bool {
+        false
     }
 
 

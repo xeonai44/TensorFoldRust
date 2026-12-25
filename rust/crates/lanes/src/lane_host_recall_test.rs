@@ -2,7 +2,10 @@
 //! restart, read-only, and a salted or scoped request kept out of it.
 //!
 //! Port of `zig/src/core/lane_host_recall_test.zig`'s walks that fit the
-//! port's Request/backend surface (image and allocation-fault walks skipped).
+//! port's Request/backend surface. Skipped: the image walk (Request has no
+//! `images` field) and the allocation-fault walk (the port has no failing
+//! allocator; `recall_release_is_idempotent_and_drops_the_reader` covers the
+//! release half).
 
 use super::*;
 use crate::backend::FixedClock;
@@ -162,6 +165,14 @@ fn clone_request(r: &'static ApiRequest<'static>) -> ApiRequest<'static> {
         cache_key: r.cache_key,
         cache_salt: r.cache_salt,
         scope: r.scope,
+        history_len: r.history_len,
+        rewind_len: r.rewind_len,
+        user_end: r.user_end,
+        chunks: r.chunks,
+        message_starts: r.message_starts,
+        shared_prefixes: r.shared_prefixes,
+        untaught: r.untaught,
+        prompt_logprobs: r.prompt_logprobs,
         ..ApiRequest::default()
     }
 }
@@ -421,5 +432,158 @@ fn recall_release_is_idempotent_and_drops_the_reader() {
     LaneHost::recall_release(&mut j);
     LaneHost::recall_release(&mut j);
     assert!(!j.recall.reading);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+
+/// The fake family's kept states as their prompt's tokens (the port's `Saved`
+/// is an owned box), as `zig/src/core/lane_host_recall_test.zig`'s Snaps.
+struct SavedTokens(Vec<u32>);
+
+#[derive(Clone, Copy, Default)]
+struct Snaps;
+
+impl crate::prompt_cache::Snapshots for Snaps {
+    fn bytes(&self, at: u32) -> u64 {
+        64 + 4 * u64::from(at)
+    }
+    fn save(
+        &mut self,
+        owner: *mut core::ffi::c_void,
+        at: u32,
+    ) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> {
+        if owner.is_null() {
+            return Err(crate::prompt_cache::StoreError::CopyFailed);
+        }
+        // Safety: the host's keep hook passes the job's live boxed stream;
+        // the tokens are copied before the hook returns.
+        let stream = unsafe { &*(owner as *const Stream<'static>) };
+        let n = at as usize;
+        if n > stream.prompt().len() {
+            return Err(crate::prompt_cache::StoreError::CopyFailed);
+        }
+        Ok(Box::new(SavedTokens(stream.prompt()[..n].to_vec())))
+    }
+    fn restore(
+        &mut self,
+        _owner: *mut core::ffi::c_void,
+        _saved: &crate::prompt_cache::Saved,
+    ) -> Result<(), crate::prompt_cache::StoreError> {
+        Err(crate::prompt_cache::StoreError::Unsupported)
+    }
+    fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) {}
+    fn saved_ptr(saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void {
+        let s = saved
+            .downcast_ref::<SavedTokens>()
+            .expect("the test family's saved tokens");
+        &s.0 as *const Vec<u32> as *mut core::ffi::c_void
+    }
+}
+
+/// Upstream: `lane_host_recall_test.zig:173  test "a turn resumed from the
+/// prompt cache adds the ids past its resume point and the overlap before it"`.
+#[test]
+fn a_turn_resumed_from_the_prompt_cache_adds_the_ids_past_its_resume_point_and_the_overlap_before_it() {
+    let root = fresh_dir("resume");
+    let path = root.join("recall").to_string_lossy().to_string();
+    let store = Arc::new(Mutex::new(open_store(&path, false)));
+    let cfg: &'static Config = Box::leak(Box::new(drafted_config()));
+    let fake: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+    let clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+    let core = crate::engine::Engine::init(cfg, fake, clock);
+    let rules = crate::prompt_cache::Rules {
+        min_gap: 4,
+        min_prompt: 0,
+        ..crate::prompt_cache::Rules::default()
+    };
+    let cache = crate::prompt_cache::Store::new(Snaps, rules, 1 << 20);
+    let host = LaneHost::new(core, Info { lanes: 2, ..Info::default() })
+        .with_cache(Box::new(cache));
+    host.attach_recall(store.clone());
+    let host = host.start();
+    let t1 = prompt(300, 8);
+    let b1 = Boxed::new();
+    let r1 = leak_request(ApiRequest {
+        prompt: t1,
+        max_tokens: 50,
+        history_len: 290,
+        ..ApiRequest::default()
+    });
+    assert_eq!(Reason::Length, run(&host, r1, 1, &b1));
+    let after1 = store.lock().unwrap().added;
+    let mut t2 = t1.to_vec();
+    t2.extend_from_slice(&b1.tokens()[0..40]);
+    t2.extend_from_slice(&[7, 7, 5, 3]);
+    let t2: &'static [u32] = Box::leak(t2.into_boxed_slice());
+    let b2 = Boxed::new();
+    let r2 = leak_request(ApiRequest {
+        prompt: t2,
+        max_tokens: 20,
+        history_len: 340,
+        ..ApiRequest::default()
+    });
+    assert_eq!(Reason::Length, run(&host, r2, 2, &b2));
+    assert_eq!(Some(290), b2.inner.lock().unwrap().cached);
+    // the prompt from 290 less the overlap (118 ids), then the prompt's last
+    // 64 with the reply's 20
+    assert_eq!(
+        after1 + (344 - (290 - 64)) + 64 + 20,
+        store.lock().unwrap().added
+    );
+    host.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Upstream: `lane_host_recall_test.zig:307  test "restore scale: Recall
+/// survives a failed round and a queued cancellation without stranding the
+/// next job"`.
+#[test]
+fn recall_survives_a_failed_round_and_a_queued_cancellation_without_stranding_the_next_job() {
+    let root = fresh_dir("failed-round");
+    let path = root.join("recall").to_string_lossy().to_string();
+    let store = Arc::new(Mutex::new(open_store(&path, false)));
+    let cfg: &'static Config = Box::leak(Box::new(drafted_config()));
+    let fake: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+    let fake_ptr: *mut Fake = fake;
+    let clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+    let core = crate::engine::Engine::init(cfg, fake, clock);
+    let host = LaneHost::new(core, Info { lanes: 2, ..Info::default() });
+    host.attach_recall(store);
+    let p = prompt(200, 19);
+    let request = leak_request(ApiRequest {
+        prompt: p,
+        max_tokens: 32,
+        ..ApiRequest::default()
+    });
+    let cancelled = Boxed::new();
+    host.submit(1, Box::new(clone_request(request)), Box::new(cancelled.clone_boxed()))
+        .expect("the queue");
+    host.cancel(1);
+    // SAFETY: the leaked fake is the core's own backend; the host has not
+    // started, so no other thread touches it.
+    unsafe { &mut *fake_ptr }.fail_round = Some(1);
+    let host = host.start();
+    assert_eq!(Reason::Cancelled, cancelled.wait());
+    let failed = Boxed::new();
+    assert_eq!(Reason::Failed, run(&host, request, 2, &failed));
+    // SAFETY: the failed round delivered its finished event, so the engine
+    // thread is idle between rounds.
+    unsafe { &mut *fake_ptr }.fail_round = None;
+    let after = Boxed::new();
+    assert_eq!(Reason::Length, run(&host, request, 3, &after));
+    let plain_request = leak_request(ApiRequest {
+        prompt: p,
+        max_tokens: 32,
+        drafts: false,
+        ..ApiRequest::default()
+    });
+    let plain = Boxed::new();
+    assert_eq!(Reason::Length, run(&host, plain_request, 4, &plain));
+    assert_eq!(after.tokens(), plain.tokens());
+    {
+        let shared = host.lock();
+        assert_eq!(0, shared.queued.len() + shared.admitted.len());
+    }
+    host.stop();
     let _ = std::fs::remove_dir_all(&root);
 }
