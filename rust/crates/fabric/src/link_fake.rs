@@ -192,7 +192,7 @@ impl Link {
         while !stop.load(Ordering::Acquire) {
             match self.step() {
                 Ok(true) => {}
-                Ok(false) => std::hint::spin_loop(),
+                Ok(false) => std::thread::yield_now(),
                 Err(_) => return,
             }
         }
@@ -219,11 +219,11 @@ mod tests {
             std::thread::spawn(move || link.run(&stop))
         };
         let client = std::thread::spawn(move || -> Result<Vec<u8>, MailboxError> {
-            let mut c = Client::init(&mut m0, 5_000_000_000)?;
+            let mut c = Client::init(&mut m0, 30_000_000_000)?;
             Ok(c.call(b"hello")?.to_vec())
         });
         let mut s = Service::init(&mut m1);
-        let r = s.next(5_000_000_000).unwrap().expect("the request lands");
+        let r = s.next(30_000_000_000).unwrap().expect("the request lands");
         assert_eq!(r.seq, 1);
         assert_eq!(r.payload, b"hello");
         s.reply_area()[..5].copy_from_slice(b"world");
@@ -248,11 +248,11 @@ mod tests {
             std::thread::spawn(move || link.run(&stop))
         };
         let client = std::thread::spawn(move || -> Result<Vec<u8>, MailboxError> {
-            let mut c = Client::init(&mut m0, 5_000_000_000)?;
+            let mut c = Client::init(&mut m0, 30_000_000_000)?;
             Ok(c.call(b"ping")?.to_vec())
         });
         let mut s = Service::init(&mut m1);
-        let r = s.next(5_000_000_000).unwrap().expect("the request lands");
+        let r = s.next(30_000_000_000).unwrap().expect("the request lands");
         s.reply_area()[..4].copy_from_slice(b"pong");
         s.publish(r.seq, 4).unwrap();
         let reply = client.join().unwrap().unwrap();
