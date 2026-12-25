@@ -9901,3 +9901,9 @@ Gate: lanes 639 / 0, core 1498 / 0, workspace 4371 / 0, strict all-target clippy
 `exlr8_projection.zig` → core `exlr8_projection.rs` and `pair_rows_loopback.zig` → `pair_rows_loopback.rs` with unified pair_rows_layout Ref/Window and copied kernels (3+2 live-Metal walks); fabric `mcdma` Link mtu/kind/accepts/NeedGidIndex/Drop cleanup + glm literal; `pair_rows.zig` → `crates/cluster/src/pair_rows.rs` + copied `pair_rows.metal` (settings/service/commands/health/limits; 6 walks); real peer MCDMA hardware unrun (ADR-175).
 
 Gate: lanes 639 / 0, core 1503 / 0, workspace 4382 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-twenty-eighth tranche of the synced census -- Metal pair link and peer-failure gate)
+
+`pair.zig` → `crates/cluster/src/pair.rs` + copied `pair.metal` (settings/endpoint/pipelines/HELLO/service thread/posted-queued gates/beats/failure landing/add_rms/argmax/send/next/ready/part/queue/reach/reach_with/health/errors; 3 upstream walks + kernel launch check) and `peer_failure.zig` → `peer_failure.rs` (Probe/sticky notes/Gate/poll/health; 5 tests) with fabric optional peer_status ABI; real peer hardware unrun (ADR-176).
+
+Gate: lanes 639 / 0, core 1503 / 0, workspace 4391 / 0, strict all-target clippy clean, check clean, doc clean.

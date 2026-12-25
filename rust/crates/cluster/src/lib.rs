@@ -3,6 +3,9 @@
 
 pub mod backend;
 #[cfg(target_os = "macos")]
+#[cfg(target_os = "macos")]
+pub mod pair;
+pub mod peer_failure;
 pub mod pair_rows;
 pub mod barrier;
 pub mod admission;
