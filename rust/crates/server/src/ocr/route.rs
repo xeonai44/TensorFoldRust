@@ -388,9 +388,10 @@ fn paddlex_handle(
         }
     }
     run::gate_state(state, fault)?;
-    let fetch_closure = |url: &str| state.fetch_url(url);
+    let fetch_closure = |url: &str, _max: usize, _deadline: i128, _media: &[&str]| state.fetch_url(url);
+    let fetch_obj = crate::images::Fetch { get: &fetch_closure };
     let fetch: Option<crate::images::Fetch<'_>> = if state.config.vision_urls {
-        Some(&fetch_closure)
+        Some(fetch_obj)
     } else {
         None
     };
@@ -558,9 +559,10 @@ fn mistral_handle(
         state.config.vision_urls,
         budget::Pages::init().left,
     );
-    let fetch_closure = |url: &str| state.fetch_url(url);
+    let fetch_closure = |url: &str, _max: usize, _deadline: i128, _media: &[&str]| state.fetch_url(url);
+    let fetch_obj = crate::images::Fetch { get: &fetch_closure };
     let fetch: Option<crate::images::Fetch<'_>> = if state.config.vision_urls {
-        Some(&fetch_closure)
+        Some(fetch_obj)
     } else {
         None
     };

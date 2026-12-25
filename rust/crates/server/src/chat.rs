@@ -1172,22 +1172,46 @@ fn expand_images(
     let Some(vision) = state.engine_info.as_ref().and_then(|i| i.vision.as_ref()) else {
         return Ok((ids, history, Vec::new(), Vec::new(), Vec::new()));
     };
+    let Some(text) = state.text.as_ref() else {
+        return Ok((ids, history, Vec::new(), Vec::new(), Vec::new()));
+    };
     let limits = crate::images::ByteLimits::default();
+    let msgs = Value::Array(messages.to_vec());
     let expanded = if state.fetches_urls() {
-        let fetch = |u: &str| state.fetch_url(u);
+        let getter = |u: &str, max: usize, deadline: i128, kinds: &[&str]| {
+            let _ = (max, deadline, kinds);
+            state.fetch_url(u)
+        };
+        let fetch = crate::images::Fetch { get: &getter };
         crate::images::expand_with(
             Some(vision.as_ref()),
             Some(&fetch),
-            messages,
+            text,
+            &msgs,
             &ids,
             history,
             limits,
         )?
     } else {
-        crate::images::expand_with(Some(vision.as_ref()), None, messages, &ids, history, limits)?
+        crate::images::expand_with(Some(vision.as_ref()), None, text, &msgs, &ids, history, limits)?
     };
     match expanded {
-        Some(x) => Ok((x.ids, x.history_len, x.images, x.cache_key, x.frames)),
+        Some(x) => {
+            let images: Vec<tensorfold_engine::Image<'static>> = x
+                .images
+                .into_iter()
+                .map(|im| tensorfold_engine::Image {
+                    pixels: Box::leak(im.pixels.into_boxed_slice()),
+                    gh: im.gh,
+                    gw: im.gw,
+                    at: im.at,
+                    tokens: im.tokens,
+                    content_size: im.content_size,
+                    hash: im.hash,
+                })
+                .collect();
+            Ok((x.ids, x.history_len, images, x.cache_key, x.frames))
+        }
         None => Ok((ids, history, Vec::new(), Vec::new(), Vec::new())),
     }
 }

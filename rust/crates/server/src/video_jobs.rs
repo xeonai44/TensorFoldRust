@@ -5,13 +5,13 @@
 //! lines). The Zig allocator/arena ownership becomes owned `Spec` and `Vec`
 //! buffers, the raw `Job` pointer becomes an `Arc<Job>` with its own state
 //! mutex, and the manager keeps the list, byte accounting and the worker
-//! thread. Pinned downloads are approximated by handing out an owned copy of
-//! the clip bytes rather than a borrowed pin (documented gap in the module
-//! notes).
+//! thread. A completed clip is a pinned [`Artifact`]: the job owns one pin and
+//! a `content` download adds one; the bytes stay charged until the final pin
+//! drops, even after the job is gone (`Manager::unpin`).
 
 use crate::video_jobs_types::{content_type, valid_id, Deleted, Limits, LoraPick, Spec, Stats, Status};
 use serde_json::{json, Map, Value};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tensorfold_engine::video::{VideoObserver, VideoProgress, VideoRequest, VideoSubmitError};
@@ -46,6 +46,7 @@ struct JobData {
     progress_frames: u32,
     result: tensorfold_engine::VideoResult,
     clip: Vec<u8>,
+    artifact: Option<Artifact>,
     message: String,
     code: String,
     submitted: bool,
@@ -67,6 +68,7 @@ impl Default for JobData {
             progress_frames: 0,
             result: Default::default(),
             clip: Vec::new(),
+            artifact: None,
             message: String::new(),
             code: String::new(),
             submitted: false,
@@ -105,9 +107,62 @@ pub enum Start {
     Unavailable(&'static str),
 }
 
+/// A retained clip with a pin count: the job owns one pin until release, a
+/// download adds one. The bytes stay charged until the final unpin.
+///
+/// Upstream: `Artifact` (video_jobs_types.zig:55).
+#[derive(Clone)]
+pub struct Artifact {
+    inner: Arc<ArtifactInner>,
+}
+
+struct ArtifactInner {
+    bytes: Vec<u8>,
+    pins: AtomicUsize,
+}
+
+impl Artifact {
+    fn new(bytes: Vec<u8>) -> Artifact {
+        Artifact {
+            inner: Arc::new(ArtifactInner {
+                bytes,
+                pins: AtomicUsize::new(1),
+            }),
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.inner.bytes
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner.bytes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.inner.bytes.is_empty()
+    }
+
+    fn pin(&self) {
+        self.inner.pins.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Drops one pin; the final one returns the clip length for the store to
+    /// uncharge.
+    fn unpin(&self) -> usize {
+        let prev = self.inner.pins.fetch_sub(1, Ordering::AcqRel);
+        debug_assert!(prev > 0, "artifact unpinned past zero");
+        if prev == 1 {
+            self.inner.bytes.len()
+        } else {
+            0
+        }
+    }
+}
+
 /// What `content` found.
 pub enum Content {
-    Ok { bytes: Vec<u8>, mime: &'static str },
+    Ok { artifact: Artifact, mime: &'static str },
     NotReady(Status),
     NotFound,
 }
@@ -263,14 +318,30 @@ impl Manager {
         };
         tick(&mut s, &job);
         let data = job.data.lock().unwrap();
-        if data.status != Status::Completed || data.clip.is_empty() {
+        if data.status != Status::Completed {
             return Content::NotReady(data.status);
         }
-        let bytes = data.clip.clone();
+        let Some(artifact) = data.artifact.clone() else {
+            return Content::NotReady(data.status);
+        };
+        if artifact.is_empty() {
+            return Content::NotReady(data.status);
+        }
+        artifact.pin();
+        let mime = content_type(artifact.bytes());
         drop(data);
-        Content::Ok {
-            mime: content_type(&bytes),
-            bytes,
+        Content::Ok { artifact, mime }
+    }
+
+    /// The last unpin of a download frees its bytes; the job may already be
+    /// gone from the list.
+    ///
+    /// Upstream: `unpin` (video_jobs.zig:102).
+    pub fn unpin(&self, artifact: &Artifact) {
+        let freed = artifact.unpin();
+        if freed > 0 {
+            let mut s = self.shared.state.lock().unwrap();
+            s.bytes = s.bytes.saturating_sub(freed);
         }
     }
 
@@ -428,6 +499,9 @@ impl Manager {
         self.stop();
         let mut s = self.shared.state.lock().unwrap();
         let jobs: Vec<Arc<Job>> = std::mem::take(&mut s.jobs);
+        for job in &jobs {
+            release_job(&mut s, job);
+        }
         s.retained = 0;
         s.bytes = 0;
         drop(s);
@@ -454,6 +528,19 @@ fn tick(s: &mut State, job: &Arc<Job>) {
     job.data.lock().unwrap().recency = s.tick;
 }
 
+fn uncharge(s: &mut State, artifact: &Arc<ArtifactInner>) {
+    let freed = {
+        let prev = artifact.pins.fetch_sub(1, Ordering::AcqRel);
+        debug_assert!(prev > 0, "artifact unpinned past zero");
+        if prev == 1 {
+            artifact.bytes.len()
+        } else {
+            0
+        }
+    };
+    s.bytes = s.bytes.saturating_sub(freed);
+}
+
 fn release_job(s: &mut State, job: &Arc<Job>) {
     let mut d = job.data.lock().unwrap();
     if d.counted {
@@ -462,8 +549,8 @@ fn release_job(s: &mut State, job: &Arc<Job>) {
         }
         d.counted = false;
     }
-    if !d.clip.is_empty() {
-        s.bytes = s.bytes.saturating_sub(d.clip.len());
+    if let Some(a) = d.artifact.take() {
+        uncharge(s, &a.inner);
     }
     d.clip.clear();
     d.listed = false;
@@ -767,8 +854,10 @@ fn run_job(shared: &Arc<Shared>, job: &Arc<Job>) {
         return;
     }
     s.bytes += clip.len();
+    let artifact = Artifact::new(clip);
     let mut d = job.data.lock().unwrap();
-    d.clip = clip;
+    d.artifact = Some(artifact);
+    d.clip.clear();
     d.result = result;
     d.status = Status::Completed;
     d.ended = true;
@@ -798,7 +887,13 @@ fn reserve(s: &mut State, want: usize) -> bool {
         let mut best = u64::MAX;
         for job in &s.jobs {
             let d = job.data.lock().unwrap();
-            if !d.ended || d.deleted || d.worker_active || d.clip.is_empty() {
+            if !d.ended || d.deleted || d.worker_active {
+                continue;
+            }
+            let Some(a) = d.artifact.as_ref() else {
+                continue;
+            };
+            if a.inner.pins.load(Ordering::Acquire) != 1 {
                 continue;
             }
             if d.recency < best {
@@ -1104,10 +1199,11 @@ mod tests {
         assert!(done["completed_at"].is_i64());
         assert!(done["expires_at"].is_i64());
         match manager.content(&id, None) {
-            Content::Ok { bytes, mime } => {
+            Content::Ok { artifact, mime } => {
                 assert_eq!(mime, "video/x-yuv4mpeg");
-                assert_eq!(bytes.len(), 32);
-                assert_eq!(&bytes[..9], b"YUV4MPEG2");
+                assert_eq!(artifact.len(), 32);
+                assert_eq!(&artifact.bytes()[..9], b"YUV4MPEG2");
+                manager.unpin(&artifact);
             }
             _ => panic!("content missing"),
         }
@@ -1243,4 +1339,86 @@ mod tests {
             Start::Closed
         ));
     }
+    /// Upstream: `video_jobs_test.zig:264  test "video_jobs_test. a pinned
+    /// download survives delete and stays charged until its final unpin"`.
+    #[test]
+    fn a_pinned_download_survives_delete_and_stays_charged_until_its_final_unpin() {
+        let manager = Manager::new(Limits::default());
+        let Start::Queued(job) = manager.start(FakeVideo::fake(9), spec(), None) else {
+            panic!("not queued");
+        };
+        let id = job["id"].as_str().unwrap().to_string();
+        wait_completed(&manager, &id);
+        let Content::Ok { artifact, .. } = manager.content(&id, None) else {
+            panic!("not ready");
+        };
+        assert_eq!(manager.remove(&id, None), Deleted::Deleted);
+        assert!(manager.poll(&id, None).is_none());
+        assert_eq!(artifact.len(), 9);
+        assert_eq!(&artifact.bytes()[..9], b"YUV4MPEG2");
+        assert_eq!(manager.stats().bytes, 9);
+        manager.unpin(&artifact);
+        assert_eq!(manager.stats().bytes, 0);
+    }
+
+    /// Upstream: `video_jobs_test.zig:288  test "video_jobs_test. pinned
+    /// deleted clips keep the store budget: a new clip evicts unpinned LRU
+    /// data or is refused"`.
+    #[test]
+    fn pinned_deleted_clips_keep_the_store_budget_and_new_clips_evict_or_refuse() {
+        let len = 100usize;
+        let manager = Manager::new(Limits {
+            bytes: 3 * len,
+            ..Limits::default()
+        });
+        let mut held: Vec<Artifact> = Vec::new();
+        for i in 0..3 {
+            let Start::Queued(job) = manager.start(FakeVideo::fake(len), spec(), None) else {
+                panic!("not queued");
+            };
+            let id = job["id"].as_str().unwrap().to_string();
+            wait_completed(&manager, &id);
+            let Content::Ok { artifact, .. } = manager.content(&id, None) else {
+                panic!("not ready");
+            };
+            assert_eq!(manager.remove(&id, None), Deleted::Deleted);
+            assert_eq!(manager.stats().bytes, (i + 1) * len);
+            held.push(artifact);
+        }
+        let Start::Queued(job) = manager.start(FakeVideo::fake(len), spec(), None) else {
+            panic!("not queued");
+        };
+        let refused = job["id"].as_str().unwrap().to_string();
+        wait_completed(&manager, &refused);
+        let failed = manager.poll(&refused, None).unwrap();
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["error"]["code"], "video_store_full");
+        assert_eq!(manager.stats().bytes, 3 * len);
+        manager.unpin(&held[0]);
+        assert_eq!(manager.stats().bytes, 2 * len);
+        let Start::Queued(job) = manager.start(FakeVideo::fake(len), spec(), None) else {
+            panic!("not queued");
+        };
+        let first = job["id"].as_str().unwrap().to_string();
+        wait_completed(&manager, &first);
+        assert_eq!(manager.poll(&first, None).unwrap()["status"], "completed");
+        let Content::Ok { artifact: first_bytes, .. } = manager.content(&first, None) else {
+            panic!("not ready");
+        };
+        manager.unpin(&first_bytes);
+        let Start::Queued(job) = manager.start(FakeVideo::fake(len), spec(), None) else {
+            panic!("not queued");
+        };
+        let second = job["id"].as_str().unwrap().to_string();
+        wait_completed(&manager, &second);
+        assert_eq!(manager.poll(&second, None).unwrap()["status"], "completed");
+        assert!(manager.poll(&first, None).is_none());
+        assert_eq!(manager.stats().bytes, 3 * len);
+        manager.unpin(&held[1]);
+        manager.unpin(&held[2]);
+        assert_eq!(manager.stats().bytes, len);
+        assert_eq!(manager.remove(&second, None), Deleted::Deleted);
+        assert_eq!(manager.stats().bytes, 0);
+    }
+
 }

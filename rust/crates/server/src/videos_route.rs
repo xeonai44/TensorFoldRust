@@ -33,6 +33,14 @@ pub async fn create(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if state.config.confidential {
+        return problem(
+            403,
+            "permission_error",
+            "confidential",
+            "this server is --confidential and keeps no video jobs",
+        );
+    }
     let Some((engine, cap)) = capability(&state) else {
         return problem(
             501,
@@ -117,12 +125,16 @@ pub async fn content(
         return not_found();
     }
     match state.video_jobs.content(&id, owner_of(&state, &headers)) {
-        Content::Ok { bytes, mime } => Response::builder()
-            .status(StatusCode::OK)
-            .header("content-type", mime)
-            .header("cache-control", "no-store")
-            .body(axum::body::Body::from(bytes))
-            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        Content::Ok { artifact, mime } => {
+            let bytes = artifact.bytes().to_vec();
+            state.video_jobs.unpin(&artifact);
+            Response::builder()
+                .status(StatusCode::OK)
+                .header("content-type", mime)
+                .header("cache-control", "no-store")
+                .body(axum::body::Body::from(bytes))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        }
         Content::NotFound => not_found(),
         Content::NotReady(status) => problem(
             409,
@@ -606,4 +618,160 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
     }
+    /// Upstream: `videos_generations_test.zig:285  test "videos_generations_test.
+    /// confidential refuses before store entry, admission, idle wake or engine
+    /// call"`.
+    #[tokio::test]
+    async fn confidential_refuses_before_store_entry() {
+        let mut config = crate::Config::new("m".into());
+        config.confidential = true;
+        let tokenizer = byte_tokenizer();
+        let dir = std::env::temp_dir().join(format!(
+            "tf-videos-conf-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("chat_template.jinja"),
+            "{% for m in messages %}{{ m['content'] }}{% endfor %}",
+        )
+        .unwrap();
+        let template = tensorfold_core::ChatTemplate::open(&dir).unwrap();
+        let state = Arc::new(
+            AppState::new(config).with_engine(
+                FakeVideo::engine(8),
+                Arc::new(crate::Text::read(tokenizer, template, vec![301])),
+            ),
+        );
+        let (status, _, bytes) = call(
+            state.clone(),
+            "POST",
+            "/v1/videos",
+            r#"{"model":"m","prompt":"x"}"#,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["error"]["code"], "confidential");
+        let stats = state.video_jobs.stats();
+        assert_eq!(stats.active, 0);
+        assert_eq!(stats.retained, 0);
+        assert!(state.video_jobs.poll("video_0123456789abcdef0123456789abcdef", None).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Upstream: `videos_auth_test.zig:96  test "videos_auth_test. inference
+    /// keys own their jobs; read, foreign inference and admin cannot read
+    /// them"`.
+    #[tokio::test]
+    async fn inference_keys_own_their_jobs_and_read_keys_are_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "tf-videos-auth-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key_path = dir.join("keys");
+        std::fs::write(
+            &key_path,
+            "app[inference]: infer-a\nsecond[inference]: infer-b\nmonitor[read]: read-c\nops[admin]: admin-d\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let auth = crate::auth::Auth::init(&[], "", Some(&key_path), false).unwrap();
+        let tokenizer = byte_tokenizer();
+        std::fs::write(
+            dir.join("chat_template.jinja"),
+            "{% for m in messages %}{{ m['content'] }}{% endfor %}",
+        )
+        .unwrap();
+        let template = tensorfold_core::ChatTemplate::open(&dir).unwrap();
+        let state = Arc::new(
+            AppState::new(crate::Config::new("m".into()))
+                .with_auth(auth)
+                .with_engine(
+                    FakeVideo::engine(8),
+                    Arc::new(crate::Text::read(tokenizer, template, vec![301])),
+                ),
+        );
+        let (status, _, bytes) = call(
+            state.clone(),
+            "POST",
+            "/v1/videos",
+            r#"{"model":"m","prompt":"waves","width":64,"height":64,"frames":4}"#,
+            Some("infer-a"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let id = serde_json::from_slice::<Value>(&bytes).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let path = format!("/v1/videos/{id}");
+        assert_eq!(
+            call(state.clone(), "GET", &path, "", Some("infer-a")).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            call(state.clone(), "GET", &path, "", Some("infer-b")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            call(state.clone(), "GET", &path, "", Some("read-c")).await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            call(state.clone(), "GET", &path, "", Some("admin-d")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            call(state.clone(), "POST", &format!("{path}/cancel"), "", Some("infer-b")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            call(state.clone(), "DELETE", &path, "", Some("read-c")).await.0,
+            StatusCode::FORBIDDEN
+        );
+        let (status, _, bytes) = call(
+            state.clone(),
+            "POST",
+            "/v1/videos",
+            r#"{"model":"m","prompt":"waves","width":64,"height":64,"frames":4}"#,
+            Some("read-c"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(String::from_utf8_lossy(&bytes).contains("insufficient_scope"));
+        assert_eq!(
+            call(
+                state.clone(),
+                "POST",
+                "/v1/videos",
+                r#"{"model":"m","prompt":"waves","width":64,"height":64,"frames":4}"#,
+                Some("admin-d"),
+            )
+            .await
+            .0,
+            StatusCode::ACCEPTED
+        );
+        assert_eq!(
+            call(state.clone(), "GET", "/v1/videos/x/models", "", Some("admin-d")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            call(state.clone(), "GET", "/v1/videos/x/models", "", Some("infer-a")).await.0,
+            StatusCode::FORBIDDEN
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

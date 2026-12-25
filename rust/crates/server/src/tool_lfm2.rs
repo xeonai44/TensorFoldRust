@@ -961,4 +961,173 @@ mod tests {
         let seen = dsml(&python, &tools, false);
         assert_eq!(seen.matches("DSML\u{ff5c}invoke name=").count(), 3);
     }
+    /// The names a stream has sent once `reply[..n]` has arrived, and the
+    /// arguments sent for each so far. Upstream: `sentBy`
+    /// (tool_lfm2_stream_test.zig:17).
+    fn sent_by(reply: &str, n: usize, tools: &[Value]) -> Vec<String> {
+        let mut s = crate::tool_stream::Streamer::new(tools);
+        let mut deltas = Vec::new();
+        s.feed(&dsml(&reply[..n], tools, false), &mut deltas);
+        let mut out: Vec<String> = Vec::new();
+        for d in &deltas {
+            for one in d["tool_calls"].as_array().into_iter().flatten() {
+                let f = &one["function"];
+                if let Some(name) = f.get("name").and_then(Value::as_str) {
+                    out.push(name.to_string());
+                } else {
+                    let last = out.last_mut().expect("arguments follow a header");
+                    last.push_str(f["arguments"].as_str().unwrap_or(""));
+                }
+            }
+        }
+        out
+    }
+
+    fn byte_boundaries(s: &str) -> Vec<usize> {
+        let mut v: Vec<usize> = s.char_indices().map(|(i, c)| i + c.len_utf8()).collect();
+        v.insert(0, 0);
+        v
+    }
+
+    /// Each call a stream sends when `reply` arrives one more character at a
+    /// time, as `name arguments`. Upstream: `streamed`
+    /// (tool_lfm2.zig:583).
+    fn streamed_lfm(reply: &str, tools: &[Value]) -> Vec<String> {
+        let mut s = crate::tool_stream::Streamer::new(tools);
+        let mut deltas = Vec::new();
+        let ends = byte_boundaries(reply);
+        for (idx, &n) in ends.iter().enumerate().skip(1) {
+            let finished = idx + 1 == ends.len();
+            s.feed(&dsml(&reply[..n], tools, finished), &mut deltas);
+        }
+        let mut names: Vec<String> = Vec::new();
+        let mut args: Vec<String> = Vec::new();
+        for d in &deltas {
+            for one in d["tool_calls"].as_array().into_iter().flatten() {
+                let index = one["index"].as_i64().unwrap_or(-1) as usize;
+                let f = &one["function"];
+                if let Some(name) = f.get("name").and_then(Value::as_str) {
+                    assert_eq!(names.len(), index);
+                    names.push(name.to_string());
+                    args.push(String::new());
+                }
+                args[index].push_str(f["arguments"].as_str().unwrap_or(""));
+            }
+        }
+        names
+            .into_iter()
+            .zip(args)
+            .map(|(n, a)| format!("{n} {a}"))
+            .collect()
+    }
+
+    /// Upstream: `tool_lfm2_stream_test.zig:31  test "tool_lfm2: each call of
+    /// a list is sent as soon as it ends, in either spelling"`.
+    #[test]
+    fn each_call_of_a_list_is_sent_as_soon_as_it_ends_in_either_spelling() {
+        let tools = tools();
+        let python = format!(
+            "Go. {OPEN}[lookup(query=\"fast\", limit=4), web-search(q=\"a)b\"), lookup()]{CLOSE}"
+        );
+        let first = python.find("4)").unwrap() + 2;
+        let second = python.find("b\")").unwrap() + 3;
+        assert_eq!(sent_by(&python, first - 1, &tools).len(), 0);
+        assert_eq!(sent_by(&python, first, &tools).len(), 1);
+        assert_eq!(sent_by(&python, second - 1, &tools).len(), 1);
+        let two = sent_by(&python, second, &tools);
+        assert_eq!(two.len(), 2);
+        assert_eq!(two[0], "lookup{\"query\":\"fast\",\"limit\":4}");
+        assert_eq!(two[1], "web-search{\"q\":\"a)b\"}");
+        let listed = "[{\"name\":\"lookup\",\"arguments\":{\"limit\":\"4\"}}, {\"name\":\"web-search\",\"arguments\":{\"q\":\"{x}\"}}]";
+        let json_reply = format!("{OPEN}{listed}{CLOSE}");
+        let done = json_reply.find("}}").unwrap() + 2;
+        assert_eq!(sent_by(&json_reply, done - 1, &tools).len(), 0);
+        let one = sent_by(&json_reply, done, &tools);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0], "lookup{\"limit\":4}");
+        assert_eq!(sent_by(&json_reply, json_reply.len(), &tools).len(), 2);
+    }
+
+    /// Upstream: `tool_lfm2_stream_test.zig:58  test "tool_lfm2: a block that
+    /// is not a list of calls shows no markup, and streams no call when its
+    /// first is bad"`.
+    #[test]
+    fn a_block_that_is_not_a_list_of_calls_shows_no_markup_and_streams_no_call_when_first_is_bad() {
+        let tools = tools();
+        let bodies = [
+            "[other(), lookup(query=\"x\")]",
+            "[lookup(limit=4, \"x\"), lookup()]",
+            "[{\"name\":\"other\"}, {\"name\":\"lookup\"}]",
+            "[\u{b}{\"name\":\"lookup\"}]",
+            "[lookup(query=\"a\u{ff5c}DSML\u{ff5c}\"), lookup()]",
+        ];
+        for body in bodies {
+            let reply = format!("Hi {OPEN}{body}{CLOSE}");
+            for n in byte_boundaries(&reply).into_iter().skip(1) {
+                assert_eq!(sent_by(&reply, n, &tools).len(), 0, "{body}");
+            }
+            assert_eq!(dsml(&reply, &tools, true), reply, "{body}");
+            let r = tool_parse::parse(&dsml(&reply, &tools, true), &tools, None);
+            assert!(r.calls.is_none(), "{body}");
+        }
+    }
+
+    /// Upstream: `tool_lfm2_stream_test.zig:79  test "tool_lfm2: what follows
+    /// a sent call and is not a call is dropped from the stream, and the whole
+    /// reply stays text"`.
+    #[test]
+    fn what_follows_a_sent_call_and_is_not_a_call_is_dropped_from_the_stream() {
+        let tools = tools();
+        let bodies = [
+            "[lookup(query=\"x\"), other()] ok",
+            "[lookup(query=\"x\")] trailing",
+            "[lookup(query=\"x\"), lookup(1 2)]",
+        ];
+        for body in bodies {
+            let reply = format!("Hi {OPEN}{body}{CLOSE} after");
+            let mut last = String::new();
+            let start = reply.find(')').unwrap() + 1;
+            for n in byte_boundaries(&reply).into_iter().filter(|&n| n >= start) {
+                let seen = dsml(&reply[..n], &tools, false);
+                assert!(!seen.contains("other") && !seen.contains("trailing"), "{body}");
+                assert!(seen.starts_with(&last), "{body}");
+                assert_eq!(sent_by(&reply, n, &tools).len(), 1, "{body}");
+                last = seen;
+            }
+            assert_eq!(dsml(&reply, &tools, true), reply, "{body}");
+        }
+    }
+
+    /// Upstream: `tool_lfm2_stream_test.zig:99  test "tool_lfm2: a nearer
+    /// opener owns the closer, so a junk opener ahead of it loses nothing"`.
+    #[test]
+    fn a_nearer_opener_owns_the_closer_so_a_junk_opener_ahead_of_it_loses_nothing() {
+        let tools = tools();
+        let reply = format!(
+            "Go {OPEN}oops {OPEN}[lookup(query=\"x\")]{CLOSE}"
+        );
+        let parsed = tool_parse::parse(&dsml(&reply, &tools, true), &tools, None);
+        let calls = parsed.calls.expect("one call");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["function"]["name"], "lookup");
+        let sent = sent_by(&reply, reply.len(), &tools);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0], "lookup{\"query\":\"x\"}");
+    }
+
+    /// Upstream: `tool_lfm2.zig:600  test "tool_lfm2: the calls a stream sends
+    /// at every byte boundary are the whole reply's calls"`.
+    #[test]
+    fn the_calls_a_stream_sends_at_every_byte_boundary_are_the_whole_replys_calls() {
+        let tools = tools();
+        let reply = format!(
+            "Checking. {OPEN}[lookup(query=\"fast\", limit=4), web-search('zig')]{CLOSE} then {OPEN}[lookup(filters={{\"a\": [True, None]}})]{CLOSE} and {OPEN}[{{\"name\":\"lookup\",\"arguments\":{{\"limit\":\"2\"}}}}, {{\"name\":\"web-search\"}}]{CLOSE} last {OPEN}[lookup(query=\"a\"), web-search(q=\"b\"), lookup(4)]{CLOSE}"
+        );
+        let want = whole(&reply, &tools);
+        assert_eq!(want.len(), 8);
+        let got = streamed_lfm(&reply, &tools);
+        assert_eq!(got.len(), want.len());
+        assert_eq!(got, want);
+    }
+
 }

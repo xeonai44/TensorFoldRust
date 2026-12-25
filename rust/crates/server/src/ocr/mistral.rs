@@ -448,14 +448,14 @@ fn document(
             Err(refused) => bad(fault, &loc, refused.message),
         };
     }
-    let fail =
-        |u: &str| Err::<Vec<u8>, String>(format!("the network request failed for {u}"));
-    let fetcher: crate::images::Fetch<'_> = match fetch {
-        Some(f) => f,
-        None => &fail,
-    };
     let got = if facts.fetch {
-        fetch::https(Some(fetcher), &url, facts.pdf)
+        match fetch {
+            Some(f) => {
+                let getter = |u: &str| (f.get)(u, crate::images::MAX_IMAGE_BYTES, 0, &[]);
+                fetch::https(Some(&getter), &url, facts.pdf)
+            }
+            None => fetch::https(None, &url, facts.pdf),
+        }
     } else {
         fetch::https(None, &url, facts.pdf)
     };
