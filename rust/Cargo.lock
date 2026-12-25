@@ -1885,6 +1885,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-cosmos3"
+version = "0.1.0-phase0"
+dependencies = [
+ "tensorfold-safetensors",
+]
+
+[[package]]
 name = "tensorfold-cuda"
 version = "0.1.0-phase0"
 dependencies = [
@@ -1912,6 +1919,11 @@ dependencies = [
 [[package]]
 name = "tensorfold-dory"
 version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+]
 
 [[package]]
 name = "tensorfold-drama3"
@@ -1956,6 +1968,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tensorfold-core",
+ "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-safetensors",
 ]
@@ -1983,6 +1996,15 @@ dependencies = [
  "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-nemotron",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-gpt-oss"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
  "tensorfold-safetensors",
 ]
 
@@ -2051,6 +2073,15 @@ dependencies = [
  "tensorfold-core",
  "tensorfold-engine",
  "wyhash-final4",
+]
+
+[[package]]
+name = "tensorfold-lighton-ocr"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
 ]
 
 [[package]]

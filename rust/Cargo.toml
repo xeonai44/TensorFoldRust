@@ -43,6 +43,9 @@ members = [
     "crates/xpu",
     "crates/nemo_audio",
     "crates/qwen_image",
+    "crates/lighton_ocr",
+    "crates/cosmos3",
+    "crates/gpt_oss",
 ]
 
 [workspace.package]

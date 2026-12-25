@@ -1,0 +1,5 @@
+//! LightOnOCR-3-1B: the host side (port of `zig/src/families/lighton_ocr`).
+
+pub mod config;
+pub mod hip_text;
+pub mod image;
