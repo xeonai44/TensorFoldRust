@@ -1124,6 +1124,9 @@ pub struct Prepared {
     /// The latest user exchange for the background in-flight learner, when
     /// this request may take one (chat messages, not untaught or background).
     pub learn_exchange: Option<LearnExchange>,
+    /// Each image part's tower input size, in part order (upstream
+    /// chat.zig:250 `frames`), read by the OCR page loop.
+    pub frames: Vec<Option<tensorfold_engine::vision::Size>>,
 }
 
 /// The failed Reply every refusal path answers with.
@@ -1145,6 +1148,47 @@ pub(crate) fn failed_reply(refused: crate::errors::Refused) -> Reply {
         runtime: Value::Null,
         speculative: Value::Null,
         failed: Some(refused),
+    }
+}
+
+/// The expanded prompt, history length, engine images, cache key and frames.
+type ExpandedImages = (
+    Vec<u32>,
+    usize,
+    Vec<tensorfold_engine::Image<'static>>,
+    Vec<u32>,
+    Vec<Option<tensorfold_engine::vision::Size>>,
+);
+
+/// Expands rendered image placeholders to image tokens, their engine images,
+/// cache key and per-part frames; no vision means the prompt is unchanged.
+/// Port of upstream prompt.zig:231 (`images.expandWith`).
+fn expand_images(
+    state: &AppState,
+    messages: &[Value],
+    ids: Vec<u32>,
+    history: usize,
+) -> Result<ExpandedImages, crate::errors::Refused> {
+    let Some(vision) = state.engine_info.as_ref().and_then(|i| i.vision.as_ref()) else {
+        return Ok((ids, history, Vec::new(), Vec::new(), Vec::new()));
+    };
+    let limits = crate::images::ByteLimits::default();
+    let expanded = if state.fetches_urls() {
+        let fetch = |u: &str| state.fetch_url(u);
+        crate::images::expand_with(
+            Some(vision.as_ref()),
+            Some(&fetch),
+            messages,
+            &ids,
+            history,
+            limits,
+        )?
+    } else {
+        crate::images::expand_with(Some(vision.as_ref()), None, messages, &ids, history, limits)?
+    };
+    match expanded {
+        Some(x) => Ok((x.ids, x.history_len, x.images, x.cache_key, x.frames)),
+        None => Ok((ids, history, Vec::new(), Vec::new(), Vec::new())),
     }
 }
 
@@ -1365,7 +1409,7 @@ pub(crate) fn prepare(state: &AppState, raw: &Value) -> Result<Prepared, crate::
     // wording); compaction assembles its own already-normalized list and
     // hands it straight to the prepare below (compact.zig:176's
     // chat.prepare).
-    let normalized = crate::messages::normalize(
+    let normalized = crate::messages::normalize_with(
         raw.get("messages"),
         state
             .text
@@ -1377,6 +1421,7 @@ pub(crate) fn prepare(state: &AppState, raw: &Value) -> Result<Prepared, crate::
             .as_ref()
             .map(|t| t.needs_user_after_tool)
             .unwrap_or_default(),
+        state.media(),
     )
     .map_err(crate::errors::Refused::request)?;
     let normalized = crate::messages::tool_arguments(normalized);
@@ -1469,18 +1514,20 @@ pub(crate) fn prepare_messages(
     {
         fields["tool_call_required"] = json!(true);
     }
-    let ids = render_prompt(text, messages, thinking, effort.as_deref(), true, &active_tools)?;
-    let prompt_len = ids.len();
-    if prompt_len == 0 {
+    let rendered_ids = render_prompt(text, messages, thinking, effort.as_deref(), true, &active_tools)?;
+    if rendered_ids.is_empty() {
         return Err(crate::errors::Refused::request("the rendered prompt is empty"));
     }
     // The prompt-cache fields (prompt.zig:104-125 + chat.zig:173-176): the
     // history a follow-up shares, where the latest user message starts (a
     // caching engine), the reusable system prefix with the shared-prefix
-    // cuts
+    // cuts. With image input, placeholders expand to image tokens before
+    // the window, chunks and cache see it; no rewind is kept.
     let no_generation = render_prompt(text, messages, thinking, effort.as_deref(), false, &active_tools)?;
-    let history = history_len(&ids, &no_generation);
-    let rewind = if state.engine_info.as_ref().is_some_and(|i| i.prompt_cache) {
+    let base_history = history_len(&rendered_ids, &no_generation);
+    let (ids, history, images, cache_key, frames) =
+        expand_images(state, messages, rendered_ids, base_history)?;
+    let rewind = if images.is_empty() && state.engine_info.as_ref().is_some_and(|i| i.prompt_cache) {
         rewind_len(text, messages, &active_tools, &ids, thinking, effort.as_deref())
     } else {
         0
@@ -1550,6 +1597,9 @@ pub(crate) fn prepare_messages(
         logprobs_count,
         received,
         learn_exchange,
+        images,
+        cache_key,
+        frames,
     )
 }
 
@@ -1676,10 +1726,11 @@ pub(crate) fn prepare_completion(
     // the legacy prompt
     let messages: Vec<Value> = match body.get("messages").and_then(Value::as_array) {
         Some(list) if !list.is_empty() => crate::messages::tool_arguments(
-            crate::messages::normalize(
+            crate::messages::normalize_with(
                 Some(&Value::Array(list.clone())),
                 "system",
                 text.needs_user_after_tool,
+                state.media(),
             )
             .map_err(crate::errors::Refused::request)?,
         ),
@@ -1732,6 +1783,8 @@ pub(crate) fn prepare_completion(
     let fields = fields_object(&body, &thinking_opts);
     // The render: a prompt's ids as given or the plain encode with the
     // specials (prompt.zig:79-86); messages through the template
+    let mut completion_images: ExpandedImages =
+        (Vec::new(), 0, Vec::new(), Vec::new(), Vec::new());
     let (ids, history, rewind, system_len) = match &prompt {
         Some(CompletionPrompt::Text(t)) => (
             text.tokenizer.encode_special(t.as_str()),
@@ -1761,8 +1814,12 @@ pub(crate) fn prepare_completion(
                 false,
                 &[],
             )?;
-            let history = history_len(&ids, &no_generation);
-            let rewind = if state.engine_info.as_ref().is_some_and(|i| i.prompt_cache) {
+            let base_history = history_len(&ids, &no_generation);
+            let (ids, history, images, cache_key, frames) =
+                expand_images(state, &messages, ids, base_history)?;
+            let rewind = if images.is_empty()
+                && state.engine_info.as_ref().is_some_and(|i| i.prompt_cache)
+            {
                 rewind_len(&text, &messages, &[], &ids, thinking, effort.as_deref())
             } else {
                 0
@@ -1775,6 +1832,7 @@ pub(crate) fn prepare_completion(
                 thinking,
                 effort.as_deref(),
             );
+            completion_images = (Vec::new(), 0, images, cache_key, frames);
             (ids, history, rewind, system_len)
         }
     };
@@ -1824,6 +1882,9 @@ pub(crate) fn prepare_completion(
         logprobs_count,
         received,
         None,
+        completion_images.2,
+        completion_images.3,
+        completion_images.4,
     )
 }
 
@@ -1851,6 +1912,9 @@ fn finish_prepare(
     logprobs_count: Option<u8>,
     received: std::time::Instant,
     learn_exchange: Option<LearnExchange>,
+    images: Vec<tensorfold_engine::Image<'static>>,
+    cache_key: Vec<u32>,
+    frames: Vec<Option<tensorfold_engine::vision::Size>>,
 ) -> Result<Prepared, crate::errors::Refused> {
     let untaught = body.get("untaught").and_then(Value::as_bool).unwrap_or(false);
     let decide = body
@@ -1953,7 +2017,7 @@ fn finish_prepare(
         untaught,
         decide,
         unread: None,
-        cache_key: &[],
+        cache_key: Box::leak(cache_key.into_boxed_slice()),
         salted: false,
         cache_salt: 0,
         scope: 0,
@@ -1988,6 +2052,7 @@ fn finish_prepare(
             Box::new(StopHook::new(stop_strings.clone(), Arc::clone(text)))
                 as Box<dyn tensorfold_engine::StopCheck>
         }),
+        images: Box::leak(images.into_boxed_slice()),
         ..Request::default()
     });
     Ok(Prepared {
@@ -2004,6 +2069,7 @@ fn finish_prepare(
         received,
         return_token_ids,
         learn_exchange,
+        frames,
     })
 }
 
@@ -2286,7 +2352,64 @@ pub async fn chat_completions(
     // The model the reply names: the request's own when it names a served
     // id, else the served name (openai.zig:174's plan.named)
     let model = reply_model(&state, &body);
+    // --cortheon: the request's turn, its input given the note, the tools and
+    // earlier hidden messages; None when Cortheon stays out. Upstream
+    // openai.zig:239's `cortheon.begin`.
+    let mut cortheon_turn: Option<(
+        crate::cortheon::cortheon::Turn,
+        crate::cortheon::cortheon::Input,
+    )> = None;
+    if state.cortheon.is_some() {
+        let normalized = crate::messages::normalize_with(
+            body.get("messages"),
+            state.text.as_ref().map(|t| t.late_system).unwrap_or("system"),
+            state
+                .text
+                .as_ref()
+                .map(|t| t.needs_user_after_tool)
+                .unwrap_or_default(),
+            state.media(),
+        )
+        .map(crate::messages::tool_arguments);
+        if let Ok(normalized) = normalized {
+            let mut fields = body.clone();
+            if let Some(o) = fields.as_object_mut() {
+                o.remove("messages");
+                o.remove("tools");
+                o.remove("stream");
+                o.remove("stream_options");
+                o.remove("model");
+                o.remove("cortheon");
+            }
+            let mut input = crate::cortheon::cortheon::Input {
+                messages: normalized,
+                tools: tools.clone(),
+                cache_salt: 0,
+                fields,
+            };
+            if let Some(turn) = crate::cortheon::cortheon::begin(
+                state.cortheon.clone(),
+                &body,
+                &id,
+                &mut input,
+            ) {
+                cortheon_turn = Some((turn, input));
+            }
+        }
+    }
     if stream {
+        if cortheon_turn.is_some() {
+            let refused = crate::errors::Refused::request(
+                "streaming with --cortheon is not supported in this build; send \"cortheon\": false or stream: false",
+            );
+            return (
+                StatusCode::BAD_REQUEST,
+                crate::json_write::PythonJson(crate::errors::wrap_error(
+                    crate::errors::error_body(&refused, "messages"),
+                )),
+            )
+                .into_response();
+        }
         // The real stream (upstream chat.zig's streaming): the role chunk, one
         // content chunk a round through the incremental decode, the last chunk
         // with the finish reason and the usage, then [DONE].
@@ -2362,31 +2485,80 @@ pub async fn chat_completions(
             .keep_alive(KeepAlive::default())
             .into_response()
     } else {
-    let mut reply = match tokio::task::block_in_place(|| generate_with(&state, &body)) {
-        Ok(reply) => reply,
-        Err(refused) => {
-            let code =
-                StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
-            return (code, crate::json_write::PythonJson(crate::errors::wrap_error(crate::errors::error_body(
-                &refused, "messages",
-            ))))
-                .into_response();
+    let mut cortheon_summary: Option<Value> = None;
+    let mut cortheon_conversation: Option<Vec<Value>> = None;
+    let mut cortheon_tools: Option<Vec<Value>> = None;
+    let (reply, calls) = if let Some((mut turn, mut input)) = cortheon_turn.take() {
+        let gone = || false;
+        let mut reply = match tokio::task::block_in_place(|| {
+            crate::cortheon::r#loop::whole(&mut turn, &state, &mut input, &gone)
+        }) {
+            Ok(reply) => reply,
+            Err(crate::cortheon::r#loop::Failure::Refused(refused)) => {
+                let code =
+                    StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
+                return (code, crate::json_write::PythonJson(crate::errors::wrap_error(crate::errors::error_body(
+                    &refused, "messages",
+                ))))
+                    .into_response();
+            }
+            Err(crate::cortheon::r#loop::Failure::Cancelled) => {
+                let refused = crate::errors::Refused::request("the request was cancelled");
+                return (
+                    StatusCode::BAD_REQUEST,
+                    crate::json_write::PythonJson(crate::errors::wrap_error(
+                        crate::errors::error_body(&refused, "messages"),
+                    )),
+                )
+                    .into_response();
+            }
+        };
+        // The client's calls: every call but Cortheon's own (openai_calls.zig)
+        let calls = attach_calls(&mut reply, &input.tools, &policy);
+        let calls = crate::cortheon::cortheon::client_calls(calls);
+        if calls.is_none() && reply.finish_reason == "tool_calls" {
+            reply.finish_reason = "stop";
         }
+        reply.tool_calls = calls.clone();
+        cortheon_summary = Some(turn.summary());
+        let message = crate::warm::message_of(&reply, calls.as_ref());
+        turn.remember(&input, &message);
+        cortheon_conversation = Some(input.messages.clone());
+        cortheon_tools = Some(input.tools.clone());
+        (reply, calls)
+    } else {
+        let mut reply = match tokio::task::block_in_place(|| generate_with(&state, &body)) {
+            Ok(reply) => reply,
+            Err(refused) => {
+                let code =
+                    StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
+                return (code, crate::json_write::PythonJson(crate::errors::wrap_error(crate::errors::error_body(
+                    &refused, "messages",
+                ))))
+                    .into_response();
+            }
+        };
+        // The reply's calls parsed out of its content (openai.zig:309)
+        let calls = attach_calls(&mut reply, &tools, &policy);
+        (reply, calls)
     };
-    // The reply's calls parsed out of its content (openai.zig:309)
-    let calls = attach_calls(&mut reply, &tools, &policy);
-        let whole = whole_body(&id, &model, created, &reply, calls.as_deref());
+        let mut whole = whole_body(&id, &model, created, &reply, calls.as_deref());
+        if let Some(summary) = cortheon_summary {
+            whole["cortheon"] = summary;
+        }
         // The next turn's prompt prefilled in the background, from the
         // reply as its client got it (openai.zig:363's warmNext)
-        let conversation = body
-            .get("messages")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let conversation = cortheon_conversation.unwrap_or_else(|| {
+            body.get("messages")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        });
+        let warm_tools = cortheon_tools.as_deref().unwrap_or(&tools);
         crate::warm::reply(
             &state,
             &conversation,
-            &tools,
+            warm_tools,
             &crate::warm::message_of(&reply, calls.as_ref()),
             reply.thinking,
             reply.effort.as_deref(),

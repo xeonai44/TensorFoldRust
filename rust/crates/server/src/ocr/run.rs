@@ -2,11 +2,15 @@
 //! parsed and validated blocks to a sink.
 //!
 //! Port of `zig/src/server/ocr/run.zig` (272 lines). The pure state machine
-//! (`finished`, the gate, the user turn, image pixel sizing) is ported; the
-//! engine generation step (`generate`/`run`/`runSalted`) waits for the
-//! vision/OCR seam in the axum chat route and the PDF renderer.
+//! (`finished`, the gate, the user turn, image pixel sizing), the full page
+//! loop (`run`/`run_salted`/`plan`/`one_page`) and the chat generation seam
+//! (`Generator`, with `ChatGenerator` over `chat::prepare`/`generate_prepared`
+//! and the server's vision expansion) are ported. PDF page rendering waits for
+//! a PDFium worker (none in this crate); PDFs past the gate refuse with the
+//! upstream phrasing "PDF page rendering is not ported yet".
 
 use super::budget::{self, Encodes};
+use super::geometry;
 use super::size;
 use super::types::{Class, Fault, Faulted, OcrPage, Source, StepError};
 use serde_json::{json, Value};
@@ -261,6 +265,341 @@ pub fn plan_images<'a>(
         }
     }
     Ok(out)
+}
+
+/// A page generation seam: the production path goes through the chat route's
+/// prepare/generate with the engine's vision step; tests can script pages.
+pub trait Generator {
+    /// Generates one OCR page from its encoded image bytes (`mime` is
+    /// `image/png`, `image/jpeg` or `image/webp`). `gone` reports a client
+    /// that left.
+    ///
+    /// # Errors
+    /// [`StepError::Faulted`] with `fault` filled, or [`StepError::Cancelled`].
+    #[allow(clippy::too_many_arguments)]
+    fn generate(
+        &mut self,
+        reader: &dyn tensorfold_engine::Ocr,
+        p: &Planned<'_>,
+        bytes: &[u8],
+        mime: &str,
+        salt: u64,
+        fault: &mut Fault,
+        gone: &dyn Fn() -> bool,
+    ) -> Result<Generated, StepError>;
+}
+
+/// The production generator over the server's chat seam (upstream
+/// `run.zig:243  fn generate`).
+pub struct ChatGenerator<'a> {
+    pub state: &'a crate::state::AppState,
+}
+
+fn chat_fault(fault: &mut Fault, refused: &crate::errors::Refused) -> StepError {
+    let _ = fault.from_cx(refused);
+    StepError::Faulted(crate::ocr::types::Faulted)
+}
+
+impl Generator for ChatGenerator<'_> {
+    fn generate(
+        &mut self,
+        reader: &dyn tensorfold_engine::Ocr,
+        p: &Planned<'_>,
+        bytes: &[u8],
+        mime: &str,
+        salt: u64,
+        fault: &mut Fault,
+        gone: &dyn Fn() -> bool,
+    ) -> Result<Generated, StepError> {
+        let url = crate::pdf::make_data_url(mime, bytes);
+        let turn = user_turn(&url, reader.prompt());
+        // upstream builds the request's fields object directly with
+        // enable_thinking false; the port's chat::prepare reads the same
+        // switch through the kwargs' enable_thinking
+        let body = json!({
+            "messages": turn,
+            "chat_template_kwargs": {"enable_thinking": false},
+            "temperature": 0,
+        });
+        let mut prepared = match crate::chat::prepare(self.state, &body) {
+            Ok(prepared) => prepared,
+            Err(refused) => return Err(chat_fault(fault, &refused)),
+        };
+        if salt != 0 {
+            let info = self.state.engine_info.as_ref();
+            let supported = info.is_some_and(|i| i.cache_salt);
+            let backend = info.map(|i| i.name.as_str()).unwrap_or("");
+            match crate::cache_salt::key(
+                prepared.request.cache_key(),
+                salt,
+                supported,
+                backend,
+            ) {
+                Ok(key) => {
+                    prepared.request.cache_key = Box::leak(key.into_boxed_slice());
+                    prepared.request.salted = true;
+                    prepared.request.cache_salt = salt;
+                }
+                Err(refused) => return Err(chat_fault(fault, &refused)),
+            }
+        }
+        let Some(frame) = prepared.frames.first().copied().flatten() else {
+            fault.fail(Class::Internal, "the model's image step reported no frame")?;
+            unreachable!()
+        };
+        let reply = crate::chat::generate_prepared(self.state, prepared);
+        if let Some(refused) = &reply.failed {
+            return Err(chat_fault(fault, refused));
+        }
+        finished(fault, reply.finish_reason, p.index, gone)?;
+        Ok(Generated {
+            content: reply.content.into_bytes(),
+            frame,
+        })
+    }
+}
+
+/// The gate over the app state's engine info (upstream `run.zig:45 gateRefusal`).
+pub fn gate_refusal_state(state: &crate::state::AppState) -> Option<&'static str> {
+    let info = state.engine_info.as_ref();
+    let has_ocr = info.is_some_and(|i| i.ocr.is_some());
+    let has_vision = info.is_some_and(|i| i.vision.is_some());
+    gate_refusal(has_ocr, has_vision)
+}
+
+/// Refuses as bad input unless the engine has an OCR reader and the server
+/// reads images (upstream `run.zig:52 gate`).
+pub fn gate_state(state: &crate::state::AppState, fault: &mut Fault) -> Result<(), StepError> {
+    if let Some(m) = gate_refusal_state(state) {
+        return fault.fail(Class::BadInput, m);
+    }
+    Ok(())
+}
+
+/// Reads every page of `sources` in order into `sink`; upstream `run.zig:72 run`.
+pub fn run(
+    state: &crate::state::AppState,
+    sources: &[Source],
+    sink: &mut dyn PageSink,
+    generator: &mut dyn Generator,
+    fault: &mut Fault,
+    gone: &dyn Fn() -> bool,
+) -> Result<(), StepError> {
+    run_salted(state, sources, sink, generator, fault, gone, 0)
+}
+
+/// The same page loop with the API key's prompt-cache salt (upstream
+/// `run.zig:78 runSalted`).
+pub fn run_salted(
+    state: &crate::state::AppState,
+    sources: &[Source],
+    sink: &mut dyn PageSink,
+    generator: &mut dyn Generator,
+    fault: &mut Fault,
+    gone: &dyn Fn() -> bool,
+    salt: u64,
+) -> Result<(), StepError> {
+    gate_state(state, fault)?;
+    let Some(reader) = state.engine_info.as_ref().and_then(|i| i.ocr.clone()) else {
+        return fault.fail(Class::BadInput, NO_READER);
+    };
+    let id = crate::ids::make("ocr-", 24);
+    if gone() {
+        return Err(StepError::Cancelled);
+    }
+    let pages = plan(state, sources, fault, gone)?;
+    let mut total: u64 = 0;
+    for p in &pages {
+        total = total.saturating_add(p.pixels);
+    }
+    // one limit for the whole request, from every page's pixels, so no encode
+    // depends on the order of the pages
+    let mut enc = budget::Encodes::init(total, pages.len());
+    for p in &pages {
+        if gone() {
+            return Err(StepError::Cancelled);
+        }
+        one_page(
+            reader.as_ref(), &id, p, sink, &mut enc, fault, gone, salt, generator,
+        )?;
+    }
+    Ok(())
+}
+
+/// Every source's pages within one page budget; images are measured here, so
+/// a bad page fails before any inference. Upstream `run.zig:87 plan` (PDFs
+/// need the PDFium renderer, which this crate does not carry).
+pub fn plan<'a>(
+    state: &crate::state::AppState,
+    sources: &'a [Source],
+    fault: &mut Fault,
+    gone: &dyn Fn() -> bool,
+) -> Result<Vec<Planned<'a>>, StepError> {
+    let vision_pdf = state.config.vision_pdf;
+    let mut left = budget::Pages::init();
+    let cap = left.left;
+    let mut out = Vec::new();
+    for (k, s) in sources.iter().enumerate() {
+        match s.kind {
+            super::types::SourceKind::Image => {
+                if !left.take(1) {
+                    over_budget(fault, cap)?;
+                }
+                let px = image_pixels(&s.bytes, fault)?;
+                out.push(Planned {
+                    source: k as u32,
+                    index: 0,
+                    origin: Origin::Image(&s.bytes),
+                    dpi: 72,
+                    pixels: px,
+                    doc_pages: 1,
+                });
+            }
+            super::types::SourceKind::Pdf => {
+                if !vision_pdf {
+                    fault.fail(Class::BadInput, crate::pdf::OFF_MESSAGE)?;
+                }
+                let pages = match &s.sel {
+                    crate::pdf::Selection::AllWithin(n) => (*n).min(left.left),
+                    crate::pdf::Selection::First(n) => (*n).min(left.left),
+                    crate::pdf::Selection::List(l) => {
+                        if l.len() as u32 > left.left {
+                            over_budget(fault, cap)?;
+                        }
+                        l.len() as u32
+                    }
+                };
+                // upstream measures pages with pdf.measurePages here before
+                // choosing them; the renderer is a port gap.
+                let _ = pages;
+                if gone() {
+                    return Err(StepError::Cancelled);
+                }
+                fault.fail(Class::Internal, "PDF page rendering is not ported yet")?;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// One page in its own arena: decode, generate, parse, validate, then the
+/// sink while the pixels live. Upstream `run.zig:205 onePage`.
+#[allow(clippy::too_many_arguments)]
+fn one_page(
+    reader: &dyn tensorfold_engine::Ocr,
+    id: &str,
+    p: &Planned<'_>,
+    sink: &mut dyn PageSink,
+    enc: &mut Encodes,
+    fault: &mut Fault,
+    gone: &dyn Fn() -> bool,
+    salt: u64,
+    generator: &mut dyn Generator,
+) -> Result<(), StepError> {
+    let bytes: &[u8] = match p.origin {
+        Origin::Image(b) => b,
+        Origin::Pdf { .. } => {
+            fault.fail(Class::Internal, "PDF page rendering is not ported yet")?;
+            unreachable!()
+        }
+    };
+    let rgb = match picture::decode_with_limits(
+        bytes,
+        tensorfold_core::picture::Limits {
+            pixels: MAX_PAGE_PIXELS,
+            ..Default::default()
+        },
+    ) {
+        Ok(rgb) => rgb,
+        Err(e) => {
+            decode_fault(fault, e)?;
+            unreachable!()
+        }
+    };
+    let w = rgb.width as u32;
+    let h = rgb.height as u32;
+    if (u64::from(w) * u64::from(h)).min(MAX_PAGE_PIXELS) != p.pixels {
+        fault.fail(
+            Class::BadInput,
+            format!("page {}: the image's header and its pixels disagree", p.index),
+        )?;
+    }
+    let mime = match crate::images::sniff(bytes) {
+        crate::images::Format::Png => "image/png",
+        crate::images::Format::Jpeg => "image/jpeg",
+        crate::images::Format::Webp => "image/webp",
+        _ => {
+            fault.fail(Class::BadInput, picture::problem(picture::Error::Invalid))?;
+            unreachable!()
+        }
+    };
+    let got = generator.generate(reader, p, bytes, mime, salt, fault, gone)?;
+    let parsed = match reader.parse(
+        &got.content,
+        Size {
+            width: w,
+            height: h,
+        },
+        got.frame,
+    ) {
+        Ok(blocks) => blocks,
+        Err(e) => {
+            let unreadable = e
+                .downcast_ref::<tensorfold_engine::OcrError>()
+                .is_some_and(|u| matches!(u, tensorfold_engine::OcrError::Unreadable));
+            if unreadable {
+                // upstream logs the model output here unless --confidential;
+                // the port's log module keeps the line
+                crate::log::line(&format!(
+                    "{id}: page {}: the model's output does not follow its format: {}",
+                    p.index,
+                    String::from_utf8_lossy(&got.content)
+                ));
+                return fault.fail(
+                    Class::Unreadable,
+                    format!("page {}: the model's output does not follow its format", p.index),
+                );
+            }
+            return fault.fail(
+                Class::Internal,
+                format!("page {}: the OCR reader failed ({e})", p.index),
+            );
+        }
+    };
+    let mut blocks = Vec::with_capacity(parsed.len());
+    for b in parsed {
+        let quad = match b.quad {
+            Some(q) => match geometry::validate(q, w, h) {
+                Ok(q) => Some(q),
+                Err(_) => {
+                    crate::log::line(&format!(
+                        "{id}: page {}: a box is not finite: {}",
+                        p.index,
+                        String::from_utf8_lossy(&got.content)
+                    ));
+                    return fault.fail(
+                        Class::Unreadable,
+                        format!("page {}: the model's output has a box that is not finite", p.index),
+                    );
+                }
+            },
+            None => None,
+        };
+        blocks.push(tensorfold_engine::ocr::OcrBlock {
+            content: b.content,
+            quad,
+            kind: b.kind,
+        });
+    }
+    let page = OcrPage {
+        index: p.index,
+        width: w,
+        height: h,
+        dpi: p.dpi,
+        blocks,
+        doc_pages: p.doc_pages,
+    };
+    sink.page(p.source, &page, &rgb, enc, fault)
 }
 
 #[cfg(test)]

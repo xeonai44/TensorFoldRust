@@ -2,9 +2,8 @@
 //! and reads the best pages, as hidden rounds.
 //!
 //! Port of `zig/src/server/cortheon/research.zig` (381 lines): the planner
-//! parsing, fallback queries, page picking, page budget and message builders
-//! are ported; the planner `run`/`plan` rounds wait for the server's chat
-//! generation seam.
+//! parsing, fallback queries, page picking, page budget, message builders and
+//! the `run`/`plan` rounds over the server's chat generation seam.
 
 use super::html;
 use super::memory;
@@ -43,7 +42,6 @@ const FULL_CONTEXT_PLANNER: &str = "You write web search queries for a task that
 /// original full pre-research budget.
 ///
 /// Upstream: `research.zig:31  fn presearchBudget`.
-#[allow(dead_code)] // used by the planner round (`plan`) not yet ported
 fn presearch_budget(window: usize) -> PresearchBudget {
     if window == 0 || window <= SMALL_CONTEXT_WINDOW {
         SMALL_CONTEXT_BUDGET
@@ -52,7 +50,6 @@ fn presearch_budget(window: usize) -> PresearchBudget {
     }
 }
 
-#[allow(dead_code)] // used by the planner round (`plan`) not yet ported
 fn planner_prompt(window: usize) -> &'static str {
     if presearch_budget(window).queries == 1 {
         SMALL_CONTEXT_PLANNER
@@ -261,7 +258,6 @@ pub fn page_budget(window: usize, max_tokens: usize, messages: &Value) -> usize 
     ((window - used) * 3 / 8).clamp(600, 6000)
 }
 
-#[allow(dead_code)] // used by the planner round (`plan`) not yet ported
 fn message(role: &str, content: &str) -> Value {
     json!({"role": role, "content": content})
 }
@@ -319,6 +315,162 @@ fn trim_start<'a>(s: &'a [u8], set: &[u8]) -> &'a [u8] {
         a += 1;
     }
     &s[a..]
+}
+
+/// Searches, then page reads, for the turn's goal, added to `input` as tool
+/// rounds the client never sees. Upstream: `research.zig:55  pub fn run`.
+pub fn run(
+    t: &mut super::cortheon::Turn,
+    app: &crate::state::AppState,
+    input: &mut super::cortheon::Input,
+    sink: Option<&dyn Fn(&str)>,
+    gone: &dyn Fn() -> bool,
+) -> Result<(), super::r#loop::Failure> {
+    use super::r#loop::Failure;
+    let window = app
+        .engine_info
+        .as_ref()
+        .map(|i| i.context_window as usize)
+        .unwrap_or(0);
+    let limits = presearch_budget(window);
+    let planned = plan(t, app, gone)?;
+    let queries: Vec<Vec<u8>> = planned
+        .iter()
+        .take(limits.queries)
+        .cloned()
+        .collect();
+    let budget = page_budget(
+        window,
+        app.config.default_max_tokens.max(0) as usize,
+        &Value::Array(input.messages.clone()),
+    );
+    let mut calls: Vec<Value> = Vec::new();
+    let mut results: Vec<Value> = Vec::new();
+    let mut found: Vec<Vec<Vec<u8>>> = Vec::new();
+    for q in &queries {
+        if gone() {
+            return Err(Failure::Cancelled);
+        }
+        t.progress(
+            sink,
+            &format!("searching the web for \"{}\"", String::from_utf8_lossy(q)),
+        );
+        let call = tool_call(tools::SEARCH_NAME, "query", q);
+        let web = t.state.clone();
+        let today = t.today.clone();
+        let ran = tools::run(
+            web.web.as_ref(),
+            &call,
+            &today,
+            budget,
+            t.goal.as_bytes(),
+            &mut t.seen,
+        );
+        t.note_sources(&ran);
+        if !ran.ok || ran.sources.is_empty() {
+            let clipped = String::from_utf8_lossy(clip(&ran.text, 160)).into_owned();
+            t.progress(sink, &format!("no results: {clipped}"));
+        }
+        found.push(ran.sources.clone());
+        calls.push(call.clone());
+        results.push(tool_message(&call, &ran.text));
+    }
+    if calls.is_empty() {
+        return Ok(());
+    }
+    let assistant = assistant_calls(&calls);
+    t.hide(input, assistant);
+    for m in results {
+        t.hide(input, m);
+    }
+    let ranked = pick(&found);
+    let picks: Vec<Vec<u8>> = ranked.into_iter().take(limits.pages).collect();
+    if picks.is_empty() {
+        return Ok(());
+    }
+    let joined: Vec<String> = queries
+        .iter()
+        .map(|q| String::from_utf8_lossy(q).into_owned())
+        .collect();
+    let focus = format!("{} {}", joined.join(" "), t.goal);
+    calls.clear();
+    let mut results: Vec<Value> = Vec::new();
+    for url in &picks {
+        if gone() {
+            return Err(Failure::Cancelled);
+        }
+        t.progress(
+            sink,
+            &format!("reading {}", String::from_utf8_lossy(url)),
+        );
+        let call = tool_call(tools::FETCH_NAME, "url", url);
+        let web = t.state.clone();
+        let today = t.today.clone();
+        let ran = tools::run(
+            web.web.as_ref(),
+            &call,
+            &today,
+            budget,
+            focus.as_bytes(),
+            &mut t.seen,
+        );
+        t.note_sources(&ran);
+        if !ran.ok {
+            let clipped = String::from_utf8_lossy(clip(&ran.text, 200)).into_owned();
+            t.progress(sink, &clipped);
+        }
+        calls.push(call.clone());
+        results.push(tool_message(&call, &ran.text));
+    }
+    let assistant = assistant_calls(&calls);
+    t.hide(input, assistant);
+    for m in results {
+        t.hide(input, m);
+    }
+    Ok(())
+}
+
+/// The model's queries for the goal (one short greedy reply, thinking off),
+/// or one made from the goal itself. Upstream: `research.zig:86  fn plan`.
+fn plan(
+    t: &super::cortheon::Turn,
+    app: &crate::state::AppState,
+    gone: &dyn Fn() -> bool,
+) -> Result<Vec<Vec<u8>>, super::r#loop::Failure> {
+    use super::r#loop::Failure;
+    if gone() {
+        return Err(Failure::Cancelled);
+    }
+    let window = app
+        .engine_info
+        .as_ref()
+        .map(|i| i.context_window as usize)
+        .unwrap_or(0);
+    let body = json!({
+        "messages": [
+            message("system", planner_prompt(window)),
+            message("user", &format!("Task:\n{}", t.goal)),
+        ],
+        "chat_template_kwargs": {"enable_thinking": false},
+        "temperature": 0,
+        "max_tokens": 160,
+    });
+    let reply = match crate::chat::prepare(app, &body) {
+        Ok(prepared) => crate::chat::generate_prepared(app, prepared),
+        Err(_) => return Ok(fallback(t.goal.as_bytes())),
+    };
+    if gone() {
+        return Err(Failure::Cancelled);
+    }
+    if reply.failed.is_some() {
+        return Ok(fallback(t.goal.as_bytes()));
+    }
+    let list = parse_queries(reply.content.as_bytes());
+    if list.is_empty() {
+        Ok(fallback(t.goal.as_bytes()))
+    } else {
+        Ok(list)
+    }
 }
 
 #[cfg(test)]

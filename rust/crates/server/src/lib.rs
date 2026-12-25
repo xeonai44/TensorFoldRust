@@ -279,6 +279,12 @@ pub struct Config {
     pub vision_pdf: bool,
     /// With --vision, public HTTPS image URLs too (upstream `vision_urls`).
     pub vision_urls: bool,
+    /// --cortheon: Cortheon's reasoning program and server-run web tools for
+    /// chat requests (upstream server_config.zig:82).
+    pub cortheon: bool,
+    /// BRAVE_SEARCH_API_KEY: Cortheon searches through Brave instead of
+    /// DuckDuckGo (upstream server_config.zig:84).
+    pub cortheon_search_key: Option<String>,
 }
 
 impl Config {
@@ -322,6 +328,8 @@ impl Config {
             video_jobs_limits: video_jobs_types::Limits::default(),
             vision_pdf: false,
             vision_urls: false,
+            cortheon: false,
+            cortheon_search_key: None,
         }
     }
 }

@@ -462,6 +462,7 @@ pub fn gated(raw_path: &str, metrics_open: bool) -> bool {
         "/rerank",
         "/score",
         "/v2/rerank",
+        "/ocr",
     ] {
         if path == p {
             return true;

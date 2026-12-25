@@ -5,6 +5,9 @@
 //! `crate::live` (live.zig's snapshot). `quarantine` is ported here.
 
 pub mod budget;
+#[allow(clippy::module_inception)] // upstream path cortheon/cortheon.zig
+pub mod cortheon;
+pub mod r#loop;
 pub mod checks;
 pub mod html;
 pub mod live;
