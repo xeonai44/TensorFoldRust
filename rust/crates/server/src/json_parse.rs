@@ -44,6 +44,40 @@ pub fn parse_text(text: &[u8]) -> Result<Value, String> {
     parse(text)
 }
 
+/// Visit every decoded object key and string value in a complete JSON
+/// document, before duplicate keys collapse. Upstream:
+/// `json_parse.zig:24  pub fn scanStrings`.
+pub fn scan_strings(
+    bytes: &[u8],
+    visit: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> Result<Value, String> {
+    let value = parse(bytes)?;
+    let text = bytes.strip_prefix("\u{feff}".as_bytes()).unwrap_or(bytes);
+    let mut i = 0usize;
+    while i < text.len() {
+        if text[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        while i < text.len() {
+            match text[i] {
+                b'\\' => i += 2,
+                b'"' => {
+                    i += 1;
+                    break;
+                }
+                _ => i += 1,
+            }
+        }
+        let raw = std::str::from_utf8(&text[start..i]).map_err(|e| e.to_string())?;
+        let decoded: String = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        visit(&decoded)?;
+    }
+    Ok(value)
+}
+
 /// CPython's UnicodeDecodeError text for the first bad sequence, or None
 /// when `s` decodes. Upstream: `utf8Error` (json_parse.zig:39).
 fn utf8_error(s: &[u8], offset: usize) -> Option<String> {
