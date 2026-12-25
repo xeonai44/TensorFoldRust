@@ -76,6 +76,7 @@ pub enum Error {
     DirectorySyncFailed,
     BadLivingWeights,
     MissingMetadata,
+    AccessDenied,
 }
 
 impl std::fmt::Display for Error {
@@ -97,6 +98,7 @@ impl std::fmt::Display for Error {
             Error::DirectorySyncFailed => f.write_str("DirectorySyncFailed"),
             Error::BadLivingWeights => f.write_str("BadLivingWeights"),
             Error::MissingMetadata => f.write_str("MissingMetadata"),
+            Error::AccessDenied => f.write_str("AccessDenied"),
         }
     }
 }

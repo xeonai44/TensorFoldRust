@@ -47,6 +47,7 @@ pub mod pocket_values;
 pub mod probe;
 pub mod router;
 pub mod shards;
+pub mod slide_registry;
 pub mod subspace;
 pub mod whole;
 pub mod widths;

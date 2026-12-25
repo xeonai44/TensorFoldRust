@@ -1,9 +1,8 @@
 //! Living-memory bank: compiles text into exact BF16 KV and F32 low-rank recurrent deltas, with gating.
 //!
 //! Port of the in-memory/routing/persistence-state core of
-//! `zig/src/living/memory/bank.zig`. The safetensors/delta-journal persistence
-//! (`store.zig`, `journal.zig`, `save.zig`, `load.zig`, `unit_store.zig`,
-//! `lesson.zig`) and the CUDA bridge are not ported here.
+//! `zig/src/living/memory/bank.zig`, plus the persistence entry points of
+//! `save.zig`, `load.zig` and `lesson.zig`.
 
 use super::compose;
 use super::gate::{self, BridgeEdge, ClusterIndex, ConflictMatch, RouteConfig, UnitView};
@@ -334,6 +333,145 @@ impl Bank {
     /// Upstream: `bank.zig:289  pub fn composeRawState`.
     pub fn compose_raw_state(&self, active_indices: &[usize]) -> Result<RawState, Error> {
         compose::compose_raw_state(self, active_indices)
+    }
+
+    /// Upstream: `bank.zig:298  pub fn filePath`.
+    pub fn file_path(&self) -> String {
+        std::path::Path::new(&self.dir)
+            .join(super::store::FILE_NAME)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// Upstream: `bank.zig:302  pub fn deltaPath`.
+    pub fn delta_path(&self) -> String {
+        std::path::Path::new(&self.dir)
+            .join(super::store::DELTA_FILE_NAME)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// Upstream: `bank.zig:274  pub fn commitLesson`.
+    pub fn commit_lesson(
+        &mut self,
+        new_parent_id: u32,
+        replace_ids: &[u32],
+        superseded_id: Option<u32>,
+    ) -> Result<u32, Error> {
+        super::lesson::commit_lesson(self, new_parent_id, replace_ids, superseded_id)
+    }
+
+    /// Upstream: `bank.zig:278  pub fn commitLessonWithSync`.
+    pub fn commit_lesson_with_sync<F>(
+        &mut self,
+        new_parent_id: u32,
+        replace_ids: &[u32],
+        superseded_id: Option<u32>,
+        sync_dir: &mut F,
+    ) -> Result<u32, Error>
+    where
+        F: FnMut(&str) -> Result<(), super::store::Error>,
+    {
+        super::lesson::commit_lesson_with_sync(
+            self,
+            new_parent_id,
+            replace_ids,
+            superseded_id,
+            sync_dir,
+        )
+    }
+
+    /// Upstream: `bank.zig:307  pub fn consolidate`.
+    pub fn consolidate(
+        &mut self,
+        prune_superseded: bool,
+        compact_policies: bool,
+    ) -> Result<ConsolidateReport, Error> {
+        super::lesson::consolidate(self, prune_superseded, compact_policies)
+    }
+
+    /// `consolidate` with the directory-sync hook and outcome report.
+    pub fn consolidate_with_sync<F>(
+        &mut self,
+        prune_superseded: bool,
+        compact_policies: bool,
+        sync_dir: &mut F,
+        outcome: &mut super::lesson::ConsolidateOutcome,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(&str) -> Result<(), super::store::Error>,
+    {
+        super::lesson::consolidate_with_sync(
+            self,
+            prune_superseded,
+            compact_policies,
+            sync_dir,
+            outcome,
+        )
+    }
+
+    /// Upstream: `bank.zig:318  pub fn save`.
+    pub fn save(&mut self) -> Result<u64, Error> {
+        super::save::save(self)
+    }
+
+    /// Upstream: `save.zig:14  pub fn saveWithSync`.
+    pub fn save_with_sync<F>(&mut self, sync_dir: &mut F) -> Result<u64, Error>
+    where
+        F: FnMut(&str) -> Result<(), super::store::Error>,
+    {
+        super::save::save_with_sync(self, sync_dir)
+    }
+
+    /// Upstream: `bank.zig:323  pub fn persistTombstone`.
+    pub fn persist_tombstone(
+        &mut self,
+        op: super::journal::DeltaOp,
+        pid_a: u32,
+        pid_b: u32,
+    ) -> Result<u64, Error> {
+        super::save::persist_tombstone(self, op, pid_a, pid_b)
+    }
+
+    /// Upstream: `bank.zig:328  pub fn forgetDurable`.
+    pub fn forget_durable(&mut self, parent_id: u32) -> Result<u32, Error> {
+        super::save::forget_durable(self, parent_id)
+    }
+
+    /// Upstream: `bank.zig:333  pub fn supersedeDurable`.
+    pub fn supersede_durable(
+        &mut self,
+        old_parent_id: u32,
+        new_parent_id: u32,
+    ) -> Result<u32, Error> {
+        super::save::supersede_durable(self, old_parent_id, new_parent_id)
+    }
+
+    /// Upstream: `bank.zig:338  pub fn clearDurable`.
+    pub fn clear_durable(&mut self) -> Result<u32, Error> {
+        super::save::clear_durable(self)
+    }
+
+    /// Upstream: `bank.zig:343  pub fn saveFull`.
+    pub fn save_full(&mut self) -> Result<u64, Error> {
+        super::save::save_full(self)
+    }
+
+    /// Upstream: `save.zig:282  pub fn saveFullWithSync`.
+    pub fn save_full_with_sync<F>(
+        &mut self,
+        sync_dir: &mut F,
+        published: &mut bool,
+    ) -> Result<u64, Error>
+    where
+        F: FnMut(&str) -> Result<(), super::store::Error>,
+    {
+        super::save::save_full_with_sync(self, sync_dir, published)
+    }
+
+    /// Upstream: `bank.zig:348  pub fn loadIfPresent`.
+    pub fn load_if_present(&mut self) -> Result<bool, Error> {
+        super::load::load_if_present(self)
     }
 }
 
