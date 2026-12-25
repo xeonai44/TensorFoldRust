@@ -318,7 +318,7 @@ impl Backend for Fake {
     /// One prompt chunk a call (`prefill_chunks`), as upstream's
     /// `prefillStep` (fake.zig:304): `Some(true)` while rows remain,
     /// `Some(false)` when the pass is done.
-    fn prefill_step(&mut self, s: *mut Stream<'_>, _max_rows: u32) -> Result<Option<bool>, Error> {
+    fn prefill_step(&mut self, s: *mut Stream<'_>, max_rows: u32) -> Result<Option<bool>, Error> {
         if !self.stepped_prefill {
             return Ok(None);
         }
@@ -343,7 +343,17 @@ impl Backend for Fake {
             }
             lane.filled
         };
-        let chunks = if self.prefill_chunks == 0 { 1 } else { self.prefill_chunks };
+        // The pass's chunk count: the configured one, more when the caller caps
+        // each chunk's rows (fake.zig:334  fn chunksFor).
+        let configured = self.prefill_chunks.max(1);
+        let chunks = if max_rows == 0 {
+            configured
+        } else {
+            configured.max(
+                ((stream.prompt_len as u64 + u64::from(max_rows) - 1) / u64::from(max_rows))
+                    .max(1) as usize,
+            )
+        };
         self.prefill_count += 1;
         if let Some(hook) = &mut self.prefill_hook {
             hook(filled);
@@ -358,10 +368,9 @@ impl Backend for Fake {
         let done = {
             let lane = self.lanes.entry(s as usize).or_default();
             lane.filled += 1;
-            stream.fill_at.store(
-                (stream.prompt_len as u64 * lane.filled as u64 / chunks as u64) as u32,
-                Ordering::Relaxed,
-            );
+            let at = (stream.prompt_len as u64 * lane.filled as u64 / chunks as u64)
+                .min(stream.prompt_len as u64);
+            stream.fill_at.store(at as u32, Ordering::Relaxed);
             lane.filled >= chunks
         };
         if !done {

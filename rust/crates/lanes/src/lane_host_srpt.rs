@@ -252,6 +252,40 @@ pub fn reply_tokens<'a>(
     &buf[..n]
 }
 
+/// `reply_tokens` over the core's live stream pointers.
+///
+/// Upstream: `lane_host_srpt.zig:100  pub fn replyTokens` over `h.core.live.items`.
+///
+/// # Safety
+///
+/// Every pointer in `live` is a live boxed stream under the crate's invariants
+/// (lib.rs), and the caller holds the core lock.
+pub unsafe fn reply_tokens_ptrs<'a>(
+    srpt: &Srpt,
+    live: &[*mut Stream<'_>],
+    buf: &'a mut [i64],
+) -> &'a [i64] {
+    let mut n = 0usize;
+    for &s in live {
+        if n == buf.len() {
+            break;
+        }
+        // SAFETY: the caller owns the core and each pointer is live.
+        let stream = unsafe { &*s };
+        if stream.finished || stream.paused {
+            continue;
+        }
+        buf[n] = srpt.estimate(
+            stream.budget_left(),
+            stream.answer_max,
+            stream.answer_from,
+            stream.emitted().len(),
+        );
+        n += 1;
+    }
+    &buf[..n]
+}
+
 /// The tokens every live stream has emitted: a round's committed tokens are
 /// the difference across it.
 ///

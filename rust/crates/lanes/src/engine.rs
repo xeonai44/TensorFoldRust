@@ -216,6 +216,81 @@ impl<'a> Engine<'a> {
                 Err(e) => return Err(e),
             }
         }
+        // Safety: the stream pointer, under the crate invariants.
+        unsafe { self.open_after_prefill(s) }
+    }
+
+    /// One chunk of a stream's prompt pass (`first`: its opening); false while
+    /// rows remain, true once the stream is opened and joins the next round.
+    /// Upstream: `fillStream` / `fillStreamCommitted` (open.zig:159-175).
+    ///
+    /// # Safety
+    ///
+    /// As [`Engine::add_stream`].
+    pub unsafe fn fill_stream(
+        &mut self,
+        s: *mut Stream<'a>,
+        first: bool,
+        max_rows: u32,
+    ) -> Result<bool, Error> {
+        // Safety: the stream pointer, under the crate invariants.
+        unsafe { self.fill_stream_committed(s, first, max_rows) }
+    }
+
+    /// [`Engine::fill_stream`] with `max_rows` (0: the engine's own cut).
+    ///
+    /// # Safety
+    ///
+    /// As [`Engine::add_stream`].
+    pub unsafe fn fill_stream_committed(
+        &mut self,
+        s: *mut Stream<'a>,
+        first: bool,
+        max_rows: u32,
+    ) -> Result<bool, Error> {
+        self.reset_arena();
+        if first {
+            // Safety: the stream pointer, under the crate invariants.
+            let id = unsafe { (*s).id };
+            crate::trail::event(
+                self,
+                &[f("ev", Value::Str("add")), f("stream", Value::Str(id))],
+            )?;
+        }
+        match self.backend.prefill_step(s, max_rows) {
+            Ok(Some(true)) => return Ok(false),
+            Ok(Some(false)) => {}
+            Ok(None) => match self.backend.prefill(s) {
+                Ok(()) => {}
+                Err(Error::Cancelled) => {
+                    // The host finishes a cancelled stream without the core.
+                    self.backend.release(s);
+                    return Err(Error::Cancelled);
+                }
+                Err(e) => return Err(e),
+            },
+            Err(Error::Cancelled) => {
+                // The host finishes a cancelled stream without the core.
+                self.backend.release(s);
+                return Err(Error::Cancelled);
+            }
+            Err(e) => return Err(e),
+        }
+        // Safety: the stream pointer, under the crate invariants.
+        unsafe { self.open_after_prefill(s)? };
+        Ok(true)
+    }
+
+    /// After the prompt pass: the first token drawn and committed, the first
+    /// drafts asked; the stream joins the rounds. Upstream: `open.openedCommitted`
+    /// (open.zig:84).
+    ///
+    /// # Safety
+    ///
+    /// As [`Engine::add_stream`].
+    unsafe fn open_after_prefill(&mut self, s: *mut Stream<'a>) -> Result<(), Error> {
+        // Safety: the stream pointer, under the crate invariants.
+        let stream = unsafe { &mut *s };
         if stream.is_cancelled() {
             // Cancelled in its last chunk: no first token.
             self.backend.release(s);

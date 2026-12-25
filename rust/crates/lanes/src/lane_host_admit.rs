@@ -358,10 +358,7 @@ pub(crate) fn take_job(h: &Arc<LaneHost>) -> Taken {
         let job = shared.queued.remove(at);
         {
             let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
-            j.wait_reason = Wait::EngineBusy;
-            if j.admitted_ns.is_none() {
-                j.admitted_ns = Some(crate::rows_io::now_ns());
-            }
+            j.note_admission(crate::rows_io::now_ns());
             j.seq = shared.admissions;
         }
         shared.admissions += 1;

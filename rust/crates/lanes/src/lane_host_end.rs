@@ -77,6 +77,25 @@ pub fn take_cancels(h: &Arc<LaneHost>) {
     }
 }
 
+/// A job cancelled in its prompt pass after the engine released its lane
+/// (`Error::Cancelled` from `fill_stream_committed`): finish it without a
+/// second backend release (upstream `lane_host.zig:524  pub fn cancel`).
+pub(crate) fn cancel_released(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
+    crate::lane_host_fill::unfill(h, job);
+    {
+        let mut shared = h.lock();
+        if let Some(at) = shared.admitted.iter().position(|j| Arc::ptr_eq(j, job)) {
+            shared.admitted.remove(at);
+        }
+    }
+    let (reason, message) = match h.halt_reason() {
+        Some(reason) => (Reason::Failed, reason),
+        None => (Reason::Cancelled, String::new()),
+    };
+    finish_job(h, job, reason, &message, false);
+    true
+}
+
 /// A job cancelled in its prompt pass, its lane already released (by a halt:
 /// failed with its reason).
 ///

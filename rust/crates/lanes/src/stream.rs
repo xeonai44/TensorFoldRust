@@ -342,6 +342,9 @@ pub struct Stream<'a> {
     /// Prompt rows the backend has filled, for progress reports
     /// (stream.zig's `fill_at`).
     pub fill_at: std::sync::atomic::AtomicU32,
+    /// The lane host bills this prompt step's time to decoders: end it on the
+    /// device (stream.zig:225  settle_step).
+    pub settle_step: bool,
     pub depth: Option<State>,
     pub mode: Option<Mode>,
     pub next: Option<Held>,
@@ -436,6 +439,7 @@ impl<'a> Stream<'a> {
             problem: "",
             proposal_depth: None,
             fill_at: std::sync::atomic::AtomicU32::new(0),
+            settle_step: false,
         };
         // under a grammar a forced close ends at the think end: the grammar
         // takes the reply from the next token (stream.zig:306)

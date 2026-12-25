@@ -51,11 +51,7 @@ fn facts(h: &LaneHost, job: &Arc<Mutex<Job>>) -> Facts {
     } else {
         Vec::new()
     };
-    let key = if j.key.is_empty() {
-        r.cache_key().to_vec()
-    } else {
-        j.key.clone()
-    };
+    let key = j.cache_key().to_vec();
     Facts {
         salt: r.cache_salt(),
         key,
