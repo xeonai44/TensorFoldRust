@@ -806,11 +806,21 @@ fn stamp_reply(reply: &mut crate::chat::Reply, s: &Stamp) {
 /// Compaction's whole reply (compact.zig:78 run): the compact-aware
 /// prepare, the generation, the stamp.
 pub fn run(state: &AppState, raw: &Value, at: CompactAt) -> crate::chat::Reply {
+    run_cancel(state, raw, at, None)
+}
+
+/// `run` with a cancel registry entry for the generation.
+pub(crate) fn run_cancel(
+    state: &AppState,
+    raw: &Value,
+    at: CompactAt,
+    cancel: Option<std::sync::Arc<crate::cancel_ids::Entry>>,
+) -> crate::chat::Reply {
     let (prepared, stamp) = match prepare_compact(state, raw, at) {
         Ok(ready) => ready,
         Err(r) => return crate::chat::failed_reply(r),
     };
-    let mut reply = chat::generate_prepared(state, prepared);
+    let mut reply = chat::generate_prepared_cancel(state, prepared, cancel);
     stamp_reply(&mut reply, &stamp);
     reply
 }

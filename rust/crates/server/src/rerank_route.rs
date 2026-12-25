@@ -168,6 +168,29 @@ pub fn reply(state: &AppState, body: &Value, truncate: bool) -> Result<Value, Re
     build(state, text, &ask, &scored, tokens)
 }
 
+/// Check a request's shape and every rendered prompt before any engine work
+/// (`rerank.zig:64`'s `validate` half).
+pub(crate) fn validate(
+    state: &AppState,
+    body: &Value,
+    truncate: bool,
+) -> Result<Ask, Refused> {
+    let info = state.engine_info.clone().unwrap_or_default();
+    if info.rerank.is_none()
+        || state.engine.is_none()
+        || state.text.is_none()
+    {
+        return Err(Refused::request("this model is not a reranker"));
+    }
+    let text = state.text.as_ref().expect("checked above");
+    let mut ask = rerank::parse(body)?;
+    ask.truncate = truncate;
+    for (i, doc) in ask.documents.iter().enumerate() {
+        ready(state, text, &ask, doc, i)?;
+    }
+    Ok(ask)
+}
+
 fn common_tokens(x: &[u32], y: &[u32]) -> usize {
     let mut n = 0usize;
     while n < x.len().min(y.len()) && x[n] == y[n] {

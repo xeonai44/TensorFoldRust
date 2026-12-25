@@ -45,12 +45,14 @@ pub mod speech_redraw;
 pub mod speech_cli;
 pub mod rerank;
 pub mod rerank_route;
+pub mod score_routes;
 pub mod status_routes;
 pub mod speech;
 pub mod speech_sampling;
 pub mod speech_stream;
 pub mod speech_route;
 pub mod responses_background;
+pub mod cancel_ids;
 pub mod images;
 pub mod images_generations;
 pub mod images_route;
@@ -273,6 +275,10 @@ pub struct Config {
     pub redraw: speech_redraw::Policy,
     /// The video job store's limits (upstream `video_jobs.setLimits`).
     pub video_jobs_limits: video_jobs_types::Limits,
+    /// With --vision, inline PDF document parts too (upstream `vision_pdf`).
+    pub vision_pdf: bool,
+    /// With --vision, public HTTPS image URLs too (upstream `vision_urls`).
+    pub vision_urls: bool,
 }
 
 impl Config {
@@ -314,6 +320,8 @@ impl Config {
             silence_guard: false,
             redraw: speech_redraw::Policy::default(),
             video_jobs_limits: video_jobs_types::Limits::default(),
+            vision_pdf: false,
+            vision_urls: false,
         }
     }
 }
@@ -329,12 +337,18 @@ pub async fn serve(
     if let Some(on_listen) = on_listen {
         on_listen(listener.local_addr()?.port());
     }
-    let app = routes::router(state);
-    axum::serve(listener, app)
+    #[cfg(target_os = "macos")]
+    state.ensure_inflight();
+    let app = routes::router(state.clone());
+    let result = axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
-        .await
+        .await;
+    // background jobs stop and end before the server state goes (upstream
+    // server.zig:219 srv.background_jobs.shutdown)
+    state.background_jobs.shutdown();
+    result
 }
 pub mod cached_tokens;
 pub mod gguf_refusal;

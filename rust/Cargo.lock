@@ -2217,6 +2217,7 @@ dependencies = [
  "sha2",
  "tensorfold-core",
  "tensorfold-engine",
+ "tensorfold-lanes",
  "tensorfold-living",
  "tensorfold-uocr",
  "tokenizers",

@@ -326,6 +326,9 @@ mod route {
             .and_then(Value::as_str)
             .unwrap_or("deleted on request")
             .to_string();
+        if let Err((code, why)) = crate::slide::keep_originals(&state) {
+            return slide::refuse(code, &why);
+        }
         slide::sse_response(state, move |state, out: &mut Out| {
             let guard = match crate::slide_forget::admit(&state) {
                 Ok(g) => g,

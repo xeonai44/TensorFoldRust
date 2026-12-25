@@ -11,7 +11,7 @@
 use crate::errors::Refused;
 use crate::state::AppState;
 use axum::extract::{OriginalUri, Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{KeepAlive, Sse};
 use axum::response::sse::Event as SseEvent;
 use axum::response::IntoResponse;
@@ -29,7 +29,7 @@ struct TypedEvent {
 /// The route's own refusal: the message, the type, the param and the code
 /// (responses.zig:143's `refuse`) — translate failures carry no param, the
 /// store's 404s name `response_id`.
-fn refuse(message: &str, status: u16, param: Option<&str>) -> axum::response::Response {
+pub(crate) fn refuse(message: &str, status: u16, param: Option<&str>) -> axum::response::Response {
     let body = json!({
         "error": {
             "message": message,
@@ -53,6 +53,7 @@ struct Entry {
     parent: Option<String>,
     messages: Vec<Value>,
     size: usize,
+    owner: Option<[u8; 32]>,
 }
 
 #[derive(Default)]
@@ -71,8 +72,10 @@ pub struct Store {
 }
 
 impl Store {
-    fn find(s: &StoreInner, id: &str) -> Option<usize> {
-        s.entries.iter().position(|e| e.id == id)
+    fn find_owned(s: &StoreInner, id: &str, owner: Option<[u8; 32]>) -> Option<usize> {
+        s.entries
+            .iter()
+            .position(|e| e.id == id && e.owner == owner)
     }
 
     /// Keeps a finished response with the messages it added; the oldest go
@@ -80,6 +83,11 @@ impl Store {
     /// the response's own output items translate back into chat messages
     /// (a failed translation stores nothing, the caller's `catch {}`).
     pub fn put(&self, response: &Value, added: &[Value]) {
+        self.put_owned(response, added, None);
+    }
+
+    /// `put` under the creating key identity (upstream `put(..., owner)`).
+    pub fn put_owned(&self, response: &Value, added: &[Value], owner: Option<[u8; 32]>) {
         let id = response
             .get("id")
             .and_then(Value::as_str)
@@ -109,9 +117,10 @@ impl Store {
             parent,
             messages,
             size,
+            owner,
         };
         let mut s = self.inner.lock().unwrap();
-        if let Some(i) = Self::find(&s, &entry.id) {
+        if let Some(i) = Self::find_owned(&s, &entry.id, owner) {
             let old = s.entries.remove(i);
             s.bytes -= old.size;
         }
@@ -127,15 +136,25 @@ impl Store {
 
     /// The stored response, a fresh copy. Upstream: `get`
     /// (responses.zig:87).
-    fn get(&self, id: &str) -> Option<Value> {
+    pub fn get(&self, id: &str) -> Option<Value> {
+        self.get_owned(id, None)
+    }
+
+    /// `get` under the creating key identity.
+    pub fn get_owned(&self, id: &str, owner: Option<[u8; 32]>) -> Option<Value> {
         let s = self.inner.lock().unwrap();
-        Self::find(&s, id).map(|i| s.entries[i].response.clone())
+        Self::find_owned(&s, id, owner).map(|i| s.entries[i].response.clone())
     }
 
     /// Removes a stored response. Upstream: `delete` (responses.zig:93).
-    fn delete(&self, id: &str) -> bool {
+    pub fn delete(&self, id: &str) -> bool {
+        self.delete_owned(id, None)
+    }
+
+    /// `delete` under the creating key identity.
+    pub fn delete_owned(&self, id: &str, owner: Option<[u8; 32]>) -> bool {
         let mut s = self.inner.lock().unwrap();
-        match Self::find(&s, id) {
+        match Self::find_owned(&s, id, owner) {
             Some(i) => {
                 let old = s.entries.remove(i);
                 s.bytes -= old.size;
@@ -149,7 +168,17 @@ impl Store {
     /// stays newest in the store). Upstream: `History.conversation`
     /// (responses.zig:114) — each found entry moves to the back, a missing
     /// parent the exact refusal.
+    #[cfg(test)]
     pub(crate) fn conversation(&self, rid: &Value) -> Result<Vec<Value>, Refused> {
+        self.conversation_owned(rid, None)
+    }
+
+    /// `conversation` under the creating key identity.
+    pub(crate) fn conversation_owned(
+        &self,
+        rid: &Value,
+        owner: Option<[u8; 32]>,
+    ) -> Result<Vec<Value>, Refused> {
         let Some(at) = rid.as_str() else {
             return Err(Refused::request("previous_response_id must be a string"));
         };
@@ -157,7 +186,7 @@ impl Store {
         let mut chain: Vec<Vec<Value>> = Vec::new();
         let mut at = Some(at.to_string());
         while let Some(id) = at.clone() {
-            let Some(i) = Self::find(&s, &id) else {
+            let Some(i) = Self::find_owned(&s, &id, owner) else {
                 return Err(Refused::request(format!(
                     "previous response {} is not stored here (store: false, deleted, or evicted): send the conversation's items instead",
                     crate::pyrepr::repr(&json!(id)),
@@ -177,23 +206,44 @@ impl Store {
     }
 }
 
-/// GET /v1/responses/:id — the stored response, or the 404 naming it
-/// (responses.zig:156's `get`).
+/// GET /v1/responses/:id — a running background response, else the stored
+/// one, or the 404 naming it (responses.zig:156's `get`).
 pub async fn get_one(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
     Path(id): Path<String>,
 ) -> axum::response::Response {
-    match state.responses.get(&id) {
-        Some(v) => (StatusCode::OK, crate::json_write::PythonJson(v)).into_response(),
-        None => refuse(
-            &format!(
-                "no stored response has id {}",
-                crate::pyrepr::repr(&json!(id)),
-            ),
-            404,
-            Some("response_id"),
-        ),
+    let owner = state.auth.key_digest(&headers);
+    let found = state
+        .background_jobs
+        .poll(&id, owner)
+        .or_else(|| state.responses.get_owned(&id, owner));
+    let Some(v) = found else {
+        return refuse(&not_stored(&id), 404, Some("response_id"));
+    };
+    let path = uri
+        .path_and_query()
+        .map(|p| p.as_str().to_string())
+        .unwrap_or_else(|| uri.path().to_string());
+    if crate::json::truthy_field(&v, "background")
+        && crate::responses_background::stream_asked(&path)
+    {
+        return refuse(
+            "streaming a background response is not supported: GET it without stream=true and poll its status",
+            400,
+            Some("stream"),
+        );
     }
+    (StatusCode::OK, crate::json_write::PythonJson(v)).into_response()
+}
+
+/// The 404 wording for a response id (upstream `responses.zig:151 notStored`).
+pub(crate) fn not_stored(id: &str) -> String {
+    format!(
+        "no stored response has id {}",
+        crate::pyrepr::repr(&json!(id))
+    )
 }
 
 /// DELETE on the collection — the empty id named (responses.zig:160's
@@ -206,24 +256,21 @@ pub async fn delete_collection() -> axum::response::Response {
     )
 }
 
-/// DELETE /v1/responses/:id — the stored response removed
-/// (responses.zig:160's `delete`).
+/// DELETE /v1/responses/:id — the stored response removed; a running
+/// background one is stopped and its end is not kept (responses.zig:160's
+/// `delete`).
 pub async fn delete_one(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> axum::response::Response {
-    if state.responses.delete(&id) {
+    let owner = state.auth.key_digest(&headers);
+    let running = !id.is_empty() && state.background_jobs.forget(&id, owner);
+    if state.responses.delete_owned(&id, owner) || running {
         let body = json!({"id": id, "object": "response", "deleted": true});
         return (StatusCode::OK, crate::json_write::PythonJson(body)).into_response();
     }
-    refuse(
-        &format!(
-            "no stored response has id {}",
-            crate::pyrepr::repr(&json!(id)),
-        ),
-        404,
-        Some("response_id"),
-    )
+    refuse(&not_stored(&id), 404, Some("response_id"))
 }
 
 /// Upstream's unknown-path refusal (routes.zig:82's `unknown`): the GET
@@ -249,9 +296,120 @@ pub async fn id_post(
     unknown_path(&uri)
 }
 
+/// The response object a turn starts from: in progress, with no output yet
+/// and the request's echoed fields (upstream `responses.zig:178`'s base and
+/// `newBase`).
+pub(crate) fn new_base(
+    state: &AppState,
+    body: &Value,
+    request: &crate::responses_translate::Request,
+) -> Map<String, Value> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut base = Map::new();
+    base.insert("id".into(), json!(crate::ids::make("resp_", 32)));
+    base.insert("object".into(), json!("response"));
+    base.insert("created_at".into(), json!(now));
+    base.insert("status".into(), json!("in_progress"));
+    base.insert("error".into(), Value::Null);
+    base.insert("incomplete_details".into(), Value::Null);
+    base.insert("model".into(), json!(crate::chat::reply_model(state, body)));
+    base.insert("output".into(), json!([]));
+    base.insert("usage".into(), Value::Null);
+    for (k, v) in &request.echo {
+        base.insert(k.clone(), v.clone());
+    }
+    base
+}
+
+/// The chat machinery's policy and offered tools for a translated request.
+pub(crate) fn request_tools(
+    request: &crate::responses_translate::Request,
+) -> Result<(Vec<Value>, crate::tool_stream::Policy), Refused> {
+    let policy = crate::tool_stream::Policy::new(
+        request
+            .chat
+            .get("parallel_tool_calls")
+            .and_then(Value::as_bool)
+            == Some(false),
+    );
+    let raw = crate::tool_specs::active(
+        request.chat.get("tools"),
+        request.chat.get("tool_choice"),
+    );
+    match raw {
+        Ok(tools) => Ok((tools, policy)),
+        Err(m) => Err(Refused::request(m)),
+    }
+}
+
+/// One translated Responses request run whole (the unstreamed turn the POST
+/// and a background job share): the chat completion, its calls attached,
+/// the response machine's whole completion, then the next turn's warm pass.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_turn_whole(
+    state: &AppState,
+    request: &crate::responses_translate::Request,
+    base: Map<String, Value>,
+    tools: Vec<Value>,
+    policy: &crate::tool_stream::Policy,
+    cancel: Option<Arc<crate::cancel_ids::Entry>>,
+    owner: Option<[u8; 32]>,
+) -> Result<Value, Refused> {
+    let now = base
+        .get("created_at")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        });
+    let mut reply =
+        crate::chat::generate_with_cancel(state, &request.chat, cancel)?;
+    let calls = crate::chat::attach_calls(&mut reply, &tools, policy);
+    let id = crate::ids::make("chatcmpl-", 32);
+    let model = crate::chat::reply_model(state, &request.chat);
+    let whole = crate::chat::whole_body(&id, &model, now, &reply, calls.as_deref());
+    let mut machine = Reply {
+        sender: None,
+        store: state.responses.clone(),
+        keep: request.store,
+        added: request.added.clone(),
+        base,
+        items: Vec::new(),
+        current: None,
+        calls: Vec::new(),
+        seq: 0,
+        final_: None,
+        owner,
+    };
+    let final_response = machine
+        .completion(&whole)
+        .map_err(|_| Refused::server("the response could not be assembled"))?;
+    let conversation = request
+        .chat
+        .get("messages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    crate::warm::reply(
+        state,
+        &conversation,
+        &tools,
+        &crate::warm::message_of(&reply, calls.as_ref()),
+        reply.thinking,
+        reply.effort.as_deref(),
+    );
+    Ok(final_response)
+}
+
 /// POST /v1/responses. Upstream: `post` (responses.zig:170).
 pub async fn post(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
     if state.engine.is_none() || state.text.is_none() {
@@ -265,6 +423,7 @@ pub async fn post(
         )
             .into_response();
     }
+    let owner = state.auth.key_digest(&headers);
     // The raw body read (responses.zig:174-178): an empty body is `{}`, a
     // malformed one the exact refusal
     let parsed: Value = if body.is_empty() {
@@ -275,54 +434,42 @@ pub async fn post(
             Err(_) => return refuse("the request body is not JSON", 400, None),
         }
     };
+    // a parent still running as a background response cannot be read yet
+    // (upstream responses.zig:177)
+    if let Some(parent) = parsed.get("previous_response_id").and_then(Value::as_str) {
+        if state.background_jobs.running(parent, owner) {
+            return refuse(
+                "previous_response_id names a background response still in progress: poll it until it ends",
+                400,
+                Some("previous_response_id"),
+            );
+        }
+    }
     // The translation first: its refusals carry this route's own error
     // shape (responses.zig:176's refuse with no param)
-    let request = match crate::responses_translate::translate(&parsed, &state.responses) {
-        Ok(r) => r,
-        Err(refused) => return refuse(&refused.message, refused.status(), None),
-    };
-    // The base every event and the final carry (responses.zig:179-188):
-    // the id, the object, the times, the model, the empty output and usage,
-    // then the echo fields
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let mut base = Map::new();
-    base.insert("id".into(), json!(crate::ids::make("resp_", 32)));
-    base.insert("object".into(), json!("response"));
-    base.insert("created_at".into(), json!(now));
-    base.insert("status".into(), json!("in_progress"));
-    base.insert("error".into(), Value::Null);
-    base.insert("incomplete_details".into(), Value::Null);
-    base.insert("model".into(), json!(crate::chat::reply_model(&state, &parsed)));
-    base.insert("output".into(), json!([]));
-    base.insert("usage".into(), Value::Null);
-    for (k, v) in &request.echo {
-        base.insert(k.clone(), v.clone());
+    let request =
+        match crate::responses_translate::translate_owned(&parsed, &state.responses, owner) {
+            Ok(r) => r,
+            Err(refused) => return refuse(&refused.message, refused.status(), None),
+        };
+    if request.background {
+        return crate::responses_background::create(&state, &parsed, request, owner);
     }
-    // The chat machinery's own reads: the tools the template offers, the
-    // one-call policy (openai.zig's plan) — its refusal carries the chat
-    // error shape, the plan's own
-    let policy = crate::tool_stream::Policy::new(
-        request
-            .chat
-            .get("parallel_tool_calls")
-            .and_then(Value::as_bool)
-            == Some(false),
-    );
-    let tools = match crate::tool_specs::active(request.chat.get("tools"), request.chat.get("tool_choice")) {
-        Ok(tools) => tools,
-        Err(m) => {
+    let base = new_base(&state, &parsed, &request);
+    let (tools, policy) = match request_tools(&request) {
+        Ok(t) => t,
+        Err(refused) => {
             return (
                 StatusCode::BAD_REQUEST,
-                crate::json_write::PythonJson(crate::errors::wrap_error(json!({"message": m}))),
+                crate::json_write::PythonJson(crate::errors::wrap_error(json!({
+                    "message": refused.message
+                }))),
             )
                 .into_response()
         }
     };
     if request.stream {
-        return match stream_response(state.clone(), &request, base, tools, policy) {
+        return match stream_response(state.clone(), &request, base, tools, policy, owner) {
             Ok(response) => response,
             Err(refused) => (
                 StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST),
@@ -336,8 +483,10 @@ pub async fn post(
     // The whole path (openai.zig:355's whole through the Wire): the chat
     // completion runs, its whole body feeds `completion`, the final
     // response goes out whole
-    let mut reply = match tokio::task::block_in_place(|| crate::chat::generate_with(&state, &request.chat)) {
-        Ok(reply) => reply,
+    let final_response = match tokio::task::block_in_place(|| {
+        run_turn_whole(&state, &request, base, tools, &policy, None, owner)
+    }) {
+        Ok(v) => v,
         Err(refused) => {
             return (
                 StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST),
@@ -345,45 +494,9 @@ pub async fn post(
                     &refused, "messages",
                 ))),
             )
-                .into_response()
+                .into_response();
         }
     };
-    let calls = crate::chat::attach_calls(&mut reply, &tools, &policy);
-    let id = crate::ids::make("chatcmpl-", 32);
-    let model = crate::chat::reply_model(&state, &request.chat);
-    let whole = crate::chat::whole_body(&id, &model, now, &reply, calls.as_deref());
-    let mut machine = Reply {
-        sender: None,
-        store: state.responses.clone(),
-        keep: request.store,
-        added: request.added.clone(),
-        base,
-        items: Vec::new(),
-        current: None,
-        calls: Vec::new(),
-        seq: 0,
-        final_: None,
-    };
-    let final_response = match machine.completion(&whole) {
-        Ok(v) => v,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-    // The next turn's prompt prefilled in the background (openai.zig:363's
-    // warmNext), from the reply as its client got it
-    let conversation = request
-        .chat
-        .get("messages")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    crate::warm::reply(
-        &state,
-        &conversation,
-        &tools,
-        &crate::warm::message_of(&reply, calls.as_ref()),
-        reply.thinking,
-        reply.effort.as_deref(),
-    );
     (StatusCode::OK, crate::json_write::PythonJson(final_response)).into_response()
 }
 
@@ -395,6 +508,7 @@ fn stream_response(
     base: Map<String, Value>,
     tools: Vec<Value>,
     policy: crate::tool_stream::Policy,
+    owner: Option<[u8; 32]>,
 ) -> Result<axum::response::Response, Refused> {
     let start = match tokio::task::block_in_place(|| crate::chat::submit_streaming(&state, &request.chat))
     {
@@ -453,6 +567,7 @@ fn stream_response(
             calls: Vec::new(),
             seq: 0,
             final_: None,
+            owner,
         };
         if machine.start().is_err() {
             return;
@@ -495,6 +610,7 @@ fn context_refused_sse(base: Map<String, Value>, refused: &Refused) -> axum::res
             calls: Vec::new(),
             seq: 0,
             final_: None,
+            owner: None,
         };
         let _ = machine.start();
         let _ = machine.fail(&error);
@@ -539,6 +655,7 @@ struct Reply {
     calls: Vec<(i64, usize)>,
     seq: u64,
     final_: Option<Value>,
+    owner: Option<[u8; 32]>,
 }
 
 /// A nonempty string's text. Upstream: `textOf` (responses.zig:364).
@@ -904,7 +1021,7 @@ impl Reply {
         let out = Value::Object(final_response);
         self.final_ = Some(out.clone());
         if self.keep {
-            self.store.put(&out, &self.added);
+            self.store.put_owned(&out, &self.added, self.owner);
         }
         let kind = if incomplete {
             "response.incomplete"
@@ -1133,6 +1250,7 @@ mod tests {
                 calls: Vec::new(),
                 seq: 0,
                 final_: None,
+                owner: None,
             },
             rx,
         )
@@ -1410,6 +1528,7 @@ mod tests {
             calls: Vec::new(),
             seq: 0,
             final_: None,
+            owner: None,
         };
         let final_response = m
             .completion(&json!({"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]}))

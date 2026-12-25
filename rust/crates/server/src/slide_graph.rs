@@ -199,6 +199,8 @@ pub(crate) struct Inner {
     pub(crate) cuts: Vec<u32>,
     pub(crate) traced: u32,
     pub(crate) saved: Save,
+    /// The served folder as last scanned (upstream `slide_graph.zig:86 model`).
+    pub(crate) model: Option<crate::slide_model::Model>,
     pub(crate) talks: Talks,
     pub(crate) drift_base: Option<Value>,
     pub(crate) usage_invalid: bool,
@@ -220,6 +222,7 @@ impl Graph {
                 cuts: Vec::new(),
                 traced: 0,
                 saved: Save::default(),
+                model: None,
                 talks: Talks::default(),
                 drift_base: None,
                 usage_invalid: false,
@@ -542,9 +545,13 @@ impl Graph {
         out
     }
 
-    /// A save of the pocket into `dir`'s shards begins (upstream
-    /// slide_graph.zig:340 saving — the folder scan waits for slide_model).
-    pub fn saving(&self, _dir: Option<&str>) {
+    /// A save of the pocket into `dir`'s shards begins; the shards as they
+    /// are now are what it is measured against (upstream
+    /// `slide_graph.zig:340 saving`).
+    pub fn saving(&self, dir: Option<&str>) {
+        if let Some(d) = dir {
+            self.scanned(d);
+        }
         let mut inner = self.mutex.lock().unwrap();
         inner.saved = Save {
             state: SaveState::Saving,
@@ -553,23 +560,58 @@ impl Graph {
         };
     }
 
-    /// The save ended after `seconds` (`failed`: why it did not)
-    /// (upstream slide_graph.zig:348 saveEnded).
-    pub fn save_ended(&self, _dir: Option<&str>, seconds: f64, failed: Option<&str>) {
-        let mut inner = self.mutex.lock().unwrap();
-        let at = inner.saved.at;
-        inner.saved = Save {
+    /// The save ended after `seconds` (`failed`: why it did not); the shards
+    /// are scanned again and the ones it changed are kept (upstream
+    /// `slide_graph.zig:348 saveEnded`).
+    pub fn save_ended(&self, dir: Option<&str>, seconds: f64, failed: Option<&str>) {
+        let mut s = Save {
             state: if failed.is_none() {
                 SaveState::Saved
             } else {
                 SaveState::Failed
             },
-            at,
             seconds,
-            bytes: 0,
-            files: Vec::new(),
             message: failed.unwrap_or("").to_string(),
+            ..Save::default()
         };
+        {
+            let inner = self.mutex.lock().unwrap();
+            s.at = inner.saved.at;
+        }
+        if let Some(d) = dir {
+            self.rescan(d, Some(s));
+            return;
+        }
+        let mut inner = self.mutex.lock().unwrap();
+        inner.saved = s;
+    }
+
+    /// The folder scanned once, when it has not been (upstream `scanned`).
+    pub fn scanned(&self, dir: &str) {
+        let have = self.mutex.lock().unwrap().model.is_some();
+        if !have {
+            self.rescan(dir, None);
+        }
+    }
+
+    /// The folder scanned outside the lock, then swapped in; with a save's
+    /// end, what it changed against the last scan (upstream `rescan`).
+    fn rescan(&self, dir: &str, ended: Option<Save>) {
+        let fresh = match crate::slide_model::scan(std::path::Path::new(dir)) {
+            Ok(m) => m,
+            Err(_) => return,
+        };
+        let mut inner = self.mutex.lock().unwrap();
+        let mut s = ended.clone().unwrap_or_else(|| inner.saved.clone());
+        if ended.is_some() {
+            if let Some(old) = &inner.model {
+                let w = crate::slide_model::written(&old.shards, &fresh.shards);
+                s.files = w.files;
+                s.bytes = w.bytes;
+            }
+        }
+        inner.model = Some(fresh);
+        inner.saved = s;
     }
 
     /// Forget every fact and remove the file; the weights keep what
@@ -588,6 +630,15 @@ impl Graph {
     /// {"next", "facts": [...], ...}: each fact's links join facts sharing
     /// a key word (upstream slide_graph.zig:404 render).
     pub fn render(&self) -> String {
+        self.render_at(None)
+    }
+
+    /// `render` with the served folder's model view scanned first
+    /// (upstream `render(g, a, dir)`).
+    pub fn render_at(&self, dir: Option<&str>) -> String {
+        if let Some(d) = dir {
+            self.scanned(d);
+        }
         let inner = self.mutex.lock().unwrap();
         self.document(&inner, true)
     }
@@ -595,6 +646,14 @@ impl Graph {
     /// One immutable view for an audit: graph JSON and copied facts under
     /// the same lock (upstream slide_graph.zig:412 auditView).
     pub fn audit_view(&self) -> (String, Vec<Fact>) {
+        self.audit_view_at(None)
+    }
+
+    /// `audit_view` with the served folder's model view scanned first.
+    pub fn audit_view_at(&self, dir: Option<&str>) -> (String, Vec<Fact>) {
+        if let Some(d) = dir {
+            self.scanned(d);
+        }
         let inner = self.mutex.lock().unwrap();
         (self.document(&inner, true), inner.facts.clone())
     }
@@ -677,22 +736,19 @@ impl Graph {
         if !inner.talks.list.is_empty() {
             root.insert("talks".into(), inner.talks.value());
         }
-        if live && inner.saved.state != SaveState::None {
-            let mut save = serde_json::Map::new();
-            save.insert("state".into(), json!(inner.saved.state.as_str()));
-            save.insert("at".into(), json!(inner.saved.at));
-            if inner.saved.state != SaveState::Saving {
-                save.insert(
-                    "seconds".into(),
-                    json!((inner.saved.seconds * 10.0).round() / 10.0),
-                );
-                save.insert("bytes".into(), json!(inner.saved.bytes));
-                save.insert("files".into(), json!(inner.saved.files));
-                if !inner.saved.message.is_empty() {
-                    save.insert("message".into(), json!(inner.saved.message));
+        if live {
+            let saved = save_value(&inner.saved);
+            if let Some(m) = &inner.model {
+                let mut v = crate::slide_model::value(m);
+                if inner.saved.state != SaveState::None {
+                    if let Some(obj) = v.as_object_mut() {
+                        obj.insert("save".into(), saved.unwrap_or(Value::Null));
+                    }
                 }
+                root.insert("model".into(), v);
+            } else if let Some(save) = saved {
+                root.insert("model".into(), json!({ "save": save }));
             }
-            root.insert("model".into(), json!({ "save": Value::Object(save) }));
         }
         Value::Object(root).to_string()
     }
@@ -883,6 +939,29 @@ pub fn records(f: &Fact) -> Vec<Answer> {
             ..Answer::default()
         })
         .collect()
+}
+
+/// The save object the graph's live `model` view carries (upstream
+/// `slide_graph_values.zig saveValue`).
+fn save_value(s: &Save) -> Option<Value> {
+    if s.state == SaveState::None {
+        return None;
+    }
+    let mut save = serde_json::Map::new();
+    save.insert("state".into(), json!(s.state.as_str()));
+    save.insert("at".into(), json!(s.at));
+    if s.state != SaveState::Saving {
+        save.insert(
+            "seconds".into(),
+            json!((s.seconds * 10.0).round() / 10.0),
+        );
+        save.insert("bytes".into(), json!(s.bytes));
+        save.insert("files".into(), json!(s.files));
+        if !s.message.is_empty() {
+            save.insert("message".into(), json!(s.message));
+        }
+    }
+    Some(Value::Object(save))
 }
 
 fn live_fields(inner: &Inner, o: &mut serde_json::Map<String, Value>, f: &Fact) {
@@ -1263,4 +1342,53 @@ mod tests {
         assert_eq!(f.message, "learned");
         let _ = std::fs::remove_dir_all(&dir);
     }
+    /// Port-added: saving a lesson scans the model folder and records the
+    /// shards a save changed in the graph's live `model` view (upstream
+    /// slide_graph.zig:340 saving/saveEnded and slide_model.zig:written).
+    #[test]
+    fn saving_scans_the_model_folder_and_records_changed_shards() {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-slide-graph-model-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{"layers_block_type": ["mamba", "moe"], "tensorfold_learned_neurons": 4}"#,
+        )
+        .unwrap();
+        let write_shard = |bytes: &[u8]| {
+            let head = r#"{"backbone.layers.1.mixer.shared_experts.up_proj.scales": {"dtype": "BF16", "shape": [8, 1], "data_offsets": [0, 16]}}"#;
+            let mut out = Vec::new();
+            out.extend_from_slice(&(head.len() as u64).to_le_bytes());
+            out.extend_from_slice(head.as_bytes());
+            out.extend_from_slice(bytes);
+            std::fs::write(dir.join("model.safetensors"), out).unwrap();
+        };
+        let zeros = vec![0u8; 16];
+        write_shard(&zeros);
+        let g = Graph::init(None);
+        g.saving(Some(dir.to_str().unwrap()));
+        let during: Value =
+            serde_json::from_str(&g.render_at(Some(dir.to_str().unwrap()))).unwrap();
+        assert_eq!(during["model"]["kinds"], "ME");
+        assert_eq!(during["model"]["pocket"]["neurons"], 4);
+        assert_eq!(during["model"]["save"]["state"], "saving");
+        let mut changed = vec![0u8; 16];
+        changed[1] = 0x3f;
+        write_shard(&changed);
+        g.save_ended(Some(dir.to_str().unwrap()), 0.5, None);
+        let after: Value =
+            serde_json::from_str(&g.render_at(Some(dir.to_str().unwrap()))).unwrap();
+        assert_eq!(after["model"]["save"]["state"], "saved");
+        assert_eq!(after["model"]["save"]["files"], serde_json::json!(["model.safetensors"]));
+        assert_eq!(after["model"]["save"]["bytes"], 16);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

@@ -642,6 +642,34 @@ pub fn generate_with(state: &AppState, body: &Value) -> Result<Reply, crate::err
     Ok(reply)
 }
 
+/// `generate_with` with a cancel registry entry: the engine's request is
+/// cancelled when the entry is asked (upstream chat_generation.zig's
+/// `asked` check).
+pub(crate) fn generate_with_cancel(
+    state: &AppState,
+    body: &Value,
+    cancel: Option<Arc<crate::cancel_ids::Entry>>,
+) -> Result<Reply, crate::errors::Refused> {
+    let mut reply = match state.config.compact_at {
+        Some(at) => crate::compact::run_cancel(state, body, at, cancel),
+        None => match prepare(state, body) {
+            Ok(prepared) => generate_prepared_cancel(state, prepared, cancel),
+            Err(r) => failed_reply(r),
+        },
+    };
+    if let Some(refused) = reply.failed.clone() {
+        return Err(refused);
+    }
+    reply.usage = Some(json!({
+        "prompt_tokens": reply.prompt_tokens,
+        "completion_tokens": reply.completion_tokens,
+        "total_tokens": reply.prompt_tokens + reply.completion_tokens,
+        "prompt_tokens_details": {"cached_tokens": reply.cached_tokens},
+        "completion_tokens_details": {"reasoning_tokens": reply.reasoning_tokens},
+    }));
+    Ok(reply)
+}
+
 /// The fields the routes pass the engine-side request checks: the body's
 /// sampling-ish fields with the thinking fields beside them (openai.zig:139-
 /// 155's passthrough set; the grammar fields and tool_call_required ride it
@@ -1008,6 +1036,69 @@ pub fn count_tokens(state: &AppState, body: &Value) -> Result<usize, String> {
     .map(|ids| ids.len())
 }
 
+/// The latest user exchange kept for the background in-flight learner
+/// (upstream `chat.zig:439`'s `lastExchange` and `input.fields`).
+#[derive(Clone)]
+pub struct LearnExchange {
+    pub prev_assistant: Option<String>,
+    pub user: String,
+    pub fields: Value,
+}
+
+/// The text of a message's content: a string, or its text parts joined with
+/// newlines; trimmed and empty as None (upstream `extractMsgText`).
+fn extract_msg_text(msg: &Value) -> Option<String> {
+    let content = msg.get("content")?;
+    let text = match content {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => {
+            let mut parts_text: Vec<String> = Vec::new();
+            for part in parts {
+                if let Some(s) = part.get("text").and_then(Value::as_str) {
+                    parts_text.push(s.to_string());
+                }
+            }
+            parts_text.join("\n")
+        }
+        _ => return None,
+    };
+    let trimmed = text.trim_matches([' ', '\t', '\r', '\n']);
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// The latest `(prev_assistant, user)` exchange of `messages` (upstream
+/// `chat.zig:180 lastExchange`).
+pub(crate) fn last_exchange(messages: &[Value]) -> Option<(Option<String>, String)> {
+    let mut user_idx = None;
+    let mut user_txt = String::new();
+    for i in (0..messages.len()).rev() {
+        let Some(role) = messages[i].get("role").and_then(Value::as_str) else {
+            continue;
+        };
+        if role == "user" {
+            user_txt = extract_msg_text(&messages[i])?;
+            user_idx = Some(i);
+            break;
+        }
+    }
+    let ui = user_idx?;
+    let mut prev_asst: Option<String> = None;
+    for j in (0..ui).rev() {
+        let Some(role) = messages[j].get("role").and_then(Value::as_str) else {
+            continue;
+        };
+        if role == "assistant" {
+            prev_asst = extract_msg_text(&messages[j]);
+            break;
+        }
+    }
+    Some((prev_asst, user_txt))
+}
+
 /// A request rendered and checked but not submitted. Upstream: chat.zig:131
 /// `Prepared` — it holds what the reply's finish needs beside the request,
 /// and (upstream's `preparing` aside, which the port's eager submit does not
@@ -1030,6 +1121,9 @@ pub struct Prepared {
     /// Include the reply's token ids in `runtime.token_ids` (upstream
     /// return_token_ids request field, read by slide corrections).
     pub return_token_ids: bool,
+    /// The latest user exchange for the background in-flight learner, when
+    /// this request may take one (chat messages, not untaught or background).
+    pub learn_exchange: Option<LearnExchange>,
 }
 
 /// The failed Reply every refusal path answers with.
@@ -1425,6 +1519,18 @@ pub(crate) fn prepare_messages(
         .into_iter()
         .map(|[start, end]| tensorfold_engine::Span { start, end })
         .collect();
+    let learn_exchange = if !normalized.is_empty()
+        && body.get("untaught").and_then(Value::as_bool) != Some(true)
+        && body.get("priority").and_then(Value::as_str) != Some("background")
+    {
+        last_exchange(normalized).map(|(prev_assistant, user)| LearnExchange {
+            prev_assistant,
+            user,
+            fields: body.clone(),
+        })
+    } else {
+        None
+    };
     finish_prepare(
         state,
         body,
@@ -1443,6 +1549,7 @@ pub(crate) fn prepare_messages(
         max_tokens,
         logprobs_count,
         received,
+        learn_exchange,
     )
 }
 
@@ -1716,6 +1823,7 @@ pub(crate) fn prepare_completion(
         max_tokens,
         logprobs_count,
         received,
+        None,
     )
 }
 
@@ -1742,6 +1850,7 @@ fn finish_prepare(
     mut max_tokens: u32,
     logprobs_count: Option<u8>,
     received: std::time::Instant,
+    learn_exchange: Option<LearnExchange>,
 ) -> Result<Prepared, crate::errors::Refused> {
     let untaught = body.get("untaught").and_then(Value::as_bool).unwrap_or(false);
     let decide = body
@@ -1894,6 +2003,7 @@ fn finish_prepare(
         logprobs_count,
         received,
         return_token_ids,
+        learn_exchange,
     })
 }
 
@@ -1906,6 +2016,14 @@ fn generate(state: &AppState, raw: &Value) -> Reply {
     }
 }
 pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
+    generate_prepared_cancel(state, prepared, None)
+}
+
+pub(crate) fn generate_prepared_cancel(
+    state: &AppState,
+    prepared: Prepared,
+    cancel: Option<Arc<crate::cancel_ids::Entry>>,
+) -> Reply {
     let started = prepared.received;
     let prompt_len = prepared.prompt_len;
     let thinking = prepared.thinking;
@@ -1916,6 +2034,7 @@ pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
     let stop_strings = prepared.stops.clone();
     let logprobs_count = prepared.logprobs_count;
     let return_token_ids = prepared.return_token_ids;
+    let learn_exchange = prepared.learn_exchange.clone();
     let fail = failed_reply;
     let Some(text) = state.text.as_ref() else {
         return fail(crate::errors::Refused::request(state.engineless_problem.clone()));
@@ -1923,8 +2042,15 @@ pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
     let Some(engine) = state.engine.as_ref() else {
         return fail(crate::errors::Refused::request(state.engineless_problem.clone()));
     };
+    if cancel
+        .as_ref()
+        .is_some_and(|c| c.asked.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return fail(crate::errors::Refused::other("the request was cancelled"));
+    }
     let (mailbox, shared) = Mailbox::new();
-    if let Err(e) = engine.submit(state.next_request_id(), prepared.request, Box::new(mailbox)) {
+    let request_id = state.next_request_id();
+    if let Err(e) = engine.submit(request_id, prepared.request, Box::new(mailbox)) {
         // The engine's own failures (chat.zig:238-242): the busy lane a
         // capacity, the closed scheduler an other, the span layout a request
         return fail(match e {
@@ -1943,11 +2069,24 @@ pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
         });
     }
     // Wait for the finished event (the sink contract: it fired, then the engine
-    // dropped the request and sink).
+    // dropped the request and sink). A cancel entry asks the engine to stop
+    // between rounds (upstream chat_generation.zig:310).
     let (inner, cond) = &*shared;
     let mut inner = inner.lock().unwrap();
+    let mut cancel_sent = false;
     while !inner.finished {
-        inner = cond.wait(inner).unwrap();
+        if let Some(entry) = &cancel {
+            if !cancel_sent && entry.asked.load(std::sync::atomic::Ordering::Acquire) {
+                engine.cancel(request_id);
+                cancel_sent = true;
+            }
+            let (guard, _) = cond
+                .wait_timeout(inner, std::time::Duration::from_millis(20))
+                .unwrap();
+            inner = guard;
+        } else {
+            inner = cond.wait(inner).unwrap();
+        }
     }
     let tokens = std::mem::take(&mut inner.tokens);
     let cached = inner.cached.unwrap_or(0) as usize;
@@ -2019,7 +2158,7 @@ pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
     };
     // The tool calls attach at the routes (attach_calls, openai.zig:309), the
     // policy in hand: the reply here is the engine's raw answer.
-    Reply {
+    let reply = Reply {
         thinking,
         effort: effort.clone(),
         reasoning: reasoning.clone(),
@@ -2055,7 +2194,22 @@ pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
         runtime,
         speculative,
         failed: None,
+    };
+    #[cfg(target_os = "macos")]
+    if cancel.is_none() {
+        if let Some(learn) = &learn_exchange {
+            if state.inflight.enabled() {
+                state.inflight.maybe_enqueue_exchange(
+                    learn.prev_assistant.as_deref(),
+                    &learn.user,
+                    &learn.fields,
+                );
+            }
+        }
     }
+    #[cfg(not(target_os = "macos"))]
+    let _ = &learn_exchange;
+    reply
 }
 
 /// The `/v1/chat/completions` handler: the non-streaming reply in one body, the
@@ -2065,6 +2219,8 @@ pub async fn chat_completions(
     State(state): State<Arc<AppState>>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
+    #[cfg(target_os = "macos")]
+    state.ensure_inflight();
     if state.engine.is_none() || state.text.is_none() {
         // The none-backend's refusal, the same words every inference route uses.
         return (
