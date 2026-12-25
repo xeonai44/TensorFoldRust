@@ -10018,3 +10018,9 @@ Gate: lanes 784 / 0, core 1583 / 0, server 470 / 0, workspace 5134 / 0, strict a
 `benchmark_{suite,check,receipt,sse,stream,args,drafts,upload,model,host,manifest,stop,log,server}` + `benchmark_fake` + `web_cli` + `chat_cli_{args,history,reply,turn}` → server modules + copied golden fixtures + `json_parse::scan_strings`; 134 new tests (server 604); benchmark orchestration/chat_cli loop/start_cli/cli*/witness and TLS/fork/pty/live-binary gaps documented (ADR-195).
 
 Gate: lanes 784 / 0, core 1583 / 0, server 604 / 0, workspace 5268 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-forty-seventh tranche of the synced census -- family CUDA/HIP host config, formats, ranks, EXL3 and dspark metadata)
+
+`flashnext/{cuda_config,cuda_widths}` → flashnext, `glm/{cuda_env,cuda_formats,cuda_ranks,cuda_l2pf,cuda_exl3,cuda_shard}` → glm, `inkling2/metal/dspark_kernels` → inkling2; gemma4 cuda_config/widths duplicates of existing config/widths, GLM env rules already core; +90 tests (flashnext +15, glm +66, inkling2 +9); device/upload/runtime and remaining CUDA/HIP modules documented gaps (ADR-196).
+
+Gate: lanes 784 / 0, core 1583 / 0, server 604 / 0, workspace 5358 / 0, strict all-target clippy clean, check clean, doc clean.
