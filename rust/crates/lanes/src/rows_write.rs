@@ -1215,6 +1215,7 @@ mod async_tests {
             bytes: 0,
             born: at,
             used: 0,
+            resume_credit: 0,
             last: Vec::new(),
             shared: false,
             seen: Seen::default(),

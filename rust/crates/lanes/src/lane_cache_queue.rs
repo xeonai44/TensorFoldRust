@@ -34,6 +34,8 @@ struct Facts {
     chunks: &'static [u32],
     history_len: u32,
     rewind_len: u32,
+    user_end: u32,
+    message_starts: &'static [u32],
     shared_prefixes: &'static [u32],
     spans: Vec<Span>,
     marks: Vec<u32>,
@@ -66,6 +68,8 @@ fn facts(h: &LaneHost, job: &Arc<Mutex<Job>>) -> Facts {
         chunks: r.chunks,
         history_len: r.history_len,
         rewind_len: r.rewind_len,
+        user_end: r.user_end,
+        message_starts: r.message_starts,
         shared_prefixes: r.shared_prefixes,
         spans,
         marks: j.marks.clone(),
@@ -192,6 +196,8 @@ pub fn lookup(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> Lookup {
     store.set_reservation_guard(Some(guard));
     let previous_salt = store.salt_scope();
     store.set_salt_scope(job_facts.salt);
+    let previous_messages = store.message_starts_scope();
+    store.set_message_starts_scope(job_facts.message_starts);
     let previous_gen = store.request_generation();
     let next_gen = store.mint_request_gen(false);
     store.set_request_generation(next_gen);
@@ -200,7 +206,7 @@ pub fn lookup(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> Lookup {
         job_facts.born,
         job_facts.history_len,
         job_facts.rewind_len,
-        0,
+        job_facts.user_end,
         job_facts.shared_prefixes,
         job_facts.chunks,
         &job_facts.spans,
@@ -208,6 +214,7 @@ pub fn lookup(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> Lookup {
         job_facts.frame,
     );
     store.set_request_generation(previous_gen);
+    store.set_message_starts_scope(&previous_messages);
     store.set_salt_scope(previous_salt);
     store.set_reservation_guard(previous_guard);
     let promised = *promise.lock().unwrap_or_else(|e| e.into_inner());

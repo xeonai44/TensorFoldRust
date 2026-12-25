@@ -9959,3 +9959,9 @@ Gate: lanes 729 / 0, core 1546 / 0, workspace 4555 / 0, strict all-target clippy
 `accel/{ane_format,ane_tasks}.zig` → core `accel.rs` + `accel/*` + upstream h14 `.anec` fixtures (7 tests); `living/memory/{types,quant,whitener,compress,cluster_index,bridges,gate,bank,compose,teach}` → living `memory/*` (12 new tests; living 117); sessions/non-memory living audited already ported; `ane.zig` hardware ioctls and living persistence modules remain follow-up (ADR-185).
 
 Gate: lanes 729 / 0, core 1553 / 0, workspace 4574 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-thirty-eighth tranche of the synced census -- prompt cache decay/intermediate/interior/message-starts/give-back)
+
+`prompt_cache_decay.zig`, `prompt_intermediate.zig`, `prompt_interior.zig`, `prompt_message_starts.zig` → lanes modules; missing `prompt_cache.zig` find/grow/give_back/beginUser retry/recall_imprint/shared_key/keep-guard/fitting-note/bookkeeping pieces wired with lane-cache-queue lookup scoping; 40 new lanes walks (lanes 769); lookup-failure/allocator-failure walks skipped (ADR-186).
+
+Gate: lanes 769 / 0, core 1553 / 0, workspace 4614 / 0, strict all-target clippy clean, check clean, doc clean.

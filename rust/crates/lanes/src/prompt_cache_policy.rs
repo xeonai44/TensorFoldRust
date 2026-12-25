@@ -2,9 +2,7 @@
 //! passes.
 //!
 //! Port of `zig/src/core/prompt_cache_policy.zig` (104 lines). The optional
-//! `decayed_resume` eviction mode (`prompt_cache_decay.zig`) is not ported;
-//! `victim_in` keeps the default (`main`) order, as `victim_in`'s upstream
-//! `else` branch.
+//! `decayed_resume` eviction mode lives in `prompt_cache_decay.rs`.
 
 use crate::prompt_cache::{Entry, Snapshots, Store};
 
@@ -23,8 +21,7 @@ pub fn victim_but<F: Snapshots>(
 /// `victim_but`'s order over every state, or with `own_only` over the
 /// prompt's own conversation's states alone.
 ///
-/// Upstream: `prompt_cache_policy.zig:10  pub fn victimIn`. Upstream's
-/// `decayed_resume` branch is skipped (not ported).
+/// Upstream: `prompt_cache_policy.zig:10  pub fn victimIn`.
 pub fn victim_in<F: Snapshots>(
     s: &Store<F>,
     skip: Option<u64>,
@@ -32,7 +29,12 @@ pub fn victim_in<F: Snapshots>(
     born: u32,
     own_only: bool,
 ) -> Option<usize> {
-    main_in(s, skip, prompt, born, own_only)
+    let native = main_in(s, skip, prompt, born, own_only)?;
+    Some(if s.eviction == crate::prompt_cache_decay::Policy::DecayedResume {
+        crate::prompt_cache_decay::victim(s, skip, prompt, born, own_only, native)
+    } else {
+        native
+    })
 }
 
 /// Upstream: `prompt_cache_policy.zig:18  pub fn victimMain`.
