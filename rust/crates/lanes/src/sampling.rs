@@ -2,8 +2,8 @@
 //! and log, numpy's sum order.
 //!
 //! Port of `zig/src/core/lanes/sampling.zig` (255 lines). `Sampling::gpuRule`
-//! (sampling.zig:22) is deferred with the GPU rule to the device sampler track:
-//! `gpu_rule.zig` and the row samplers are not ported yet.
+//! (sampling.zig:22) rides `gpu_rule::rule`; the row samplers are in
+//! `gpu_rule`, `gpu_select` and `gpu_full`.
 
 use crate::sampling_selection;
 pub use crate::sampling_selection::Candidate;
