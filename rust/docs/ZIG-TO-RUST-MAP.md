@@ -9929,3 +9929,9 @@ Gate: lanes 675 / 0, core 1505 / 0, workspace 4450 / 0, strict all-target clippy
 `lane_host_srpt.zig` → `lane_host_srpt.rs`, `lane_host_warm.zig` → `lane_host_warm.rs`, `lane_host_admit.zig` → `lane_host_admit.rs`, `lane_host_end.zig` → `lane_host_end.rs`, `lane_cache_queue.zig` → `lane_cache_queue.rs`, `lane_rounds.zig` → `lane_rounds.rs` (shapes/drop_piece bookkeeping) with LaneHost/fake/stream/prompt-cache wiring; 38 new lanes walks (13 SRPT, 8 warm, 2+4 admit, 3 end, 4 cache-queue, 3 rounds); full round planner/run/finals and multiplexed fill-queue-dependent walks skipped (ADR-180).
 
 Gate: lanes 713 / 0, core 1505 / 0, workspace 4488 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-thirty-third tranche of the synced census -- proposal rows/storage and TFQ5 mixed TP)
+
+`proposal_row_storage.zig` → `proposal_row_storage.rs` (layout/pricing/plane/gather/affine7/affine dispatch; 4 tests), `proposal_rows.zig` → `proposal_rows.rs` (Owned::scores/Scores/pick_best/pick/best/partition/scatter; 6 tests), `tfq_tp_mixed.zig` → `tfq_tp_mixed.rs` (mixed Col/Row span/slice/refusals + ported tfq_tp_test mixed parity and 3 more; 4 tests); `speech_guard` already ported (11 tests) plus Display rules formatting (ADR-181).
+
+Gate: lanes 713 / 0, core 1519 / 0, workspace 4502 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -135,6 +135,13 @@ impl Config {
     }
 }
 
+impl std::fmt::Display for Config {
+    /// The startup sentence's rules, like upstream's `Config.format`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.rules())
+    }
+}
+
 /// The running guard (upstream speech_guard.zig:49 Guard).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Guard {
@@ -450,6 +457,7 @@ mod tests {
         }
         let rules = "a reply ends after 1 s below -20 dBFS, or after 0.5 s below it with under 0.5 s voiced, or as silence when it stops after 0.5 s below it with at least 0.25 s voiced";
         assert_eq!(both.rules(), rules);
+        assert_eq!(both.to_string(), rules); // port-added: Display matches upstream `{f}`
         assert!(both.refusal("nemotron_h").is_some() && both.refusal("fish_omni").is_none());
     }
 }
