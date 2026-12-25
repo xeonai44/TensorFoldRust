@@ -2225,6 +2225,14 @@ name = "tensorfold-vulkan"
 version = "0.1.0-phase0"
 
 [[package]]
+name = "tensorfold-xpu"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+]
+
+[[package]]
 name = "tensorfold-zonos3"
 version = "0.1.0-phase0"
 dependencies = [
