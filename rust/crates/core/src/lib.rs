@@ -182,7 +182,11 @@ pub mod kv_window;
 pub mod l2_ref;
 pub mod metal_kv_pages;
 #[cfg(target_os = "macos")]
+pub mod lane_compile;
+#[cfg(target_os = "macos")]
 pub mod lane_projection;
+#[cfg(target_os = "macos")]
+pub mod lane_projection_myelin;
 pub mod learned_plan;
 pub mod load_budget;
 pub mod mapped_tables;
@@ -324,6 +328,8 @@ pub mod block_rows;
 pub mod row_glue;
 #[cfg(target_os = "macos")]
 pub mod nvfp4_round_metal;
+#[cfg(target_os = "macos")]
+pub mod grammar_mask;
 #[cfg(target_os = "macos")]
 pub mod moe_sigmoid;
 #[cfg(target_os = "macos")]

@@ -316,7 +316,7 @@ pub struct Status {
     pub generation_tokens: u64,
 }
 
-/// Upstream: `engine_api.zig:223  pub const SubmitError = error{ Closed, Busy, MemoryPressure, InvalidSpans };`
+/// Upstream: `engine_api.zig:223  pub const SubmitError = error{ Closed, Busy, MemoryPressure, InvalidSpans, InvalidRequest };`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubmitError {
     Closed,
@@ -324,6 +324,10 @@ pub enum SubmitError {
     /// The host governs under critical memory pressure: the request is refused with 503.
     MemoryPressure,
     InvalidSpans,
+    /// The engine refused the request's shape: a prompt-only request against a
+    /// text engine (or the reverse), missing backend hooks, or both an
+    /// embedding and a readout (`engine_api.zig:355`, `lane_prompt_only.zig:5`).
+    InvalidRequest,
 }
 
 /// Where a request's events go.

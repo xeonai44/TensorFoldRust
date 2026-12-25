@@ -366,6 +366,9 @@ pub fn submit_prepared_streaming(
             SubmitError::InvalidSpans => {
                 crate::errors::Refused::request("the prompt span layout is invalid")
             }
+            SubmitError::InvalidRequest => {
+                crate::errors::Refused::request("the request does not match the loaded model")
+            }
         })?;
     Ok(StreamStart {
         id,
@@ -1908,6 +1911,9 @@ pub(crate) fn generate_prepared(state: &AppState, prepared: Prepared) -> Reply {
             SubmitError::Closed => crate::errors::Refused::other("the scheduler is closed"),
             SubmitError::InvalidSpans => {
                 crate::errors::Refused::request("the prompt span layout is invalid")
+            }
+            SubmitError::InvalidRequest => {
+                crate::errors::Refused::request("the request does not match the loaded model")
             }
         });
     }

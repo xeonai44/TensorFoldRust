@@ -5,25 +5,59 @@ using namespace mpp::tensor_ops;
 
 // 1-16 bf16 rows share each group's weight read; every row's sums and split-K order hold at every width.
 
+#ifndef TF_SIMD_FRAGS
+#define TF_SIMD_FRAGS 0
+#endif
+
 #ifndef TF_PRECOMPUTE_SUMS
 #define TF_PRECOMPUTE_SUMS 0
 #endif
+#ifndef TF_ROW_BLOCKS
+#define TF_ROW_BLOCKS 0
+#endif
+// TF_INLINE_SUMS: each split adds its rows' group sums with the sums pass's own loop (no sums dispatch, same words).
+#ifndef TF_INLINE_SUMS
+#define TF_INLINE_SUMS 0
+#endif
+#if TF_INLINE_SUMS
+// A split's groups at most; its (group, row) sums sit in threadgroup memory as XS does with stride 16.
+constant constexpr int TF_GPS = (TF_GN + TF_SK - 1) / TF_SK;
+#endif
+#ifndef TF_YS
+#define TF_YS TF_N
+#endif
+// Output rows lie TF_YS elements apart, so a member of a fused stack writes its columns of the fused rows.
+#define TF_ODD_WORDS (TF_GROUP * TF_BITS / 32 % 2)
 
 constant constexpr int NT = 32, GS = TF_GROUP, KG = TF_K / GS, NF = NT / 16;
 constant constexpr int WP = GS * TF_BITS / 32;
 
+#if TF_ODD_WORDS
+struct tf_raw { uint w[WP]; uint4 s[NF]; }; // 3- and 5-bit groups of 32 are an odd word count, loaded a word at a time
+#else
 struct tf_raw { uint2 w[WP / 2]; uint4 s[NF]; }; // a lane's packed code words and its scale/bias quads for one group
+#endif
 
 inline tf_raw tf_lane_fetch(const device uint* W, const device uint4* SB, int tile, int g, int g_end, int n0, int lane,
                             short fn) {
   tf_raw raw;
   const bool ok = g < g_end;
   const device uint2* src = (const device uint2*)(W + (((size_t)tile * KG + (ok ? g : 0)) * NT + lane) * WP);
-#if TF_BITS != 4
+#if TF_ODD_WORDS
+  for (int i = 0; i < WP; i++) raw.w[i] = ok && n0 + lane < TF_N ? ((const device uint*)src)[i] : 0u;
+#elif TF_BITS != 4 && TF_BITS != 8
   for (int i = 0; i < WP / 2; i++) raw.w[i] = ok && n0 + lane < TF_N ? src[i] : uint2(0);
 #else
   for (int i = 0; i < WP / 2; i++) raw.w[i] = uint2(0);
 #endif
+#if TF_SIMD_FRAGS
+  const device uint2* sb2 = (const device uint2*)SB;
+  for (int f = 0; f < NF; f++) {
+    const int col = n0 + f * 16 + fn;
+    raw.s[f] = uint4(ok && col < TF_N ? sb2[((size_t)g * TF_N + col) / 2] : uint2(0),
+                     ok && col + 8 < TF_N ? sb2[((size_t)g * TF_N + col + 8) / 2] : uint2(0));
+  }
+#else
   // Four lanes load the metadata quads and broadcast them; all 32 lanes fetch, even for inactive rows.
   const ushort leader = ushort((fn & 8) | ((fn >> 2) & 1));
   for (int f = 0; f < NF; f++) {
@@ -31,6 +65,7 @@ inline tf_raw tf_lane_fetch(const device uint* W, const device uint4* SB, int ti
       ? SB[((size_t)(ok ? g : 0) * TF_N + n0 + f * 16 + fn) / 4] : uint4(0);
     raw.s[f] = simd_shuffle(sb, leader);
   }
+#endif
   return raw;
 }
 
@@ -40,6 +75,7 @@ inline float tf_lane_xsum(const device bfloat* X, int m, int g, int M) {
   return acc;
 }
 
+// Codes: 4/8-bit device views; 2/3-bit widened to nibbles, 5/6-bit to bytes.
 #if TF_BITS == 4
 #define TF_STAGE_CODES(raw)
 #define TF_GROUP_PRODUCT(g) \
@@ -48,10 +84,51 @@ inline float tf_lane_xsum(const device bfloat* X, int m, int g, int M) {
     auto a = tA.slice((g) * GS, 0); \
     auto P = op.template get_destination_cooperative_tensor<decltype(a), decltype(b), float>(); \
     op.run(a, b, P);
+#elif TF_BITS == 8
+#define TF_STAGE_CODES(raw)
+#define TF_GROUP_PRODUCT(g) \
+    tensor<device uint8_t, dextents<int32_t, 2>, tensor_inline> b( \
+      (device uint8_t*)W + ((size_t)tile * KG + (g)) * (NT * GS), dextents<int32_t, 2>(GS, NT)); \
+    auto a = tA.slice((g) * GS, 0); \
+    auto P = op.template get_destination_cooperative_tensor<decltype(a), decltype(b), float>(); \
+    op.run(a, b, P);
+#else
+#if TF_BITS < 4
+inline void tf_stage_codes(threadgroup uint* stage, thread const tf_raw& raw, int lane) {
+    uint words[WP + 1];
+#if TF_ODD_WORDS
+    for (int i = 0; i < WP; i++) words[i] = raw.w[i];
+#else
+    for (int i = 0; i < WP / 2; i++) { words[2*i] = raw.w[i].x; words[2*i+1] = raw.w[i].y; }
+#endif
+    words[WP] = 0u;
+#if TF_BITS == 3
+    for (int c = 0; c < GS / 8; c++) {
+      const int bit = 24 * c, i = bit >> 5, sh = bit & 31;
+      uint pack = words[i] >> sh;
+      if (sh > 8) pack |= words[i + 1] << (32 - sh);
+      uint nib = 0u;
+      for (int j = 0; j < 8; j++) nib |= ((pack >> (3 * j)) & 7u) << (4 * j);
+      stage[lane * (GS / 8) + c] = nib;
+    }
+#else
+    for (int c = 0; c < GS / 8; c++) { // word c/2's half c%2: 8 codes of 2 bits to 8 nibbles
+      uint v = (words[c >> 1] >> (16 * (c & 1))) & 0xFFFFu;
+      v = (v | (v << 8)) & 0x00FF00FFu;
+      v = (v | (v << 4)) & 0x0F0F0F0Fu;
+      v = (v | (v << 2)) & 0x33333333u;
+      stage[lane * (GS / 8) + c] = v;
+    }
+#endif
+}
 #else
 inline void tf_stage_codes(threadgroup uint* stage, thread const tf_raw& raw, int lane) {
     uint words[WP + 1];
+#if TF_ODD_WORDS
+    for (int i = 0; i < WP; i++) words[i] = raw.w[i];
+#else
     for (int i = 0; i < WP / 2; i++) { words[2*i] = raw.w[i].x; words[2*i+1] = raw.w[i].y; }
+#endif
     words[WP] = 0u;
     for (int c = 0; c < GS / 4; c++) {
       uint word = 0u;
@@ -64,6 +141,7 @@ inline void tf_stage_codes(threadgroup uint* stage, thread const tf_raw& raw, in
       stage[lane * (GS / 4) + c] = word;
     }
 }
+#endif
 #define TF_STAGE_CODES(raw) tf_stage_codes(stage, raw, lane);
 #define TF_GROUP_PRODUCT(g) \
     simdgroup_barrier(mem_flags::mem_threadgroup); \
@@ -74,7 +152,7 @@ inline void tf_stage_codes(threadgroup uint* stage, thread const tf_raw& raw, in
 #endif
 
 #if TF_PRECOMPUTE_SUMS
-#define TF_SUM_VALUE(row, g) XS[(g) * 16 + (row)]
+#define TF_SUM_VALUE(row, g) ((row) < M ? XS[(g) * mdims[1] + (row)] : 0.0f)
 #else
 #define TF_SUM_VALUE(row, g) tf_lane_xsum(X, row, g, M)
 #endif
@@ -96,7 +174,8 @@ inline void tf_stage_codes(threadgroup uint* stage, thread const tf_raw& raw, in
       for (int r = 0; r < 2; r++)                                                                              \
         for (int j = 0; j < 4; j++) {                                                                          \
           const int i = f * 8 + r * 4 + j;                                                                     \
-          C[i] = fma(s[f][j], P[i], fma(bb[f][j], r ? xs1 : xs0, C[i]));                                       \
+          C[i] = fma(s[f][j], P[TF_SIMD_FRAGS ? r * 8 + f * 4 + j : i],                                         \
+                     fma(bb[f][j], r ? xs1 : xs0, C[i]));                                       \
         }                                                                                                      \
   }
 
@@ -106,19 +185,46 @@ inline void tf_stage_codes(threadgroup uint* stage, thread const tf_raw& raw, in
     const device float* XS [[buffer(5)]],
 #endif
     uint sgi [[simdgroup_index_in_threadgroup]], uint lanei [[thread_index_in_simdgroup]],
-    uint tgx [[threadgroup_position_in_grid]]) {
+#if TF_ROW_BLOCKS
+    uint2 tg [[threadgroup_position_in_grid]]
+#else
+    uint tgx [[threadgroup_position_in_grid]]
+#endif
+) {
+#if TF_ROW_BLOCKS
+  const int row0 = int(tg.y) * 16, rows = mdims[0] - row0;
+  if (rows <= 0) return;
+  X += (size_t)row0 * TF_K;
+  Y += (size_t)row0 * TF_YS;
+#if TF_PRECOMPUTE_SUMS
+  XS += row0;
+#endif
+#endif
   const int lane = int(lanei), sg = int(sgi);
   const short qid = short(lane) >> 2;
   const short fm = (qid & 4) | ((short(lane) >> 1) & 3);
+#if TF_SIMD_FRAGS
+  const short fn = ((short(lane) & 8) >> 1) | ((short(lane) & 1) << 1);
+#else
   const short fn = ((qid & 2) | (short(lane) & 1)) * 4;
+#endif
+#if TF_ROW_BLOCKS
+  const int M = min(rows, 16);
+  const int tile = tf_tile(int(tg.x));
+#else
   const int M = mdims[0];
   const int tile = tf_tile(int(tgx));
+#endif
   const int n0 = tile * NT;
   const int g_begin = TF_G0 + (sg * TF_GN) / TF_SK, g_end = TF_G0 + ((sg + 1) * TF_GN) / TF_SK;
   constexpr auto desc = matmul2d_descriptor(16, NT, GS, false, true, false, matmul2d_descriptor::mode::multiply);
   matmul2d<desc, execution_simdgroup> op;
   tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> tA((device bfloat*)X, dextents<int32_t, 2>(TF_K, M));
-#if TF_BITS != 4
+#if TF_BITS < 4
+  threadgroup uint stage_all[TF_SK * NT * (GS / 8)];
+  threadgroup uint* stage = stage_all + sg * NT * (GS / 8);
+  tensor<threadgroup uint4b_format, dextents<int32_t, 2>, tensor_inline> b((threadgroup uchar*)stage, dextents<int32_t, 2>(GS, NT));
+#elif TF_BITS != 4 && TF_BITS != 8
   threadgroup uint stage_all[TF_SK * NT * (GS / 4)];
   threadgroup uint* stage = stage_all + sg * NT * (GS / 4);
   tensor<threadgroup uint8_t, dextents<int32_t, 2>, tensor_inline> b((threadgroup uint8_t*)stage, dextents<int32_t, 2>(GS, NT));
@@ -126,6 +232,17 @@ inline void tf_stage_codes(threadgroup uint* stage, thread const tf_raw& raw, in
   const device uint4* sbv = (const device uint4*)SBt;
   float C[NF * 8];
   for (int i = 0; i < NF * 8; i++) C[i] = 0.0f;
+#if TF_INLINE_SUMS && !TF_PRECOMPUTE_SUMS
+  // the split's group sums up front, a (group, row) chain a lane at a time over the pass's rows: the same words
+  threadgroup float xs_all[TF_SK * TF_GPS * 16];
+  threadgroup float* XT = xs_all + sg * TF_GPS * 16;
+  for (int p = lane; p < (g_end - g_begin) * 16; p += 32) XT[p] = 0.0f;
+  simdgroup_barrier(mem_flags::mem_threadgroup);
+  for (int p = lane; p < (g_end - g_begin) * M; p += 32) XT[(p / M) * 16 + p % M] = tf_lane_xsum(X, p % M, g_begin + p / M, M);
+  simdgroup_barrier(mem_flags::mem_threadgroup);
+#undef TF_SUM_VALUE
+#define TF_SUM_VALUE(row, g) XT[((g) - g_begin) * 16 + (row)]
+#endif
   tf_raw r0 = tf_lane_fetch(W, sbv, tile, g_begin, g_end, n0, lane, fn);
 #if TF_PF == 2
   tf_raw r1 = tf_lane_fetch(W, sbv, tile, g_begin + 1, g_end, n0, lane, fn);
@@ -149,7 +266,10 @@ inline void tf_stage_codes(threadgroup uint* stage, thread const tf_raw& raw, in
         const int m = fm + 8 * r;
         const int nn = n0 + f * 16 + fn;
         if (m < M && nn < TF_N)
-          for (int j = 0; j < 4; j++) Y[(size_t)m * TF_N + nn + j] = static_cast<TF_OUT>(C[f * 8 + r * 4 + j]);
+          for (int j = 0; j < 4; j++) {
+            const int col = nn + (TF_SIMD_FRAGS ? (j & 1) + 8 * (j >> 1) : j);
+            if (col < TF_N) Y[(size_t)m * TF_YS + col] = static_cast<TF_OUT>(C[f * 8 + r * 4 + j]);
+          }
       }
 }
 
@@ -198,25 +318,57 @@ uint group_id [[simdgroup_index_in_threadgroup]],uint lane [[thread_index_in_sim
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if(sg==0) for(int part=1;part<TF_SK;part++)for(int i=0;i<8;i++)value[i]+=partial[((part-1)*8+i)*64+tip];
   }
-  if(sg==0)for(int i=0;i<8;i++)if(row[i]<M)Y[size_t(row[i])*TF_N+n0+column[i]]=TF_OUT(value[i]);
+  if(sg==0)for(int i=0;i<8;i++)if(row[i]<M)Y[size_t(row[i])*TF_YS+n0+column[i]]=TF_OUT(value[i]);
 }
 #endif
 
-#if TF_BITS == 4 && defined(TF_REG)
-struct tf_reg_load { uint4 w0, w1, q0, q1; float x0, x1; }; // a lane's codes, its two metadata quads and its two row sums for one group
+#if (TF_BITS == 4 || TF_BITS == 5 || TF_BITS == 6 || TF_BITS == 8) && defined(TF_REG)
+// A lane's codes (4/8-bit: two/four quads; 5/6-bit split-plane: low nibbles + hi plane), metadata quads and sums.
+#if TF_BITS == 8
+struct tf_reg_load { uint4 w[4]; uint4 q0, q1; float x0, x1; };
+constant constexpr int TF_REG_STRIDE = 128;
+#define TF_REG_CODES(wg, lane) {wg[lane], wg[32 + lane], wg[64 + lane], wg[96 + lane]}
+#else
+constant constexpr int TF_REG_STRIDE = TF_BITS == 6 ? 96 : TF_BITS == 5 ? 80 : 64;
+struct tf_reg_load {
+  uint4 w0, w1;
+#if TF_BITS == 5
+  uint2 h;
+#elif TF_BITS == 6
+  uint4 h;
+#endif
+  uint4 q0, q1;
+  float x0, x1;
+};
+#if TF_BITS == 5
+#define TF_REG_CODES(wg, lane) wg[lane], wg[32 + lane], ((const device uint2*)(wg + 64))[lane]
+#elif TF_BITS == 6
+#define TF_REG_CODES(wg, lane) wg[lane], wg[32 + lane], wg[64 + lane]
+#else
+#define TF_REG_CODES(wg, lane) wg[lane], wg[32 + lane]
+#endif
+#endif
 
-inline tf_reg_load tf_reg_fetch(const device uint4* wl, const device uint4* sbv, const device float* XS, int g, int n, int m, int stride) {
-  return {wl[(size_t)g * 64], wl[(size_t)g * 64 + 32], sbv[((size_t)g * TF_N + n) / 4], sbv[((size_t)g * TF_N + n + 16) / 4], XS[g * stride + m], XS[g * stride + m + 8]};
+inline tf_reg_load tf_reg_fetch(const device uint4* wt, const device uint4* sbv, const device float* XS, int g, int n, int m, int stride, int lane) {
+  const device uint4* wg = wt + (size_t)g * TF_REG_STRIDE;
+  return {TF_REG_CODES(wg, lane), sbv[((size_t)g * TF_N + n) / 4], sbv[((size_t)g * TF_N + n + 16) / 4], XS[g * stride + m], XS[g * stride + m + 8]};
 }
 
-// tf_lane's arithmetic with codes unpacked straight into tensor-op registers: every word equals tf_lane_pair's.
+#if TF_INLINE_SUMS
+inline tf_reg_load tf_reg_fetch_tg(const device uint4* wt, const device uint4* sbv, const threadgroup float* XT, int g, int first, int n, int m, int lane) {
+  const device uint4* wg = wt + (size_t)g * TF_REG_STRIDE;
+  return {TF_REG_CODES(wg, lane), sbv[((size_t)g * TF_N + n) / 4], sbv[((size_t)g * TF_N + n + 16) / 4], XT[(g - first) * 16 + m], XT[(g - first) * 16 + m + 8]};
+}
+#endif
+
+// tf_lane's arithmetic with codes unpacked straight into tensor-op registers (4, 4+1, 4+2, and 8-bit).
 [[kernel]] void tf_lane_reg(const device bfloat* X [[buffer(0)]], const device uint4* W [[buffer(1)]], const device bfloat* SB [[buffer(2)]],
     const device int* mdims [[buffer(3)]], device TF_OUT* Y [[buffer(4)]], const device float* XS [[buffer(5)]],
     uint sgi [[simdgroup_index_in_threadgroup]], uint lanei [[thread_index_in_simdgroup]], uint2 tg [[threadgroup_position_in_grid]]) {
   const int r0 = int(tg.y) * 16, rows = mdims[0] - r0;
   if (rows <= 0) return;
   X += (size_t)r0 * TF_K;
-  Y += (size_t)r0 * TF_N;
+  Y += (size_t)r0 * TF_YS;
   XS += r0;
   const int lane = int(lanei), ks = int(sgi), M = min(rows, 16), stride = mdims[1], tile = tf_tile(int(tg.x)), n0 = tile * NT;
   const int nb = 4 * (lane & 1) + 8 * ((lane >> 3) & 1), mb = ((lane >> 1) & 3) + 4 * ((lane >> 4) & 1);
@@ -228,25 +380,60 @@ inline tf_reg_load tf_reg_fetch(const device uint4* wl, const device uint4* sbv,
   auto cb = op.template get_right_input_cooperative_tensor<bfloat, half, float>();
   auto P = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(cb)>, float>();
   thread half2* b2 = (thread half2*)&cb[0];
-  const device uint4* wl = W + (size_t)tile * KG * 64 + lane;
+  const device uint4* wt = W + (size_t)tile * KG * TF_REG_STRIDE;
   const device uint4* sbv = (const device uint4*)SB;
   const half2 bias = half2(1024.0h);
   float C[16];
   for (int i = 0; i < 16; i++) C[i] = 0.0f;
   tf_reg_load next = {};
-  if (first < last) next = tf_reg_fetch(wl, sbv, XS, first, n0 + nb, mb, stride);
+#if TF_INLINE_SUMS
+  threadgroup float xs_all[TF_SK * TF_GPS * 16];
+  threadgroup float* XT = xs_all + ks * TF_GPS * 16;
+  // one (group, row) sum a lane at a time over the pass's rows only; rows past it read zero
+  for (int p = lane; p < (last - first) * 16; p += 32) XT[p] = 0.0f;
+  simdgroup_barrier(mem_flags::mem_threadgroup);
+  for (int p = lane; p < (last - first) * M; p += 32) XT[(p / M) * 16 + p % M] = tf_lane_xsum(X, p % M, first + p / M, M);
+  simdgroup_barrier(mem_flags::mem_threadgroup);
+#define TF_REG_FETCH(g) tf_reg_fetch_tg(wt, sbv, XT, g, first, n0 + nb, mb, lane)
+#else
+#define TF_REG_FETCH(g) tf_reg_fetch(wt, sbv, XS, g, n0 + nb, mb, stride, lane)
+#endif
+  if (first < last) next = TF_REG_FETCH(first);
   for (int g = first; g < last; g++) {
     const tf_reg_load cur = next;
     for (int w = 0; w < 8; w++) {
+      const int e = 16 * (w & 1) + 2 * (w >> 1);
+#if TF_BITS == 8
+      // the 4-bit order a byte a code: word 2w holds that word's first four codes, 2w + 1 the four 16 deeper
+      const uint a = cur.w[w >> 1][2 * (w & 1)], c = cur.w[w >> 1][2 * (w & 1) + 1];
+      b2[e] = as_type<half2>((a & 0xFFu) | ((a << 8) & 0x00FF0000u) | 0x64006400u) - bias;
+      b2[e + 1] = as_type<half2>(((a >> 16) & 0xFFu) | ((a >> 8) & 0x00FF0000u) | 0x64006400u) - bias;
+      b2[e + 8] = as_type<half2>((c & 0xFFu) | ((c << 8) & 0x00FF0000u) | 0x64006400u) - bias;
+      b2[e + 9] = as_type<half2>(((c >> 16) & 0xFFu) | ((c >> 8) & 0x00FF0000u) | 0x64006400u) - bias;
+#else
       // 1024 + code as fp16 bits, codes (0,4) (1,5) (2,6) (3,7) of a word; subtracting 1024 is exact
       const uint word = w < 4 ? cur.w0[w] : cur.w1[w - 4], lo = word & 0x0F0F0F0Fu, hi = (word >> 4) & 0x0F0F0F0Fu;
-      const int e = 16 * (w & 1) + 2 * (w >> 1);
+#if TF_BITS == 5
+      const uint hh = cur.h[w >> 2] >> (4 * (w & 3));
+      b2[e]     = as_type<half2>((lo & 0x00FF00FFu)        | ((hh & 0x00010001u) << 4) | 0x64006400u) - bias;
+      b2[e + 1] = as_type<half2>((hi & 0x00FF00FFu)        | ((hh & 0x00020002u) << 3) | 0x64006400u) - bias;
+      b2[e + 8] = as_type<half2>(((lo >> 8) & 0x00FF00FFu) | ((hh & 0x00040004u) << 2) | 0x64006400u) - bias;
+      b2[e + 9] = as_type<half2>(((hi >> 8) & 0x00FF00FFu) | ((hh & 0x00080008u) << 1) | 0x64006400u) - bias;
+#elif TF_BITS == 6
+      const uint hh = cur.h[w >> 1] >> (8 * (w & 1));
+      b2[e]     = as_type<half2>((lo & 0x00FF00FFu)        | ((hh & 0x00030003u) << 4) | 0x64006400u) - bias;
+      b2[e + 1] = as_type<half2>((hi & 0x00FF00FFu)        | ((hh & 0x000C000Cu) << 2) | 0x64006400u) - bias;
+      b2[e + 8] = as_type<half2>(((lo >> 8) & 0x00FF00FFu) | (hh & 0x00300030u)        | 0x64006400u) - bias;
+      b2[e + 9] = as_type<half2>(((hi >> 8) & 0x00FF00FFu) | ((hh & 0x00C000C0u) >> 2) | 0x64006400u) - bias;
+#else
       b2[e] = as_type<half2>((lo & 0x00FF00FFu) | 0x64006400u) - bias;
       b2[e + 1] = as_type<half2>((hi & 0x00FF00FFu) | 0x64006400u) - bias;
       b2[e + 8] = as_type<half2>(((lo >> 8) & 0x00FF00FFu) | 0x64006400u) - bias;
       b2[e + 9] = as_type<half2>(((hi >> 8) & 0x00FF00FFu) | 0x64006400u) - bias;
+#endif
+#endif
     }
-    if (g + 1 < last) next = tf_reg_fetch(wl, sbv, XS, g + 1, n0 + nb, mb, stride);
+    if (g + 1 < last) next = TF_REG_FETCH(g + 1);
     auto x = a.slice(g * GS, 0);
     op.run(x, cb, P);
     for (int j = 0; j < 4; j++) {
@@ -267,7 +454,7 @@ inline tf_reg_load tf_reg_fetch(const device uint4* wl, const device uint4* sbv,
   if (ks == 0)
     for (int i = 0; i < 16; i++) {
       const int m = mb + 8 * ((i >> 2) & 1), n = n0 + nb + 16 * (i >> 3) + (i & 3);
-      if (m < M && n < TF_N) Y[(size_t)m * TF_N + n] = static_cast<TF_OUT>(C[i]);
+      if (m < M && n < TF_N) Y[(size_t)m * TF_YS + n] = static_cast<TF_OUT>(C[i]);
     }
 }
 #endif

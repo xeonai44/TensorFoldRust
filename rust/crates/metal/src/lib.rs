@@ -17,6 +17,7 @@ pub mod ane;
 pub mod checkpoint;
 pub mod command_session;
 pub mod command_session_metal;
+pub mod counter_consumer;
 pub mod counters;
 pub mod device;
 pub mod encoder;
