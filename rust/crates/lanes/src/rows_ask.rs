@@ -326,6 +326,15 @@ impl Ask {
         true
     }
 
+    /// Sets a handover ask's outcome and marks it done.
+    pub fn finish_handover(&mut self, result: Result<(), String>) {
+        match result {
+            Ok(()) => self.failed = None,
+            Err(e) => self.failed = Some(e),
+        }
+        self.done.store(true, Ordering::Release);
+    }
+
     /// A flush's caller stops waiting: true when the engine had not taken
     /// it, so nothing is dropped and nothing holds.
     ///

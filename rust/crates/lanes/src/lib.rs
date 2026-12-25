@@ -68,6 +68,7 @@ pub mod lane_host_ledger;
 pub mod lane_host_pressure;
 pub mod lane_host_status;
 pub mod lane_host_progress;
+pub mod lane_host_rows;
 pub mod comb;
 pub mod config;
 pub mod depth;
@@ -89,6 +90,7 @@ pub mod originals_files;
 #[cfg(all(unix, test))]
 mod originals_test;
 pub mod handover_stores;
+pub mod handover_engine;
 pub mod learned_plan;
 pub mod page_disk_files;
 pub mod page_disk_worker;
@@ -124,6 +126,10 @@ mod prompt_page_disk_test;
 mod page_disk_faults_test;
 #[cfg(test)]
 mod lane_host_fetch_test;
+#[cfg(test)]
+mod lane_host_rows_test;
+#[cfg(test)]
+mod handover_engine_test;
 #[cfg(test)]
 mod rows_prefetch_stack_test;
 pub mod prompt_learn;

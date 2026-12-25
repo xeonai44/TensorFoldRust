@@ -309,6 +309,7 @@ impl<'e> Snapshots for GlmBackend<'e> {
 /// borrow put it (upstream metal.zig:171's vtable holds `&h.back`; the
 /// port's raw-pointer wrapper rides the same alias, the engine thread
 /// its only taker).
+#[derive(Clone, Copy)]
 pub struct GlmSnaps<'e> {
     pub b: *mut GlmBackend<'e>,
 }

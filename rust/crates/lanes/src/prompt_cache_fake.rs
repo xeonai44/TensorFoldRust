@@ -87,6 +87,9 @@ impl Snapshots for Fake {
             100 + at as u64
         }
     }
+    fn has_charged(&self) -> bool {
+        true
+    }
     fn save(
         &mut self,
         _owner: *mut core::ffi::c_void,

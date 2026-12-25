@@ -9871,3 +9871,9 @@ Qwen27 dflash runtime encoder borrow scopes fixed for Metal Encoder's Drop (ADR-
 `exl3_projection.zig` + `exl3_projection_units.zig` + `exl3_gate_up.zig` + `exl3_metal_load.zig` → core modules (View/Matrix/Routes/Rows/Experts/Pipelines/rows groups/checks/encode/units/gate-up/load, copied Metal kernels; 5 inline + 1 row_ref + 2 live Metal checks; 7 tests) (ADR-168). `dflash_projection.zig` → `dflash_projection.rs` + `lane_projection::reg_order8`/validation alignment (4 upstream + 2 production-path walks; 6 tests) (ADR-169). `pair_rows_layout.zig`, `block_rows.zig`, `row_glue.zig`, `nvfp4_round_metal.zig` → core modules + copied Metal kernels (4 inline tests) (ADR-170).
 
 Gate: lanes 627 / 0, core 1485 / 0, workspace 4346 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-twenty-third tranche of the synced census -- LaneHost rows/asks and handover engine)
+
+`lane_host_rows.zig` → `crates/lanes/src/lane_host_rows.rs` + tests (STOP_NS, drain_thread, ask/answer, idle actions/turn, close, prefilled, flush/scope cleanup; 5 walks) and `handover_engine.zig` → `handover_engine.rs` + tests (bundle export/import/claim/delete, scope open/drop/deinit, decoded-span keying, Handover errors; 7 adapted walks) wired into LaneHost and `Store.scoped` with CacheStore/Snapshots seams and GLM/Nemotron Snaps Copy/Clone; skipped full request-scope flow/shared-disk/failure_code/status snapshots documented (ADR-171).
+
+Gate: lanes 639 / 0, core 1485 / 0, workspace 4358 / 0, strict all-target clippy clean, check clean, doc clean.
