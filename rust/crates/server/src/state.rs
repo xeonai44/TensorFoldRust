@@ -157,6 +157,8 @@ pub struct AppState {
     /// The newest stored responses, for GET, DELETE and
     /// ``previous_response_id`` (responses.zig:44's srv.store).
     pub responses: crate::responses::Store,
+    /// The bounded async /v1/videos job store (video_jobs.zig's Manager).
+    pub video_jobs: crate::video_jobs::Manager,
     /// The engine's request ids, one a request (the cancel queue keys
     /// them; upstream's ``input.id`` carries the reply's own).
     next_request_id: std::sync::atomic::AtomicU64,
@@ -188,6 +190,7 @@ impl AppState {
     pub fn new(config: Config) -> AppState {
         // The none-backend message, the engine-less build's refusal (none.zig:14).
         let engineless_problem = "the native engine has no backend for this checkpoint yet; the Python engine 0.6.6 may serve them: python -m pip install git+https://github.com/ashhart/TensorFold.git@v0.6.6".to_string();
+        let video_jobs = crate::video_jobs::Manager::new(config.video_jobs_limits);
         let slide_graph = crate::slide_graph::Graph::init(config.slide_graph.clone());
         // A crash's temporaries beside the note and the graph (server.zig:143).
         crate::stale_temps::discard(&config);
@@ -202,6 +205,7 @@ impl AppState {
             load: crate::load_ledger::Ledger::new(),
             chunk_plan: crate::chunk_plan::Plan::default(),
             responses: crate::responses::Store::default(),
+            video_jobs,
             next_request_id: std::sync::atomic::AtomicU64::new(0),
             slide: slide_graph,
             keepalive: std::sync::Mutex::new(None),

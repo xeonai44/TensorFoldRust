@@ -10074,3 +10074,9 @@ Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5737 / 0, strict a
 `inkling2/{hip_device,hip_conv,hip_norms,hip_experts,hip_logits,hip_loop,hip_native,hip_attention,hip_dense,nvfp4_dense,metal/vision_image}` → inkling2; `deepseek_v41/{ced,model_supervisor,round_progress,block}` → deepseekv41; `hy4_flash/{engram,bf16_rows,engram_trellis}` → hy4flash; `qwen27/idle_release` → qwen27; `qwen3_5/cuda_prefill` → qwen35; `nemotron/cuda_worker` → nemotron; `flashnext/cuda_modelopt_threads` → flashnext; +207 tests; GLM pages, lanes fill, dots_mocr tower, MTP drafter, hip_engine gaps documented (ADR-205).
 
 Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5944 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fifty-fifth tranche of the synced census -- server speech/image/video/rerank routes and video job manager)
+
+Server `drama_prompt`, `speech_route`, `images_route`, `rerank_route`, `video_jobs` manager, `videos_route` + routes/auth/state/lib/Config wiring; +26 server tests (server 738; engine 63); responses-background manager/voice catalog/ZONOS/prompt expansion/video pin accounting/score aliases/stats fill fields documented gaps (ADR-206).
+
+Gate: lanes 784 / 0, core 1583 / 0, server 738 / 0, workspace 5970 / 0, strict all-target clippy clean, check clean, doc clean.
