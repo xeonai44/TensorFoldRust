@@ -2234,6 +2234,23 @@ fn floor_start(starts: &[u32], at: u32) -> u32 {
     }
     best
 }
+/// A kept state's metadata for the host's queue snapshot (lane_cache_queue.zig:
+/// `Entry` fields the snapshot reads), copied out of the store so the store
+/// lock is not held while the snapshot guards.
+#[derive(Clone, Debug)]
+pub struct EntryMeta {
+    pub id: u64,
+    pub serial: u64,
+    pub at: u32,
+    pub expired: bool,
+    pub tokens: Vec<u32>,
+    pub salt: Option<u64>,
+    pub decode_spans: Vec<Span>,
+    pub images: Vec<crate::cache_images::Identity>,
+    pub image_frame: u32,
+    pub bytes: u64,
+}
+
 /// The store's engine-thread face, the type erasure the lane host holds
 /// (upstream's `cache: ?*pc.Store`).
 pub trait CacheStore: Send {
@@ -2336,6 +2353,145 @@ pub trait CacheStore: Send {
         _at: u32,
     ) -> bool {
         false
+    }
+    /// The family's `lookahead` rule (warm pass keepsEnd, lane_host_warm.zig:38).
+    fn rule_lookahead(&self) -> u32 {
+        0
+    }
+    /// Whether a warm pass keeps its end only where a state resumes
+    /// (`rules.warm_usable`, lane_host_warm.zig:39).
+    fn rule_warm_usable(&self) -> bool {
+        false
+    }
+    /// Whether a state at `at` may be kept/resumed (`Store.usable`).
+    fn usable_at(&self, _at: u32, _starts: &[u32]) -> bool {
+        true
+    }
+    /// A lookup keyed with born/user-end/images and frame
+    /// (upstream `lookupUserFrame`, prompt_cache.zig:369 via lane_cache_queue).
+    #[allow(clippy::too_many_arguments)]
+    fn lookup_user_frame(
+        &mut self,
+        prompt: &[u32],
+        _born: u32,
+        history_len: u32,
+        rewind_len: u32,
+        _user_end: u32,
+        shared: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+        _images: &[crate::stream::Image<'_>],
+        _frame: u32,
+    ) -> Lookup {
+        self.lookup_rewind_spans(prompt, history_len, rewind_len, shared, starts, spans)
+    }
+    /// A keep as a prompt of `born` tokens under image identities and frame
+    /// (upstream `keepBornFrame`, cache_images.zig:60).
+    #[allow(clippy::too_many_arguments)]
+    fn keep_born_frame(
+        &mut self,
+        prompt: &[u32],
+        _born: u32,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        starts: &[u32],
+        spans: &[Span],
+        _images: &[crate::stream::Image<'_>],
+        _frame: u32,
+    ) -> bool {
+        self.keep_spans(prompt, at, owner, starts, spans)
+    }
+    /// A warm pass's endpoint keep: sets the request salt, mints the job's
+    /// request generation once, and scopes both around `keep_born_frame`
+    /// (lane_host_warm.zig:18-30).
+    #[allow(clippy::too_many_arguments)]
+    fn warm_keep_end(
+        &mut self,
+        prompt: &[u32],
+        born: u32,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+        frame: u32,
+        _salt: Option<u64>,
+        _continuation: bool,
+        request_gen: &mut u64,
+    ) -> bool {
+        if *request_gen == 0 {
+            *request_gen = 1;
+        }
+        self.keep_born_frame(prompt, born, at, owner, starts, spans, images, frame)
+    }
+    /// The store's salt for the current lookup/keep scope, and request
+    /// generation (the lane-cache-queue scope's entry points).
+    fn set_lookup_scope(&mut self, _salt: Option<u64>, _message_starts: &[u32]) {}
+    fn entry_meta(&self, _id: u64) -> Option<EntryMeta> {
+        None
+    }
+    fn entry_meta_by_serial(&self, _serial: u64) -> Option<EntryMeta> {
+        None
+    }
+    fn entries_meta(&self) -> Vec<EntryMeta> {
+        Vec::new()
+    }
+    fn set_reservation_guard(&mut self, _guard: Option<crate::prompt_cache_reserve::Guard>) {}
+    fn set_keep_others(&mut self, _on: bool) {}
+    /// Raw kept-entry count and budget for lane_cache_queue's snapshot.
+    fn held_bytes(&self) -> u64 {
+        0
+    }
+    fn budget_total(&self) -> u64 {
+        0
+    }
+    fn most_entries(&self) -> usize {
+        usize::MAX
+    }
+    fn entry_count(&self) -> usize {
+        0
+    }
+    fn bump_failed(&mut self) {}
+    /// The family's new bytes for a state at `at`.
+    fn family_bytes(&self, _at: u32) -> u64 {
+        0
+    }
+    /// Whether the family supplies a `trim` hook.
+    fn family_has_trim(&self) -> bool {
+        false
+    }
+    /// The family's free spare storage.
+    fn spare_bytes(&mut self) -> u64 {
+        0
+    }
+    /// Bytes/slots evictable under the current guard.
+    fn evictable_room(
+        &mut self,
+        _skip: Option<u64>,
+        _prompt: &[u32],
+    ) -> crate::prompt_cache_reserve::Room {
+        crate::prompt_cache_reserve::Room::default()
+    }
+    /// Whether a keep may evict states of other conversations.
+    fn keep_others_on(&self) -> bool {
+        false
+    }
+    /// The store's current lookup salt scope.
+    fn salt_scope(&self) -> Option<u64> {
+        None
+    }
+    fn set_salt_scope(&mut self, _salt: Option<u64>) {}
+    fn request_generation(&self) -> u64 {
+        0
+    }
+    fn set_request_generation(&mut self, _generation: u64) {}
+    /// Mint the next request generation, with the continuation bit when asked
+    /// (upstream `Store.next_request` + `continuation_bit`).
+    fn mint_request_gen(&mut self, _continuation: bool) -> u64 {
+        1
+    }
+    fn take_reservation_guard(&mut self) -> Option<crate::prompt_cache_reserve::Guard> {
+        None
     }
     /// Whether the store has a rows disk tier (`lane_host_fetch.zig:29`).
     fn fetch_disk_present(&self) -> bool {
@@ -2489,6 +2645,189 @@ impl<F: Snapshots + Send + Clone> CacheStore for Store<F> {
     }
     fn entry_at(&self, id: u64) -> u32 {
         self.entry(id).at
+    }
+    fn rule_lookahead(&self) -> u32 {
+        self.rules.lookahead
+    }
+    fn rule_warm_usable(&self) -> bool {
+        self.rules.warm_usable
+    }
+    fn usable_at(&self, at: u32, starts: &[u32]) -> bool {
+        self.usable(at, starts)
+    }
+    fn lookup_user_frame(
+        &mut self,
+        prompt: &[u32],
+        born: u32,
+        history_len: u32,
+        rewind_len: u32,
+        user_end: u32,
+        shared: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+        frame: u32,
+    ) -> Lookup {
+        Store::lookup_user_frame(
+            self, prompt, born, history_len, rewind_len, user_end, shared, starts, spans,
+            images, frame,
+        )
+    }
+    fn keep_born_frame(
+        &mut self,
+        prompt: &[u32],
+        born: u32,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+        frame: u32,
+    ) -> bool {
+        Store::keep_born_frame(
+            self, prompt, born, at, owner, starts, spans, images, frame,
+        )
+    }
+    fn warm_keep_end(
+        &mut self,
+        prompt: &[u32],
+        born: u32,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+        frame: u32,
+        salt: Option<u64>,
+        continuation: bool,
+        request_gen: &mut u64,
+    ) -> bool {
+        let previous_salt = self.salt;
+        self.salt = salt;
+        if *request_gen == 0 {
+            self.next_request += 1;
+            *request_gen = self.next_request
+                | if continuation { CONTINUATION_BIT } else { 0 };
+        }
+        let previous_gen = self.request_gen;
+        self.request_gen = *request_gen;
+        let kept = Store::keep_born_frame(
+            self, prompt, born, at, owner, starts, spans, images, frame,
+        );
+        self.request_gen = previous_gen;
+        self.salt = previous_salt;
+        kept
+    }
+    fn set_lookup_scope(&mut self, salt: Option<u64>, _message_starts: &[u32]) {
+        // The message-start cut module is not ported yet; the salt scopes here.
+        self.salt = salt;
+    }
+    fn entry_meta(&self, id: u64) -> Option<EntryMeta> {
+        self.entries.iter().find(|e| e.id == id).map(|e| EntryMeta {
+            id: e.id,
+            serial: e.serial,
+            at: e.at,
+            expired: e.expired,
+            tokens: e.tokens.clone(),
+            salt: e.salt,
+            decode_spans: e.decode_spans.clone(),
+            images: e.images.clone(),
+            image_frame: e.image_frame,
+            bytes: e.bytes,
+        })
+    }
+    fn entry_meta_by_serial(&self, serial: u64) -> Option<EntryMeta> {
+        self.entries
+            .iter()
+            .find(|e| e.serial == serial && !e.expired)
+            .map(|e| EntryMeta {
+                id: e.id,
+                serial: e.serial,
+                at: e.at,
+                expired: e.expired,
+                tokens: e.tokens.clone(),
+                salt: e.salt,
+                decode_spans: e.decode_spans.clone(),
+                images: e.images.clone(),
+                image_frame: e.image_frame,
+                bytes: e.bytes,
+            })
+    }
+    fn entries_meta(&self) -> Vec<EntryMeta> {
+        self.entries
+            .iter()
+            .map(|e| EntryMeta {
+                id: e.id,
+                serial: e.serial,
+                at: e.at,
+                expired: e.expired,
+                tokens: e.tokens.clone(),
+                salt: e.salt,
+                decode_spans: e.decode_spans.clone(),
+                images: e.images.clone(),
+                image_frame: e.image_frame,
+                bytes: e.bytes,
+            })
+            .collect()
+    }
+    fn set_reservation_guard(&mut self, guard: Option<crate::prompt_cache_reserve::Guard>) {
+        self.reservation_guard = guard;
+    }
+    fn set_keep_others(&mut self, on: bool) {
+        self.keep_others = on;
+    }
+    fn held_bytes(&self) -> u64 {
+        self.held
+    }
+    fn budget_total(&self) -> u64 {
+        self.budget
+    }
+    fn most_entries(&self) -> usize {
+        self.most
+    }
+    fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+    fn bump_failed(&mut self) {
+        self.counts.failed += 1;
+    }
+    fn family_bytes(&self, at: u32) -> u64 {
+        self.family.bytes(at)
+    }
+    fn family_has_trim(&self) -> bool {
+        self.family.has_trim()
+    }
+    fn spare_bytes(&mut self) -> u64 {
+        self.spare()
+    }
+    fn evictable_room(
+        &mut self,
+        skip: Option<u64>,
+        prompt: &[u32],
+    ) -> crate::prompt_cache_reserve::Room {
+        crate::prompt_cache_reserve::evictable(self, skip, prompt)
+    }
+    fn keep_others_on(&self) -> bool {
+        self.keep_others
+    }
+    fn salt_scope(&self) -> Option<u64> {
+        self.salt
+    }
+    fn set_salt_scope(&mut self, salt: Option<u64>) {
+        self.salt = salt;
+    }
+    fn request_generation(&self) -> u64 {
+        self.request_gen
+    }
+    fn set_request_generation(&mut self, generation: u64) {
+        self.request_gen = generation;
+    }
+    fn mint_request_gen(&mut self, continuation: bool) -> u64 {
+        self.next_request += 1;
+        self.next_request | if continuation { CONTINUATION_BIT } else { 0 }
+    }
+    fn take_reservation_guard(&mut self) -> Option<crate::prompt_cache_reserve::Guard> {
+        self.reservation_guard.take()
     }
     fn clear(&mut self) {
         Store::clear(self)

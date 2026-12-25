@@ -59,19 +59,25 @@ pub mod cache_modes;
 pub mod cost_cache;
 pub mod cost_rule;
 pub mod lane_host;
+pub mod lane_host_admit;
 pub mod lane_host_decode_share;
+pub mod lane_host_end;
 pub mod lane_host_env;
 pub mod lane_host_fill;
 pub mod lane_host_load;
 pub mod lane_host_prefix;
 pub mod lane_host_score;
+pub mod lane_host_srpt;
 pub mod lane_activity;
+pub mod lane_cache_queue;
 pub mod lane_host_backlog;
 pub mod lane_host_fetch;
 pub mod lane_host_ledger;
 pub mod lane_host_pressure;
+pub mod lane_rounds;
 pub mod lane_host_status;
 pub mod lane_host_progress;
+pub mod lane_host_warm;
 pub mod lane_host_rows;
 pub mod comb;
 pub mod config;
@@ -313,6 +319,12 @@ pub enum Error {
     TreesNotBuilt,
     /// A stream the drafter has not opened.
     NotDrafting,
+    /// The backend has no memory for another lane yet (upstream
+    /// `error.LaneMemory`); the host requeues the job until a lane frees.
+    LaneMemory,
+    /// A background prompt pass saw real work waiting and kept its prefix
+    /// (upstream `error.Yielded`).
+    Yielded,
     /// No first token was given or read.
     NoFirstToken,
     /// Owed rows did not end where the round began.
@@ -359,6 +371,8 @@ impl std::fmt::Display for Error {
             Error::MixedDrafts => f.write_str("MixedDrafts"),
             Error::TreesNotBuilt => f.write_str("TreesNotBuilt"),
             Error::NotDrafting => f.write_str("NotDrafting"),
+            Error::LaneMemory => f.write_str("LaneMemory"),
+            Error::Yielded => f.write_str("Yielded"),
             Error::NoFirstToken => f.write_str("NoFirstToken"),
             Error::OwedRowsNotContiguous => f.write_str("OwedRowsNotContiguous"),
             Error::WindowMismatch => f.write_str("WindowMismatch"),

@@ -9923,3 +9923,9 @@ Gate: lanes 675 / 0, core 1503 / 0, workspace 4427 / 0, strict all-target clippy
 `speech_api.zig`, `engine_ocr.zig`, `engine_request.zig`, `engine_request_controls.zig`, `engine_open.zig`, `engine_stats.zig`, `tfvideo.zig` → engine `{speech,ocr,open,grammar_time}.rs`, server `ocr_reader.rs`, core `tfvideo.rs` and Request/Structure/Stats/Info extensions; server JSON stats wiring; 23 new tests (engine 51, server +4, core +2) (ADR-179). `engine_lone`, `ocr_html`, Request cache keys already mapped; speech/OCR server routes and warm field wiring remain follow-up.
 
 Gate: lanes 675 / 0, core 1505 / 0, workspace 4450 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-thirty-second tranche of the synced census -- LaneHost SRPT/warm/admit/end/cache-queue/rounds helpers)
+
+`lane_host_srpt.zig` → `lane_host_srpt.rs`, `lane_host_warm.zig` → `lane_host_warm.rs`, `lane_host_admit.zig` → `lane_host_admit.rs`, `lane_host_end.zig` → `lane_host_end.rs`, `lane_cache_queue.zig` → `lane_cache_queue.rs`, `lane_rounds.zig` → `lane_rounds.rs` (shapes/drop_piece bookkeeping) with LaneHost/fake/stream/prompt-cache wiring; 38 new lanes walks (13 SRPT, 8 warm, 2+4 admit, 3 end, 4 cache-queue, 3 rounds); full round planner/run/finals and multiplexed fill-queue-dependent walks skipped (ADR-180).
+
+Gate: lanes 713 / 0, core 1505 / 0, workspace 4488 / 0, strict all-target clippy clean, check clean, doc clean.

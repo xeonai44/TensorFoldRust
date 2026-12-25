@@ -188,6 +188,9 @@ pub struct Spec<'a> {
     pub proposer: Option<Box<dyn Proposer + 'a>>,
     pub stop_check: Option<Box<dyn StopCheck + 'a>>,
     pub cancel_check: Option<Box<dyn CancelCheck + 'a>>,
+    /// A background prompt pass asks between chunks whether real work waits
+    /// (upstream `yield_check`).
+    pub yield_check: Option<Box<dyn CancelCheck + 'a>>,
     pub think_budget: u32,
     pub think_close: &'a [u32],
     pub think_end: i64,
@@ -228,6 +231,7 @@ impl Spec<'_> {
             proposer: None,
             stop_check: None,
             cancel_check: None,
+            yield_check: None,
             think_budget: 0,
             think_close: &[],
             think_end: -1,
@@ -255,6 +259,9 @@ pub struct Stream<'a> {
     pub proposer: Option<Box<dyn Proposer + 'a>>,
     pub stop_check: Option<Box<dyn StopCheck + 'a>>,
     pub cancel_check: Option<Box<dyn CancelCheck + 'a>>,
+    /// A background prompt pass asks between chunks whether real work waits
+    /// (upstream `yield_check`).
+    pub yield_check: Option<Box<dyn CancelCheck + 'a>>,
     pub think_budget: u32,
     pub think_close: &'a [u32],
     pub think_end: i64,
@@ -262,6 +269,9 @@ pub struct Stream<'a> {
     pub answer_max: u32,
     /// The emitted index after the first `think_end`: the answer starts there.
     pub answer_from: Option<usize>,
+    /// The think block's length is in srpt's estimate of how long reasoning runs
+    /// (lane_host_srpt.zig:53).
+    pub think_seen: bool,
     pub loop_guard: bool,
     pub loop_period: Option<u32>,
     /// The reasoning's runs, for passages repeated verbatim
@@ -369,11 +379,13 @@ impl<'a> Stream<'a> {
             proposer: if spec.drafts { spec.proposer } else { None },
             stop_check: spec.stop_check,
             cancel_check: spec.cancel_check,
+            yield_check: spec.yield_check,
             think_budget: spec.think_budget,
             think_close: spec.think_close,
             think_end: spec.think_end,
             answer_max: spec.answer_max,
             answer_from: None,
+            think_seen: false,
             think_open,
             loop_guard: spec.loop_guard,
             loop_period: None,
@@ -496,6 +508,16 @@ impl<'a> Stream<'a> {
     /// before each chunk. Upstream: `isCancelled`.
     pub fn is_cancelled(&mut self) -> bool {
         match &mut self.cancel_check {
+            Some(c) => c.is_cancelled(),
+            None => false,
+        }
+    }
+
+    /// Whether a background prompt pass should step aside now (false with no
+    /// hook); asked before each chunk. Upstream: `Stream.yields`
+    /// (stream.zig:403).
+    pub fn yields(&mut self) -> bool {
+        match &mut self.yield_check {
             Some(c) => c.is_cancelled(),
             None => false,
         }
