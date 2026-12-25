@@ -41,6 +41,7 @@ members = [
     "crates/sensenova",
     "crates/hip",
     "crates/xpu",
+    "crates/nemo_audio",
 ]
 
 [workspace.package]

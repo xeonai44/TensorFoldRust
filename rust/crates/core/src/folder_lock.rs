@@ -147,7 +147,24 @@ mod tests {
         let b = hold(&dir, false).unwrap(); // readers share
         assert_eq!(hold(&dir, true).err(), Some(Error::Busy));
         drop((a, b));
-        let w = hold(&dir, true).unwrap();
+        // A concurrent `isolate` test forks in this multi-threaded test
+        // process; a child forked while our reader descriptors were open
+        // inherits copies of them until it exits. Retry briefly so the
+        // close-releases assertion is not racing an unrelated fork.
+        let w = {
+            let mut acquired = None;
+            for _ in 0..1000 {
+                match hold(&dir, true) {
+                    Ok(w) => {
+                        acquired = Some(w);
+                        break;
+                    }
+                    Err(Error::Busy) => std::thread::sleep(std::time::Duration::from_millis(1)),
+                    Err(e) => panic!("writer lease failed: {e:?}"),
+                }
+            }
+            acquired.expect("readers released their folder lease")
+        };
         assert_eq!(hold(&dir, false).err(), Some(Error::Busy));
         w.release();
         assert!(hold(&dir, false).is_ok());

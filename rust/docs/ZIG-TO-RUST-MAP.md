@@ -10058,3 +10058,13 @@ Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5608 / 0, strict a
 CUDA `{int4,qmmf,exl3,exl3_candidate,exl3_midm,exl3_block_dense,exl3_block_exl3,exl3_block_lin2,exl3_block_x3gm,p2p_nccl_log,p2p_nvml,p2p_cuda,p2p_probe,p2p_report,carveout_lend}` and HIP `{policy,launches,convolution,attention_aotriton,graph_cache,blas,blas_fixed}` host modules; +99 tests (cuda 148, hip 30); live driver/FFI/socket/device walks and remaining CUDA graph_cache/copy_source/exl3_upload/tp_watch documented gaps (ADR-202).
 
 Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5708 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fifty-third tranche of the synced census -- NeMo audio family host crate)
+
+`families/nemo_audio/{config,encoder,kernels,speaker,wav,weights,nemo_audio}.zig` → new workspace crate `tensorfold-nemo-audio` + byte-identical copied `kernels/cuda/nemo_audio.{cu,cuh}` + `common/{glue_math,reduce,vec}.cuh` + fixtures; 29 tests; CUDA encoder/device/fatbin path documented gap (ADR-203).
+
+Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5737 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Gate follow-up to the three-thousand-one-hundred-and-fifty-third tranche
+
+`folder_lock` lease test retries writer acquisition briefly to tolerate descriptors inherited by a concurrent fork test (ADR-204); re-gate restores the expected counts.
