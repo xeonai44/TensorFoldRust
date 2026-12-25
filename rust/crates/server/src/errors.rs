@@ -32,7 +32,7 @@ pub const CONTEXT_LIMIT: &str = "This server's maximum context length is";
 
 /// The request's refusal: the kind and the message. Upstream: errors.zig:22's
 /// `Cx` (the allocator aside, which the port's message owns).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused {
     pub kind: Kind,
     pub message: String,

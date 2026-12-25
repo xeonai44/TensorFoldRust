@@ -234,30 +234,53 @@ pub async fn auth_and_count(
 async fn models(
     State(state): State<Arc<AppState>>,
 ) -> axum::response::Response {
+    // `created` is the discovery time of the request
+    // (status_routes.zig:37: the clock read per models call)
+    let created = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let default_info = tensorfold_engine::Info::default();
+    let info = state.engine_info.as_ref().unwrap_or(&default_info);
+    let reasoning = state
+        .text
+        .as_ref()
+        .and_then(|text| {
+            let consumes_effort = text.template.source().contains("reasoning_effort");
+            let thinks = consumes_effort
+                || info.thinking_switch
+                || !text.effort_levels.is_empty()
+                || !text.think_close.is_empty();
+            if !thinks {
+                return None;
+            }
+            Some(crate::status_routes::reasoning_value(
+                state.config.enable_thinking,
+                info.thinking_switch,
+                if consumes_effort {
+                    state.config.reasoning_effort.as_deref()
+                } else {
+                    None
+                },
+                &text.effort_levels,
+            ))
+        });
+    let inputs = crate::status_routes::Inputs::of(
+        info.vision.as_ref(),
+        false,
+        info.audio.is_some(),
+    );
     let data: Vec<_> = state
         .model_ids()
         .iter()
         .map(|id| {
-            // `created` is the discovery time of the request
-            // (status_routes.zig:37: the clock read per models call)
-            let created = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            let mut entry = json!({
-                "id": id,
-                "object": "model",
-                "created": created,
-                "owned_by": "tensorfold",
-            });
-            if let Some(info) = &state.engine_info {
-                if info.context_window > 0 {
-                    // "equal context_length and max_model_len integer extensions"
-                    entry["context_length"] = json!(info.context_window);
-                    entry["max_model_len"] = json!(info.context_window);
-                }
-            }
-            entry
+            crate::status_routes::model_value(
+                id,
+                info,
+                created,
+                reasoning.as_ref(),
+                inputs,
+            )
         })
         .collect();
     (StatusCode::OK, crate::json_write::PythonJson(json!({"object": "list", "data": data}))).into_response()
@@ -606,6 +629,7 @@ mod tests {
                     reason: Reason::Stop,
                     stats: Stats::default(),
                     message: String::new(),
+                    failure_code: None,
                 }),
             );
             Ok(())
@@ -1764,6 +1788,7 @@ mod tests {
                     reason: Reason::Stop,
                     stats: Stats::default(),
                     message: String::new(),
+                    failure_code: None,
                 }),
             );
             Ok(())
@@ -1991,6 +2016,7 @@ mod tests {
                     reason: Reason::Stop,
                     stats: Stats::default(),
                     message: String::new(),
+                    failure_code: None,
                 }),
             );
             Ok(())
@@ -2323,6 +2349,7 @@ mod tests {
                     reason: if ended { Reason::Stop } else { Reason::Length },
                     stats: Stats::default(),
                     message: String::new(),
+                    failure_code: None,
                 }),
             );
             Ok(())
@@ -2824,6 +2851,7 @@ mod tests {
                             reason: Reason::Stop,
                             stats: Stats::default(),
                             message: String::new(),
+                            failure_code: None,
                         }),
                     );
                 } else {
@@ -2836,6 +2864,7 @@ mod tests {
                             reason: Reason::Stop,
                             stats: Stats::default(),
                             message: String::new(),
+                            failure_code: None,
                         }),
                     );
                 }
