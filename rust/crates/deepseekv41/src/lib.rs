@@ -7,6 +7,7 @@ pub mod checkpoint_metadata;
 pub mod block_calls;
 pub mod calib;
 pub mod engram_hash;
+pub mod engram_rows;
 pub mod progress;
 pub mod piece_handoff;
 pub mod config_number;
