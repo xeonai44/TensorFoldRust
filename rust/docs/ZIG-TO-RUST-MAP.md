@@ -10161,4 +10161,6 @@ CUDA `graph_cache` (29), `exl3_upload` (14), `tp_watch` (7); core `session_disk_
 
 ## Gate follow-up to the three-thousand-one-hundred-and-sixty-seventh through seventy-first tranches
 
-T1478–T1482 were merged together on the integration branch and gated as one combined tree; exact combined counts recorded below.
+T1478–T1482 were merged together on the integration branch and gated as one combined tree.
+
+Gate: lanes 935 / 0, core 1726 / 0 (1 ignored), engine 69 / 0, server 1125 / 0, workspace 7018 / 0, strict all-target clippy clean, check clean, doc clean.
