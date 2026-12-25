@@ -763,6 +763,31 @@ impl<F: Snapshots> Store<F> {
         best
     }
 
+    /// Whether the pass keeping at `at` would serve this prompt (its kept
+    /// `kept` tokens and spans cover the prompt through `at`).
+    ///
+    /// Upstream: `prompt_cache.zig:281  pub fn wouldServe`.
+    pub fn would_serve(
+        &self,
+        prompt: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+        kept: &[u32],
+        kept_spans: &[Span],
+        at: u32,
+    ) -> bool {
+        let n = at as usize + self.rules.lookahead as usize;
+        if at as usize >= prompt.len()
+            || n > prompt.len()
+            || n > kept.len()
+            || !self.usable(at, starts)
+        {
+            return false;
+        }
+        prompt[..n] == kept[..n]
+            && cache_modes::equal(kept_spans, spans, at)
+    }
+
     /// The entry's images are this store's scoped query under its
     /// frame (upstream `images.matches(s, e)`).
     pub(crate) fn images_match(&self, e: &Entry) -> bool {
@@ -2170,6 +2195,39 @@ pub trait CacheStore: Send {
     /// One per-request prompt-cache report line (`prompt_cache.zig:575
     /// pub const report = prompt_cache_report.report`).
     fn report(&mut self, _prompt: usize, _from: u32, _kept: u64, _now: i128) {}
+    /// The kept prefix the prefix wait's lookup would resume, under `salt`
+    /// (`lane_host_prefix.zig:48  store.find`): its position, 0 when none.
+    fn prefix_find_at(
+        &mut self,
+        _salt: Option<u64>,
+        _key: &[u32],
+        _starts: &[u32],
+        _spans: &[Span],
+    ) -> u32 {
+        0
+    }
+    /// The store's minimum spacing between cut marks
+    /// (`lane_host_prefix.zig:49  store.rules.min_gap`).
+    fn prefix_min_gap(&self) -> u32 {
+        0
+    }
+    /// The store's state cap (`lane_host_prefix.zig:54  store.most`).
+    fn prefix_most(&self) -> usize {
+        0
+    }
+    /// Whether filling at `at` would serve this prompt
+    /// (`lane_host_prefix.zig:60  store.wouldServe`).
+    fn prefix_would_serve(
+        &self,
+        _prompt: &[u32],
+        _starts: &[u32],
+        _spans: &[Span],
+        _kept: &[u32],
+        _kept_spans: &[Span],
+        _at: u32,
+    ) -> bool {
+        false
+    }
     /// Whether the store has a rows disk tier (`lane_host_fetch.zig:29`).
     fn fetch_disk_present(&self) -> bool {
         false
@@ -2261,6 +2319,38 @@ impl<F: Snapshots + Send> CacheStore for Store<F> {
     }
     fn counts_kept(&self) -> u64 {
         self.counts.kept
+    }
+    fn prefix_find_at(
+        &mut self,
+        salt: Option<u64>,
+        key: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+    ) -> u32 {
+        let previous = self.salt;
+        self.salt = salt;
+        let have = self
+            .find(key, starts, spans)
+            .map_or(0, |id| self.entry(id).at);
+        self.salt = previous;
+        have
+    }
+    fn prefix_min_gap(&self) -> u32 {
+        self.rules.min_gap
+    }
+    fn prefix_most(&self) -> usize {
+        self.most
+    }
+    fn prefix_would_serve(
+        &self,
+        prompt: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+        kept: &[u32],
+        kept_spans: &[Span],
+        at: u32,
+    ) -> bool {
+        Store::would_serve(self, prompt, starts, spans, kept, kept_spans, at)
     }
     fn set_hold(&mut self, hold: bool) {
         self.hold = hold;

@@ -579,7 +579,12 @@ mod tests {
         .expect("the queue");
         wait_flag(&entered);
         assert_eq!(1, restore_calls.load(Ordering::Acquire));
-        assert_eq!(0, idle_calls.load(Ordering::Acquire));
+        // upstream lane_activity_test.zig:150-153: idle releases never grow
+        // while a restored request is blocked in its prompt pass (a release
+        // before the submission's restore is not this request's)
+        let idle_before = idle_calls.load(Ordering::Acquire);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        assert_eq!(idle_before, idle_calls.load(Ordering::Acquire));
         assert!(!released.load(Ordering::Acquire));
         release.store(true, Ordering::Release);
         let _ = reply.wait();

@@ -13,6 +13,7 @@ use crate::backend::{
 use crate::stream::Stream;
 use crate::Error;
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use tensorfold_engine::{key_bits, LogprobRow, Sampling};
 
 /// A test backend's score hook (upstream's vtable score override).
@@ -118,6 +119,9 @@ struct Lane {
     base: usize,
     /// The last verify's row tokens.
     rows: Vec<u32>,
+    /// Prompt chunks a stepped prefill has run.
+    filled: usize,
+    filling: bool,
 }
 
 /// Upstream: `fake.zig:40  pub const Fake`.
@@ -134,6 +138,9 @@ pub struct Fake {
     pub prefill_chunks: usize,
     pub prefill_count: usize,
     pub prefill_hook: Option<Box<dyn FnMut(usize)>>,
+    /// The target fills prompts a chunk a call (`prefill_step`), as upstream's
+    /// `target.stepped()` (fake.zig:140).
+    stepped_prefill: bool,
     /// Prefill refuses a sampled stream (Error::Backend("sampling refused")).
     pub refuse_sampled: bool,
     /// A test backend's score hook (upstream's vtable score override).
@@ -153,6 +160,45 @@ impl Fake {
             pattern: vec![11, 12, 13],
             ..Fake::default()
         }
+    }
+
+    /// The same target filling its prompt a chunk a call (`prefill_chunks`), as
+    /// a backend with `prefill_step`. Upstream: `fake.zig:140  pub fn stepped`.
+    pub fn stepped(&mut self) -> &mut Fake {
+        self.stepped_prefill = true;
+        self
+    }
+
+    /// The pass's end: the cache holds the prompt, from a kept state where one
+    /// was restored (fake.zig's `fillPrompt`).
+    fn fill_history(&mut self, s: *mut Stream<'_>, stream: &mut Stream<'_>) -> Result<(), Error> {
+        let Lane { history, .. } = self.lanes.entry(s as usize).or_default();
+        history.clear();
+        stream.cached = 0;
+        if !stream.reuse.saved.is_null() {
+            // The kept state's tokens stand in for the prompt's first `at`.
+            // Safety: the saved pointer is this fake's own save_for_test product.
+            let kept: &mut Vec<u32> = unsafe { &mut *(stream.reuse.saved as *mut Vec<u32>) };
+            history.extend_from_slice(kept);
+            stream.cached = stream.reuse.at;
+        }
+        let marks = stream.reuse.marks;
+        let has_hook = stream.reuse.hook.is_some();
+        // The prompt's unread tail, collected so the mark hook can borrow the
+        // stream while the history holds its own borrow of the fake's lanes.
+        let tail: Vec<u32> = stream.prompt()[history.len()..].to_vec();
+        let mut at = history.len();
+        for t in tail {
+            at += 1;
+            history.push(t);
+            if marks.contains(&(at as u32)) && has_hook {
+                if let Some(hook) = &mut stream.reuse.hook {
+                    // Safety: the mark hook re-enters the host with this stream.
+                    hook(s, at as u32);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Upstream: `save` (fake.zig:157) — a copy of the stream's cache at `at`
@@ -192,6 +238,10 @@ impl Backend for Fake {
         let chunks = if self.prefill_chunks == 0 { 1 } else { self.prefill_chunks };
         for chunk in 0..chunks {
             self.prefill_count += 1;
+            stream.fill_at.store(
+                (stream.prompt_len as u64 * (chunk as u64 + 1) / chunks as u64) as u32,
+                Ordering::Relaxed,
+            );
             if let Some(hook) = &mut self.prefill_hook {
                 hook(chunk);
             }
@@ -199,33 +249,58 @@ impl Backend for Fake {
                 return Err(Error::Cancelled);
             }
         }
-        let Lane { history, .. } = self.lanes.entry(s as usize).or_default();
-        history.clear();
-        stream.cached = 0;
-        if !stream.reuse.saved.is_null() {
-            // The kept state's tokens stand in for the prompt's first `at`.
-            // Safety: the saved pointer is this fake's own save_for_test product.
-            let kept: &mut Vec<u32> = unsafe { &mut *(stream.reuse.saved as *mut Vec<u32>) };
-            history.extend_from_slice(kept);
-            stream.cached = stream.reuse.at;
+        self.fill_history(s, stream)
+    }
+
+    /// One prompt chunk a call (`prefill_chunks`), as upstream's
+    /// `prefillStep` (fake.zig:304): `Some(true)` while rows remain,
+    /// `Some(false)` when the pass is done.
+    fn prefill_step(&mut self, s: *mut Stream<'_>, _max_rows: u32) -> Result<Option<bool>, Error> {
+        if !self.stepped_prefill {
+            return Ok(None);
         }
-        let marks = stream.reuse.marks;
-        let has_hook = stream.reuse.hook.is_some();
-        // The prompt's unread tail, collected so the mark hook can borrow the
-        // stream while the history holds its own borrow of the fake's lanes.
-        let tail: Vec<u32> = stream.prompt()[history.len()..].to_vec();
-        let mut at = history.len();
-        for t in tail {
-            at += 1;
-            history.push(t);
-            if marks.contains(&(at as u32)) && has_hook {
-                if let Some(hook) = &mut stream.reuse.hook {
-                    // Safety: the mark hook re-enters the host with this stream.
-                    hook(s, at as u32);
-                }
+        // Safety: the stream pointer.
+        let stream = unsafe { &mut *s };
+        if self.refuse_sampled && stream.sampling.is_some() {
+            return Err(Error::Backend("sampling refused".into()));
+        }
+        let filled = {
+            let lane = self.lanes.entry(s as usize).or_default();
+            if !lane.filling {
+                *lane = Lane {
+                    filling: true,
+                    ..Lane::default()
+                };
             }
+            lane.filled
+        };
+        let chunks = if self.prefill_chunks == 0 { 1 } else { self.prefill_chunks };
+        self.prefill_count += 1;
+        if let Some(hook) = &mut self.prefill_hook {
+            hook(filled);
         }
-        Ok(())
+        if stream.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let done = {
+            let lane = self.lanes.entry(s as usize).or_default();
+            lane.filled += 1;
+            stream.fill_at.store(
+                (stream.prompt_len as u64 * lane.filled as u64 / chunks as u64) as u32,
+                Ordering::Relaxed,
+            );
+            lane.filled >= chunks
+        };
+        if !done {
+            return Ok(Some(true));
+        }
+        self.lanes.entry(s as usize).or_default().filling = false;
+        self.fill_history(s, stream)?;
+        Ok(Some(false))
+    }
+
+    fn has_fill_step(&self) -> bool {
+        self.stepped_prefill
     }
 
     /// Upstream: `first` (fake.zig:170).

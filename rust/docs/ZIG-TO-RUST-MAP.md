@@ -9845,3 +9845,9 @@ Gate: lanes 621 / 0, core 1465 / 0, workspace 4313 / 0, strict all-target clippy
 `exlr8_contract_cases.zig` → `crates/core/src/exlr8_contract_cases.rs` + `tests/exlr8_contract_cases.rs` (DENSE_CASES 13, Data/Context<B>/Reference/qualification kernels, Host backend, 2 walks; owner-backend/PRNG adaptation) (ADR-163). `exl3_projection_row_ref.zig` → `crates/core/src/exl3_projection_row_ref.rs` (add/dot unpack fp16 references, 1 inline walk; Metal row tests excluded).
 
 Gate: lanes 621 / 0, core 1468 / 0, workspace 4316 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-twentieth tranche of the synced census -- LaneHost halt and prefix wait)
+
+`lane_halt.zig` + `lane_host_prefix.zig` → `lane_host` halt/join/reason/status reset and `lane_host_prefix.rs` (`Waiting`/`Wait`/waiting/waits/joinable/room/release/holds) with `Shared.filling`, Job prefix/reached/cleanup and `CacheStore`/`Store` prefix probes (`would_serve`, `prefix_find_at`, `prefix_min_gap`, `prefix_most`, `prefix_would_serve`); 2 halt + 4 prefix walks ported/adapted, round-planner/fill-queue-dependent walks deferred and documented; flaky lane_activity idle assertion fixed (ADR-164).
+
+Gate: lanes 627 / 0, core 1468 / 0, workspace 4322 / 0, strict all-target clippy clean, check clean, doc clean.
