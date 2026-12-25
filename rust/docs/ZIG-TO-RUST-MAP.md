@@ -9953,3 +9953,9 @@ Gate: lanes 729 / 0, core 1546 / 0, workspace 4545 / 0, strict all-target clippy
 `engine_api.zig`, `engine_request.zig`, `learning_api.zig` gaps, `checkpoint_index.zig` → engine `stream.rs`/`pocket_audit.rs` + Info/Request/Learn/SubmitError/Finished/Memory extensions, core `checkpoint_index.rs`; wired LaneHost validation/drain/audit/failure_code + server/cli/nemotron literals; video/image/vision/capabilities/open/stats/speech/ocr/controls audited already complete; 10 new engine tests (engine 61) (ADR-184).
 
 Gate: lanes 729 / 0, core 1546 / 0, workspace 4555 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-thirty-seventh tranche of the synced census -- ANE metadata format and living memory bank core)
+
+`accel/{ane_format,ane_tasks}.zig` → core `accel.rs` + `accel/*` + upstream h14 `.anec` fixtures (7 tests); `living/memory/{types,quant,whitener,compress,cluster_index,bridges,gate,bank,compose,teach}` → living `memory/*` (12 new tests; living 117); sessions/non-memory living audited already ported; `ane.zig` hardware ioctls and living persistence modules remain follow-up (ADR-185).
+
+Gate: lanes 729 / 0, core 1553 / 0, workspace 4574 / 0, strict all-target clippy clean, check clean, doc clean.
