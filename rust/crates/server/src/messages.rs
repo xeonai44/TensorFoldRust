@@ -324,6 +324,64 @@ pub fn is_title_request(messages: &[Value], has_tools: bool) -> bool {
         .is_some_and(|t| t.to_ascii_lowercase().contains("title"))
 }
 
+
+/// Flash Next's positional tool results: results follow the call order of the
+/// assistant message before them (call IDs are not rendered in their place).
+///
+/// Upstream: `messages.zig:224  pub fn orderParallelResults`.
+pub fn order_parallel_results(messages: &mut [Value]) {
+    let mut i = 0usize;
+    while i < messages.len() {
+        let role = messages[i].get("role").and_then(Value::as_str);
+        if role != Some("assistant") {
+            i += 1;
+            continue;
+        }
+        let calls: Vec<Value> = match messages[i].get("tool_calls").and_then(Value::as_array) {
+            Some(calls) if calls.len() >= 2 => calls.clone(),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let start = i + 1;
+        let mut end = start;
+        while end < messages.len()
+            && messages[end].get("role").and_then(Value::as_str) == Some("tool")
+        {
+            end += 1;
+        }
+        if end - start == calls.len() {
+            order_result_run(&calls, &mut messages[start..end]);
+        }
+        i = end.max(i + 1);
+    }
+}
+
+fn order_result_run(calls: &[Value], results: &mut [Value]) {
+    let mut positions: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (index, call) in calls.iter().enumerate() {
+        let Some(id) = call.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        if id.is_empty() || positions.contains_key(id) {
+            return;
+        }
+        positions.insert(id, index);
+    }
+    let mut ordered = results.to_vec();
+    for result in results.iter() {
+        let Some(id) = result.get("tool_call_id").and_then(Value::as_str) else {
+            return;
+        };
+        let Some(at) = positions.remove(id) else {
+            return;
+        };
+        ordered[at] = result.clone();
+    }
+    results.clone_from_slice(&ordered);
+}
+
 /// `_normalize_tool_call_arguments`: call arguments as objects for templates;
 /// bad ones under `_invalid_arguments`. Upstream: `toolArguments`
 /// (messages.zig:100).
