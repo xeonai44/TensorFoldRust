@@ -10000,3 +10000,15 @@ Gate: lanes 777 / 0, core 1547 / 0, workspace 4853 / 0, strict all-target clippy
 `native/{parked_pages,slide_adapter,cuda_kv_pool,cuda_ledger,cuda_snaps,qwen27_share_fit,vulkan,cuda_pool_after_warmup,cuda_refusal}.zig` → core {parked_pages,slide_adapter,cuda_kv_pool,cuda_ledger}, lanes cuda_snaps, qwen27 share_fit, vulkan native, nemotron pool_after_warmup, native/cli cuda_refusal; 87 new tests (core 1583, lanes 784, vulkan 70); existing flashnext_batch_budget/snap_rules/cuda_memory/cache_fit/widths mappings kept; live device/watch/family-loader gaps documented (ADR-192).
 
 Gate: lanes 784 / 0, core 1583 / 0, workspace 4940 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-forty-fourth tranche of the synced census -- server media/speech/status/tool helpers)
+
+Server `tool_kinds/tool_schema/tool_lfm2`, `audio_out/flac`, `drama_allow/speech_plain/speech_redraw/speech_metadata/speech_cli/speech_sampling/speech_stream/speech`, `rerank`, `status_routes`, `responses_background`, `images/images_generations`, `videos/videos_generations/video_jobs_types` + reply_text/tool_params/metrics/errors/routes wiring; T1456 speech_redraw supersedes T1453 duplicate and duplicate export removed; +76 server tests (71 net, server 470); HTTP route/manager/socket loops and NFC remain documented gaps (ADR-193).
+
+Gate: lanes 784 / 0, core 1583 / 0, server 470 / 0, workspace 5011 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-forty-fifth tranche of the synced census -- family pure host adapters/caches/codecs)
+
+`qwen3_5/looped_adapter`+`looped_dims` → qwen35, `inkling2/{attn_bound,attn_order,loop_model,bf16_round}` → inkling2, `flashnext/{pack_cache,pack_route,load_memory,prompt_memory,vis_prompt}` + pack_io v5 helpers → flashnext, `deepseek_v41/session_codec` → deepseekv41; upstream fixtures copied; +123 tests (inkling2 178, qwen35 59 lib+22 integration, deepseekv41 53, flashnext 194 lib+14 integration); engram/ced/supervisor/block/mtp_drafter/idle_release gaps documented (ADR-194).
+
+Gate: lanes 784 / 0, core 1583 / 0, server 470 / 0, workspace 5134 / 0, strict all-target clippy clean, check clean, doc clean.

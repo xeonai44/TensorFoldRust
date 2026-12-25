@@ -30,12 +30,21 @@ pub const CHANNEL_MARKERS: Markers = Markers {
 
 /// (opener, closer) of a tool call's markup: Qwen's, Gemma 4's, DeepSeek-V4's
 /// DSML block. Upstream: `calls` (reply_text.zig:12).
-pub const CALLS: [(&str, &str); 3] = [
+pub const CALLS: [(&str, &str); 6] = [
     ("<tool_call>", "</tool_call>"),
     ("<|tool_call>", "<tool_call|>"),
     (
         "<\u{ff5c}DSML\u{ff5c}tool_calls>",
         "</\u{ff5c}DSML\u{ff5c}tool_calls>",
+    ),
+    ("<|tool_call_start|>", "<|tool_call_end|>"),
+    (
+        "<\u{ff5c}DSML\u{ff5c} calls>",
+        "</\u{ff5c}DSML\u{ff5c} calls>",
+    ),
+    (
+        "<\u{2419}function_calls>",
+        "</\u{2419}function_calls>",
     ),
 ];
 
@@ -193,6 +202,11 @@ pub fn hide_tool_calls(text: &str, finished: bool) -> String {
         out.push_str(&text[pos..start]);
         let opener = CALLS[which].0;
         let Some(end) = find_tag(text, start + opener.len(), CALLS[which].1) else {
+            // a finished reply's envelope that never closed is text, as
+            // tool_parse.parse keeps it in the content
+            if finished {
+                out.push_str(&text[start..]);
+            }
             return out;
         };
         pos = end + CALLS[which].1.len();
@@ -308,7 +322,7 @@ pub fn is_space_byte(ch: u8) -> bool {
 
 /// The whitespace at `i`: its UTF-8 length when the codepoint is Python's
 /// `\s`, else 0. Upstream: `spaceAt` (reply_text.zig:240).
-fn space_at(s: &str, i: usize) -> usize {
+pub fn space_at(s: &str, i: usize) -> usize {
     let bytes = s.as_bytes();
     let c = bytes[i];
     if c == b' ' || (0x09..=0x0d).contains(&c) || (0x1c..=0x1f).contains(&c) {

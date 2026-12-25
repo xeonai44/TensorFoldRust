@@ -19,4 +19,5 @@ pub mod draft_costs;
 pub mod round_prof;
 pub mod rowtab;
 pub mod serve_line;
+pub mod session_codec;
 pub mod tool_scan;
