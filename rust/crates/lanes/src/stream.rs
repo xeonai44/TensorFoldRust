@@ -314,6 +314,9 @@ pub struct Stream<'a> {
     /// Prompt tokens the backend restored from `reuse` (its prompt pass started
     /// there).
     pub cached: u32,
+    /// The backend's account of why it resumed no deeper (stream.zig:207
+    /// cache_why).
+    pub cache_why: Option<tensorfold_core::why::Why>,
     /// The backend's restore of `reuse` failed: it prefilled from 0.
     pub reuse_failed: bool,
     pub context: Vec<u32>,
@@ -359,6 +362,9 @@ pub struct Stream<'a> {
     pub priced: Option<(usize, f64)>,
     pub min_rows: u32,
     pub paused: bool,
+    /// One neural round follows a rejected root copy (stream.zig:219
+    /// root_copy_miss).
+    pub root_copy_miss: bool,
     /// Folded Memory Weights v3 state injected as virtual prefix.
     pub memory_active: bool,
     /// The reply's grammar, followed at each committed token.
@@ -390,6 +396,11 @@ pub struct Stream<'a> {
     pub grant_gain: Option<f64>,
     /// The grant stopped short of the held drafts: the width did not bind.
     pub grant_short: bool,
+    /// Last full head prices, retained through zero-row rounds
+    /// (stream.zig:262 draft_chances).
+    pub draft_chances: Vec<f64>,
+    /// First chance a cut left unknown (stream.zig:263 draft_chances_cut).
+    pub draft_chances_cut: Option<usize>,
     pub copy_width: Option<u32>,
     /// Completed rounds before the next calibration trial is owed
     /// (stream.zig:220 cost_probe_after).
@@ -408,6 +419,11 @@ pub struct Stream<'a> {
     /// Its own prices started from the engine's kept calibration
     /// (stream.zig:225 prices_seeded).
     pub prices_seeded: bool,
+    /// A lone context copy's rows that landed, decayed, by short and long
+    /// match (-1: unprimed) (stream.zig:228 copy_landed).
+    pub copy_landed: [f64; 2],
+    /// And its chains that broke before their end (stream.zig:229 copy_broke).
+    pub copy_broke: [f64; 2],
     /// A copy window's rows that landed, decayed, by source: context, Recall
     /// (-1: unprimed) (stream.zig:230 copied_landed).
     pub copied_landed: [f64; 2],
@@ -461,6 +477,7 @@ impl<'a> Stream<'a> {
             key: spec.key,
             cache_salt: spec.cache_salt,
             cached: 0,
+            cache_why: None,
             reuse_failed: false,
             context,
             pending: None,
@@ -488,6 +505,7 @@ impl<'a> Stream<'a> {
             priced: None,
             min_rows: 0,
             paused: false,
+            root_copy_miss: false,
             depth: None,
             mode: None,
             next: None,
@@ -497,6 +515,8 @@ impl<'a> Stream<'a> {
             grant_gain: None,
             memory_active: spec.memory_active,
             grant_short: false,
+            draft_chances: Vec::new(),
+            draft_chances_cut: None,
             copy_width: None,
             cost_probe_after: 8,
             cost_probe_spacing: 8,
@@ -504,6 +524,8 @@ impl<'a> Stream<'a> {
             cost_probe_trial: None,
             shared_round: false,
             prices_seeded: false,
+            copy_landed: [-1.0, -1.0],
+            copy_broke: [0.0, 0.0],
             copied_landed: [-1.0, -1.0],
             copied_broke: [0.0, 0.0],
             grammar: spec.grammar,
@@ -538,6 +560,10 @@ impl<'a> Stream<'a> {
         self.inflight = None;
         self.served = None;
         self.granted = None;
+        self.grant_short = false;
+        self.grant_gain = None;
+        self.draft_chances.clear();
+        self.draft_chances_cut = None;
         self.copy_width = None;
         self.proposal_depth = None;
     }

@@ -8,7 +8,8 @@
 
 use crate::accept;
 use crate::backend::{
-    Backend, DecideError, DraftRequest, Dtype, Features, Feed, Space, Verified, Window,
+    Backend, Begun, DecideError, DraftRequest, Dtype, Features, Feed, Piece, Space, Verified,
+    Window,
 };
 use crate::stream::Stream;
 use crate::Error;
@@ -148,6 +149,40 @@ pub struct Fake {
     pub answer_cycles: bool,
     pub prefill_chunks: usize,
     pub prefill_count: usize,
+    /// The next this many `piece` calls fail with `Unbound`.
+    pub fail_pieces: usize,
+    /// `prefill_many` calls that took their streams (batched()).
+    pub many_passes: usize,
+    /// Streams those calls prefilled.
+    pub many_streams: usize,
+    /// The next this many `pieces` calls fail with `Unbound` (run_backend()).
+    pub fail_runs: usize,
+    /// `pieces` calls that ran.
+    pub runs: usize,
+    /// The reason `begin` reports its resume stopped short.
+    pub begun_why: Option<tensorfold_core::why::Why>,
+    /// A finite ring of draws (GLM's): a slot still holding an unread draw
+    /// refuses the next one.
+    pub ring_len: Option<usize>,
+    /// The ring's slots (the draw each holds).
+    ring: Vec<RingSlot>,
+    /// The slot the next draw takes.
+    ring_at: usize,
+    /// This handle's read fails with `GpuFailed`.
+    pub fail_read: Option<u64>,
+    /// The last verify's streams drew keyed samples.
+    pub last_sampled: bool,
+    /// Prompt pieces run (`pieceBackend`).
+    pub pieces_run: usize,
+    /// Prompts whose last token joined a round (`joinBackend`).
+    pub joins: usize,
+    /// `draft` calls, and the most requests one took.
+    pub drafts_calls: usize,
+    pub drafts_most: usize,
+    /// Backend keep calls, including fully accepted lone windows when opted in.
+    pub keep_calls: usize,
+    /// Of those, windows kept whole.
+    pub full_keeps: usize,
     pub prefill_hook: Option<Box<dyn FnMut(usize)>>,
     /// The stream-aware hook (upstream's `prefill_hook(ctx, s, chunk)`: a test
     /// walks warm passes and stream fields the chunk index alone cannot name).
@@ -162,6 +197,10 @@ pub struct Fake {
     /// gated walk): called with the window count before the round runs.
     /// Port-added test hook (upstream wraps the vtable).
     pub verify_hook: Option<Box<dyn FnMut(usize) + Send>>,
+    /// A test seam seeing each verify's windows (the grammar_parallel mixed
+    /// walk inspects their masks). Port-added test hook (upstream wraps the
+    /// vtable).
+    pub verify_windows_hook: Option<VerifyWindowsHook>,
     /// Whether the optional embedding/readout_finish slots stand
     /// (upstream test wrappers fill the vtable slots).
     pub embedding_supported: bool,
@@ -169,6 +208,18 @@ pub struct Fake {
     /// The target fills prompts a chunk a call (`prefill_step`), as upstream's
     /// `target.stepped()` (fake.zig:140).
     stepped_prefill: bool,
+    /// Several prompts in one pass (`prefill_many`).
+    batched_prefill: bool,
+    /// `prefill_many` beside `prefill_step` with `many_rows = 8`.
+    batched_steps: bool,
+    /// `begin`/`piece`/`finish` slots stand.
+    piece_support: bool,
+    /// `join` slot stands (with `piece_support`).
+    join_support: bool,
+    /// `pieces` batch slot stands.
+    pieces_support: bool,
+    /// `finals` batch slot stands.
+    finals_support: bool,
     /// The fake's prompt chunk arithmetic is invariant under a scheduler cut
     /// (upstream's `Fake.stepped().chunk_invariant = true`; the plain fake too).
     pub chunk_invariant: bool,
@@ -202,6 +253,29 @@ pub struct Fake {
     pub draft_capacity_hook: Option<DraftCapacityHook>,
     /// Optional `held` hook; Some means the slot stands.
     pub held_drafts_hook: Option<HeldDraftsHook>,
+    /// Optional `grow` hook; Some means the slot stands.
+    pub grow_hook: Option<GrowHook>,
+    /// Optional `draft` interception hook.
+    pub draft_hook: Option<DraftHook>,
+}
+
+/// The optional `grow` slot's hook.
+pub type GrowHook = Box<dyn for<'a> FnMut(Window<'a>) -> bool + Send>;
+
+/// A test seam seeing each `draft` request list before the fake drafts
+/// (upstream wrappers copy the vtable and intercept `draft`).
+pub type DraftHook =
+    Box<dyn for<'a, 's> FnMut(&[DraftRequest<'a, 's>]) -> Result<(), Error>>;
+
+/// A verify-window hook type (see `Fake::verify_windows_hook`).
+pub type VerifyWindowsHook = Box<dyn for<'a> FnMut(&[Window<'a>]) + Send>;
+
+/// A ring slot: the draw it holds (None: free) and whether it still blocks a
+/// queued draw.
+#[derive(Clone, Copy, Default)]
+struct RingSlot {
+    handle: Option<u64>,
+    blocking: bool,
 }
 
 impl Default for Fake {
@@ -216,14 +290,38 @@ impl Default for Fake {
             answer_cycles: false,
             prefill_chunks: 0,
             prefill_count: 0,
+            fail_pieces: 0,
+            many_passes: 0,
+            many_streams: 0,
+            fail_runs: 0,
+            runs: 0,
+            begun_why: None,
+            ring_len: None,
+            ring: Vec::new(),
+            ring_at: 0,
+            fail_read: None,
+            last_sampled: false,
+            pieces_run: 0,
+            joins: 0,
+            drafts_calls: 0,
+            drafts_most: 0,
+            keep_calls: 0,
+            full_keeps: 0,
             prefill_hook: None,
             prefill_stream_hook: None,
             fail_round: None,
             release_hook: None,
             verify_hook: None,
+            verify_windows_hook: None,
             embedding_supported: false,
             readout_finish_supported: false,
             stepped_prefill: false,
+            batched_prefill: false,
+            batched_steps: false,
+            piece_support: false,
+            join_support: false,
+            pieces_support: false,
+            finals_support: false,
             chunk_invariant: true,
             reports_fill: true,
             refuse_sampled: false,
@@ -240,6 +338,8 @@ impl Default for Fake {
             cancel_prefill_hook: None,
             draft_capacity_hook: None,
             held_drafts_hook: None,
+            grow_hook: None,
+            draft_hook: None,
         }
     }
 }
@@ -262,6 +362,47 @@ impl Fake {
     pub fn stepped(&mut self) -> &mut Fake {
         self.stepped_prefill = true;
         self
+    }
+
+    /// The same target taking several prompts in one pass (`prefill_many`).
+    pub fn batched(&mut self) -> &mut Fake {
+        self.batched_prefill = true;
+        self
+    }
+
+    /// `batched` beside `stepped` with `many_rows = 8`.
+    pub fn batched_steps(&mut self) -> &mut Fake {
+        self.stepped_prefill = true;
+        self.batched_prefill = true;
+        self.batched_steps = true;
+        self
+    }
+
+    /// The backend with prompts in pieces (begin / piece / finish).
+    pub fn piece_backend(&mut self) -> &mut Fake {
+        self.piece_support = true;
+        self
+    }
+
+    /// `piece_backend` whose prompts may leave their last token to the first
+    /// round (Config.join_tail).
+    pub fn join_backend(&mut self) -> &mut Fake {
+        self.piece_support = true;
+        self.join_support = true;
+        self
+    }
+
+    /// `join_backend` that takes a round's pieces in one call.
+    pub fn run_backend(&mut self) -> &mut Fake {
+        self.piece_support = true;
+        self.join_support = true;
+        self.pieces_support = true;
+        self
+    }
+
+    /// The queued draws the ring still holds unread.
+    pub fn ring_held(&self) -> usize {
+        self.ring.iter().filter(|slot| slot.blocking).count()
     }
 
     /// The pass's end: the cache holds the prompt, from a kept state where one
@@ -294,6 +435,61 @@ impl Fake {
             }
         }
         Ok(())
+    }
+
+    /// Draw a token at `position`, taking a ring slot when the backend has one.
+    fn draw(&mut self, s: *mut Stream<'_>, position: u64, blocking: bool) -> Result<u64, Error> {
+        // Safety: the stream pointer.
+        let sampling = unsafe { (*s).sampling };
+        let Fake {
+            lanes,
+            drawn,
+            cycle_after,
+            probe_prompt,
+            pattern,
+            answer_cycles,
+            ..
+        } = self;
+        let lane = lanes.entry(s as usize).or_default();
+        if position != lane.history.len() as u64 {
+            return Err(Error::PositionMismatch);
+        }
+        let token = target_next(
+            *cycle_after,
+            *probe_prompt,
+            pattern,
+            *answer_cycles,
+            &lane.history,
+            sampling,
+            position,
+        );
+        drawn.push(token);
+        let handle = drawn.len() as u64 - 1;
+        let len = self.ring_len;
+        if let Some(len) = len {
+            if self.ring.len() != len {
+                self.ring.resize(len, RingSlot::default());
+            }
+            let at = self.ring_at;
+            if blocking && self.ring[at].blocking {
+                return Err(Error::Backend("HandleOutOfStep".into()));
+            }
+            self.ring[at] = RingSlot {
+                handle: Some(handle),
+                blocking,
+            };
+            self.ring_at = (self.ring_at + 1) % len;
+        }
+        Ok(handle)
+    }
+
+    fn ring_free(&mut self, handle: u64) {
+        for slot in &mut self.ring {
+            if slot.handle == Some(handle) {
+                *slot = RingSlot::default();
+                return;
+            }
+        }
     }
 
     /// Upstream: `save` (fake.zig:157) — a copy of the stream's cache at `at`
@@ -340,6 +536,138 @@ impl Backend for Fake {
 
     fn warm_images(&self) -> bool {
         self.warm_images
+    }
+
+    fn has_prefill_many(&self) -> bool {
+        self.batched_prefill
+    }
+
+    fn many_rows(&self) -> u32 {
+        if self.batched_steps { 8 } else { 0 }
+    }
+
+    fn prefill_many(&mut self, ss: &[*mut Stream<'_>]) -> Result<bool, Error> {
+        if !self.batched_prefill {
+            return Ok(false);
+        }
+        if let Some(n) = self.memory_lanes {
+            if self.lanes.len() + ss.len() > n {
+                return Ok(false); // not all at once: one at a time instead
+            }
+        }
+        for (i, &s) in ss.iter().enumerate() {
+            if let Err(err) = self.prefill(s) {
+                // none left prefilled, as the contract says
+                for &done in &ss[..=i] {
+                    self.lanes.remove(&(done as usize));
+                }
+                return Err(err);
+            }
+        }
+        self.many_passes += 1;
+        self.many_streams += ss.len();
+        Ok(true)
+    }
+
+    fn has_grow(&self) -> bool {
+        self.grow_hook.is_some()
+    }
+
+    fn grow(&mut self, w: Window<'_>) -> bool {
+        match &mut self.grow_hook {
+            Some(hook) => hook(w),
+            None => true,
+        }
+    }
+
+    fn has_pieces(&self) -> bool {
+        self.piece_support
+    }
+
+    fn has_join(&self) -> bool {
+        self.join_support
+    }
+
+    fn has_pieces_run(&self) -> bool {
+        self.pieces_support
+    }
+
+    fn has_finals(&self) -> bool {
+        self.finals_support
+    }
+
+    fn begin(&mut self, s: *mut Stream<'_>) -> Result<Begun, Error> {
+        let lane = self.lanes.entry(s as usize).or_default();
+        *lane = Lane::default();
+        Ok(Begun {
+            cached: 0,
+            damaged: false,
+            why: self.begun_why,
+        })
+    }
+
+    fn piece(
+        &mut self,
+        s: *mut Stream<'_>,
+        start: u64,
+        end: u64,
+        _save: bool,
+    ) -> Result<(), Error> {
+        if self.fail_pieces > 0 {
+            self.fail_pieces -= 1;
+            return Err(Error::Backend("Unbound".into()));
+        }
+        // Safety: the stream pointer, live for the piece.
+        let prompt_len = unsafe { (*s).prompt_len } as u64;
+        // Safety: prompt() borrows the stream's context.
+        let tokens: Vec<u32> = unsafe {
+            let stream = &*s;
+            stream.prompt()[start as usize..end as usize].to_vec()
+        };
+        let lane = self.lanes.entry(s as usize).or_default();
+        if lane.history.len() as u64 != start || end + 1 > prompt_len {
+            return Err(Error::PositionMismatch);
+        }
+        lane.history.extend_from_slice(&tokens);
+        self.pieces_run += 1;
+        Ok(())
+    }
+
+    fn finish(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        // Safety: the stream pointer.
+        let last = unsafe {
+            let x = &*s;
+            (x.prompt_len, x.prompt()[x.prompt_len - 1])
+        };
+        let lane = self.lanes.entry(s as usize).or_default();
+        if lane.history.len() + 1 != last.0 {
+            return Err(Error::PositionMismatch);
+        }
+        lane.history.push(last.1);
+        Ok(())
+    }
+
+    fn join(&mut self, s: *mut Stream<'_>) -> Result<bool, Error> {
+        // Safety: the stream pointer.
+        let prompt_len = unsafe { (*s).prompt_len };
+        let len = self.lanes.get(&(s as usize)).map_or(0, |l| l.history.len());
+        if len + 1 != prompt_len {
+            return Err(Error::PositionMismatch);
+        }
+        self.joins += 1;
+        Ok(true)
+    }
+
+    fn pieces(&mut self, list: &[Piece<'_>]) -> Result<(), Error> {
+        if self.fail_runs > 0 {
+            self.fail_runs -= 1;
+            return Err(Error::Backend("Unbound".into()));
+        }
+        self.runs += 1;
+        for p in list {
+            self.piece(p.stream, p.start, p.end, p.save)?;
+        }
+        Ok(())
     }
 
     fn has_features(&self) -> bool {
@@ -518,26 +846,7 @@ impl Backend for Fake {
     ///
     /// Safety: `s` per the crate invariants.
     fn first(&mut self, s: *mut Stream<'_>, position: u64) -> Result<u64, Error> {
-        // Safety: the stream pointer.
-        let sampling = unsafe { (*s).sampling };
-        let Fake {
-            lanes, drawn, cycle_after, probe_prompt, pattern, answer_cycles, ..
-        } = self;
-        let lane = lanes.entry(s as usize).or_default();
-        if position != lane.history.len() as u64 {
-            return Err(Error::PositionMismatch);
-        }
-        let token = target_next(
-            *cycle_after,
-            *probe_prompt,
-            pattern,
-            *answer_cycles,
-            &lane.history,
-            sampling,
-            position,
-        );
-        drawn.push(token);
-        Ok(drawn.len() as u64 - 1)
+        self.draw(s, position, false)
     }
 
     /// The first token drawn under a mask: the fake's own draw when the
@@ -585,31 +894,16 @@ impl Backend for Fake {
     ///
     /// Safety: `s` per the crate invariants.
     fn queue(&mut self, s: *mut Stream<'_>, feed: Feed, position: u64) -> Result<u64, Error> {
-        // Safety: the stream pointer.
-        let sampling = unsafe { (*s).sampling };
         let value = self.value(feed);
-        let Fake {
-            lanes, drawn, cycle_after, probe_prompt, pattern, answer_cycles, ..
-        } = self;
-        let lane = lanes.entry(s as usize).or_default();
-        lane.history.push(value);
-        if position != lane.history.len() as u64 {
-            return Err(Error::PositionMismatch);
-        }
-        let token = target_next(
-            *cycle_after,
-            *probe_prompt,
-            pattern,
-            *answer_cycles,
-            &lane.history,
-            sampling,
-            position,
-        );
-        drawn.push(token);
-        Ok(drawn.len() as u64 - 1)
+        self.lanes.entry(s as usize).or_default().history.push(value);
+        self.draw(s, position, true)
     }
 
     fn read(&mut self, handle: u64) -> Result<u32, Error> {
+        self.ring_free(handle);
+        if self.fail_read == Some(handle) {
+            return Err(Error::Backend("GpuFailed".into()));
+        }
         self.drawn
             .get(handle as usize)
             .copied()
@@ -622,13 +916,19 @@ impl Backend for Fake {
         if let Some(hook) = &mut self.verify_hook {
             hook(windows.len());
         }
+        if let Some(hook) = &mut self.verify_windows_hook {
+            hook(windows);
+        }
         self.rounds += 1;
         if self.fail_round == Some(self.rounds) {
             return Err(Error::Backend("GpuFailed".into()));
         }
         self.last_rows = 0;
+        self.last_sampled = false;
         for (w, o) in windows.iter().zip(out.iter_mut()) {
             self.last_rows += w.rows();
+            // Safety: the window's stream pointer.
+            self.last_sampled |= unsafe { (*w.stream).sampling.is_some() };
             // Safety: the window's stream pointer.
             let (sampling, logprobs) = unsafe { ((*w.stream).sampling, (*w.stream).logprobs) };
             let Fake {
@@ -693,7 +993,11 @@ impl Backend for Fake {
     }
 
     fn keep(&mut self, windows: &[Window<'_>], paths: &[&[u32]]) -> Result<(), Error> {
+        self.keep_calls += 1;
         for (w, path) in windows.iter().zip(paths.iter()) {
+            if path.len() == w.rows() {
+                self.full_keeps += 1;
+            }
             let lane = self
                 .lanes
                 .get_mut(&(w.stream as usize))
@@ -709,6 +1013,11 @@ impl Backend for Fake {
     /// Upstream: `draft` (fake.zig:213) — the head reads the last verify's kept
     /// rows (a shared round drafts before its rollback).
     fn draft(&mut self, requests: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+        if let Some(hook) = &mut self.draft_hook {
+            hook(requests)?;
+        }
+        self.drafts_calls += 1;
+        self.drafts_most = self.drafts_most.max(requests.len());
         for r in requests {
             // Safety: the stream pointer.
             let sampling = unsafe { (*r.stream).sampling };

@@ -34,6 +34,8 @@ pub struct State {
     pub copy_plain: Option<u64>,
     /// Plain rounds between probes at most.
     pub copy_wait: Option<u64>,
+    /// The context band a lone stream started its copy prices in.
+    pub copy_band: Option<usize>,
 }
 
 impl State {
@@ -50,6 +52,7 @@ impl State {
             probe: None,
             copy_plain: None,
             copy_wait: None,
+            copy_band: None,
         }
     }
 }
@@ -514,6 +517,21 @@ impl Rule {
             }
         }
         Ok(d)
+    }
+
+    /// Rows a copied continuation should verify, priced against the stream's
+    /// own timed rounds. Upstream: `copyRows`.
+    ///
+    /// # Errors
+    /// The copy rule's own refusals.
+    pub fn copy_rows(
+        &mut self,
+        who: Who,
+        chances: &[f64],
+        most: i64,
+        take: bool,
+    ) -> Result<i64, Error> {
+        crate::copy_rule::rows(self, who, chances, most, take)
     }
 
     /// Head drafts for the streams of a shared round, sized by allocation over

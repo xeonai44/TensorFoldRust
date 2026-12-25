@@ -2,8 +2,7 @@
 //! alongside the existing drafted curve.
 //!
 //! Port of `zig/src/core/lanes/shared_price.zig` (127 lines). The allocator is
-//! gone (the buckets own their storage); `calibrate` drives the engine and
-//! waits on that surface, so it is not mirrored here.
+//! gone (the buckets own their storage).
 
 /// Rounds between trials of a missing or stale plain price.
 pub const EVERY: u64 = 64;
@@ -101,6 +100,11 @@ impl Prices {
             }
         };
         &mut self.buckets[at]
+    }
+
+    /// The number of measured stream-count/sampling buckets (test reads).
+    pub fn buckets_len(&self) -> usize {
+        self.buckets.len()
     }
 
     /// A missing or stale plain price earns a trial 64 rounds apart; a marked
@@ -279,6 +283,32 @@ fn blend(to: &mut Option<Point>, v: Point) {
         }
         None => *to = Some(v),
     }
+}
+
+/// Explicit confidence, custom family trim and forced tokens retain their own
+/// policies. Upstream: `shared_price.zig:130  pub fn calibrate`.
+pub fn calibrate(e: &mut crate::engine::Engine<'_>, plans: &[crate::windows::Plan<'_>]) -> bool {
+    if !e.cfg.timed
+        || !e.cfg.plain_guard
+        || e.cfg.draft_confidence.is_some()
+        || e.trim.is_some()
+        || plans.len() < 2
+        || e.cfg.shared_costs.is_empty()
+    {
+        return false;
+    }
+    for p in plans {
+        // Safety: the plan's stream is live under the crate invariants.
+        if p.kind == crate::windows::Kind::Forced || unsafe { (*p.stream).rounds } == 0 {
+            return false;
+        }
+    }
+    let sampled = crate::windows::any_sampled(plans);
+    if !e.rule.shared_price.due(plans.len(), sampled) {
+        return false;
+    }
+    e.rule.shared_price.probed(plans.len(), sampled);
+    true
 }
 
 #[cfg(test)]
