@@ -1,0 +1,12 @@
+[package]
+name = "tensorfold-qwen-shared"
+description = "Shared Qwen EXLR8 host side: dense tensor placement planning, manifest checks and hash verification (port of zig/src/families/qwen_shared)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+serde_json.workspace = true
+sha2.workspace = true

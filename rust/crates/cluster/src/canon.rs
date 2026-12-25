@@ -106,6 +106,30 @@ pub struct Part<'a> {
     pub data: &'a [f32],
 }
 
+/// Whether `parts` tile [0, units) with aligned power-of-two intervals that
+/// never overlap: all `reduce` can evaluate (upstream canon.zig:62 tiles).
+#[must_use]
+pub fn tiles(units: u32, parts: &[Part]) -> bool {
+    let mut covered: u64 = 0;
+    for (i, p) in parts.iter().enumerate() {
+        let r = p.range;
+        if r.begin >= r.end || r.end > units {
+            return false;
+        }
+        let size = r.end - r.begin;
+        if !size.is_power_of_two() || r.begin % size != 0 {
+            return false;
+        }
+        for q in &parts[..i] {
+            if r.begin < q.range.end && q.range.begin < r.end {
+                return false;
+            }
+        }
+        covered += u64::from(size);
+    }
+    covered == u64::from(units)
+}
+
 /// Element `i` of the tree over [lo, hi): a part that is exactly this
 /// interval, else left half + right half (upstream canon.zig:62 eval).
 fn eval(parts: &[Part], lo: u32, hi: u32, i: usize) -> f32 {
@@ -355,5 +379,59 @@ mod tests {
             differs = differs || naive.to_bits() != want[i].to_bits();
         }
         assert!(differs);
+    }
+
+    /// Upstream: `canon.zig:181  test "canon tiles: a rank split's covers tile the units; a gap, overlap, misaligned or outside interval does not"`.
+    #[test]
+    fn canon_tiles_a_rank_splits_covers_tile_the_units_a_gap_overlap_misaligned_or_outside_interval_does_not()
+    {
+        let d: &[f32] = &[];
+        let mut covers = [Range::default(); 32];
+        let mut parts = [Part { range: Range::default(), data: d }; 64];
+        let mut n = 0usize;
+        for r in [
+            Range { begin: 0, end: 3 },
+            Range { begin: 3, end: 8 },
+        ] {
+            let cn = cover(r, &mut covers);
+            for c in &covers[..cn] {
+                parts[n] = Part {
+                    range: *c,
+                    data: d,
+                };
+                n += 1;
+            }
+        }
+        assert!(tiles(8, &parts[..n]));
+        let bad: [&[Range]; 5] = [
+            &[Range { begin: 0, end: 4 }, Range { begin: 4, end: 6 }],
+            &[
+                Range { begin: 0, end: 4 },
+                Range { begin: 2, end: 4 },
+                Range { begin: 4, end: 8 },
+            ],
+            &[
+                Range { begin: 0, end: 2 },
+                Range { begin: 2, end: 6 },
+                Range { begin: 6, end: 8 },
+            ],
+            &[Range { begin: 0, end: 8 }, Range { begin: 8, end: 16 }],
+            &[Range { begin: 0, end: 8 }, Range { begin: 5, end: 5 }],
+        ];
+        for rs in bad {
+            for (r, p) in rs.iter().zip(parts.iter_mut()) {
+                *p = Part { range: *r, data: d };
+            }
+            assert!(!tiles(8, &parts[..rs.len()]));
+        }
+        parts[0] = Part {
+            range: Range { begin: 0, end: 3 },
+            data: d,
+        };
+        parts[1] = Part {
+            range: Range { begin: 3, end: 4 },
+            data: d,
+        };
+        assert!(!tiles(4, &parts[..2]));
     }
 }

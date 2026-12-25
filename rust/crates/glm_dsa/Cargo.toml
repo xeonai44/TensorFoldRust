@@ -1,0 +1,11 @@
+[package]
+name = "tensorfold-glm-dsa"
+description = "GLM-5.3 DSA host side: config admission, tensor-parallel splits and expert job planning (port of zig/src/families/glm_dsa)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+serde_json.workspace = true
