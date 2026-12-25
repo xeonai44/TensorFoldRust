@@ -54,34 +54,15 @@ pub fn used(g: &Graph, neurons: &[Neuron]) -> Result<(), Error> {
     if neurons.is_empty() {
         return Ok(());
     }
+    // The audit supplies only neurons that contributed on the accepted
+    // path; its mask is the geometry-bounded set the scope records.
     for n in neurons {
         if usize::from(n.layer) >= MASK_LAYERS || n.neuron >= 64 {
             return Err(Error::UsageGeometry);
         }
     }
-    let mut inner = g.mutex.lock().unwrap();
-    let mut charged = false;
-    for f in inner.facts.iter_mut() {
-        if f.state != State::Learned {
-            continue;
-        }
-        if f.neurons.iter().any(|owned| {
-            neurons
-                .iter()
-                .any(|n| n.layer == owned.layer && n.neuron == owned.neuron)
-        }) {
-            f.uses = f.uses.saturating_add(1);
-            charged = true;
-        }
-    }
-    if charged {
-        inner.usage_dirty = true;
-    }
-    if inner.usage_dirty {
-        g.persist_locked(&mut inner)
-            .map_err(|_| Error::BadGraph)?;
-    }
-    Ok(())
+    let mut scope = crate::slide_usage_stream::Scope::init(g, true);
+    scope.record(Some(neurons))
 }
 
 /// A pin changes metadata only; on a failed write the original pin stays

@@ -236,3 +236,128 @@ mod tests {
         assert_eq!(plan(&facts, &[2]).err(), Some(Error::FactPinned));
     }
 }
+
+// ---------------------------------------------------------------------------
+// POST /v1/slide/facts route (upstream slide_forget_many.zig:67 route).
+// ---------------------------------------------------------------------------
+
+#[cfg(target_os = "macos")]
+pub use route::route;
+
+#[cfg(target_os = "macos")]
+mod route {
+    use super::{indices, Error};
+    use crate::slide::{self, Out};
+    use crate::slide_forget::{admit_refusal, delete_many};
+    use crate::slide_graph::Fact;
+    use crate::slide_graph_delete;
+    use crate::state::AppState;
+    use axum::body::Bytes;
+    use axum::extract::State as AxumState;
+    use axum::response::Response;
+    use serde_json::{json, Value};
+    use std::sync::Arc;
+
+    const BODY_LIMIT: usize = 32 * 1024 * 1024;
+
+    /// POST /v1/slide/facts (upstream `slide_forget_many.zig:67 route`).
+    pub async fn route(
+        AxumState(state): AxumState<Arc<AppState>>,
+        body: Bytes,
+    ) -> Response {
+        if body.len() > BODY_LIMIT {
+            return slide::refuse(400, "request body exceeds the 32 MiB limit");
+        }
+        let parsed: Value = match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(e) => return slide::refuse(400, &e.to_string()),
+        };
+        let folded = state
+            .engine_info
+            .as_ref()
+            .is_some_and(|i| i.folded_memory);
+        if folded {
+            let reason = parsed
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("deleted on request")
+                .to_string();
+            let Some(raw_ids) = parsed.get("ids") else {
+                return slide::refuse(400, "ids is required");
+            };
+            let Some(items) = raw_ids.as_array() else {
+                return slide::refuse(400, "ids must be an array of fact ids");
+            };
+            if items.is_empty() || items.len() > 256 {
+                return slide::refuse(400, "ids must contain 1 to 256 fact ids");
+            }
+            let mut ids = Vec::with_capacity(items.len());
+            for v in items {
+                let Some(iv) = v.as_i64() else {
+                    return slide::refuse(400, "ids must be positive integers");
+                };
+                if iv <= 0 || iv > i64::from(u32::MAX) {
+                    return slide::refuse(400, "ids must be positive integers");
+                }
+                ids.push(iv as u32);
+            }
+            return slide::sse_response(state, move |state, out| {
+                crate::slide_memory::forget_many(&state, out, &ids, &reason);
+                out.done();
+            });
+        }
+        if let Some(r) = admit_refusal(&state) {
+            return slide::refuse(r.code, &r.message);
+        }
+        let facts: Vec<Fact> = slide_graph_delete::snapshot(&state.slide);
+        if let Err(e) = indices(&parsed, &facts) {
+            let code = match e {
+                Error::NoSuchFact => 404,
+                Error::FactNotLearned => 409,
+                _ => 400,
+            };
+            return slide::refuse(
+                code,
+                "ids must list 1 to 256 distinct learned fact IDs with neurons; every ID must exist and be deletable",
+            );
+        }
+        let reason = parsed
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("deleted on request")
+            .to_string();
+        slide::sse_response(state, move |state, out: &mut Out| {
+            let guard = match crate::slide_forget::admit(&state) {
+                Ok(g) => g,
+                Err(r) => {
+                    out.fail(&r.message);
+                    return;
+                }
+            };
+            let facts = slide_graph_delete::snapshot(&state.slide);
+            let ats = match indices(&parsed, &facts) {
+                Ok(a) => a,
+                Err(e) => {
+                    out.fail(e.name());
+                    return;
+                }
+            };
+            for at in &ats {
+                out.event(
+                    "fact",
+                    json!({
+                        "id": facts[*at].id,
+                        "text": facts[*at].text,
+                        "state": facts[*at].state.as_str(),
+                    }),
+                );
+            }
+            let mut teacher = guard;
+            if let Err(e) = delete_many(&state, &mut teacher, out, &facts, &ats, &reason) {
+                out.fail(&e);
+                return;
+            }
+            out.done();
+        })
+    }
+}

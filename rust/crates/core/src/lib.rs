@@ -422,6 +422,9 @@ pub use checkpoint::{Checkpoint, OpenError as CheckpointOpenError, TensorInfo};
 pub use config::{ConfigError, ModelConfig};
 pub use template::{ChatTemplate, RenderOptions, TemplateError, render_ids};
 pub use tensorfold_safetensors::{DType, MAX_RANK, SafeTensors, Tensor};
+/// The safetensors header reader as the server's model view uses it
+/// (upstream `@import("core").safetensors`).
+pub use tensorfold_safetensors as safetensors;
 pub use tokenizer::{Tokenizer, TokenizerError};
 pub mod proposal_vocab;
 pub mod proposal_legacy;
