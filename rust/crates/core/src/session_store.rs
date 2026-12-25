@@ -279,6 +279,11 @@ pub trait PageDisk {
     fn pressure(&self, store: &mut Store<'_>);
     /// Closes the tier (upstream `Tier::close`).
     fn close(&self, store: &mut Store<'_>);
+    /// The disk tier's counts line after a prompt pass
+    /// (`prompt_radix_bookkeeping.zig:18`), when the tier keeps counts.
+    fn report_line(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The prompt-session store: RAM entries and their NVMe park.
@@ -1606,6 +1611,11 @@ impl<'a> Store<'a> {
             c.refused,
             c.failed
         );
+        if let Some(d) = self.page_disk.as_ref()
+            && let Some(line) = d.report_line()
+        {
+            eprintln!("{line}");
+        }
     }
 
     /// Makes one saved-state slot available before a checked disk state is

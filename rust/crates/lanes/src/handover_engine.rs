@@ -314,6 +314,7 @@ fn import_state<F: Snapshots + Clone>(
                     bytes: charged,
                     born: a.prompt.len() as u32,
                     used: slot_store.clock,
+                    resume_credit: 0,
                     last: a.prompt.clone(),
                     shared: st.shared,
                     seen: Seen::now(),

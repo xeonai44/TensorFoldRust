@@ -1,12 +1,11 @@
 //! Streaming SHA256 selects optional compression instructions at runtime,
 //! with an explicit scalar fallback.
 //!
-//! Port of `zig/src/core/runtime_sha256.zig` (122 lines). Upstream's
-//! `sha256_blocks.zig` compression routines are not ported: the workspace's
-//! `sha2` crate already dispatches SHA256 compression to SHA-NI/SHA2
-//! instructions at runtime on x86_64 and aarch64, so [`Hash`] delegates to
-//! `sha2::Sha256` on every backend while [`Backend`], [`available`] and
-//! [`select`] keep upstream's selection surface and refusal.
+//! Port of `zig/src/core/runtime_sha256.zig` (122 lines). The scalar
+//! equivalents of upstream's single-block `sha256_blocks.zig` compression
+//! live in [`crate::sha256_blocks`]; [`Hash`] delegates to `sha2::Sha256` on
+//! every backend while [`Backend`], [`available`] and [`select`] keep
+//! upstream's selection surface and refusal.
 
 use std::fmt;
 

@@ -117,8 +117,14 @@ pub mod prompt_cache_miss;
 pub mod prompt_cache_restore;
 pub mod prompt_cache_shed;
 pub mod prompt_cache_why;
+pub mod prompt_cache_decay;
 pub mod prompt_cuts;
+pub mod prompt_interior;
+pub mod prompt_intermediate;
+pub mod prompt_message_starts;
 pub mod prompt_imprint;
+pub mod imprint_ops_timing;
+pub mod rows_startup_timing;
 #[cfg(test)]
 pub(crate) mod prompt_cache_fake;
 #[cfg(test)]
@@ -129,6 +135,14 @@ mod prompt_cache_others_test;
 mod prompt_cache_index_test;
 #[cfg(test)]
 mod prompt_cache_lifetime_test;
+#[cfg(test)]
+mod prompt_cache_interior_test;
+#[cfg(test)]
+mod prompt_cache_intermediate_test;
+#[cfg(test)]
+mod prompt_cache_message_starts_test;
+#[cfg(test)]
+mod prompt_cache_give_test;
 #[cfg(test)]
 mod prompt_radix_test;
 #[cfg(test)]

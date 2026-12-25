@@ -425,6 +425,7 @@ fn attempt<F: Snapshots>(
         bytes: charged,
         born,
         used: s.clock,
+        resume_credit: 0,
         last: prompt.to_vec(),
         shared: st.shared,
         seen: crate::prompt_cache::Seen::now(),

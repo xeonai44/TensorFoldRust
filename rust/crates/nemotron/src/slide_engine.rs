@@ -82,6 +82,7 @@ impl Learner for SlideAdapter {
         LearnerStep {
             done: s.done,
             changed: s.changed,
+            stale: false,
             report,
         }
     }

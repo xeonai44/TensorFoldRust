@@ -33,9 +33,10 @@ const ID: &str = "request";
 const MIN_MATCH: i64 = 4;
 
 /// The backend's driver for a lone greedy stream; None: every stream in
-/// the lane core (upstream lane_host.zig:39's `lone` — engine_api.zig:324's
-/// `Lone` with its sampled switch and run hook). The port's driver is a
-/// boxed closure over the family's backend, built by the serve path.
+/// the lane core (upstream lane_host.zig:39's `lone` — engine_lone.zig:5's
+/// `Lone` with its sampled switch and run hook, re-exported at
+/// engine_api.zig:324). The port's driver is a boxed closure over the family's
+/// backend, built by the serve path.
 /// The lone run's result (upstream's anyerror with the Cancelled flag
 /// apart): `Ok(false)` the stream finished, `Ok(true)` handed over, Err
 /// the failure.
@@ -315,8 +316,7 @@ pub struct LaneHost {
 impl LaneHost {
     /// Upstream: `init` (lane_host.zig:86) — the info's loop_guard is enforced on.
     pub fn new(core: Core<'static>, info: Info) -> LaneHost {
-        let mut enforced = info;
-        enforced.loop_guard = true;
+        let enforced = info.of_lanes();
         let reports_fill = core.backend.reports_fill();
         let chunk_invariant = core.backend.chunk_invariant();
         LaneHost {
@@ -993,7 +993,10 @@ impl LaneHost {
         let closed = "the engine closed";
         for l in self.lessons.lock().unwrap().drain(..) {
             unsafe {
-                (*l.sink.0).event(LearnEvent::Done { message: closed });
+                (*l.sink.0).event(LearnEvent::Done {
+                    message: closed,
+                    before_begin: false,
+                });
             }
         }
     }
@@ -1064,8 +1067,14 @@ impl Engine for LaneHost {
                 return Err(LearnError::Closed);
             }
         }
-        if self.learner.lock().unwrap().is_none() {
-            return Err(LearnError::Unsupported);
+        {
+            let learner = self.learner.lock().unwrap();
+            let Some(learner) = learner.as_ref() else {
+                return Err(LearnError::Unsupported);
+            };
+            if request.audit.is_some() && !learner.read_only_audit() {
+                return Err(LearnError::Unsupported);
+            }
         }
         // upstream `lane_host_learn.zig:15`: restore work before queueing
         if self.restore_work().is_err() {
@@ -1103,6 +1112,7 @@ impl Engine for LaneHost {
             .map(|s| [s.start, s.end])
             .collect();
         cache_modes::validate(&spans).map_err(|_| SubmitError::InvalidSpans)?;
+        tensorfold_engine::engine::validate_submit(&self.info, &request)?;
         let job = Arc::new(Mutex::new(Job {
             id,
             request,
@@ -1229,6 +1239,12 @@ impl Engine for LaneHost {
         }
         crate::lane_host_score::decide(self, d)
     }
+
+    /// Upstream: `lane_host_rows.zig:13  drain` — finish disk writes and join
+    /// the engine thread.
+    fn drain(&self) {
+        crate::lane_host_rows::drain_thread(self);
+    }
 }
 
 /// The engine thread. Upstream: `run` (lane_host.zig:480).
@@ -1263,6 +1279,7 @@ fn run(h: Arc<LaneHost>) {
                             unsafe {
                                 (*sink.0).event(LearnEvent::Done {
                                     message: "the engine closed",
+                                    before_begin: false,
                                 });
                             }
                         }
@@ -1422,7 +1439,10 @@ fn learn_step(h: &Arc<LaneHost>) {
             // the failed begin reports done and consumes the lesson
             // (upstream lane_host.zig:141)
             unsafe {
-                (*sink.0).event(LearnEvent::Done { message: &message });
+                (*sink.0).event(LearnEvent::Done {
+                    message: &message,
+                    before_begin: true,
+                });
             }
             return;
         }
@@ -1450,17 +1470,25 @@ fn learn_step(h: &Arc<LaneHost>) {
                     recalled: *recalled,
                     steps: *steps,
                     loss: *loss,
+                    neurons: &[],
+                    candidate: false,
                 });
             },
             LearnReport::Failed(message) => unsafe {
-                (*sink.0).event(LearnEvent::Done { message });
+                (*sink.0).event(LearnEvent::Done {
+                    message,
+                    before_begin: false,
+                });
             },
         }
     }
     if s.done && !matches!(s.report, Some(LearnReport::Failed(_))) {
         if let Some(sink) = sink {
             unsafe {
-                (*sink.0).event(LearnEvent::Done { message: "" });
+                (*sink.0).event(LearnEvent::Done {
+                    message: "",
+                    before_begin: false,
+                });
             }
         }
         *h.open_sink.lock().unwrap() = None;
@@ -2527,6 +2555,7 @@ pub(crate) fn emit_finished(j: &mut Job, reason: Reason, stats: Stats, message: 
             reason,
             stats,
             message: message.to_string(),
+            failure_code: None,
         }),
     );
     // The finished event was the last: the request and sink drop now (ADR-016).
@@ -2762,6 +2791,7 @@ mod engine_tests {
                     cache: 0,
                     peak: if reset_peak { 5 } else { 9 },
                     pinned: 0,
+                    limit: None,
                 })
             })
             .start();
@@ -2973,12 +3003,14 @@ mod engine_tests {
                 return LearnerStep {
                     done: false,
                     changed: false,
+                    stale: false,
                     report: None,
                 };
             }
             LearnerStep {
                 done: true,
                 changed: true,
+                stale: false,
                 report: Some(LearnReport::Learned {
                     recalled: true,
                     steps: self.steps,
@@ -3016,6 +3048,7 @@ mod engine_tests {
                     g.tags.push("done");
                     g.done = true;
                 }
+                LearnEvent::Progress(_) => {}
             }
         }
     }
@@ -3054,7 +3087,14 @@ mod engine_tests {
         let bare = LaneHost::new(bare_core, Info::default());
         let ids: &'static [u32] = leaked(&[1, 2, 3]);
         let learn: &'static LearnRequest<'static> = Box::leak(Box::new(LearnRequest {
-            train: Box::leak(vec![tensorfold_engine::learn::Example { ids, start: 2 }].into_boxed_slice()),
+            train: Box::leak(
+                vec![tensorfold_engine::learn::Example {
+                    ids,
+                    start: 2,
+                    ..tensorfold_engine::learn::Example::default()
+                }]
+                .into_boxed_slice(),
+            ),
             ..LearnRequest::default()
         }));
         let refused = LearnBox::new();

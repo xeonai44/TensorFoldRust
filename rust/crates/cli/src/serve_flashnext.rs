@@ -329,6 +329,7 @@ fn run(h: &Arc<FxHost>) {
                         reason: tensorfold_engine::Reason::Cancelled,
                         stats: Stats::default(),
                         message: String::new(),
+                        failure_code: None,
                     }));
                 }
                 return;
@@ -612,6 +613,7 @@ fn finish(
         reason,
         stats,
         message: message.to_string(),
+        failure_code: None,
     }));
 }
 
@@ -675,6 +677,7 @@ impl tensorfold_engine::Engine for FxHost {
                 reason: tensorfold_engine::Reason::Cancelled,
                 stats: Stats::default(),
                 message: String::new(),
+                failure_code: None,
             }));
             return;
         }
