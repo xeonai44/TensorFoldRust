@@ -150,6 +150,12 @@ pub(crate) struct Shared {
     pub(crate) filling: Vec<Arc<Mutex<Job>>>,
     pub(crate) cancels: Vec<Id>,
     pub(crate) closing: bool,
+    /// The Mac app's questions about kept states, and the disk writer's quiet
+    /// (upstream `lane_host.zig:78  disk`).
+    pub(crate) disk: crate::rows_ask::Disk,
+    /// Jobs admitted so far: each admission's sequence
+    /// (upstream `lane_host.zig:75  admissions`).
+    pub(crate) admissions: u64,
 }
 
 /// Upstream: lane_host.zig:19  pub const LaneHost.
@@ -221,6 +227,9 @@ pub struct LaneHost {
     /// A request's wait for a cut another prompt is filling
     /// (upstream `lane_host.zig:87  prefix`).
     pub(crate) prefix: Mutex<crate::lane_host_prefix::Wait>,
+    /// The backend prefills `Request.decode_spans` with decoded rows'
+    /// arithmetic, cache or not (upstream `lane_host.zig:64  decoded_rows`).
+    decoded_rows: std::sync::atomic::AtomicBool,
 }
 
 impl LaneHost {
@@ -236,6 +245,8 @@ impl LaneHost {
                     filling: Vec::new(),
                     cancels: Vec::new(),
                     closing: false,
+                    disk: crate::rows_ask::Disk::default(),
+                    admissions: 0,
                 }),
                 Condvar::new(),
             )),
@@ -263,6 +274,7 @@ impl LaneHost {
             closing: std::sync::atomic::AtomicBool::new(false),
             halt_reason: Mutex::new(None),
             prefix: Mutex::new(crate::lane_host_prefix::Wait::from_env()),
+            decoded_rows: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -415,6 +427,45 @@ impl LaneHost {
     /// open; the port's accessor keeps the same single-writer order).
     pub fn cache_store(&self) -> Option<&Arc<Mutex<Box<dyn crate::prompt_cache::CacheStore>>>> {
         self.cache.as_ref()
+    }
+
+    /// The backend prefills `Request.decode_spans` with decoded rows' bits
+    /// (upstream `lane_host.zig:64  decoded_rows`).
+    pub fn with_decoded_rows(self, decoded: bool) -> LaneHost {
+        self.decoded_rows
+            .store(decoded, std::sync::atomic::Ordering::Release);
+        self
+    }
+
+    /// Set the decoded-rows flag on an existing host (the upstream field is
+    /// plain; before start is its only writer).
+    pub fn set_decoded_rows(&self, decoded: bool) {
+        self.decoded_rows
+            .store(decoded, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether the backend keys decoded rows' bits.
+    pub fn decoded_rows(&self) -> bool {
+        self.decoded_rows.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Engine.imprint: an ask queued for the engine thread; false when the
+    /// host is closing or has no store for a flush (upstream
+    /// `lane_host_rows.zig:27  ask`).
+    pub fn imprint_ask(&self, ask: crate::rows_ask::Queued) -> bool {
+        crate::lane_host_rows::ask(self, ask)
+    }
+
+    /// Engine.drain, and stop's first half: no more admissions, what is left
+    /// cancelled, the thread joined (upstream `lane_host_rows.zig:13  drain`).
+    pub fn drain(&self) {
+        crate::lane_host_rows::drain_thread(self);
+    }
+
+    /// One idle turn for the engine thread: an expiry sweep or a writer step
+    /// when due (upstream `lane_host_rows.zig:95  idle`).
+    pub fn idle_turn(&self) -> bool {
+        crate::lane_host_rows::idle_turn(self)
     }
 
     /// The family's queue as the idle keepalive's tick closure (upstream
@@ -588,12 +639,18 @@ impl LaneHost {
     /// queued lessons still waiting finish with the close's done
     /// (lane_host.zig:104).
     pub fn stop(&self) {
-        self.closing.store(true, std::sync::atomic::Ordering::Release);
-        {
-            let (shared, wake) = &*self.shared;
-            shared.lock().unwrap().closing = true;
-            wake.notify_all();
-        }
+        // Upstream stop calls rows_host.drainThread first (lane_host.zig:98):
+        // closing, waking, and joining the engine thread.
+        crate::lane_host_rows::drain_thread(self);
+        // The engine thread has ended every job: warn on a lease that never
+        // came back, and detach any paged pool from the ledger.
+        crate::lane_host_ledger::check_idle(self);
+        crate::lane_host_ledger::uncount(self);
+        // Asks left when the engine stops: answered as having no disk states.
+        crate::lane_host_rows::close(self);
+        // Upstream stop calls fetch.stop after the engine thread drained
+        // (lane_host_fetch.zig:70).
+        crate::lane_host_fetch::stop(self);
         crate::lane_host_score::close(self);
         let closed = "the engine closed";
         for l in self.lessons.lock().unwrap().drain(..) {
@@ -601,14 +658,6 @@ impl LaneHost {
                 (*l.sink.0).event(LearnEvent::Done { message: closed });
             }
         }
-        self.join_thread();
-        // Upstream stop calls fetch.stop after the engine thread drained
-        // (lane_host_fetch.zig:70).
-        crate::lane_host_fetch::stop(self);
-        // The engine thread has ended every job: warn on a lease that never
-        // came back, and detach any paged pool from the ledger.
-        crate::lane_host_ledger::check_idle(self);
-        crate::lane_host_ledger::uncount(self);
     }
 
     /// Stop at the next round boundary: what is left fails with `reason`
@@ -628,7 +677,7 @@ impl LaneHost {
 
     /// Join the engine thread when it is not the caller (the engine thread
     /// never joins itself).
-    fn join_thread(&self) {
+    pub(crate) fn join_thread(&self) {
         let handle = self
             .thread
             .lock()
@@ -825,12 +874,12 @@ fn run(h: Arc<LaneHost>) {
         let mut activity = h.activity.as_ref().map(|a| a.enter());
         take_cancels(&h);
         crate::lane_host_pressure::step(&h);
+        crate::lane_host_rows::answer(&h);
         crate::lane_host_score::answer(&h);
-        tick_rows(&h);
         while admit_one(&h) {}
         note_live(&h);
         {
-            let shared = h.lock();
+            let mut shared = h.lock();
             if shared.closing {
                 let left = shared.queued.len() + shared.admitted.len();
                 if left == 0 {
@@ -899,8 +948,9 @@ fn run(h: Arc<LaneHost>) {
                         || shared.admitted.len() >= h.info.lanes as usize
                         || queues_hold(&h, &shared))
                 {
-                    // waits are idle: end owned work and release weights only
-                    // when every list and queue is empty (lane_activity.idle)
+                    // Upstream lane_activity.idleRows: end owned work, release
+                    // weights only at true idle, then give learned rows one
+                    // idle turn (expiry sweep or writer step) outside the lock.
                     if let Some(mut scope) = activity.take() {
                         scope.end();
                     }
@@ -910,6 +960,12 @@ fn run(h: Arc<LaneHost>) {
                         shared.closing,
                         &busy,
                     );
+                    let idle_action = crate::lane_host_rows::idle_action(&h, &mut shared);
+                    if let Some(action) = idle_action {
+                        drop(shared);
+                        crate::lane_host_rows::run_idle_action(&h, action);
+                        continue;
+                    }
                     let (_, wake) = &*h.shared;
                     let _ = wake
                         .wait_timeout(shared, std::time::Duration::from_millis(100))
@@ -938,20 +994,13 @@ fn run(h: Arc<LaneHost>) {
     }
 }
 
-/// One rows write step per loop (upstream `rows_host.answer`, lane_host_rows.zig:39).
-fn tick_rows(h: &Arc<LaneHost>) {
-    if let Some(cache) = h.cache_handle() {
-        let mut store = cache.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = store.rows_step(crate::rows_slice::ROUND_SLICE_NS);
-    }
-}
-
 /// On close, the waiting rows writes finish (upstream `rows_host.flush`,
-/// lane_host_rows.zig:110; the stop budget is `lane_host_rows.zig:7  stop_ns`).
+/// lane_host_rows.zig:110): scope stores return their budgets, a half-made
+/// learned cut settles, and the writer drains under `stop_ns`.
 fn flush_rows(h: &Arc<LaneHost>) {
     if let Some(cache) = h.cache_handle() {
         let mut store = cache.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = store.rows_drain(crate::rows_io::now_ns() + 20_000_000_000);
+        let _ = store.rows_flush(crate::rows_io::now_ns() + crate::lane_host_rows::STOP_NS);
     }
 }
 
@@ -991,7 +1040,9 @@ fn learn_step(h: &Arc<LaneHost>) {
     let s: LearnerStep = h.learner.lock().unwrap().as_mut().unwrap().step();
     if s.changed {
         if let Some(cache) = &h.cache {
-            cache.lock().unwrap().clear();
+            let mut store = cache.lock().unwrap_or_else(|e| e.into_inner());
+            store.clear();
+            store.scopes_clear(); // #2349: no scope keeps states of the old weights
         }
     }
     let sink = *h.open_sink.lock().unwrap();
@@ -1392,6 +1443,11 @@ fn lone_prefilled(h: &Arc<LaneHost>, j: &mut Job) {
     }
     j.prefilled = Some(done);
     reported(h, j, &**j.stream.as_ref().unwrap() as *const Stream as *mut Stream);
+    if let Some(began) = j.began {
+        let filled_new = prompt_len.saturating_sub(usize::try_from(cached).unwrap_or(0));
+        let ns = done.duration_since(began).as_nanos() as i128;
+        crate::lane_host_rows::prefilled(h, filled_new, ns);
+    }
     if j.request.scope == 0 {
         if let Some(store) = h.cache.as_ref() {
             let mut store = store.lock().unwrap();
@@ -1550,6 +1606,11 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
     if crate::lane_host_pressure::holds(h) {
         return false;
     }
+    // A flush waits for the requests in flight: nothing starts or is read
+    // ahead (lane_host_admit.zig:15).
+    if h.lock().disk.holding() {
+        return false;
+    }
     // Upstream pick (lane_host_admit.zig:16): disk states read ahead for queued
     // requests, a lane free or not.
     crate::lane_host_fetch::queue(h);
@@ -1616,6 +1677,7 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
             return false;
         }
         let job = shared.queued.remove(at);
+        shared.admissions += 1;
         shared.admitted.push(Arc::clone(&job));
         job
     };
@@ -1641,10 +1703,26 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
                 req.chunks,
             )
         };
+            let spans: Vec<cache_modes::Span> = if h.decoded_rows() {
+                j.request
+                    .decode_spans
+                    .iter()
+                    .map(|s| [s.start, s.end])
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let l = store
                 .lock()
                 .unwrap()
-                .lookup_rewind(prompt, history_len, rewind_len, shared, chunks);
+                .lookup_rewind_spans(
+                    prompt,
+                    history_len,
+                    rewind_len,
+                    shared,
+                    chunks,
+                    &spans,
+                );
             let saved = l.entry.map(|id| store.lock().unwrap().saved_ptr(id));
             let at = l.entry.map(|id| store.lock().unwrap().entry_at(id)).unwrap_or(0);
             j.entry = l.entry;
@@ -1669,10 +1747,22 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
                             j.reached = j.reached.max(at);
                             reported(&host, &mut j, stream);
                             let (prompt, chunks) = (j.request.prompt, j.request.chunks);
-                            store
-                                .lock()
-                                .unwrap()
-                                .keep(prompt, at, stream as *mut core::ffi::c_void, chunks);
+                            let spans: Vec<cache_modes::Span> = if host.decoded_rows() {
+                                j.request
+                                    .decode_spans
+                                    .iter()
+                                    .map(|s| [s.start, s.end])
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
+                            store.lock().unwrap().keep_spans(
+                                prompt,
+                                at,
+                                stream as *mut core::ffi::c_void,
+                                chunks,
+                                &spans,
+                            );
                         }
                     })),
                 };
@@ -1785,12 +1875,22 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
             let done = std::time::Instant::now();
             let cached = j.stream.as_ref().map(|s| s.cached).unwrap_or(0) as usize;
             let prompt_len = j.request.prompt.len();
+            let mut filled_ns: i128 = 0;
             if let Some(began) = began
                 && done > began
             {
+                let elapsed = done.duration_since(began);
                 h.st.note_prefill(
-                    (prompt_len - cached) as f64 / done.duration_since(began).as_secs_f64(),
+                    (prompt_len - cached) as f64 / elapsed.as_secs_f64(),
                     done,
+                );
+                filled_ns = elapsed.as_nanos() as i128;
+            }
+            if filled_ns > 0 || began.is_some() {
+                crate::lane_host_rows::prefilled(
+                    h,
+                    prompt_len.saturating_sub(cached),
+                    filled_ns,
                 );
             }
             j.prefilled = Some(done);
@@ -2088,7 +2188,7 @@ fn emit_finished(j: &mut Job, reason: Reason, stats: Stats, message: &str) {
 }
 
 /// Upstream: `noteLive` (lane_host.zig:469) — the live streams' token counts.
-fn note_live(h: &Arc<LaneHost>) {
+pub(crate) fn note_live(h: &Arc<LaneHost>) {
     let jobs: Vec<Arc<Mutex<Job>>> = h.lock().admitted.clone();
     let mut tokens: Vec<u32> = Vec::with_capacity(jobs.len());
     let mut generated: u64 = 0;

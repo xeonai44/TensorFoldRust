@@ -264,6 +264,16 @@ impl<F: Snapshots> Store<F> {
         true
     }
 
+    /// A planned stop: a learned write left half made is settled now, not at
+    /// the next learn. Upstream: `prompt_learn.zig:125  pub fn settle`.
+    pub fn settle_imprint(&mut self) {
+        if self.imprint.is_some()
+            && self.finish_pending().is_err()
+        {
+            note("learned cleanup remains pending".into());
+        }
+    }
+
     /// Learned state `key` forgotten: its files (the family's), then its
     /// index record. Upstream: `unlearn` (prompt_learn.zig:127).
     pub fn unlearn(&mut self, key: u64) {

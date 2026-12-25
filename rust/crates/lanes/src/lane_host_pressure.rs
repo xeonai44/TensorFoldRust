@@ -31,11 +31,15 @@ pub fn step_at(h: &LaneHost, now: i128) {
     if hold {
         let _ = s.shed(polled.mark.unwrap_or(0));
     }
+    let percent = u64::from(polled.percent);
+    let mark = |budget: u64| budget / 100 * percent + budget % 100 * percent / 100;
+    s.scopes_pressure(hold, &mark);
 }
 
 /// The governor's poll result and the cache it acts on.
 struct Polled {
     level: Level,
+    percent: u8,
     mark: Option<u64>,
     store: Option<
         std::sync::Arc<std::sync::Mutex<Box<dyn crate::prompt_cache::CacheStore>>>,
@@ -49,6 +53,7 @@ fn poll(h: &LaneHost, now: i128) -> Option<Polled> {
     let g = guard.as_mut()?;
     let change = g.poll(now);
     let level = g.level;
+    let percent = g.percent;
     let store = h.cache_handle().cloned();
     let mark = store
         .as_ref()
@@ -56,7 +61,12 @@ fn poll(h: &LaneHost, now: i128) -> Option<Polled> {
     if let Some(c) = change {
         g.log.write(c, mark);
     }
-    Some(Polled { level, mark, store })
+    Some(Polled {
+        level,
+        percent,
+        mark,
+        store,
+    })
 }
 
 /// Whether a new request is refused: the governed level is critical (lock held).
@@ -89,6 +99,7 @@ mod tests {
     use tensorfold_core::memory_pressure::{Change, Governor, Source};
 
     /// A `Send` family over the cache test: its state is an owned byte box.
+    #[derive(Clone)]
     struct TinySnaps;
 
     impl Snapshots for TinySnaps {

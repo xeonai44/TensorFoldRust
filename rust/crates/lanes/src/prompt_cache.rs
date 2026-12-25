@@ -97,6 +97,10 @@ pub trait Snapshots {
     fn charged(&mut self, _saved: &Saved, at: u32) -> u64 {
         self.bytes(at)
     }
+    /// Whether the family supplies `charged` (upstream vtable slot non-null).
+    fn has_charged(&self) -> bool {
+        false
+    }
     /// Free storage the family keeps for later saves, inside the budget.
     /// Upstream: `spare` (None: none).
     fn spare(&mut self) -> u64 {
@@ -469,6 +473,9 @@ pub struct Store<F: Snapshots> {
     pub(crate) request_gen: u64,
     /// The rows disk tier, when attached (`--learn-conversations`).
     pub(crate) disk: Option<crate::rows_store::Rows>,
+    /// #2349: each handover scope's own store, carved from this shared store
+    /// (engine thread only; upstream's `LaneHost.scoped`).
+    pub(crate) scoped: crate::handover_stores::Stores<F>,
 }
 
 const SHARED_KEYS: usize = 64;
@@ -511,6 +518,7 @@ impl<F: Snapshots> Store<F> {
             next_request: 0,
             request_gen: 0,
             disk: None,
+            scoped: crate::handover_stores::Stores::new(),
         }
     }
 
@@ -2045,6 +2053,83 @@ impl<F: Snapshots> Store<F> {
         }
     }
 
+    /// A prompt pass's tokens and time, for the store's choice between a disk
+    /// read and prefilling (upstream `lane_host_rows.zig:118`).
+    pub fn rows_prefilled(&mut self, tokens: usize, ns: i128) {
+        if let Some(r) = self.disk.as_mut() {
+            r.prefilled(tokens, ns);
+        }
+    }
+
+    /// Whether the engine's idle turn owes an age-expiry sweep
+    /// (`rows_expiry.zig:9 due`).
+    pub fn rows_expiry_due(&self) -> bool {
+        self.disk
+            .as_ref()
+            .is_some_and(crate::rows_expiry::due)
+    }
+
+    /// Forget this build's states older than `--spill-max-age`.
+    pub fn rows_expire(&mut self, force: bool) {
+        let Store { disk, family, .. } = self;
+        if let Some(r) = disk.as_mut() {
+            crate::rows_expiry::expire(r, family, force);
+        }
+    }
+
+    /// Whether the disk writer is synchronous.
+    pub fn rows_sync_writes(&self) -> bool {
+        self.disk.as_ref().is_some_and(|r| r.sync_writes)
+    }
+
+    /// The planned stop's flush: scope stores return their budgets, a half-made
+    /// learned cut settles, then the writer drains under `deadline`. Upstream
+    /// `lane_host_rows.zig:110 flush`.
+    pub fn rows_flush(&mut self, deadline: i128) -> usize {
+        self.scopes_deinit();
+        self.settle_imprint();
+        self.rows_drain(deadline)
+    }
+
+    /// Every scope store's states dropped (a weight change; upstream
+    /// `lane_host_learn.zig:57`).
+    pub fn scopes_clear(&mut self) {
+        for slot in &mut self.scoped.slots {
+            slot.store.clear();
+        }
+    }
+
+    /// Holds and sheds every scope store under memory pressure (upstream
+    /// `lane_host_pressure.zig:21`).
+    pub fn scopes_pressure(&mut self, hold: bool, mark: &dyn Fn(u64) -> u64) {
+        for slot in &mut self.scoped.slots {
+            slot.store.hold = hold;
+            if hold {
+                let target = mark(slot.store.budget);
+                let _ = crate::prompt_cache_shed::shed(&mut slot.store, target);
+            }
+        }
+    }
+
+    /// Free every scope store, giving its budget and states back to this shared
+    /// store (upstream `handover_stores.zig:75 deinit`).
+    pub fn scopes_deinit(&mut self) {
+        let mut scoped = std::mem::take(&mut self.scoped);
+        scoped.deinit(Some(self));
+        self.scoped = scoped;
+    }
+
+    /// How many live handover scope stores this host holds.
+    pub fn scope_count(&self) -> usize {
+        self.scoped.slots.iter().filter(|s| !s.dropped).count()
+    }
+
+    /// Whether live scope `scope` must fail rather than prefill; None when the
+    /// scope has no live store.
+    pub fn scope_gone(&self, scope: u64) -> Option<bool> {
+        self.scoped.find(scope).map(|slot| slot.gone())
+    }
+
     /// Whether the store has a rows disk tier (upstream `store.disk != null`).
     pub(crate) fn fetch_disk_present(&self) -> bool {
         self.disk.is_some()
@@ -2162,6 +2247,19 @@ pub trait CacheStore: Send {
         shared: &[u32],
         starts: &[u32],
     ) -> Lookup;
+    /// The lookup keyed with the host's decoded spans when it keeps them
+    /// (`lane_host.zig:339`); the default passes no spans.
+    fn lookup_rewind_spans(
+        &mut self,
+        prompt: &[u32],
+        history_len: u32,
+        rewind_len: u32,
+        shared: &[u32],
+        starts: &[u32],
+        _spans: &[Span],
+    ) -> Lookup {
+        self.lookup_rewind(prompt, history_len, rewind_len, shared, starts)
+    }
     /// The pass standing at `at`: the state kept (upstream's kept hook).
     fn keep(
         &mut self,
@@ -2170,6 +2268,17 @@ pub trait CacheStore: Send {
         owner: *mut core::ffi::c_void,
         starts: &[u32],
     ) -> bool;
+    /// The keep keyed with the host's decoded spans when it keeps them.
+    fn keep_spans(
+        &mut self,
+        prompt: &[u32],
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        starts: &[u32],
+        _spans: &[Span],
+    ) -> bool {
+        self.keep(prompt, at, owner, starts)
+    }
     /// A restored prefix's report: it went through, or its copy failed.
     fn resumed(&mut self, id: u64, prompt: &[u32], ok: bool);
     /// The saved state's pointer, for the Reuse the backend restores.
@@ -2278,9 +2387,55 @@ pub trait CacheStore: Send {
     fn rows_drain(&mut self, _deadline: i128) -> usize {
         0
     }
+    /// A prompt pass's tokens and time (`lane_host_rows.prefilled`).
+    fn rows_prefilled(&mut self, _tokens: usize, _ns: i128) {}
+    /// Whether the idle turn owes an age-expiry sweep (`rows_expiry.due`).
+    fn rows_expiry_due(&self) -> bool {
+        false
+    }
+    /// Runs the age-expiry sweep (`rows_expiry.expire`).
+    fn rows_expire(&mut self, _force: bool) {}
+    /// Whether the disk writer is ready now (`rows_write.ready`).
+    fn rows_ready(&self) -> bool {
+        false
+    }
+    /// Whether the disk writer is synchronous.
+    fn rows_sync_writes(&self) -> bool {
+        false
+    }
+    /// The planned stop's flush: scope cleanup, learned settle, writer drain
+    /// (`lane_host_rows.flush`).
+    fn rows_flush(&mut self, deadline: i128) -> usize {
+        self.rows_drain(deadline)
+    }
+    /// Answers one imprint ask from the store, or from the host's scope stores
+    /// (`lane_host_rows.answer` / `handover_engine.answer`).
+    fn imprint_answer(
+        &mut self,
+        ask: &mut crate::rows_ask::Ask,
+        _keys: crate::rows_ask::Keys,
+        _decoded_rows: bool,
+    ) {
+        if ask.op.handover() {
+            ask.finish_handover(Err("HandoverUnsupported".to_string()));
+        } else {
+            ask.answer_none();
+        }
+    }
+    /// Every scope store's states dropped (a weight change).
+    fn scopes_clear(&mut self) {}
+    /// Holds and sheds each scope store under memory pressure
+    /// (`lane_host_pressure.zig:21`).
+    fn scopes_pressure(&mut self, _hold: bool, _mark: &dyn Fn(u64) -> u64) {}
+    /// Frees every scope store at the engine's flush/stop.
+    fn scopes_deinit(&mut self) {}
+    /// How many live handover scope stores are held.
+    fn scope_count(&self) -> usize {
+        0
+    }
 }
 
-impl<F: Snapshots + Send> CacheStore for Store<F> {
+impl<F: Snapshots + Send + Clone> CacheStore for Store<F> {
     fn lookup_rewind(
         &mut self,
         prompt: &[u32],
@@ -2291,6 +2446,17 @@ impl<F: Snapshots + Send> CacheStore for Store<F> {
     ) -> Lookup {
         Store::lookup_rewind(self, prompt, history_len, rewind_len, shared, starts, &[])
     }
+    fn lookup_rewind_spans(
+        &mut self,
+        prompt: &[u32],
+        history_len: u32,
+        rewind_len: u32,
+        shared: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+    ) -> Lookup {
+        Store::lookup_rewind(self, prompt, history_len, rewind_len, shared, starts, spans)
+    }
     fn keep(
         &mut self,
         prompt: &[u32],
@@ -2299,6 +2465,16 @@ impl<F: Snapshots + Send> CacheStore for Store<F> {
         starts: &[u32],
     ) -> bool {
         Store::keep(self, prompt, at, owner, starts, &[])
+    }
+    fn keep_spans(
+        &mut self,
+        prompt: &[u32],
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        starts: &[u32],
+        spans: &[Span],
+    ) -> bool {
+        Store::keep(self, prompt, at, owner, starts, spans)
     }
     fn resumed(&mut self, id: u64, prompt: &[u32], ok: bool) {
         Store::resumed(self, id, prompt, ok)
@@ -2407,6 +2583,48 @@ impl<F: Snapshots + Send> CacheStore for Store<F> {
     }
     fn rows_drain(&mut self, deadline: i128) -> usize {
         Store::rows_drain(self, deadline)
+    }
+    fn rows_prefilled(&mut self, tokens: usize, ns: i128) {
+        Store::rows_prefilled(self, tokens, ns)
+    }
+    fn rows_expiry_due(&self) -> bool {
+        Store::rows_expiry_due(self)
+    }
+    fn rows_expire(&mut self, force: bool) {
+        Store::rows_expire(self, force)
+    }
+    fn rows_ready(&self) -> bool {
+        Store::rows_ready(self)
+    }
+    fn rows_sync_writes(&self) -> bool {
+        Store::rows_sync_writes(self)
+    }
+    fn rows_flush(&mut self, deadline: i128) -> usize {
+        Store::rows_flush(self, deadline)
+    }
+    fn imprint_answer(
+        &mut self,
+        ask: &mut crate::rows_ask::Ask,
+        keys: crate::rows_ask::Keys,
+        decoded_rows: bool,
+    ) {
+        if ask.op.handover() {
+            crate::handover_engine::answer(self, ask, decoded_rows);
+        } else {
+            ask.answer(Some(self), keys);
+        }
+    }
+    fn scopes_clear(&mut self) {
+        Store::scopes_clear(self)
+    }
+    fn scopes_pressure(&mut self, hold: bool, mark: &dyn Fn(u64) -> u64) {
+        Store::scopes_pressure(self, hold, mark)
+    }
+    fn scopes_deinit(&mut self) {
+        Store::scopes_deinit(self)
+    }
+    fn scope_count(&self) -> usize {
+        Store::scope_count(self)
     }
 }
 

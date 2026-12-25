@@ -186,6 +186,7 @@ fn engine_options<'a, 'd>(
 /// The snapshots bridge: the reuse target as the lanes store's
 /// family face (upstream: `nemotron_snaps`, the vtable at
 /// native/cuda.zig:15).
+#[derive(Clone, Copy)]
 pub struct Snaps {
     pub target: *mut cuda_reuse::Target<'static, 'static>,
 }

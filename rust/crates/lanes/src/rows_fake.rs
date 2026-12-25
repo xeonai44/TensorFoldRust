@@ -300,6 +300,9 @@ impl Snapshots for Fake {
         }
         self.bytes(at)
     }
+    fn has_charged(&self) -> bool {
+        true
+    }
 
     fn save(
         &mut self,

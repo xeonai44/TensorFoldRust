@@ -17,6 +17,7 @@ use tensorfold_lanes::prompt_cache::{Saved, Snapshots, StoreError};
 /// The snapshots bridge: the reuse target as the lanes store's family
 /// face (upstream metal.zig:171's vtable over `snapshot.Cached` and
 /// `learned_prompts`).
+#[derive(Clone, Copy)]
 pub struct MetalSnaps {
     /// the serve path's leaked backend (alive as long as the store the
     /// host builds over it; the store moves to the engine thread once,
