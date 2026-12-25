@@ -330,12 +330,16 @@ fn missed(state: &AppState, out: &mut Out, id: u32, why: &str) {
 
 /// What one lesson through the engine's learner left (upstream
 /// slide.zig:161 Outcome).
-enum Outcome {
+pub(crate) enum Outcome {
     None,
     // the recalled flag rides the outcome as upstream's carries it;
     // the rounds read only the steps
     #[allow(dead_code)]
-    Learned { recalled: bool, steps: u32 },
+    Learned {
+        recalled: bool,
+        steps: u32,
+        candidate: bool,
+    },
     Failed(String),
     Refused(LearnError),
 }
@@ -343,59 +347,65 @@ enum Outcome {
 /// One lesson through the engine's learner, waited for to its end
 /// (upstream slide.zig:171 run — the events ride the Box off the
 /// engine's thread).
-fn run(state: &AppState, request: &crate::slide_lesson::OwnedRequest) -> Outcome {
+pub(crate) fn run(state: &AppState, request: &crate::slide_lesson::OwnedRequest) -> Outcome {
+    run_for(state, request, 0)
+}
+
+/// One lesson through the engine's learner, with fact `id`'s progress and
+/// neurons reported to the graph (upstream slide.zig:164 runReported).
+fn run_for(
+    state: &AppState,
+    request: &crate::slide_lesson::OwnedRequest,
+    id: u32,
+) -> Outcome {
     use tensorfold_engine::learn::LearnRequest as Borrowed;
     let Some(engine) = state.engine.as_ref() else {
         return Outcome::Refused(LearnError::Unsupported);
     };
-    // the owned plan's examples as the engine's borrowed shape reads
-    // them
-    let train: Vec<BorrowedExample> = request
-        .train
-        .iter()
-        .map(|e| BorrowedExample {
-            ids: &e.ids,
-            start: e.start as u32,
-            ..BorrowedExample::default()
-        })
-        .collect();
-    let held: Vec<BorrowedExample> = request
-        .held
-        .iter()
-        .map(|e| BorrowedExample {
-            ids: &e.ids,
-            start: e.start as u32,
-            ..BorrowedExample::default()
-        })
-        .collect();
-    let near: Vec<BorrowedExample> = request
-        .near
-        .iter()
-        .map(|e| BorrowedExample {
-            ids: &e.ids,
-            start: e.start as u32,
-            ..BorrowedExample::default()
-        })
-        .collect();
-    let keep: Vec<BorrowedExample> = request
-        .keep
-        .iter()
-        .map(|e| BorrowedExample {
-            ids: &e.ids,
-            start: e.start as u32,
-            ..BorrowedExample::default()
-        })
-        .collect();
+    fn map(xs: &[crate::slide_lesson::Example]) -> Vec<BorrowedExample<'_>> {
+        xs.iter()
+            .map(|e| BorrowedExample {
+                ids: &e.ids,
+                start: e.start as u32,
+                decide: e.decide,
+                subject: e.subject,
+                value: e.value,
+                context: e.context,
+            })
+            .collect()
+    }
+    let train = map(&request.train);
+    let held = map(&request.held);
+    let near = map(&request.near);
+    let keep = map(&request.keep);
+    let against = map(&request.against);
+    let think = map(&request.think);
+    let asked = map(&request.asked);
+    let unasked = map(&request.unasked);
+    let kept = map(&request.kept);
     let borrowed = Borrowed {
         train: &train,
         held: &held,
         near: &near,
         keep: &keep,
+        against: &against,
+        think: &think,
+        asked: &asked,
+        unasked: &unasked,
+        kept: &kept,
         undo: request.undo,
         steps: request.steps,
         more: request.more,
+        reroute: request.reroute,
+        drop: request.drop,
         commit: request.commit,
         save: request.save,
+        shrink: request.shrink,
+        retire: &request.retire,
+        unretire: request.unretire,
+        forget: &request.forget,
+        unforget: request.unforget,
+        reuse_deleted: request.reuse_deleted,
         ..tensorfold_engine::learn::LearnRequest::default()
     };
     let box_ = LearnBox::default();
@@ -412,6 +422,24 @@ fn run(state: &AppState, request: &crate::slide_lesson::OwnedRequest) -> Outcome
                     outcome = Outcome::Learned {
                         recalled: c.recalled,
                         steps: c.steps,
+                        candidate: c.candidate,
+                    };
+                    if id != 0 {
+                        state.slide.placed(id, &c.neurons);
+                    }
+                }
+                Kind::Progress => {
+                    if id != 0 {
+                        if let Some(p) = &c.progress {
+                            let lp = tensorfold_engine::learn::LearnProgress {
+                                phase: p.phase,
+                                at: p.at,
+                                of: p.of,
+                                loss: p.loss,
+                                neurons: &c.neurons,
+                            };
+                            state.slide.progress(id, &lp);
+                        }
                     }
                 }
                 Kind::Done => {
@@ -516,7 +544,16 @@ struct BoxState {
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Learned,
+    Progress,
     Done,
+}
+
+#[derive(Clone)]
+struct ProgressCopy {
+    phase: tensorfold_engine::learn::LearnPhase,
+    at: u32,
+    of: u32,
+    loss: f32,
 }
 
 #[derive(Clone)]
@@ -525,6 +562,9 @@ struct Copy {
     text: String,
     recalled: bool,
     steps: u32,
+    candidate: bool,
+    neurons: Vec<tensorfold_engine::learn::Neuron>,
+    progress: Option<ProgressCopy>,
 }
 
 impl LearnBox {
@@ -532,19 +572,44 @@ impl LearnBox {
     /// wakes the reader for good.
     fn on_event(&self, e: LearnEvent<'_>) {
         let c = match e {
-            LearnEvent::Learned { recalled, steps, .. } => Copy {
+            LearnEvent::Learned {
+                recalled,
+                steps,
+                neurons,
+                candidate,
+                ..
+            } => Copy {
                 kind: Kind::Learned,
                 text: String::new(),
                 recalled,
                 steps,
+                candidate,
+                neurons: neurons.to_vec(),
+                progress: None,
+            },
+            LearnEvent::Progress(p) => Copy {
+                kind: Kind::Progress,
+                text: String::new(),
+                recalled: false,
+                steps: 0,
+                candidate: false,
+                neurons: p.neurons.to_vec(),
+                progress: Some(ProgressCopy {
+                    phase: p.phase,
+                    at: p.at,
+                    of: p.of,
+                    loss: p.loss,
+                }),
             },
             LearnEvent::Done { message, .. } => Copy {
                 kind: Kind::Done,
                 text: message.to_string(),
                 recalled: false,
                 steps: 0,
+                candidate: false,
+                neurons: Vec::new(),
+                progress: None,
             },
-            LearnEvent::Progress(_) => return,
         };
         let mut s = self.mutex.lock().unwrap();
         let done = matches!(e, LearnEvent::Done { .. });
@@ -645,15 +710,16 @@ mod tests {
         // the plan's examples as the engine's borrowed shape reads them
         // (run's boundary, exercised without an engine)
         let owned = crate::slide_lesson::OwnedRequest {
-            train: vec![crate::slide_lesson::Example { ids: vec![1, 2, 3], start: 2 }],
-            held: vec![crate::slide_lesson::Example { ids: vec![4, 5], start: 1 }],
+            train: vec![crate::slide_lesson::Example { ids: vec![1, 2, 3], start: 2, ..Default::default() }],
+            held: vec![crate::slide_lesson::Example { ids: vec![4, 5], start: 1, ..Default::default() }],
             near: vec![],
-            keep: vec![crate::slide_lesson::Example { ids: vec![6], start: 0 }],
+            keep: vec![crate::slide_lesson::Example { ids: vec![6], start: 0, ..Default::default() }],
             undo: false,
             steps: 33,
             more: true,
             commit: true,
             save: false,
+            ..Default::default()
         };
         let head: Vec<BorrowedExample> = owned
             .train

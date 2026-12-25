@@ -564,6 +564,198 @@ pub fn words(text: &str) -> usize {
     n + (unspaced_chars + 1).div_ceil(2)
 }
 
+
+/// The number a word says, in digits or as a word up to twenty (None:
+/// none) (upstream slide_words.zig:168 numberOf).
+fn number_of(raw: &str) -> Option<u64> {
+    const NUMBER_WORDS: [&str; 21] = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+        "eighteen", "nineteen", "twenty",
+    ];
+    let w = raw.trim_end_matches(['.', ',', '\'']);
+    if !w.is_empty() && w.len() <= 12 {
+        if let Ok(v) = w.parse::<u64>() {
+            return Some(v);
+        }
+    }
+    NUMBER_WORDS
+        .iter()
+        .position(|nw| w.eq_ignore_ascii_case(nw))
+        .map(|i| i as u64)
+}
+
+/// Whether `text` says the number `value`, in digits or as a word
+/// (upstream slide_words.zig:173 saysNumber).
+fn says_number(text: &str, value: u64) -> bool {
+    Units::new(text)
+        .any(|u| !u.paired && number_of(&u.raw) == Some(value))
+}
+
+/// Everyday words an answer may say without answering the fact
+/// (upstream slide_words.zig:179 isFiller).
+pub fn is_filler(word: &str) -> bool {
+    const FILLERS: [&str; 30] = [
+        "the", "a", "an", "of", "is", "are", "was", "were", "be", "and", "or", "in", "at", "on",
+        "to", "by", "for", "from", "with", "as", "it", "its", "their", "our", "your", "my", "his",
+        "her", "they", "that",
+    ];
+    FILLERS.contains(&word)
+}
+
+/// Whether `text` says `word`, or it with an s added or taken away
+/// (upstream slide_words.zig:217 saysForm).
+fn says_form(text: &str, word: &str) -> bool {
+    if says(text, word) {
+        return true;
+    }
+    let mut with_s = String::with_capacity(word.len() + 1);
+    with_s.push_str(word);
+    with_s.push('s');
+    if says(text, &with_s) {
+        return true;
+    }
+    word.len() > 4 && word.ends_with('s') && says(text, &word[..word.len() - 1])
+}
+
+/// Whether a word of `text` starts as `word` does, all but its last three
+/// letters (upstream slide_words.zig:229 saysStem).
+fn says_stem(text: &str, word: &str) -> bool {
+    let base = if word.len() > 3 && word.ends_with('s') {
+        &word[..word.len() - 1]
+    } else {
+        word
+    };
+    let stem_len = base.len().min(4.max(base.len().saturating_sub(3)));
+    let stem = &base[..stem_len];
+    Units::new(text).any(|u| u.word.starts_with(stem))
+}
+
+/// Whether `said`, an answer from `fact` alone, gives a word of it the
+/// question lacks (upstream slide_words.zig:185 answersFrom).
+pub fn answers_from(fact: &str, question: &str, said: &str) -> bool {
+    if tells(fact, question, "", said) {
+        return true;
+    }
+    for u in Units::new(fact) {
+        if u.paired {
+            continue;
+        }
+        if let Some(v) = number_of(&u.raw) {
+            if !says_number(question, v) && says_number(said, v) {
+                return true;
+            }
+        } else if u.notable() && !says_stem(question, &u.word) && says_stem(said, &u.word) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `text` holds `fact`'s numbers, names and other notable words
+/// (upstream slide_words.zig:198 grounded).
+pub fn grounded(fact: &str, text: &str) -> bool {
+    for u in Units::new(fact) {
+        if u.paired {
+            if u.notable() && !says(text, &u.word) {
+                return false;
+            }
+            continue;
+        }
+        if let Some(v) = number_of(&u.raw) {
+            if !says_number(text, v) {
+                return false;
+            }
+            continue;
+        }
+        if !u.notable() {
+            continue;
+        }
+        let name = !u.first
+            && u.raw
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_uppercase());
+        if !(if name {
+            says_form(text, &u.word)
+        } else {
+            says_stem(text, &u.word)
+        }) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `reply` gives a short answer: its numbers the question lacks,
+/// else half its fact words, else as `recalls` (upstream
+/// slide_words.zig:238 recallsShort).
+pub fn recalls_short(fact: &str, question: &str, short: &str, reply: &str) -> bool {
+    let mut numbers = 0usize;
+    let mut key = 0usize;
+    let mut found = 0usize;
+    for u in Units::new(short) {
+        if u.paired {
+            return recalls(fact, question, short, reply);
+        }
+        if let Some(v) = number_of(&u.raw) {
+            if says_number(question, v) {
+                continue;
+            }
+            numbers += 1;
+            if !says_number(reply, v) {
+                return false;
+            }
+            continue;
+        }
+        if is_filler(&u.word) || says(question, &u.word) || !says(fact, &u.word) {
+            continue;
+        }
+        key += 1;
+        found += usize::from(says(reply, &u.word));
+    }
+    if numbers > 0 {
+        return true;
+    }
+    if key > 0 {
+        return 2 * found >= key;
+    }
+    recalls(fact, question, short, reply)
+}
+
+/// Whether `reply` to `check` says an answer word the fact supplied that
+/// neither the check nor its old reply said (upstream slide_words.zig:261
+/// carries).
+pub fn carries(
+    fact: &str,
+    question: &str,
+    answer: &str,
+    check: &str,
+    before: &str,
+    reply: &str,
+) -> bool {
+    for u in Units::new(answer) {
+        if !u.marked() || !says(fact, &u.word) || says(question, &u.word) {
+            continue;
+        }
+        if !says(check, &u.word) && !says(before, &u.word) && says(reply, &u.word) {
+            return true;
+        }
+    }
+    false
+}
+
+/// An answer kept only when it is one or two finished sentences of at
+/// most max_words (upstream slide_words.zig:113 clean — already above in
+/// this file).
+pub fn natural(text: &str) -> Option<String> {
+    let t = text.trim_matches([' ', '\t', '\r', '\n']);
+    if t.is_empty() {
+        return None;
+    }
+    clean(t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

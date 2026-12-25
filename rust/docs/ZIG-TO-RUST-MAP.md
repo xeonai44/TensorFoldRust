@@ -10024,3 +10024,9 @@ Gate: lanes 784 / 0, core 1583 / 0, server 604 / 0, workspace 5268 / 0, strict a
 `flashnext/{cuda_config,cuda_widths}` → flashnext, `glm/{cuda_env,cuda_formats,cuda_ranks,cuda_l2pf,cuda_exl3,cuda_shard}` → glm, `inkling2/metal/dspark_kernels` → inkling2; gemma4 cuda_config/widths duplicates of existing config/widths, GLM env rules already core; +90 tests (flashnext +15, glm +66, inkling2 +9); device/upload/runtime and remaining CUDA/HIP modules documented gaps (ADR-196).
 
 Gate: lanes 784 / 0, core 1583 / 0, server 604 / 0, workspace 5358 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-forty-eighth tranche of the synced census -- server slide learning/memory family)
+
+43 slide modules extended/added in `crates/server/src/slide_*.rs` (graph full state/persistence, lesson plans/teacher, words, answers/talks/usage/deletion, ask/context/teacher/correction/recheck/verify/subject/language/side/reserved/replace/found/supplied/recall_input ordering, metrics/store/decode/route, audit options/probes/report/CLI, forget/forget_many/inflight/memory_cues/route/shrink/lesson_parts) + chat/lib wiring; 59 new server tests (slide_ 105, server 663); route transactions/remaining slide helpers documented gaps (ADR-197).
+
+Gate: lanes 784 / 0, core 1583 / 0, server 663 / 0, workspace 5417 / 0, strict all-target clippy clean, check clean, doc clean.
