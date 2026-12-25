@@ -65,6 +65,7 @@ pub mod lane_host_end;
 pub mod lane_host_env;
 pub mod lane_host_fill;
 pub mod lane_host_load;
+pub mod lane_host_memory;
 pub mod lane_host_prefix;
 pub mod lane_host_score;
 pub mod lane_host_srpt;

@@ -1,13 +1,13 @@
 //! Prefer foreground and least remaining prefill work, with bounded waiting for every admitted fill.
 //!
-//! Port of `zig/src/core/lane_host_fill.zig`'s settings and scheduler core.
-//! The host currently runs stepped fills synchronously in `admit_one`, so the
-//! queue-stepping half (`run`, `step`, `fill_at`, the srpt steps) waits on the
-//! shared fill queue; the ordering, remaining-work and share arithmetic below
-//! is upstream's and is exercised by the ported walks.
+//! Port of `zig/src/core/lane_host_fill.zig`: the settings, the ordering,
+//! remaining-work and share arithmetic, and the shared fill queue (`run`,
+//! `policy_run`, `fill_at`, `step`, `long_step`, `srpt_step`, `between`).
 
 use crate::lane_host::{Job, LaneHost};
-use std::sync::Mutex;
+use crate::stream::Stream;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 pub use crate::lane_host_decode_share as decode_share; // --decode-share: the flag/env/default resolution and its tests
 
@@ -33,7 +33,6 @@ fn took(h: &LaneHost, at: usize) -> usize {
 enum Among {
     All,
     Short,
-    #[expect(dead_code, reason = "the long-only pick waits on the shared fill queue run")]
     Long,
 }
 
@@ -85,6 +84,12 @@ fn remaining(_h: &LaneHost, j: &Job, reports_fill: bool) -> u64 {
         stream.cached
     };
     (stream.prompt_len as u64).saturating_sub(u64::from(completed))
+}
+
+fn remaining_job(h: &LaneHost, job: &Arc<Mutex<Job>>) -> u64 {
+    let reports_fill = h.reports_fill();
+    let j = job.lock().unwrap_or_else(|e| e.into_inner());
+    remaining(h, &j, reports_fill)
 }
 
 /// Takes `job` off the filling list, wherever it is.
@@ -342,3 +347,351 @@ pub fn due(h: &LaneHost) -> bool {
 pub fn runnable(h: &LaneHost) -> usize {
     h.runnable()
 }
+
+/// Prompts before the next round: none waiting is main's round; short ones go
+/// whole; then a long one's step when due.
+///
+/// Upstream: `lane_host_fill.zig:139  pub fn run`.
+pub fn run(h: &Arc<LaneHost>) {
+    let filling_len = h.lock().filling.len();
+    if filling_len == 0 || runnable(h) == 0 {
+        h.share.lock().unwrap_or_else(|e| e.into_inner()).debt_ns = 0; // owed to streams that ended or paused: no one's
+    }
+    if filling_len == 0 {
+        return;
+    }
+    if h.share().policy != Policy::Stock {
+        return policy_run(h); // opt-in only; the default path below
+    }
+    let budget = h.share().rows;
+    let mut used: u64 = 0; // rows filled while a stream could decode: the budget counts no others
+    // an aged long prompt's step first, when due: under a budget, short arrivals could spend every visit's rows
+    let first = if budget > 0 && runnable(h) > 0 && due(h) {
+        aged_long(h)
+    } else {
+        None
+    };
+    if let Some(at) = first {
+        used = long_step(h, at);
+        between(h);
+    }
+    // short prompts back to back, as a whole pass at admission went: a burst of them waits on no decode round
+    let mut burst: usize = 0; // a lane count of short prompts begun, then a round: replies ending with their prompt free lanes without end
+    // picked among the short ones alone: an aged long prompt's step waits on its debt, not they on it
+    while let Some(at) = pick(h, Among::Short) {
+        if budget > 0 && used >= budget {
+            return; // the budget's rows are in: the decoders' round comes first
+        }
+        if !fill_began_at(h, at) {
+            if burst == h.info.lanes as usize && (runnable(h) > 0 || pick(h, Among::Long).is_some()) {
+                break;
+            }
+            burst += 1;
+        }
+        let counted = budget > 0 && runnable(h) > 0; // a stream that opened earlier in this visit waits from here
+        let rows = step(h, at);
+        if counted {
+            used = used.saturating_add(rows);
+        }
+        between(h);
+    }
+    if first.is_some() || (budget > 0 && used >= budget) {
+        return; // one long step a visit at most, as before
+    }
+    let Some(at) = pick(h, Among::Long) else {
+        return;
+    };
+    if !due(h) {
+        return;
+    }
+    let _ = long_step(h, at);
+}
+
+fn fill_began_at(h: &Arc<LaneHost>, at: usize) -> bool {
+    let job = match h.lock().filling.get(at) {
+        Some(job) => Arc::clone(job),
+        None => return false,
+    };
+    job.lock().unwrap_or_else(|e| e.into_inner()).fill_began
+}
+
+/// TENSORFOLD_PREFILL_POLICY=fcfs: short prompts as by default (no budget), then
+/// one chunk of the oldest long prompt.
+///
+/// Upstream: `lane_host_fill.zig:172  fn policyRun`.
+fn policy_run(h: &Arc<LaneHost>) {
+    let mut burst: usize = 0;
+    while let Some(at) = pick(h, Among::Short) {
+        if !fill_began_at(h, at) {
+            if burst == h.info.lanes as usize && (runnable(h) > 0 || pick(h, Among::Long).is_some()) {
+                break;
+            }
+            burst += 1;
+        }
+        let _ = step(h, at);
+        between(h);
+    }
+    if !due(h) {
+        return; // TENSORFOLD_PREFILL_SHARE's debt, per visit
+    }
+    let Some(at) = oldest_long(h) else {
+        return;
+    };
+    // `tokens` rows while a stream decodes; alone, the engine's own cut, as without the policy
+    let call_rows = if runnable(h) > 0 { h.share().tokens } else { 0 };
+    h.share.lock().unwrap_or_else(|e| e.into_inner()).call_rows = call_rows;
+    let _ = long_step(h, at);
+    h.share.lock().unwrap_or_else(|e| e.into_inner()).call_rows = 0;
+}
+
+/// First long prompt in `filling` (admission order: admitOne appends).
+///
+/// Upstream: `lane_host_fill.zig:190  fn oldestLong`.
+fn oldest_long(h: &LaneHost) -> Option<usize> {
+    let jobs = crate::lane_host::filling_jobs(h);
+    for (i, job) in jobs.iter().enumerate() {
+        let j = job.lock().unwrap_or_else(|e| e.into_inner());
+        if !short(&j) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Long prompt `pick` takes after `PREFERENCE_ROUNDS` choices; None otherwise.
+///
+/// Upstream: `lane_host_fill.zig:195  fn agedLong`.
+fn aged_long(h: &LaneHost) -> Option<usize> {
+    let at = pick(h, Among::Long)?;
+    let jobs = crate::lane_host::filling_jobs(h);
+    let job = jobs.get(at)?;
+    let waited = job.lock().unwrap_or_else(|e| e.into_inner()).fill_wait;
+    (waited >= PREFERENCE_ROUNDS).then_some(at)
+}
+
+/// Between two prompt calls: cancels, then queued requests into free lanes.
+///
+/// Upstream: `lane_host_fill.zig:200  fn between`.
+fn between(h: &Arc<LaneHost>) {
+    crate::lane_host_end::take_cancels(h);
+    while crate::lane_host::admit_one(h) {}
+}
+
+/// Filling job `at`'s next prompt chunk: the other streams' rounds run between
+/// chunks, not after the prompt.
+///
+/// Upstream: `lane_host_fill.zig:206  fn fillAt`.
+fn fill_at(h: &Arc<LaneHost>, at: usize) {
+    let job = match h.lock().filling.get(at) {
+        Some(job) => Arc::clone(job),
+        None => return,
+    };
+    let first = {
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        let first = !j.fill_began;
+        j.fill_began = true;
+        first
+    };
+    crate::lane_host_load::calling(h, &job);
+    let cap = cap_rows(h, remaining_job(h, &job)); // the engine's default caps only past the threshold rows
+    let ptr = {
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        match j.stream.as_mut() {
+            Some(s) => &mut **s as *mut Stream<'static>,
+            None => {
+                drop(j);
+                unfill(h, &job);
+                return;
+            }
+        }
+    };
+    let result = {
+        let mut core = h.core.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: the job owns its boxed stream and keeps it alive across the
+        // call; the hook/progress closures re-enter the host with it.
+        unsafe { core.fill_stream_committed(ptr, first, cap) }
+    };
+    match result {
+        Err(e) => fail_fill(h, &job, e),
+        Ok(done) => {
+            let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+            // A backend restores a kept state in its pass's first call: the
+            // store gets it back now, not at the pass's end (lane_host_fill.zig:227).
+            if first && j.restore_settled() {
+                crate::lane_host::reported(h, &mut j, ptr);
+            }
+            crate::lane_host_load::progress(h, &mut j);
+            if !done {
+                let (filled, total, cached) = match j.stream.as_ref() {
+                    Some(s) => (
+                        s.fill_at
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                            .max(s.cached)
+                            .min(s.prompt_len as u32),
+                        s.prompt_len as u32,
+                        s.cached,
+                    ),
+                    None => (0, 0, 0),
+                };
+                crate::lane_host_progress::chunk(&mut j, filled, total, cached);
+                return;
+            }
+            drop(j);
+            unfill(h, &job);
+            let began = job.lock().unwrap_or_else(|e| e.into_inner()).began;
+            crate::lane_host::prefilled(h, &job, began, ptr);
+            let finished = crate::lane_host::deliver(h, &job);
+            if finished {
+                h.lock()
+                    .admitted
+                    .retain(|j| !Arc::ptr_eq(j, &job));
+            }
+            crate::lane_host_load::publish(h);
+        }
+    }
+}
+
+/// A prompt pass that failed in the fill queue (`lane_host_fill.zig:217`).
+fn fail_fill(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, e: crate::Error) {
+    match e {
+        crate::Error::Cancelled => {
+            crate::lane_host_end::cancel_released(h, job);
+        }
+        crate::Error::LaneMemory => {
+            // A lane's memory is not free yet: the job goes back to the
+            // queue's front and runs once a lane ends (lane_host.zig:447).
+            job.lock().unwrap_or_else(|err| err.into_inner()).stream = None;
+            crate::lane_host_end::requeue(h, job);
+        }
+        other => {
+            crate::lane_host_end::drop_failed(h, job, &other.to_string());
+        }
+    }
+}
+
+/// Fill `at`'s next call: the rows it advanced (all it had, if it left the list);
+/// no progress shown spends any budget.
+///
+/// Upstream: `lane_host_fill.zig:250  pub fn step`.
+pub fn step(h: &Arc<LaneHost>, at: usize) -> u64 {
+    let job = match h.lock().filling.get(at) {
+        Some(job) => Arc::clone(job),
+        None => return u64::MAX,
+    };
+    let before = remaining_job(h, &job);
+    let taken = took(h, at);
+    fill_at(h, taken);
+    // the call can finish, cancel or requeue the job: it is read again only while it is still filling
+    let after = if h.lock().filling.iter().any(|j| Arc::ptr_eq(j, &job)) {
+        remaining_job(h, &job)
+    } else {
+        0
+    };
+    let advanced = before.saturating_sub(after);
+    if advanced > 0 { advanced } else { u64::MAX }
+}
+
+/// A long prompt's step, timed while its share owes decoders a part of it; its
+/// rows as `step` counts them.
+///
+/// Upstream: `lane_host_fill.zig:264  fn longStep`.
+pub fn long_step(h: &Arc<LaneHost>, at: usize) -> u64 {
+    let decoding = runnable(h) > 0;
+    if h.srpt().on {
+        return srpt_step(h, at, decoding);
+    }
+    let job = match h.lock().filling.get(at) {
+        Some(job) => Arc::clone(job),
+        None => return u64::MAX,
+    };
+    let remaining_rows = remaining_job(h, &job);
+    let share = h.share();
+    // an engine default shares only while the prompt has the threshold's rows left; the flag shares every long prompt
+    let p = if share.defaulted && remaining_rows < Share::DEFAULT_ARM_ROWS {
+        1.0
+    } else {
+        share.p
+    };
+    // timed on the host, so a step owed to decoders ends on the GPU; at p = 1 none is owed, and no earlier mark stays
+    set_settle_step(&job, decoding && p < 1.0);
+    if p >= 1.0 {
+        return step(h, at);
+    }
+    let t0 = Instant::now();
+    let rows = step(h, at);
+    let ns = t0.elapsed().as_nanos() as i64;
+    h.share
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .stepped_at(ns, decoding, p);
+    rows
+}
+
+fn set_settle_step(job: &Arc<Mutex<Job>>, settle: bool) {
+    let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = j.stream.as_mut() {
+        s.settle_step = settle;
+    }
+}
+
+/// TENSORFOLD_PREFILL_ORDER=srpt: a step timed always, its share the floor when
+/// a reply has less work left.
+///
+/// Upstream: `lane_host_fill.zig:280  fn srptStep`.
+fn srpt_step(h: &Arc<LaneHost>, at: usize, decoding: bool) -> u64 {
+    let job = match h.lock().filling.get(at) {
+        Some(job) => Arc::clone(job),
+        None => return u64::MAX,
+    };
+    let (remaining_rows, prompt_rows, fill_lent_ns) = {
+        let j = job.lock().unwrap_or_else(|e| e.into_inner());
+        let rows = remaining(h, &j, h.reports_fill());
+        let prompt_rows = j
+            .stream
+            .as_ref()
+            .map_or(0, |s| (s.prompt_len as u64).saturating_sub(u64::from(s.cached)));
+        (rows, prompt_rows, j.fill_lent_ns)
+    };
+    let srpt = h.srpt();
+    let mut buf = [0i64; 64];
+    let left_len = {
+        let core = h.core.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: the engine thread holds the core lock and every live stream
+        // pointer is valid under the crate's invariants.
+        let left = unsafe { crate::lane_host_srpt::reply_tokens_ptrs(&srpt, &core.live, &mut buf) };
+        left.len()
+    };
+    let first =
+        srpt.decode_first(remaining_rows, &buf[..left_len]) && srpt.lends(prompt_rows, fill_lent_ns);
+    let share = h.share();
+    let base = if share.defaulted && remaining_rows < Share::DEFAULT_ARM_ROWS {
+        1.0
+    } else {
+        share.p
+    };
+    let p = srpt.share(first, base, h.decode_cap() && share.p >= 1.0);
+    set_settle_step(&job, decoding && p < 1.0);
+    let t0 = Instant::now();
+    let rows = step(h, at);
+    let ns = t0.elapsed().as_nanos() as i64;
+    // no progress shown is no sample; a backend that never reports shows a whole prompt at its last step
+    let reports_fill = h.reports_fill();
+    let rows_sampled = if rows == u64::MAX || !reports_fill { 0 } else { rows };
+    h.srpt
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .filled(rows_sampled, ns);
+    if first && decoding && p < 1.0 {
+        let still_filling = h.lock().filling.iter().any(|j| Arc::ptr_eq(j, &job));
+        if still_filling {
+            job.lock().unwrap_or_else(|e| e.into_inner()).fill_lent_ns +=
+                (ns as f64) * (1.0 - p) / p;
+        }
+    }
+    h.share
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .stepped_at(ns, decoding, p);
+    rows
+}
+

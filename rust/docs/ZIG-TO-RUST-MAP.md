@@ -9935,3 +9935,9 @@ Gate: lanes 713 / 0, core 1505 / 0, workspace 4488 / 0, strict all-target clippy
 `proposal_row_storage.zig` → `proposal_row_storage.rs` (layout/pricing/plane/gather/affine7/affine dispatch; 4 tests), `proposal_rows.zig` → `proposal_rows.rs` (Owned::scores/Scores/pick_best/pick/best/partition/scatter; 6 tests), `tfq_tp_mixed.zig` → `tfq_tp_mixed.rs` (mixed Col/Row span/slice/refusals + ported tfq_tp_test mixed parity and 3 more; 4 tests); `speech_guard` already ported (11 tests) plus Display rules formatting (ADR-181).
 
 Gate: lanes 713 / 0, core 1519 / 0, workspace 4502 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-thirty-fourth tranche of the synced census -- shared LaneHost fill queue, SRPT timed steps, and folded-memory ops)
+
+`lane_host_fill.zig` shared queue + SRPT steps/accounting, `lane_job.zig` admission/cache-key/restore-settled helpers, `lane_host_memory.zig` → `lane_host_memory.rs`, plus `Engine::fill_stream`/`open_after_prefill`, `Fake::prefill_step` max-rows, `stream.settle_step`, admitted fill queue wiring and learn restore-work gating; 14 new lanes walks (lanes 727); round planner/Backend finish seams, lending/reborrow and learn stale refusal remain follow-up (ADR-182).
+
+Gate: lanes 727 / 0, core 1519 / 0, workspace 4516 / 0, strict all-target clippy clean, check clean, doc clean.
