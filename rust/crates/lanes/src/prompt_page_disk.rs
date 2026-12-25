@@ -1087,6 +1087,14 @@ impl PageDisk for Tier {
     fn close(&self, store: &mut Store<'_>) {
         Tier::close(self, store);
     }
+    fn report_line(&self) -> Option<String> {
+        let inner = self.0.borrow();
+        let c = inner.counts;
+        Some(format!(
+            "prompt cache disk pages: restored {}, no page {}, key mismatch {}, budget {}, corrupt {}, I/O {}",
+            c.restored, c.no_page, c.key_mismatch, c.budget, c.corrupt, c.io
+        ))
+    }
 }
 
 fn radix_tree<'a, 'b>(s: &'a Store<'b>) -> Option<&'a RadixTree> {

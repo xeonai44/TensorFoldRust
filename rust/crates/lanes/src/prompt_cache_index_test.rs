@@ -25,8 +25,8 @@ use tensorfold_core::contract::zig_random::Random;
 /// Upstream: `prompt_cache_index_oracle.zig` (41 lines). `find` is upstream's
 /// prior scan, line for line; `indexed_find` walks `by_position` as
 /// `prompt_cache_index.zig`'s `find` does (longest first, insertion order for
-/// equal positions) so the walks also compare the index's own selection order
-/// with the scan even though the port's production `Store::find` still scans.
+/// equal positions), and the production `Store::find` walks that same index
+/// while the walks compare it with the prior scan.
 mod oracle {
     use super::*;
 
@@ -186,6 +186,7 @@ fn duplicate(s: &mut Store<Fake>, f: &Fake, from_id: u64) -> u64 {
         bytes,
         born,
         used,
+        resume_credit,
         last,
         shared,
         seen,
@@ -208,6 +209,7 @@ fn duplicate(s: &mut Store<Fake>, f: &Fake, from_id: u64) -> u64 {
             from.bytes,
             from.born,
             from.used,
+            from.resume_credit,
             from.last.clone(),
             from.shared,
             from.seen,
@@ -251,6 +253,7 @@ fn duplicate(s: &mut Store<Fake>, f: &Fake, from_id: u64) -> u64 {
         bytes,
         born,
         used,
+        resume_credit,
         last,
         shared,
         seen,
@@ -480,14 +483,12 @@ fn snapshot_index_two_borrowers_survive_invalidation_and_a_later_insertion() {
 
 /// Upstream: "snapshot index: a refused restore removes only its indexed
 /// state, and the next shorter one resumes"
-/// (`prompt_cache_index_test.zig:157`).
+/// (`prompt_cache_index_test.zig:166`).
 ///
-/// Upstream's `begin` retries the next shorter kept state inside the same call
-/// (`prompt_cache.zig`'s `while (l.entry) |e|` loop). This port's
-/// `begin_rewind` is still a single attempt, so this walk pins the invariant
-/// the retry rests on: the refused state leaves both the entry list and the
-/// index, the shorter state remains indexed and usable, and the next shorter
-/// resumes on the following begin; with every restore refused the last state
+/// `begin` retries the next shorter kept state inside the same call
+/// (`prompt_cache.zig`'s `while (l.entry) |e|` loop): the refused state leaves
+/// both the entry list and the index, the shorter state remains indexed and
+/// resumes from the same begin; with every restore refused the last state
 /// leaves too.
 #[test]
 fn snapshot_index_a_refused_restore_removes_only_its_indexed_state_and_the_next_shorter_one_resumes()
@@ -505,27 +506,20 @@ fn snapshot_index_a_refused_restore_removes_only_its_indexed_state_and_the_next_
     keep(&mut s, &f, &prompt, 4, &[]);
     keep(&mut s, &f, &prompt, 8, &[]);
     f.0.borrow_mut().refuse_at = Some(8); // the index's longest state is refused
-    let refused = s.begin(&prompt, 0, &[], &[], std::ptr::null_mut(), &[]);
-    assert_eq!(refused.from, 0);
+    let resumed = s.begin(&prompt, 0, &[], &[], std::ptr::null_mut(), &[]);
+    assert_eq!(resumed.from, 4); // the next shorter state, from the same begin
     assert_eq!(s.counts.failed, 1);
-    assert_eq!(s.counts.hits, 0);
+    assert_eq!(s.counts.hits, 1);
     assert_eq!(s.entries().len(), 1);
     assert_eq!(s.by_position.len(), 1);
-    assert_eq!(s.entry(s.find(&prompt, &[], &[]).unwrap()).at, 4);
+    assert_eq!(s.entry(s.find(&prompt, &[], &[]).unwrap()).at, 4); // only the refused state left the index
     assert_eq!(
         oracle::find(&s, &prompt, &[], &[]),
         s.find(&prompt, &[], &[])
     );
-    assert_eq!(fresh(&prompt), f.pass(&mut s, &prompt, &refused));
-    oracle::check(&s);
-    // The next shorter state resumes from the following begin.
-    let resumed = s.begin(&prompt, 0, &[], &[], std::ptr::null_mut(), &[]);
-    assert_eq!(resumed.from, 4);
-    assert_eq!(s.counts.hits, 1);
-    assert_eq!(s.counts.failed, 1);
     assert_eq!(fresh(&prompt), f.pass(&mut s, &prompt, &resumed));
     oracle::check(&s);
-    f.0.borrow_mut().fail_restore = true; // every restore refused: the last state goes too
+    f.0.borrow_mut().fail_restore = true; // every restore refused: the last state goes too and the pass starts from 0
     let failed = s.begin(&prompt, 0, &[], &[], std::ptr::null_mut(), &[]);
     assert_eq!(failed.from, 0);
     assert_eq!(s.counts.failed, 2);
@@ -776,19 +770,12 @@ fn spans_for(r: &mut Random) -> Vec<Span> {
 /// Upstream's `Store.giveBack`: free kept states least valuable first, never
 /// the restoring state, until the store holds at most `most` bytes.
 ///
-/// Upstream: `prompt_cache.zig:246  pub fn giveBack`. The port has no
-/// production `give_back`; the test drives the same victim order directly,
-/// skipping the borrowed held entry (`restoring`) as upstream's `skip` does.
+/// Upstream: `prompt_cache.zig:246  pub fn giveBack`. The walk passes the
+/// held entry's id and the production call takes its opaque saved pointer.
 fn give_back(s: &mut Store<Fake>, restoring: Option<u64>, prompt: &[u32], most: u64) -> bool {
-    s.collect_expired();
-    while s.held() > most {
-        let Some(i) = s.victim_but(restoring, prompt, prompt.len() as u32) else {
-            return false;
-        };
-        s.remove(i);
-        s.counts.evicted += 1;
-    }
-    true
+    let target = restoring
+        .map(|id| <Fake as Snapshots>::saved_ptr(&s.entry(id).saved) as usize);
+    s.give_back(target, prompt, |held| held <= most)
 }
 
 /// Random lookups against the scan and the index's ownership after one store

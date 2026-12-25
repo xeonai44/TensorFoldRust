@@ -1881,12 +1881,15 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
         // entry stays alive until its pass reports (the reported
         // discipline).
         if let Some(store) = h.cache.clone() {
-        let (prompt, history_len, rewind_len, shared, chunks) = {
+        let (prompt, born, history_len, rewind_len, user_end, messages, shared, chunks) = {
             let req: &Request<'static> = &j.request;
             (
-                req.prompt,
+                req.cache_key(),
+                req.born_len(),
                 req.history_len,
                 req.rewind_len,
+                req.user_end,
+                req.message_starts,
                 req.shared_prefixes,
                 req.chunks,
             )
@@ -1903,10 +1906,13 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
             let l = store
                 .lock()
                 .unwrap()
-                .lookup_rewind_spans(
+                .lookup_user_spans(
                     prompt,
+                    born,
                     history_len,
                     rewind_len,
+                    user_end,
+                    messages,
                     shared,
                     chunks,
                     &spans,
