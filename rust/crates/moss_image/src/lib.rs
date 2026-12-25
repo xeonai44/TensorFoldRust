@@ -8,6 +8,7 @@ pub mod noise;
 pub mod png;
 pub mod reference;
 pub mod schedule;
+pub mod serving;
 
 #[cfg(test)]
 pub(crate) mod tests {
