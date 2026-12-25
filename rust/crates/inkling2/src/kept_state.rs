@@ -63,6 +63,11 @@ pub struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
+    /// Bytes handed out so far (kept_state.zig:29 Walk.offset).
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+
     pub fn init(visits: &'a [Visit], window: u32, at: u64) -> Walk<'a> {
         Walk {
             visits,
