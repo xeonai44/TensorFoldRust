@@ -130,6 +130,45 @@ pub fn finite(v: &Value) -> bool {
     }
 }
 
+/// ``json.dumps(v, allow_nan=False)`` succeeds: no NaN or infinity anywhere.
+/// Upstream: `finiteDecoded` (tool_params.zig:124) — the Zig decoder admits
+/// overflow infinities, NaN never survives the JSON decoder path.
+pub fn finite_decoded(v: &Value) -> bool {
+    match v {
+        Value::Number(n) if n.is_f64() => n.as_f64().is_none_or(|f| !f.is_nan()),
+        Value::Array(items) => items.iter().all(finite_decoded),
+        Value::Object(o) => o.values().all(finite_decoded),
+        _ => true,
+    }
+}
+
+/// Whether `text` contains no bare `NaN` or `Infinity` outside a string.
+/// Upstream: `finiteJson` (tool_params.zig:95).
+pub fn finite_json(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut string = false;
+    let mut escaped = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if string {
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == b'"' {
+                string = false;
+            }
+        } else if c == b'"' {
+            string = true;
+        } else if text[i..].starts_with("NaN") || text[i..].starts_with("Infinity") {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// ``closed_json``: the arrays and objects ``text`` left open, closed; None
 /// unless it only stops short of them.
 ///

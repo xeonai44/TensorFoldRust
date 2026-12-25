@@ -25,6 +25,17 @@ pub const TPOT_BUCKETS: [f64; 17] = [
     0.15, 0.2, 0.3, 0.5, 1.0,
 ];
 
+/// The fallback body's counts when the engine is parked or its stub answered.
+///
+/// Upstream: `Metrics.Parked` (metrics.zig).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parked {
+    pub parked: bool,
+    pub running: u32,
+    pub waiting: u32,
+    pub generation: u64,
+}
+
 /// One histogram over fixed edges. Upstream: metrics.zig:12 HistogramType.
 #[derive(Default)]
 pub struct Histogram {
@@ -42,6 +53,22 @@ impl Histogram {
             total: 0.0,
             n: 0,
         }
+    }
+
+    /// The bucket edge half the observations fall under, in ms.
+    pub fn median_ms(&self) -> Option<f64> {
+        if self.n == 0 {
+            return None;
+        }
+        let half = self.n.div_ceil(2);
+        let mut seen: u64 = 0;
+        for (i, count) in self.counts.iter().enumerate() {
+            seen += count;
+            if seen >= half {
+                return self.edges.get(i).map(|edge| edge * 1000.0);
+            }
+        }
+        None
     }
 
     /// Upstream: `observe` — the +Inf bucket is the last count.
@@ -153,6 +180,14 @@ impl Metrics {
     /// Upstream: `disconnected` (metrics.zig:75).
     pub fn disconnected(&self) {
         self.state.lock().unwrap().disconnects += 1;
+    }
+
+    /// The counters the /stats route and parked fallback read: (cached, median latency ms rounded to the bucket edge, median ttft ms rounded to the bucket edge).
+    pub fn stats_timing(&self) -> (u64, Option<f64>, Option<f64>) {
+        let m = self.state.lock().unwrap();
+        let latency = m.latency.as_ref().and_then(Histogram::median_ms);
+        let ttft = m.ttft.as_ref().and_then(Histogram::median_ms);
+        (m.cached, latency, ttft)
     }
 
     /// The scrape body, ending in a newline. Upstream: `render`
