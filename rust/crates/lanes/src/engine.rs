@@ -128,6 +128,12 @@ impl<'a> Engine<'a> {
             .count()
     }
 
+    /// Whether the backend fills prompts by chunks (`prefill_step`), upstream
+    /// `open.zig:155  pub fn fills`.
+    pub fn fills(&self) -> bool {
+        self.backend.has_fill_step()
+    }
+
     /// Prefill a stream, draw its first token and ask for its first drafts; it
     /// takes part from the next round. Upstream: `addStream` (engine.zig:80).
     ///

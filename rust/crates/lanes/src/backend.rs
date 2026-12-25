@@ -221,6 +221,12 @@ pub trait Backend {
         false
     }
 
+    /// Whether the backend implements a stepped prompt pass (`prefill_step`),
+    /// upstream's `vtable.prefill_step != null` (`open.zig:155  pub fn fills`).
+    fn has_fill_step(&self) -> bool {
+        false
+    }
+
     /// Undo an early speculation whose round was cut (the drafts come from a late
     /// request instead). Upstream: optional `unspeculate`.
     fn unspeculate(&mut self, _s: *mut Stream<'_>) -> Result<(), Error> {

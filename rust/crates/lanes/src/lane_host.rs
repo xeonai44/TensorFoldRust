@@ -108,14 +108,19 @@ pub struct Job {
     delivered: usize,
     rows_delivered: usize,
     began: Option<std::time::Instant>,
-    prefilled: Option<std::time::Instant>,
+    pub(crate) prefilled: Option<std::time::Instant>,
     /// Tokens the last send landed, for the decode-rate mark.
     decoded_mark: Option<u64>,
     /// The kept state the backend restores, until its prompt pass reports
     /// (lane_host.zig:66).
     entry: Option<u64>,
     /// Where the pass keeps states.
-    marks: Vec<u32>,
+    pub(crate) marks: Vec<u32>,
+    /// The furthest mark its prompt pass has stood at, kept or not
+    /// (lane_job.zig:45's reached).
+    pub(crate) reached: u32,
+    /// Its wait for another fill's cut, while queued (`lane_host_prefix.zig:9`).
+    pub(crate) prefix: crate::lane_host_prefix::Waiting,
     /// The store's kept count when the job looked it up.
     kept0: u64,
     /// The admission ran: the pass's reports reach the store
@@ -141,6 +146,8 @@ pub struct Job {
 pub(crate) struct Shared {
     pub(crate) queued: Vec<Arc<Mutex<Job>>>,
     pub(crate) admitted: Vec<Arc<Mutex<Job>>>,
+    /// Admitted jobs whose prompt is still filling (upstream `lane_host.zig:46`).
+    pub(crate) filling: Vec<Arc<Mutex<Job>>>,
     pub(crate) cancels: Vec<Id>,
     pub(crate) closing: bool,
 }
@@ -149,13 +156,13 @@ pub(crate) struct Shared {
 pub struct LaneHost {
     shared: Arc<(Mutex<Shared>, Condvar)>,
     pub(crate) core: Mutex<Core<'static>>,
-    info: Info,
+    pub(crate) info: Info,
     /// The published status counts (the port's mutex, ADR-076).
     st: StatusState,
     /// Kept prompt states (engine thread only; upstream's `cache` at
     /// lane_host.zig:41 — the port's shared handle for the hook's
     /// re-entry, the lock uncontended on the one thread).
-    cache: Option<Arc<Mutex<Box<dyn crate::prompt_cache::CacheStore>>>>,
+    pub(crate) cache: Option<Arc<Mutex<Box<dyn crate::prompt_cache::CacheStore>>>>,
     /// Device memory read (upstream's `memoryFn`, lane_host.zig:217):
     /// None when the backend keeps no count.
     memory_fn: Option<Arc<dyn Fn(bool) -> Option<Memory> + Send + Sync>>,
@@ -208,6 +215,12 @@ pub struct LaneHost {
     /// The host is closing (upstream's atomic closing flag): new score asks
     /// fail and queued ones are answered without running.
     pub(crate) closing: std::sync::atomic::AtomicBool,
+    /// `halt`'s reason: what is left finishes failed with it (None: a stop
+    /// cancels what is left). Upstream: `lane_host.zig:51`.
+    pub(crate) halt_reason: Mutex<Option<String>>,
+    /// A request's wait for a cut another prompt is filling
+    /// (upstream `lane_host.zig:87  prefix`).
+    pub(crate) prefix: Mutex<crate::lane_host_prefix::Wait>,
 }
 
 impl LaneHost {
@@ -220,6 +233,7 @@ impl LaneHost {
                 Mutex::new(Shared {
                     queued: Vec::new(),
                     admitted: Vec::new(),
+                    filling: Vec::new(),
                     cancels: Vec::new(),
                     closing: false,
                 }),
@@ -247,6 +261,8 @@ impl LaneHost {
             thread: Mutex::new(None),
             scores: Mutex::new(crate::lane_host_score::Queue::default()),
             closing: std::sync::atomic::AtomicBool::new(false),
+            halt_reason: Mutex::new(None),
+            prefix: Mutex::new(crate::lane_host_prefix::Wait::from_env()),
         }
     }
 
@@ -311,6 +327,8 @@ impl LaneHost {
             decoded_mark: None,
             entry: None,
             marks: Vec::new(),
+            reached: 0,
+            prefix: crate::lane_host_prefix::Waiting::default(),
             kept0: 0,
             started: false,
             lone_prefill_sent: false,
@@ -346,6 +364,29 @@ impl LaneHost {
     #[cfg(test)]
     pub(crate) fn test_push_admitted(&self, job: &Arc<Mutex<Job>>) {
         self.lock().admitted.push(Arc::clone(job));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_push_filling(&self, job: &Arc<Mutex<Job>>) {
+        self.lock().filling.push(Arc::clone(job));
+    }
+
+    /// The prefix wait's bound and counters (`lane_host_prefix::Wait`).
+    pub fn prefix_wait(&self) -> crate::lane_host_prefix::Wait {
+        *self.prefix.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Set the prefix wait's bound in nanoseconds (tests and late wiring).
+    pub fn set_prefix_wait_ns(&self, ns: i128) {
+        self.prefix.lock().unwrap_or_else(|e| e.into_inner()).ns = ns;
+    }
+
+    /// `halt`'s reason, None when the host was stopped by a close.
+    pub fn halt_reason(&self) -> Option<String> {
+        self.halt_reason
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// The prompt-cache store the engine hands the host (upstream's
@@ -513,7 +554,7 @@ impl LaneHost {
         crate::lane_activity::BusyState {
             queued: shared.queued.len(),
             admitted: shared.admitted.len(),
-            filling: 0,
+            filling: shared.filling.len(),
             cancels: shared.cancels.len(),
             active,
             scores: crate::lane_host_score::pending(self),
@@ -560,15 +601,7 @@ impl LaneHost {
                 (*l.sink.0).event(LearnEvent::Done { message: closed });
             }
         }
-        if let Some(handle) = self
-            .thread
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-            && handle.thread().id() != std::thread::current().id()
-        {
-            let _ = handle.join();
-        }
+        self.join_thread();
         // Upstream stop calls fetch.stop after the engine thread drained
         // (lane_host_fetch.zig:70).
         crate::lane_host_fetch::stop(self);
@@ -576,6 +609,36 @@ impl LaneHost {
         // came back, and detach any paged pool from the ledger.
         crate::lane_host_ledger::check_idle(self);
         crate::lane_host_ledger::uncount(self);
+    }
+
+    /// Stop at the next round boundary: what is left fails with `reason`
+    /// (upstream `lane_halt.zig:6  pub fn halt`). Joins the engine thread; a
+    /// second halt is a no-op for the already joined thread.
+    pub fn halt(&self, reason: impl Into<String>) {
+        *self.halt_reason.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason.into());
+        self.closing.store(true, std::sync::atomic::Ordering::Release);
+        {
+            let (shared, wake) = &*self.shared;
+            let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
+            g.closing = true;
+            wake.notify_all();
+        }
+        self.join_thread();
+    }
+
+    /// Join the engine thread when it is not the caller (the engine thread
+    /// never joins itself).
+    fn join_thread(&self) {
+        let handle = self
+            .thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(handle) = handle
+            && handle.thread().id() != std::thread::current().id()
+        {
+            let _ = handle.join();
+        }
     }
 
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
@@ -656,6 +719,8 @@ impl Engine for LaneHost {
             decoded_mark: None,
             entry: None,
             marks: Vec::new(),
+            reached: 0,
+            prefix: crate::lane_host_prefix::Waiting::default(),
             kept0: 0,
             started: false,
             lone_prefill_sent: false,
@@ -791,21 +856,27 @@ fn run(h: Arc<LaneHost>) {
                     return;
                 }
                 drop(shared);
-                // Upstream: `closeAll` (lane_host.zig:538) — cancel everything
-                // left, then take them.
-                {
-                    let ids: Vec<Id> = {
-                        let shared = h.lock();
-                        shared
-                            .queued
-                            .iter()
-                            .chain(shared.admitted.iter())
-                            .map(|job| job.lock().unwrap().id)
-                            .collect()
-                    };
-                    h.lock().cancels.extend(ids);
+                if let Some(reason) = h.halt_reason() {
+                    // Upstream `closeAll` with `halt_reason`: every request
+                    // left fails with the stop's reason (lane_halt.zig:17).
+                    halt_all(&h, &reason);
+                } else {
+                    // Upstream: `closeAll` (lane_host.zig:538) — cancel everything
+                    // left, then take them.
+                    {
+                        let ids: Vec<Id> = {
+                            let shared = h.lock();
+                            shared
+                                .queued
+                                .iter()
+                                .chain(shared.admitted.iter())
+                                .map(|job| job.lock().unwrap().id)
+                                .collect()
+                        };
+                        h.lock().cancels.extend(ids);
+                    }
+                    take_cancels(&h);
                 }
-                take_cancels(&h);
                 continue;
             }
             let active = h.core.lock().unwrap().active_count();
@@ -826,7 +897,7 @@ fn run(h: Arc<LaneHost>) {
                 if shared.cancels.is_empty()
                     && (shared.queued.is_empty()
                         || shared.admitted.len() >= h.info.lanes as usize
-                        || crate::lane_host_fetch::holds(&h, &shared.queued))
+                        || queues_hold(&h, &shared))
                 {
                     // waits are idle: end owned work and release weights only
                     // when every list and queue is empty (lane_activity.idle)
@@ -1185,15 +1256,19 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
             if let Some(stream) = j.stream.as_ref() {
                 take_stats(stream, &mut stats);
             }
+            let (reason, message) = match h.halt_reason() {
+                Some(reason) => (Reason::Failed, reason),
+                None => (Reason::Cancelled, String::new()),
+            };
             let stats = stats_with_prefill(stats, &j);
-            let stats = h.recall_finished(&mut j, Reason::Cancelled, stats);
+            let stats = h.recall_finished(&mut j, reason, stats);
             let mut shared = h.lock();
             if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
                 shared.admitted.remove(at);
             }
             drop(shared);
             h.release_lease(&mut j);
-            emit_finished(&mut j, Reason::Cancelled, stats, "");
+            emit_finished(&mut j, reason, stats, &message);
             true
         }
         Err(LoneFailure::Failed(message)) => {
@@ -1489,18 +1564,26 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
         ) {
             return false;
         }
-        // Upstream passedFor (lane_host_admit.zig:43): a queued request waiting
-        // for its disk state's read is passed over.
+        // Upstream pick (lane_host_admit.zig:20-25): requests whose awaited cut
+        // is in (or will not come) go on first; a queued request waiting for
+        // another fill's cut, its disk state's read, or a cut `waits` now arms
+        // stays queued and is passed over.
+        crate::lane_host_prefix::release_locked(h, &shared);
         let mut at = None;
         for (i, candidate) in shared.queued.iter().enumerate() {
             let blocked = {
                 let j = candidate.lock().unwrap_or_else(|e| e.into_inner());
                 crate::lane_host_fetch::held(h, &j)
+                    || crate::lane_host_prefix::waiting(&j)
             };
-            if !blocked {
-                at = Some(i);
-                break;
+            if blocked {
+                continue;
             }
+            if crate::lane_host_prefix::waits_locked(h, &shared, candidate) {
+                continue;
+            }
+            at = Some(i);
+            break;
         }
         let Some(at) = at else {
             return false;
@@ -1583,6 +1666,7 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
                             // (lane_host.zig:68) — the report first, a keep
                             // may evict the entry the pass restored.
                             let mut j = job.lock().unwrap();
+                            j.reached = j.reached.max(at);
                             reported(&host, &mut j, stream);
                             let (prompt, chunks) = (j.request.prompt, j.request.chunks);
                             store
@@ -1665,6 +1749,13 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
     if lone_fits(h, &job) {
         return run_lone(h, &job, false);
     }
+    // A stepped backend fills by chunks (upstream `launch`'s `h.core.fills()`
+    // adds the job to `h.filling`): the port's pass is synchronous, so the
+    // list covers just this call and the prefix wait sees it as a leader.
+    let fills = h.core.lock().unwrap_or_else(|e| e.into_inner()).fills();
+    if fills {
+        h.lock().filling.push(Arc::clone(&job));
+    }
     let result = {
         let mut core = h.core.lock().unwrap();
         let progress_job = Arc::clone(&job);
@@ -1676,6 +1767,12 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
         // deliver/cancel drop it only after the core has released the stream.
         unsafe { core.add_stream_with(ptr, &mut progress) }
     };
+    if fills {
+        let mut shared = h.lock();
+        if let Some(at) = shared.filling.iter().position(|j| Arc::ptr_eq(j, &job)) {
+            shared.filling.remove(at);
+        }
+    }
     // The pass reports (lane_host.zig:384's reported at prefilled): the
     // restored prefix's copy stands or failed. The job lock re-taken.
     let mut j = job.lock().unwrap();
@@ -1696,6 +1793,7 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
                     done,
                 );
             }
+            j.prefilled = Some(done);
             let prefilled = j.stream.as_ref().map(|s| s.cached).unwrap_or(0);
             if j.request.scope == 0 {
                 // Upstream's `prefilled` also skips memory-snapshot fills;
@@ -1741,17 +1839,23 @@ fn admit_one(h: &Arc<LaneHost>) -> bool {
             j.stream = None;
             drop(j);
             let mut j = job.lock().unwrap();
-            let reason = if matches!(e, crate::Error::Cancelled) {
-                Reason::Cancelled
+            let cancelled = matches!(e, crate::Error::Cancelled);
+            let (reason, message) = if cancelled {
+                match h.halt_reason() {
+                    // upstream `LaneHost.cancel` (lane_host.zig:524): a pass
+                    // cancelled by a halt fails with the halt's reason
+                    Some(reason) => (Reason::Failed, reason),
+                    None => (Reason::Cancelled, e.to_string()),
+                }
             } else {
-                Reason::Failed
+                (Reason::Failed, e.to_string())
             };
-            if reason == Reason::Failed {
-                h.failure_hook(&e.to_string());
+            if !cancelled {
+                h.failure_hook(&message);
             }
             let stats = h.recall_finished(&mut j, reason, Stats::default());
             h.release_lease(&mut j);
-            emit_finished(&mut j, reason, stats, &e.to_string());
+            emit_finished(&mut j, reason, stats, &message);
             let mut shared = h.lock();
             if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, &job)) {
                 shared.admitted.remove(at);
@@ -1976,6 +2080,9 @@ fn emit_finished(j: &mut Job, reason: Reason, stats: Stats, message: &str) {
     );
     // The finished event was the last: the request and sink drop now (ADR-016).
     j.sink = None;
+    // Its prefix wait, if any, ends with the job (a queued job cancelled or
+    // failed releases its leader handle here).
+    j.prefix = crate::lane_host_prefix::Waiting::default();
     // Its Recall reader goes with its stream (lane_host_recall.zig:53).
     LaneHost::recall_release(j);
 }
@@ -2022,6 +2129,68 @@ fn fail_all(h: &Arc<LaneHost>, message: &str) {
     }
 }
 
+/// Upstream: `haltAll` (lane_halt.zig:17) — between rounds, every request
+/// queued, filling or running fails with `reason` (its stream discarded).
+fn halt_all(h: &Arc<LaneHost>, reason: &str) {
+    let (queued, jobs) = {
+        let mut shared = h.lock();
+        let queued = std::mem::take(&mut shared.queued);
+        let jobs = std::mem::take(&mut shared.admitted);
+        shared.filling.clear();
+        (queued, jobs)
+    };
+    note_live(h); // empty before any terminal job or stream is deinitialized
+    let (running, waiting) = (jobs.len(), queued.len());
+    if running + waiting > 0 {
+        eprintln!(
+            "lane host: stopping at a round boundary: {running} running and {waiting} queued request(s) end ({reason})"
+        );
+    }
+    for job in jobs {
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        h.release_lease(&mut j);
+        finish_reported(h, &mut j);
+        let mut stats = Stats::default();
+        if let Some(stream) = j.stream.take() {
+            let ptr: *mut Stream<'static> = Box::into_raw(stream);
+            // Safety: the engine thread is between rounds here; discard
+            // releases the backend's caches, then the box frees.
+            unsafe {
+                if !(*ptr).finished {
+                    h.core.lock().unwrap().discard(ptr);
+                }
+                take_stats(&*ptr, &mut stats);
+                drop(Box::from_raw(ptr));
+            }
+        }
+        let stats = h.recall_finished(&mut j, Reason::Failed, stats);
+        emit_finished(&mut j, Reason::Failed, stats, reason);
+    }
+    for job in queued {
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        h.release_lease(&mut j);
+        finish_reported(h, &mut j);
+        emit_finished(&mut j, Reason::Failed, Stats::default(), reason);
+    }
+}
+
+/// Whether every queued request waits for another fill's cut or its disk
+/// state's read (upstream `lane_host_admit.zig:48  pub fn holds`).
+fn queues_hold(h: &LaneHost, shared: &Shared) -> bool {
+    if shared.queued.is_empty() {
+        return false;
+    }
+    if crate::lane_host_fetch::holds(h, &shared.queued)
+        || crate::lane_host_prefix::holds(shared)
+    {
+        return true;
+    }
+    shared.queued.iter().all(|job| {
+        let j = job.lock().unwrap_or_else(|e| e.into_inner());
+        crate::lane_host_prefix::waiting(&j) || crate::lane_host_fetch::held(h, &j)
+    })
+}
+
 #[cfg(test)]
 #[path = "lane_host_recall_test.rs"]
 mod lane_host_recall_test;
@@ -2031,6 +2200,12 @@ mod lane_host_lone_test;
 #[cfg(test)]
 #[path = "lane_host_score_test.rs"]
 mod lane_host_score_test;
+#[cfg(test)]
+#[path = "lane_host_halt_test.rs"]
+mod lane_host_halt_test;
+#[cfg(test)]
+#[path = "lane_host_prefix_test.rs"]
+mod lane_host_prefix_test;
 
 #[cfg(test)]
 mod engine_tests {
@@ -2518,6 +2693,8 @@ mod engine_tests {
             decoded_mark: None,
             entry: None,
             marks: Vec::new(),
+            reached: 0,
+            prefix: crate::lane_host_prefix::Waiting::default(),
             kept0: 0,
             started: false,
             lone_prefill_sent: false,
@@ -2575,6 +2752,8 @@ mod engine_tests {
             decoded_mark: None,
             entry: None,
             marks: Vec::new(),
+            reached: 0,
+            prefix: crate::lane_host_prefix::Waiting::default(),
             kept0: 0,
             started: true,
             lone_prefill_sent: false,
