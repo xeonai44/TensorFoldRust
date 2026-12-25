@@ -133,6 +133,14 @@ impl Library {
     /// setMathMode:, setMathFloatingPointFunctions: and setLanguageVersion:, then
     /// newLibraryWithSource:options:error:.
     pub fn from_source(device: &Device, source: &str, options: CompileOptions) -> Result<Library, String> {
+        crate::built::report(
+            source.as_bytes(),
+            Some([
+                options.math_mode as u64,
+                options.math_functions as u64,
+                options.language as u64,
+            ]),
+        );
         unsafe {
             let source_string = objc::string(source);
             let opts: Id = msg_send![class!(MTLCompileOptions), new];
@@ -172,6 +180,7 @@ impl Library {
     /// Upstream: `metal/library.zig:54  pub fn fromBytes` — dispatch_data_create
     /// over the bytes, newLibraryWithData:error:, the data released after.
     pub fn from_bytes(device: &Device, bytes: &[u8]) -> Result<Library, String> {
+        crate::built::report(bytes, None);
         unsafe {
             let data = dispatch_data_create(
                 bytes.as_ptr().cast(),
@@ -245,6 +254,7 @@ impl Library {
             // owned wrappers are repr(transparent) over the object pointer, and
             // `from_ptr` is the interface foreign-types generates for exactly this.
             let state = metal::ComputePipelineState::from_ptr(pipeline as *mut metal::MTLComputePipelineState);
+            crate::built::report_pipeline(name, indirect);
             Ok(Pipeline::from_state(state))
         }
     }
