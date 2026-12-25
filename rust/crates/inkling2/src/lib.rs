@@ -29,3 +29,4 @@ pub mod kept_state;
 pub mod r#loop;
 pub mod exl3_config;
 pub mod q8_pack;
+pub mod dspark_kernels;
