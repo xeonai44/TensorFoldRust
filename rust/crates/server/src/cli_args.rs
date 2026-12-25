@@ -1,13 +1,20 @@
 //! Parsed ``tensorfold serve`` arguments, kept beside flag parsing and validation.
 //!
-//! Port of the flag-module-facing portion of `zig/src/server/cli_args.zig`
-//! (239 lines). The full struct's voice/drama/glp fields await their flag
-//! parsers; the fields the ported flag modules read and write carry
-//! upstream's names and defaults.
+//! Port of `zig/src/server/cli_args.zig` (196 lines): the full serve-argument
+//! record with upstream's names and defaults.
 
 use crate::connection_cli;
+use crate::drama_allow;
+use crate::drama_cfg;
+use crate::glp_startup;
 use crate::request_admission;
+use crate::speech_cli;
+use crate::speech_redraw;
+use crate::voice_cli;
+use tensorfold_core::profile::Profile;
+use tensorfold_core::speech_guard;
 use tensorfold_engine::open::{EmbeddingResidency, Precision};
+use tensorfold_engine::vision::ImageShare;
 
 /// A usage error's message (argparse's ``error:`` line); the caller exits 2.
 ///
@@ -74,12 +81,10 @@ pub fn float(v: &str) -> Option<f64> {
 /// # Errors
 /// [`UsageError::Usage`] for a non-integer value.
 pub fn int(u: &mut Usage, name: &str, v: &str) -> Result<i64, UsageError> {
-    v.trim_matches(' ')
-        .parse::<i64>()
-        .map_err(|_| {
-            u.message = format!("argument {name}: invalid int value: '{v}'");
-            UsageError::Usage
-        })
+    v.trim_matches(' ').parse::<i64>().map_err(|_| {
+        u.message = format!("argument {name}: invalid int value: '{v}'");
+        UsageError::Usage
+    })
 }
 
 /// The repeatable serve flags' collected values.
@@ -95,8 +100,7 @@ pub struct Repeated {
     pub cors: Vec<String>,
 }
 
-/// The serve arguments the ported flag modules touch; defaults follow
-/// `cli_args.zig:5  pub const Args`.
+/// The serve arguments; defaults follow `cli_args.zig:5  pub const Args`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Args {
     pub admission: request_admission::Limits,
@@ -108,28 +112,64 @@ pub struct Args {
     pub check_request: Option<String>,
     pub listen_fd: Option<i64>,
     pub name: String,
+    pub chat_template: Option<String>,
+    pub voices: Option<String>,
+    pub default_voice: String,
     pub alias: Vec<String>,
     pub name_priority: Vec<String>,
     pub api_key: Vec<String>,
     pub allowed_host: Vec<String>,
     pub allowed_origin: Vec<String>,
     pub cors_origin: Vec<String>,
+    pub allowed_controls: Option<drama_allow::Policy>,
     pub api_key_file: Option<String>,
     pub metrics_open: bool,
     pub dashboard: bool,
     pub log_json: bool,
     pub context: Option<i64>,
+    pub profile: Profile,
     pub max_frames: Option<u32>,
+    pub silence: speech_guard::Config,
+    pub cfg: drama_cfg::Flags,
+    pub voice: voice_cli::Flags,
+    pub speech: speech_cli::Flags,
+    pub redraw: speech_redraw::Policy,
+    pub speed_up: Option<String>,
+    pub prompt_cache_gib: Option<f64>,
+    pub ssd_experts_gib: Option<f64>,
+    pub ple_on_ssd: bool,
+    pub fsr_trace: Option<String>,
+    pub decode_share: Option<f64>,
+    pub prompt_cache_over_cap: bool,
+    pub learn: bool,
+    pub learn_dir: Option<String>,
+    pub learn_min_free_gib: f64,
+    pub learn_gib: f64,
+    pub learn_reclaim_others: bool,
+    pub learn_conversations: bool,
+    pub handover: bool,
+    pub learn_daily_gib: f64,
+    pub spill_max_age_days: f64,
     pub recall: bool,
     pub recall_dir: Option<String>,
     pub recall_gib: f64,
     pub recall_read_only: bool,
     pub max_tokens: i64,
     pub temperature: Option<f64>,
+    pub prompt_seed: bool,
+    pub cache_salt_per_key: bool,
+    pub top_p: Option<f64>,
+    pub top_k: Option<i64>,
+    pub min_p: Option<f64>,
+    pub variant: Option<String>,
+    pub instruct_sampling: Option<String>,
     pub thinking: bool,
     pub reasoning_effort: Option<String>,
     pub thinking_budget: i64,
+    pub thinking_reserve: i64,
     pub loop_guard: bool,
+    pub loop_guard_stop: bool,
+    pub tool_think_close: bool,
     pub no_drafts: bool,
     pub keep_warm: i64,
     pub idle_unload: i64,
@@ -137,17 +177,23 @@ pub struct Args {
     pub compact_fraction: Option<f64>,
     pub compact_keep: Option<u32>,
     pub compact_memory: Option<String>,
+    pub drafter: Option<String>,
+    pub drafter_name: Option<String>,
+    pub drafter_bits: u8,
+    pub rope_yarn: Option<f64>,
+    pub record: Option<String>,
+    pub kv_cache: String,
+    pub prompt_precision: String,
+    pub slide_forget: bool,
     pub slide: bool,
     pub slide_drift_gate: bool,
     pub slide_graph: Option<String>,
-    pub slide_forget: bool,
     pub parallel: String,
     pub parallel_named: bool,
     pub backend: String,
     pub device: Option<u32>,
     pub segments: Option<u32>,
     pub loops: Option<u32>,
-    pub rope_yarn: Option<f64>,
     pub precision: Option<Precision>,
     pub embedding_residency: Option<EmbeddingResidency>,
     pub mtp_drafts: Option<u32>,
@@ -161,6 +207,28 @@ pub struct Args {
     pub master: String,
     pub master_port: u16,
     pub policy: String,
+    pub execution_witness: bool,
+    pub confidential: bool,
+    pub cortheon: bool,
+    pub vision: bool,
+    pub vision_urls: bool,
+    pub vision_pdf: bool,
+    pub vision_max_images: u32,
+    pub vision_max_videos: u32,
+    pub vision_image_tokens: u32,
+    pub vision_image_tokens_set: bool,
+    pub vision_image_share: ImageShare,
+    pub vision_video_tokens: u32,
+    pub vision_video_tokens_set: bool,
+    pub video_store_mib: u64,
+    pub video_ttl_seconds: u64,
+    pub video_max_jobs: u32,
+    pub video_queue_depth: u32,
+    pub glp: Option<glp_startup::Vec>,
+    pub myelin: bool,
+    pub myelin_cache_dir: Option<String>,
+    pub myelin_no_cache: bool,
+    pub myelin_day0: bool,
 }
 
 impl Default for Args {
@@ -175,28 +243,64 @@ impl Default for Args {
             check_request: None,
             listen_fd: None,
             name: String::new(),
+            chat_template: None,
+            voices: None,
+            default_voice: "default".into(),
             alias: Vec::new(),
             name_priority: Vec::new(),
             api_key: Vec::new(),
             allowed_host: Vec::new(),
             allowed_origin: Vec::new(),
             cors_origin: Vec::new(),
+            allowed_controls: None,
             api_key_file: None,
             metrics_open: false,
             dashboard: false,
             log_json: false,
             context: None,
+            profile: Profile::Stable,
             max_frames: None,
+            silence: speech_guard::Config::default(),
+            cfg: drama_cfg::Flags::default(),
+            voice: voice_cli::Flags::default(),
+            speech: speech_cli::Flags::default(),
+            redraw: speech_redraw::Policy::default(),
+            speed_up: None,
+            prompt_cache_gib: None,
+            ssd_experts_gib: None,
+            ple_on_ssd: false,
+            fsr_trace: None,
+            decode_share: None,
+            prompt_cache_over_cap: false,
+            learn: false,
+            learn_dir: None,
+            learn_min_free_gib: 4.0,
+            learn_gib: 32.0,
+            learn_reclaim_others: false,
+            learn_conversations: false,
+            handover: false,
+            learn_daily_gib: 32.0,
+            spill_max_age_days: 7.0,
             recall: false,
             recall_dir: None,
             recall_gib: 1.0 / 16.0,
             recall_read_only: false,
             max_tokens: 4096,
             temperature: None,
+            prompt_seed: false,
+            cache_salt_per_key: false,
+            top_p: None,
+            top_k: None,
+            min_p: None,
+            variant: None,
+            instruct_sampling: None,
             thinking: true,
             reasoning_effort: None,
             thinking_budget: 0,
+            thinking_reserve: 0,
             loop_guard: false,
+            loop_guard_stop: false,
+            tool_think_close: false,
             no_drafts: false,
             keep_warm: 900,
             idle_unload: 0,
@@ -204,17 +308,23 @@ impl Default for Args {
             compact_fraction: None,
             compact_keep: None,
             compact_memory: None,
+            drafter: None,
+            drafter_name: None,
+            drafter_bits: 4,
+            rope_yarn: None,
+            record: None,
+            kv_cache: "bf16".into(),
+            prompt_precision: "bf16".into(),
+            slide_forget: false,
             slide: false,
             slide_drift_gate: false,
             slide_graph: None,
-            slide_forget: false,
             parallel: "auto".into(),
             parallel_named: false,
             backend: "auto".into(),
             device: None,
             segments: None,
             loops: None,
-            rope_yarn: None,
             precision: None,
             embedding_residency: None,
             mtp_drafts: None,
@@ -228,6 +338,28 @@ impl Default for Args {
             master: String::new(),
             master_port: 29551,
             policy: String::new(),
+            execution_witness: false,
+            confidential: false,
+            cortheon: false,
+            vision: false,
+            vision_urls: false,
+            vision_pdf: false,
+            vision_max_images: 4,
+            vision_max_videos: 2,
+            vision_image_tokens: 4096,
+            vision_image_tokens_set: false,
+            vision_image_share: ImageShare::Request,
+            vision_video_tokens: 16384,
+            vision_video_tokens_set: false,
+            video_store_mib: 512,
+            video_ttl_seconds: 3600,
+            video_max_jobs: 32,
+            video_queue_depth: 4,
+            glp: None,
+            myelin: false,
+            myelin_cache_dir: None,
+            myelin_no_cache: false,
+            myelin_day0: false,
         }
     }
 }

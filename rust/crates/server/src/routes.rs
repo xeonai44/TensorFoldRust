@@ -25,6 +25,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/models", get(models))
         .route("/health", get(health))
         .route("/metrics", get(metrics))
+        .route("/v1/load", get(load))
         .route("/dashboard", get(dashboard))
         .route("/stats", get(stats))
         .route("/memory", get(memory))
@@ -135,7 +136,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .method_not_allowed_fallback(method_not_allowed)
         .fallback(unknown_path)
         .with_state(state.clone())
-        .layer(axum::middleware::from_fn_with_state(state, auth_and_count))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), auth_and_count))
+        .layer(axum::middleware::from_fn_with_state(state, crate::guard_mw::guard))
 }
 
 /// POST /v1/decisions (decisions.zig:37's post) — the body checked the
@@ -542,7 +544,9 @@ async fn stats(State(state): State<Arc<AppState>>) -> axum::response::Response {
         .into_response()
 }
 
-/// The /stats body (status_routes.zig:100's statsSnapshot).
+/// The /stats body (status_routes.zig:100's statsSnapshot): the ported
+/// stats_snapshot module with the engine status converted and the status
+/// fallback preemptions applied when the ledger has none.
 #[allow(clippy::too_many_arguments)]
 fn stats_snapshot(
     status: tensorfold_engine::Status,
@@ -562,65 +566,32 @@ fn stats_snapshot(
     backend: &str,
     device: &str,
 ) -> Value {
-    let mem = memory.map(|m| {
-        let mut o = serde_json::Map::new();
-        o.insert("active".into(), json!(m.active));
-        o.insert("cache".into(), json!(m.cache));
-        o.insert("peak".into(), json!(m.peak));
-        if m.pinned != 0 {
-            o.insert("pinned".into(), json!(m.pinned));
+    let view = crate::stats_snapshot::Status::from(&status);
+    let mut body = crate::stats_snapshot::stats_snapshot(
+        &view,
+        memory,
+        prompt,
+        generation,
+        drafted,
+        accepted,
+        rounds,
+        cached,
+        preemptions,
+        requeued,
+        None,
+        model,
+        version,
+        backend,
+        device,
+        latency_ms,
+        ttft_ms,
+    );
+    if let Some(obj) = body.as_object_mut() {
+        if let Some(p) = status.preemptions {
+            obj.insert("preemptions_total".into(), json!(p));
         }
-        if let Some(limit) = m.limit {
-            o.insert("limit".into(), json!(limit));
-        }
-        Value::Object(o)
-    });
-    let mut o = serde_json::Map::new();
-    o.insert("running".into(), json!(status.running));
-    o.insert("waiting".into(), json!(status.waiting));
-    o.insert(
-        "decode_tokens_per_second".into(),
-        json!(status.decode_tokens_per_second),
-    );
-    o.insert(
-        "prefill_tokens_per_second".into(),
-        json!(status.prefill_tokens_per_second),
-    );
-    o.insert(
-        "generation_tokens_running".into(),
-        json!(status.generation_tokens),
-    );
-    if let Some(total) = status.fill_prompt_tokens {
-        o.insert("fill_prompt_tokens".into(), json!(total));
-        o.insert(
-            "fill_tokens_left".into(),
-            json!(status.fill_tokens_left.unwrap_or(0)),
-        );
-        o.insert("fill_run".into(), json!(status.fill_run));
-    } else if status.fill_unknown {
-        o.insert("fill_unknown".into(), json!(true));
-        o.insert("fill_run".into(), json!(status.fill_run));
     }
-    o.insert("prompt_tokens_total".into(), json!(prompt));
-    o.insert("cached_tokens_total".into(), json!(cached));
-    o.insert("preemptions_total".into(), json!(preemptions));
-    o.insert("requests_requeued".into(), json!(requeued));
-    if let Some(ms) = latency_ms {
-        o.insert("latency_p50_ms".into(), json!(ms));
-    }
-    if let Some(ms) = ttft_ms {
-        o.insert("ttft_p50_ms".into(), json!(ms));
-    }
-    o.insert("model".into(), json!(model));
-    o.insert("version".into(), json!(version));
-    o.insert("backend".into(), json!(backend));
-    o.insert("device".into(), json!(device));
-    o.insert("generation_tokens_total".into(), json!(generation));
-    o.insert("mtp_drafted_total".into(), json!(drafted));
-    o.insert("mtp_accepted_total".into(), json!(accepted));
-    o.insert("decode_rounds_total".into(), json!(rounds));
-    o.insert("memory".into(), mem.unwrap_or_else(|| json!({})));
-    Value::Object(o)
+    body
 }
 
 /// /v1/memory (memory_routes.zig:11): the sizing snapshot.
@@ -641,11 +612,37 @@ async fn metrics(State(state): State<Arc<AppState>>) -> axum::response::Response
     // The engine's status at scrape time, with its context window for the pools.
     let window = state.engine_info.as_ref().map_or(0, |i| i.context_window);
     let engine: Option<&dyn tensorfold_engine::Engine> = state.engine.as_deref();
-    let body = state.metrics.render(engine, window);
+    let mut body = state.metrics.render(engine, window);
+    let snap = state.load.read();
+    crate::load_metrics::render(
+        &mut body,
+        &snap,
+        crate::load_metrics::Identity {
+            model: &state.config.served_name,
+            backend: &state.config.identity_backend,
+            version: &state.config.identity_version,
+        },
+    );
     (
         StatusCode::OK,
         [("content-type", "text/plain; version=0.0.4")],
         body,
+    )
+        .into_response()
+}
+
+/// GET /v1/load (load_metrics.zig): the whole ledger as one JSON object from
+/// one read, its server identity and wall-clock timestamp.
+async fn load(State(state): State<Arc<AppState>>) -> axum::response::Response {
+    let snap = state.load.read();
+    let now_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let body = crate::load_metrics::object(&snap, now_s, &state.config.served_name);
+    (
+        StatusCode::OK,
+        crate::json_write::PythonJson(body),
     )
         .into_response()
 }

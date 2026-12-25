@@ -153,6 +153,17 @@ pub mod launch_cli;
 pub mod live;
 pub mod process_memory;
 pub mod request_log;
+pub mod request_trace;
+pub mod load_metrics;
+pub mod cache_why;
+pub mod guard_mw;
+pub mod stats_snapshot;
+pub mod spill_default;
+pub mod thinking_reserve;
+pub mod engine_refusal;
+pub mod deferred_tools;
+pub mod token_stream;
+pub mod ws_frame;
 pub mod request_journal;
 pub mod memory_routes;
 pub mod ids;
@@ -338,6 +349,19 @@ pub struct Config {
     /// --confidential: keeps no request content on disk and refuses stored
     /// or external-media features.
     pub confidential: bool,
+    /// --thinking-reserve: extra reply tokens the engine may spend thinking
+    /// while the answer keeps max_tokens (upstream config.thinking_reserve).
+    pub thinking_reserve: i64,
+    /// TF_CACHE_WHY: report each reply's prompt-cache reason in runtime.
+    pub cache_why: bool,
+    /// --allowed-host entries (request_guard host admission).
+    pub allowed_hosts: Vec<String>,
+    /// --allowed-origin entries (browser origin admission).
+    pub allowed_origins: Vec<String>,
+    /// --cors-origin entries (exact CORS echoes and preflights).
+    pub cors_origins: Vec<String>,
+    /// Whether the server binds loopback only (request_guard's host rule).
+    pub bind_loopback: bool,
 }
 
 impl Config {
@@ -386,6 +410,12 @@ impl Config {
             voice: VoiceConfig::default(),
             cfg: None,
             confidential: false,
+            thinking_reserve: 0,
+            cache_why: false,
+            allowed_hosts: Vec::new(),
+            allowed_origins: Vec::new(),
+            cors_origins: Vec::new(),
+            bind_loopback: true,
         }
     }
 }
@@ -444,6 +474,11 @@ pub mod admission_cli;
 pub mod cli_recall;
 pub mod cli_late;
 pub mod cli_args;
+pub mod voice_cli;
+pub mod listen_fd;
+pub mod cli;
+pub mod cli_capabilities;
+pub mod cli_config;
 #[cfg(test)]
 pub mod benchmark_fake;
 pub mod benchmark_suite;

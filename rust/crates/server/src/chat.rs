@@ -1476,7 +1476,7 @@ pub(crate) fn prepare_messages(
     // The request body appended when a log is named (openai.zig:123) —
     // images redacted, background work skipped
     if let Some(path) = &state.config.request_log {
-        crate::request_log::append(path, body);
+        crate::request_log::append(path, body, crate::request_log::FILE_LIMIT);
     }
     // A malformed grammar, or one beside a required call, refused before
     // anything else (openai.zig:145's grammar.refusal)
@@ -1741,7 +1741,7 @@ pub(crate) fn prepare_completion(
         Err(m) => return Err(crate::errors::Refused::request(m)),
     };
     if let Some(path) = &state.config.request_log {
-        crate::request_log::append(path, &body);
+        crate::request_log::append(path, &body, crate::request_log::FILE_LIMIT);
     }
     if let Err(m) = crate::grammar::refusal(&body) {
         return Err(crate::errors::Refused::request(m));
@@ -2035,7 +2035,16 @@ fn finish_prepare(
     // (chat.zig:181)
     let drafts = state.config.use_drafts
         && body.get("draft").and_then(Value::as_bool) != Some(false);
-    let request: Box<Request<'static>> = Box::new(Request {
+    let tools_json: &'static str = if active_tools.is_empty() {
+        ""
+    } else {
+        Box::leak(
+            serde_json::to_string(&active_tools)
+                .unwrap_or_default()
+                .into_boxed_str(),
+        )
+    };
+    let mut request: Box<Request<'static>> = Box::new(Request {
         prompt: Box::leak(ids.into_boxed_slice()),
         return_progress: false,
         untaught,
@@ -2060,7 +2069,7 @@ fn finish_prepare(
         think_budget,
         think_close,
         think_end: think_end_token,
-        tools_json: "",
+        tools_json,
         call,
         structure,
         loop_guard,
@@ -2079,6 +2088,25 @@ fn finish_prepare(
         images: Box::leak(images.into_boxed_slice()),
         ..Request::default()
     });
+    // The answer quota is separate only on engines that enforce it.
+    if thinking && state.engine_info.as_ref().is_some_and(|i| i.answer_limit) {
+        let room = if window > 0 {
+            window - prompt_len as i64
+        } else {
+            i64::from(u32::MAX)
+        };
+        crate::thinking_reserve::apply(
+            &mut request,
+            state.config.thinking_reserve,
+            room,
+            text.think_close_end,
+        );
+    }
+    if let Some(engine) = state.engine.as_deref() {
+        if let Some(message) = crate::engine_refusal::of(engine, &request) {
+            return Err(crate::errors::Refused::request(message));
+        }
+    }
     Ok(Prepared {
         request,
         prompt_len,
@@ -2202,6 +2230,9 @@ pub(crate) fn generate_prepared_cancel(
         None,
         None,
     );
+    if let Some(w) = &stats.prompt_cache {
+        state.metrics.note_cache(w);
+    }
     // The runtime and speculative objects (chat.zig:513-547)
     let (mut runtime, speculative) = runtime_objects(
         thinking,

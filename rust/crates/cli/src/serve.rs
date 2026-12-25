@@ -129,6 +129,18 @@ pub struct ServeFlags {
     pub learn_gib: f64,
     #[arg(long = "learn-min-free-gib", default_value_t = 2.0)]
     pub learn_min_free_gib: f64,
+    /// Admitted Host names beside loopback (request_guard).
+    #[arg(long = "allowed-host")]
+    pub allowed_host: Vec<String>,
+    /// Admitted browser origins (request_guard).
+    #[arg(long = "allowed-origin")]
+    pub allowed_origin: Vec<String>,
+    /// Exact CORS origins echoed and preflighted.
+    #[arg(long = "cors-origin")]
+    pub cors_origin: Vec<String>,
+    /// Extra reply tokens the engine may spend thinking while the answer keeps max_tokens.
+    #[arg(long = "thinking-reserve", default_value_t = 0)]
+    pub thinking_reserve: i64,
 }
 
 impl ServeFlags {
@@ -267,6 +279,14 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     server_config.compact_keep = flags.compact_keep;
     server_config.compact_memory = flags.compact_memory.clone();
     server_config.metrics_open = flags.metrics_open;
+    server_config.thinking_reserve = flags.thinking_reserve;
+    server_config.allowed_hosts = flags.allowed_host.clone();
+    server_config.allowed_origins = flags.allowed_origin.clone();
+    server_config.cors_origins = flags.cors_origin.clone();
+    server_config.bind_loopback = is_loopback(&flags.host);
+    server_config.cache_why = std::env::var("TF_CACHE_WHY")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
     server_config.default_sampling = default_sampling(flags, &dir);
     if let Ok(log_path) = std::env::var("TENSORFOLD_REQUEST_LOG") {
         server_config.request_log = Some(PathBuf::from(log_path));
