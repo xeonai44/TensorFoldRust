@@ -11,22 +11,11 @@
 
 use tensorfold_metal::owned_pass::Pass;
 use tensorfold_metal::sync::SharedEvent;
-use tensorfold_metal::{Buffer, Fence};
+use tensorfold_metal::Fence;
 
 /// A buffer and an offset into it (upstream `pair_rows_layout.zig:7  Ref`,
 /// aliasing `exlr8_projection.Ref`).
-#[derive(Clone)]
-pub struct Ref {
-    pub buf: Buffer,
-    pub off: usize,
-}
-
-impl Ref {
-    /// `.{ .buf = b, .off = 0 }` — the whole-buffer ref.
-    pub fn whole(buf: Buffer) -> Ref {
-        Ref { buf, off: 0 }
-    }
-}
+pub use crate::exlr8_projection::Ref;
 
 pub const PAGE: usize = 16384;
 
@@ -254,6 +243,175 @@ pub fn seam(pass: &mut Pass, fence: &Fence, posted: &SharedEvent, landed: &Share
     *pass = Pass::open(cb);
     let enc = pass.encoder().expect("the seam's encoder reopens");
     fence.wait(&enc);
+}
+
+/// A shared host window: page-aligned memory a Metal no-copy buffer may
+/// alias, and the bytes peers' MCDMA writes or signals land in.
+///
+/// Upstream keeps the window as a bare `[]u8` owned by either the
+/// loopback's page allocator or the MCDMA endpoint; the port wraps the
+/// same pointer and length behind checked host views and atomic words.
+/// The methods that touch bytes are safe wrappers over the shared-buffer
+/// protocol (host writes happen only in the seam's phases; atomic words
+/// are the cross-thread/cross-GPU handshake).
+pub struct Window {
+    ptr: *mut u8,
+    len: usize,
+    owned: bool,
+}
+
+// SAFETY: the window is shared between the host and the GPU/peer by
+// design; all cross-thread/cross-GPU words go through atomics and the
+// seam events order the payload copies (upstream's `win: []u8` contract).
+unsafe impl Send for Window {}
+unsafe impl Sync for Window {}
+
+impl Window {
+    /// A zeroed, page-aligned window of `len` bytes (`len` is a page
+    /// multiple for the loopback and the MCDMA window).
+    pub fn zeroed(len: usize) -> Result<Window, &'static str> {
+        if len == 0 {
+            return Err("empty window");
+        }
+        let layout =
+            std::alloc::Layout::from_size_align(len, PAGE).map_err(|_| "bad window layout")?;
+        // Safety: a non-zero layout with page alignment; the allocation is
+        // paired with the dealloc in Drop.
+        let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
+        if ptr.is_null() {
+            return Err("out of memory");
+        }
+        Ok(Window {
+            ptr,
+            len,
+            owned: true,
+        })
+    }
+
+    /// A view over memory another owner keeps alive (the MCDMA endpoint's
+    /// registered window); the window is not freed on drop.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must stay valid and readable/writable for `len` bytes for
+    /// this window's whole lifetime, and be at least 8-byte aligned.
+    pub unsafe fn borrowed(ptr: *mut u8, len: usize) -> Window {
+        Window {
+            ptr,
+            len,
+            owned: false,
+        }
+    }
+
+    /// The window's base pointer (for a no-copy Metal buffer).
+    pub fn ptr(&self) -> *mut u8 {
+        self.ptr
+    }
+
+    /// The window's length in bytes.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the window has no bytes.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn bounds(&self, off: usize, bytes: usize) {
+        assert!(
+            off <= self.len && bytes <= self.len - off,
+            "window access {off}+{bytes} past {}",
+            self.len
+        );
+    }
+
+    /// Copy `bytes` out of the window at `off` (host phase).
+    pub fn read_bytes(&self, off: usize, out: &mut [u8]) {
+        self.bounds(off, out.len());
+        // Safety: bounds checked; the window's pages are live for self.
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.ptr.add(off), out.as_mut_ptr(), out.len());
+        }
+    }
+
+    /// Copy `bytes` into the window at `off` (host phase).
+    pub fn write_bytes(&self, off: usize, bytes: &[u8]) {
+        self.bounds(off, bytes.len());
+        // Safety: bounds checked; the window's pages are live for self and
+        // host writes happen only while no GPU work reads them.
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.ptr.add(off), bytes.len());
+        }
+    }
+
+    /// Copy `len` bytes from `src` to `dst` within the window, memmove-like
+    /// (`@memcpy` on non-overlapping regions upstream; the loopback's send
+    /// and recv slots do not overlap).
+    pub fn copy_within(&self, dst: usize, src: usize, len: usize) {
+        self.bounds(dst, len);
+        self.bounds(src, len);
+        // Safety: bounds checked; the slots are disjoint by the layout.
+        unsafe {
+            std::ptr::copy(self.ptr.add(src), self.ptr.add(dst), len);
+        }
+    }
+
+    /// The aligned u32 word at `off` (shared with the GPU and the peer).
+    pub fn word32(&self, off: usize) -> &std::sync::atomic::AtomicU32 {
+        assert!(off % 4 == 0, "window u32 at unaligned offset {off}");
+        self.bounds(off, 4);
+        // Safety: bounds and alignment checked; atomics over the shared
+        // mapping are the protocol's word accesses (upstream's @ptrCast +
+        // @atomicLoad/@atomicStore).
+        unsafe { &*(self.ptr.add(off) as *const std::sync::atomic::AtomicU32) }
+    }
+
+    /// The aligned u64 word at `off` (shared with the peer's signals and
+    /// the host).
+    pub fn word64(&self, off: usize) -> &std::sync::atomic::AtomicU64 {
+        assert!(off % 8 == 0, "window u64 at unaligned offset {off}");
+        self.bounds(off, 8);
+        // Safety: as `word32`.
+        unsafe { &*(self.ptr.add(off) as *const std::sync::atomic::AtomicU64) }
+    }
+
+    /// A host-phase u32 at `off`, little-endian (the peer writes native
+    /// little-endian words through MCDMA).
+    pub fn read_u32(&self, off: usize) -> u32 {
+        let mut b = [0u8; 4];
+        self.read_bytes(off, &mut b);
+        u32::from_le_bytes(b)
+    }
+
+    /// Replace `out` with `count` host-phase u32s from `off`.
+    pub fn read_u32s_into(&self, off: usize, count: usize, out: &mut Vec<u32>) {
+        out.clear();
+        out.reserve(count);
+        for i in 0..count {
+            out.push(self.read_u32(off + 4 * i));
+        }
+    }
+
+    /// Write `words` as host-phase little-endian u32s at `off`.
+    pub fn write_u32s(&self, off: usize, words: &[u32]) {
+        for (i, w) in words.iter().enumerate() {
+            self.write_bytes(off + 4 * i, &w.to_le_bytes());
+        }
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        if self.owned && !self.ptr.is_null() {
+            if let Ok(layout) = std::alloc::Layout::from_size_align(self.len, PAGE) {
+                // Safety: allocated by `zeroed` with this layout, freed once.
+                unsafe {
+                    std::alloc::dealloc(self.ptr, layout);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

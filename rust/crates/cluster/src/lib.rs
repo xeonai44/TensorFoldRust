@@ -2,6 +2,8 @@
 //! the bring-up (upstream `zig/src/cluster/`).
 
 pub mod backend;
+#[cfg(target_os = "macos")]
+pub mod pair_rows;
 pub mod barrier;
 pub mod admission;
 pub mod bringup;

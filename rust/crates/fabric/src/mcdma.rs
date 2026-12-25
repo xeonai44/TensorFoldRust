@@ -24,6 +24,13 @@ pub const ALIGNMENT: usize = 16384;
 /// The ranks one endpoint serves (upstream mcdma.zig:9 max_ranks).
 pub const MAX_RANKS: usize = 64;
 
+/// MCDMA's ConnectX link kind (upstream mcdma.zig:16 roce).
+pub const ROCE: i32 = 1;
+
+/// The path MTUs MCDMA's queue pairs take (upstream mcdma.zig:18
+/// path_mtus); it would quietly run any other value at 1024.
+pub const PATH_MTUS: [i32; 3] = [1024, 2048, 4096];
+
 /// The endpoint's failures (upstream mcdma.zig:10's error set — the
 /// allocation failures ride the port's allocator's abort, so no
 /// OutOfMemory shape).
@@ -40,6 +47,7 @@ pub enum McdmaError {
     WindowMismatch,
     ThreadFailed,
     NeedNLinkLibrary,
+    NeedGidIndex,
 }
 
 impl From<abi::AbiError> for McdmaError {
@@ -65,10 +73,17 @@ pub struct Link {
     pub gid: i32,
     pub ports: Vec<u16>,
     pub peer_ports: Vec<u16>,
+    /// The RC path MTU, the same on both ends and at most the port's
+    /// active MTU (upstream's `mtu` default 4096).
+    pub mtu: i32,
+    /// The link kind MCDMA must report, or none for either (`tb5` or
+    /// `cx5`) (upstream's `kind`).
+    pub kind: Option<LinkKind>,
 }
 
 impl Link {
-    /// Upstream's field defaults (gid 1, empty port lists).
+    /// Upstream's field defaults (gid 1, empty port lists, mtu 4096, any
+    /// kind).
     pub fn new(peer: u32, device: &str, via: &str, port: u16, name: &str) -> Link {
         Link {
             peer,
@@ -80,6 +95,8 @@ impl Link {
             gid: 1,
             ports: Vec::new(),
             peer_ports: Vec::new(),
+            mtu: 4096,
+            kind: None,
         }
     }
 }
@@ -499,6 +516,21 @@ fn write2_signal_parts(
     Ok(())
 }
 
+/// Whether a port may run over the link kind MCDMA reported
+/// (upstream mcdma.zig:139 accepts): Thunderbolt as before, or one
+/// unbonded ConnectX link.
+fn accepts(spec: &Link, link: i32) -> bool {
+    if let Some(kind) = spec.kind
+        && (kind == LinkKind::Cx5) != (link == ROCE)
+    {
+        return false;
+    }
+    if link == abi::THUNDERBOLT {
+        return true;
+    }
+    link == ROCE && !spec.device.contains('+') && spec.ports.is_empty() && spec.peer_ports.is_empty()
+}
+
 impl Endpoint {
     /// A heap-owned endpoint keeps all thread and library references
     /// stable until deinit closes every port (upstream mcdma.zig:78
@@ -529,6 +561,9 @@ impl Endpoint {
             {
                 return Err(McdmaError::InvalidConfig);
             }
+            if !PATH_MTUS.contains(&link.mtu) {
+                return Err(McdmaError::InvalidConfig);
+            }
             let old = &config.links[..i];
             if old
                 .iter()
@@ -536,7 +571,23 @@ impl Endpoint {
             {
                 return Err(McdmaError::InvalidConfig);
             }
-            member_count(link)?;
+            let n = member_count(link)?;
+            if let Some(kind) = link.kind {
+                match kind {
+                    LinkKind::Tb5 => {}
+                    // MCDMA scans for a GID on Thunderbolt only and refuses
+                    // a RoCE bond; port lists stay Thunderbolt's here
+                    LinkKind::Cx5 => {
+                        if link.gid < 0 {
+                            return Err(McdmaError::NeedGidIndex);
+                        }
+                        if n > 1 || !link.ports.is_empty() || !link.peer_ports.is_empty() {
+                            return Err(McdmaError::UnsupportedLink);
+                        }
+                    }
+                    LinkKind::Local | LinkKind::Nccl => return Err(McdmaError::InvalidConfig),
+                }
+            }
         }
         let stage = (config.ranks as usize)
             .checked_mul(config.staging_bytes)
@@ -592,7 +643,7 @@ impl Endpoint {
                     (library.api.open)(
                         device.as_ptr(),
                         port.spec.gid,
-                        4096,
+                        port.spec.mtu,
                         memory as *mut std::ffi::c_void,
                         bytes,
                         -1,
@@ -602,7 +653,13 @@ impl Endpoint {
                     )
                 };
                 if status != 0 || port.context.is_null() {
-                    return Err(McdmaError::OpenFailed);
+                    // UNSUPPORTED: a ConnectX bond or more than one queue
+                    // pair (a Thunderbolt open never returns it)
+                    return Err(if status == 2 {
+                        McdmaError::UnsupportedLink
+                    } else {
+                        McdmaError::OpenFailed
+                    });
                 }
             }
             // one connect thread per port, joined before the checks
@@ -620,7 +677,7 @@ impl Endpoint {
                 if port.status != 0 || port.peer.is_null() {
                     return Err(McdmaError::ConnectFailed);
                 }
-                if unsafe { (library.api.link)(port.peer) } != abi::THUNDERBOLT {
+                if !accepts(&port.spec, unsafe { (library.api.link)(port.peer) }) {
                     return Err(McdmaError::UnsupportedLink);
                 }
                 if unsafe { (library.api.peer_length)(port.peer) } != bytes as u64 {
@@ -649,6 +706,9 @@ impl Endpoint {
     /// deinit — the port's teardown closes the ports and frees the
     /// memory; the library's handle rides the Drop).
     pub fn deinit(&mut self) {
+        if self.memory.is_null() {
+            return;
+        }
         close_ports(&self.library, &mut self.ports);
         self.ports.clear();
         if let Ok(layout) = std::alloc::Layout::from_size_align(self.memory_len, ALIGNMENT) {
@@ -726,6 +786,15 @@ impl Endpoint {
         })();
         port.mutex.unlock();
         out
+    }
+}
+
+/// Upstream's explicit teardown still runs through `deinit`; Drop makes
+/// every early error path close the ports and free the registered window
+/// once too (the second `deinit` is a no-op).
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        self.deinit();
     }
 }
 

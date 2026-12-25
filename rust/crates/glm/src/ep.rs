@@ -401,6 +401,8 @@ impl McdmaEp {
             gid: s.links[0].gid,
             ports: s.links[0].ports.clone(),
             peer_ports: s.links[0].peer_ports.clone(),
+            mtu: 4096,
+            kind: None,
         };
         let endpoint = mcdma::Endpoint::create(
             &s.library,
