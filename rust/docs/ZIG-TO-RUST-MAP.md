@@ -10040,3 +10040,9 @@ Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5466 / 0, strict a
 ## Gate follow-up to the three-thousand-one-hundred-and-forty-ninth tranche
 
 Benchmark server/stop tests acquire a test-only mutex around process-wide stop globals, fixing a parallel-test child-pid race (ADR-199); re-gate restores the expected counts.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fiftieth tranche of the synced census -- CLI journal log/show, rm, pull route/auth/catalog, exlr8/xpu-main flags and snapshot path safety)
+
+CLI `journal_log`+`journal_show`, `rm`+`rm_remove`, `pull_route`, `pull_auth` pure surface, `catalog`, `pull_exlr8` flags, `xpu_main` flags, `pull.rs` snapshot link/path safety tests + `rm`/`log` subcommands; +113 cli test runs (lib 143, bin 85); pull_http/windows/tfq5/tfq3 orchestration/full exlr8 planning and live wiring documented gaps (ADR-200).
+
+Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5579 / 0, strict all-target clippy clean, check clean, doc clean.
