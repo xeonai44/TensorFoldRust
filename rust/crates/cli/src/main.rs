@@ -12,6 +12,8 @@ mod capabilities;
 mod catalog;
 mod hub;
 mod info;
+mod info_hexagon;
+mod info_qwen4;
 mod journal_log;
 mod journal_show;
 mod models;
@@ -23,6 +25,14 @@ mod rm;
 mod rm_remove;
 mod pull;
 mod pull_parts;
+mod pull_exlr8;
+mod pull_exlr8_plan;
+mod pull_runs;
+mod pull_tfq5;
+mod tfq3;
+#[allow(dead_code)]
+mod tfq3_cli_output;
+mod tfq3_validate;
 #[cfg(test)]
 mod pipeline_admission_test;
 #[allow(dead_code)] // the `rm` command is its caller
@@ -67,11 +77,28 @@ enum Command {
         json: bool,
     },
 
-    /// Show one checkpoint's family, format, context and memory floor.
-    Info { model: String },
+    /// Show one checkpoint's family, format, context and memory floor, or
+    /// inspect a Hexagon GGUF with --hexagon FILE.gguf.
+    Info {
+        model: Option<String>,
+        /// Inspect this GGUF against the Gemma 4 E4B IT Q4_0 text layout.
+        #[arg(long)]
+        hexagon: Option<String>,
+    },
 
     /// Download a checkpoint into the Hugging Face cache.
-    Pull { repo: String },
+    Pull {
+        repo: String,
+        /// `--exlr8 PROFILE --node R/N --dir DIR` or `--tfq PROFILE [--node R/N] --dir DIR`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    /// Pull or resolve a checkpoint and quantize to TFQ3.
+    Tfq3 {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 
     /// Remove a cached checkpoint or one of its snapshots.
     Rm {
@@ -86,6 +113,12 @@ enum Command {
     /// Read the request journal or request log, oldest first.
     Log {
         /// `list`, `show ID`, or `follow`, then flags and an optional PATH.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    /// Chat with a running TensorFold server (--url URL) in the terminal.
+    Chat {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -110,8 +143,78 @@ fn main() {
             None,
             models::Options { json },
         ),
-        Command::Info { model } => info::run(&mut std::io::stdout(), None, &model),
-        Command::Pull { repo } => pull::run(&mut std::io::stdout(), &repo) as i32,
+        Command::Info { model, hexagon } => {
+            if let Some(file) = hexagon {
+                if model.is_some() {
+                    let _ = writeln!(std::io::stderr(), "usage: tensorfold info --hexagon FILE.gguf");
+                    std::process::exit(2);
+                }
+                crate::info_hexagon::run(
+                    &mut std::io::stdout(),
+                    &mut std::io::stderr(),
+                    &file,
+                ) as i32
+            } else if let Some(model) = model {
+                info::run(&mut std::io::stdout(), None, &model)
+            } else {
+                let _ = writeln!(std::io::stderr(), "usage: tensorfold info MODEL");
+                std::process::exit(2);
+            }
+        }
+        Command::Pull { repo, args } => {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            match pull_tfq5::parse_flags(&refs) {
+                Ok(Some(o)) => {
+                    match pull_tfq5::run(
+                        &mut std::io::stdout(),
+                        &mut std::io::stderr(),
+                        None,
+                        &repo,
+                        o,
+                    ) {
+                        Ok(code) => code as i32,
+                        Err(e) => {
+                            let _ = writeln!(std::io::stderr(), "tensorfold pull: {e}");
+                            1
+                        }
+                    }
+                }
+                Ok(None) => match pull_exlr8::parse_flags(&refs) {
+                    Ok(Some(o)) => match pull_exlr8::run(
+                        &mut std::io::stdout(),
+                        &mut std::io::stderr(),
+                        None,
+                        &repo,
+                        o,
+                    ) {
+                        Ok(code) => code as i32,
+                        Err(e) => {
+                            let _ = writeln!(std::io::stderr(), "tensorfold pull: {e}");
+                            1
+                        }
+                    },
+                    Ok(None) => pull::run(&mut std::io::stdout(), &repo) as i32,
+                    Err(_) => {
+                        let _ = writeln!(std::io::stderr(), "tensorfold pull: bad node flags");
+                        2
+                    }
+                },
+                Err(_) => {
+                    let _ = writeln!(std::io::stderr(), "tensorfold pull: bad tfq5 flags");
+                    2
+                }
+            }
+        }
+        Command::Tfq3 { args } => {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            match tfq3::run(&mut std::io::stdout(), &mut std::io::stderr(), None, &refs) {
+                Ok(code) => code as i32,
+                Err(e) => {
+                    let _ = writeln!(std::io::stderr(), "tensorfold tfq3: {e}");
+                    1
+                }
+            }
+        }
         Command::Rm {
             spec,
             yes,
@@ -160,6 +263,34 @@ fn main() {
                 Ok(code) => code as i32,
                 Err(e) => {
                     let _ = writeln!(std::io::stderr(), "tensorfold log: {e}");
+                    1
+                }
+            }
+        }
+        Command::Chat { args } => {
+            let env: std::collections::BTreeMap<String, String> =
+                std::env::vars().collect();
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
+            let terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
+            let stdin = std::io::stdin();
+            let mut input = stdin.lock();
+            let mut out = std::io::stdout();
+            let mut err = std::io::stderr();
+            let mut ctx = tensorfold_server::chat_cli::Context {
+                environ: &env,
+                out: &mut out,
+                err: &mut err,
+                input: &mut input,
+                interactive,
+                terminal,
+                self_exe: None,
+                signals: true,
+            };
+            match tensorfold_server::chat_cli::command(&mut ctx, &refs) {
+                Ok(code) => code as i32,
+                Err(e) => {
+                    let _ = writeln!(err, "tensorfold chat: {e}");
                     1
                 }
             }

@@ -339,6 +339,16 @@ pub mod chat_cli_history;
 pub mod chat_cli_args;
 pub mod chat_cli_reply;
 pub mod chat_cli_turn;
+pub mod chat_cli;
+pub mod start_cli;
+pub mod chat_cli_child;
+pub mod slide_pin_cli;
+pub mod cli_gpu_flags;
+pub mod connection_cli;
+pub mod admission_cli;
+pub mod cli_recall;
+pub mod cli_late;
+pub mod cli_args;
 #[cfg(test)]
 pub mod benchmark_fake;
 pub mod benchmark_suite;
