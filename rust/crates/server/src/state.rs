@@ -103,6 +103,23 @@ impl Text {
     }
 }
 
+/// The startup refusal ordering upstream's `speech_voices.zig:10-13` uses:
+/// voice flags need a speech engine, and a ZONOS3 release refuses Drama
+/// voice flags.
+fn speech_flags_refusal(
+    speech: bool,
+    voice_flags: bool,
+    zonos: bool,
+) -> Option<SpeechStartupError> {
+    if !speech && voice_flags {
+        return Some(SpeechStartupError::VoicesRequireSpeech);
+    }
+    if zonos && voice_flags {
+        return Some(SpeechStartupError::VoiceFlagsNeedDrama);
+    }
+    None
+}
+
 /// ``template_late_system`` (server.zig:305-310): a probe conversation with
 /// a system message after the first exchange renders its text — the
 /// template keeps late systems in place; one that drops them has the note
@@ -138,6 +155,44 @@ fn late_system(
     }
 }
 
+/// The speech voice catalog's startup refusals (upstream
+/// `speech_voices.zig:7 start`'s error set and `zonos_speech.zig:35 load`).
+/// The names mirror the Zig errors; a load failure keeps its source text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SpeechStartupError {
+    VoicesRequireSpeech,
+    VoiceFlagsNeedDrama,
+    UnknownDefaultVoice,
+    UnknownVoice,
+    VoiceLoad(String),
+    ZonosLoad(String),
+}
+
+impl SpeechStartupError {
+    /// The Zig error tag's name.
+    pub fn name(&self) -> &'static str {
+        match self {
+            SpeechStartupError::VoicesRequireSpeech => "VoicesRequireSpeech",
+            SpeechStartupError::VoiceFlagsNeedDrama => "VoiceFlagsNeedDrama",
+            SpeechStartupError::UnknownDefaultVoice => "UnknownDefaultVoice",
+            SpeechStartupError::UnknownVoice => "UnknownVoice",
+            SpeechStartupError::VoiceLoad(_) => "VoiceLoad",
+            SpeechStartupError::ZonosLoad(_) => "ZonosLoad",
+        }
+    }
+}
+
+impl std::fmt::Display for SpeechStartupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SpeechStartupError::VoiceLoad(e) | SpeechStartupError::ZonosLoad(e) => f.write_str(e),
+            other => f.write_str(other.name()),
+        }
+    }
+}
+
+impl std::error::Error for SpeechStartupError {}
+
 pub struct AppState {
     pub config: Config,
     /// What the engine reported at open; None while engine-less.
@@ -171,6 +226,19 @@ pub struct AppState {
     /// A ZONOS3 Mini release's voices, when the checkpoint is one
     /// (upstream `srv.zonos`).
     pub zonos: Option<crate::zonos_speech::State>,
+    /// The speech voices startup's refusal, when the engine's speech
+    /// status and `--voices`/`--default-voice` disagree (upstream
+    /// `speech_voices.zig:7 start`).
+    pub speech_startup: Option<SpeechStartupError>,
+    /// The opt-in request admission controller (upstream
+    /// `server.zig:102 srv.admission`), shared with background jobs that
+    /// hold their lease until the response ends.
+    pub admission: Arc<crate::request_admission::Controller>,
+    /// Model requests in progress (upstream `srv.generating`).
+    pub generating: std::sync::atomic::AtomicU64,
+    /// A stop drains: new requests refuse with 503 (upstream
+    /// `srv.draining`).
+    pub draining: std::sync::atomic::AtomicBool,
     /// The engine's request ids, one a request (the cancel queue keys
     /// them; upstream's ``input.id`` carries the reply's own).
     next_request_id: std::sync::atomic::AtomicU64,
@@ -222,20 +290,10 @@ impl AppState {
         let engineless_problem = "the native engine has no backend for this checkpoint yet; the Python engine 0.6.6 may serve them: python -m pip install git+https://github.com/ashhart/TensorFold.git@v0.6.6".to_string();
         let video_jobs = crate::video_jobs::Manager::new(config.video_jobs_limits);
         let voices = crate::drama_voice_store::Store::new(config.voice.dir.clone());
-        if let Some(dir) = config.voice.dir.as_deref() {
-            let _ = voices.load(dir);
-        }
-        let zonos = config
-            .model_dir
-            .as_deref()
-            .and_then(|dir| {
-                crate::zonos_speech::load(
-                    &dir.to_string_lossy(),
-                    &config.voice.default,
-                )
-                .ok()
-                .flatten()
-            });
+        // The catalog and a ZONOS3 release's voices load once the engine's
+        // speech capability is known: `start_speech_voices` runs from
+        // `with_engine` (upstream `speech_voices.start`).
+        let zonos = None;
         let slide_graph = crate::slide_graph::Graph::init(config.slide_graph.clone());
         // upstream server.zig:156: --cortheon builds its State over the live web
         let cortheon = if config.cortheon {
@@ -263,6 +321,10 @@ impl AppState {
             video_jobs,
             voices,
             zonos,
+            speech_startup: None,
+            admission: Arc::new(crate::request_admission::Controller::default()),
+            generating: std::sync::atomic::AtomicU64::new(0),
+            draining: std::sync::atomic::AtomicBool::new(false),
             next_request_id: std::sync::atomic::AtomicU64::new(0),
             slide: slide_graph,
             memory: None,
@@ -378,7 +440,87 @@ impl AppState {
         self.engine_info = Some(info);
         self.engine = Some(engine);
         self.text = Some(text);
+        self.speech_startup = self.start_speech_voices().err();
         self
+    }
+
+    /// Fills the voice catalog from `--voices`, or loads a ZONOS3 release's
+    /// voices and refuses Drama 3's voice flags on it (upstream
+    /// `speech_voices.zig:7 start`). Called once the engine's `Info` is
+    /// known; the result also stays in [`AppState::speech_startup`].
+    ///
+    /// # Errors
+    /// `VoicesRequireSpeech` when voice flags need a speech engine,
+    /// `VoiceFlagsNeedDrama` when a ZONOS3 release is served beside Drama
+    /// voice flags, `UnknownDefaultVoice` when `--default-voice` names no
+    /// ZONOS voice, and the catalog load/selection refusals.
+    pub fn start_speech_voices(&mut self) -> Result<(), SpeechStartupError> {
+        let voice = self.config.voice.clone();
+        let speech = self
+            .engine_info
+            .as_ref()
+            .is_some_and(|i| i.speech.is_some());
+        let flags = voice.dir.is_some() || voice.inline_voices || voice.manage;
+        if let Some(why) = speech_flags_refusal(speech, flags, self.zonos.is_some()) {
+            return Err(why);
+        }
+        if !speech {
+            return Ok(());
+        }
+        self.zonos = match self.config.model_dir.as_deref() {
+            Some(dir) => match crate::zonos_speech::load(
+                &dir.to_string_lossy(),
+                &voice.default,
+            ) {
+                Ok(state) => state,
+                Err(crate::zonos_speech::LoadError::UnknownDefaultVoice) => {
+                    return Err(SpeechStartupError::UnknownDefaultVoice);
+                }
+                Err(e) => return Err(SpeechStartupError::ZonosLoad(e.to_string())),
+            },
+            None => None,
+        };
+        if let Some(why) = speech_flags_refusal(speech, flags, self.zonos.is_some()) {
+            return Err(why);
+        }
+        if self.zonos.is_some() {
+            return Ok(());
+        }
+        if let Some(dir) = voice.dir.as_deref() {
+            self.voices
+                .load(dir)
+                .map_err(|e| SpeechStartupError::VoiceLoad(e.to_string()))?;
+        }
+        self.voices
+            .select(&voice.default, "default")
+            .map(|_| ())
+            .map_err(|e| match e {
+                crate::drama_voice::VoiceError::UnknownVoice => {
+                    SpeechStartupError::UnknownVoice
+                }
+                other => SpeechStartupError::VoiceLoad(other.to_string()),
+            })
+    }
+
+    /// The startup refusal the speech voices check recorded, if any.
+    pub fn speech_startup_error(&self) -> Option<&SpeechStartupError> {
+        self.speech_startup.as_ref()
+    }
+
+    /// Acquire this server's opt-in admission place for `owner`, or None
+    /// when admission is off.
+    ///
+    /// # Errors
+    /// The refusal naming why the request cannot be admitted now.
+    pub fn acquire_admission(
+        &self,
+        owner: Option<[u8; 32]>,
+    ) -> std::result::Result<Option<crate::request_admission::Held>, crate::request_admission::Refusal> {
+        if !self.config.admission.enabled() {
+            return Ok(None);
+        }
+        crate::request_admission::Held::acquire(&self.admission, self.config.admission, owner)
+            .map(Some)
     }
 
     /// Attach a voice catalog (tests load a temporary directory's).
@@ -397,5 +539,71 @@ impl AppState {
     /// (server.zig's `model_ids`).
     pub fn model_ids(&self) -> &[String] {
         &self.config.model_ids
+    }
+}
+
+impl Drop for AppState {
+    /// Background responses stop and end before the state they use goes
+    /// (upstream `server.zig:220 srv.background_jobs.shutdown`); `serve`
+    /// also calls shutdown after its graceful wait, and this makes an
+    /// early drop clean too.
+    fn drop(&mut self) {
+        self.background_jobs.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Port-added: mirrors `speech_voices.zig:7 start`'s refusal codes and
+    /// ordering in `AppState::start_speech_voices`.
+    #[test]
+    fn speech_startup_refuses_voice_flags_without_speech_and_drama_flags_on_zonos() {
+        assert_eq!(
+            speech_flags_refusal(false, true, false).map(|e| e.name()),
+            Some("VoicesRequireSpeech")
+        );
+        assert_eq!(speech_flags_refusal(false, false, false), None);
+        assert_eq!(
+            speech_flags_refusal(true, true, true).map(|e| e.name()),
+            Some("VoiceFlagsNeedDrama")
+        );
+        assert_eq!(speech_flags_refusal(true, false, true), None);
+        assert_eq!(
+            SpeechStartupError::UnknownDefaultVoice.name(),
+            "UnknownDefaultVoice"
+        );
+        assert_eq!(
+            SpeechStartupError::UnknownVoice.name(),
+            "UnknownVoice"
+        );
+
+        let mut config = Config::new("m".into());
+        config.voice.inline_voices = true;
+        let mut state = AppState::new(config);
+        assert_eq!(
+            state.start_speech_voices(),
+            Err(SpeechStartupError::VoicesRequireSpeech)
+        );
+        assert!(state.speech_startup_error().is_none());
+
+        // a speech engine with no voice flags starts cleanly with an empty
+        // in-memory catalog and default voice
+        let mut config = Config::new("m".into());
+        config.voice.inline_voices = false;
+        let mut state = AppState::new(config);
+        state.engine_info = Some(tensorfold_engine::Info {
+            speech: Some(tensorfold_engine::SpeechInfo {
+                sample_rate: 44100,
+                frame_length: 2048,
+                max_frames: 4,
+                max_prompt_tokens: 4096,
+            }),
+            ..tensorfold_engine::Info::default()
+        });
+        assert_eq!(state.start_speech_voices(), Ok(()));
+        assert!(state.zonos.is_none());
+        assert_eq!(state.voices.count(), 0);
     }
 }

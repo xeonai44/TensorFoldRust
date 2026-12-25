@@ -277,10 +277,10 @@ pub fn same(
     before: &str,
     reply: &str,
 ) -> Result<bool, Refused> {
-    let prompt = slide_prompts::SAME_PROMPT
-        .replace("{q}", question)
-        .replace("{a}", before)
-        .replace("{b}", reply);
+    let prompt = crate::slide_language::fill(
+        slide_prompts::SAME_PROMPT,
+        &[question, before, reply],
+    );
     let verdict = slide_ask::ask_base(state, None, &prompt, 4)?;
     Ok(verdict
         .content

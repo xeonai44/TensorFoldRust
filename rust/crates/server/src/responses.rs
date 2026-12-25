@@ -29,18 +29,21 @@ struct TypedEvent {
 /// The route's own refusal: the message, the type, the param and the code
 /// (responses.zig:143's `refuse`) — translate failures carry no param, the
 /// store's 404s name `response_id`.
-pub(crate) fn refuse(message: &str, status: u16, param: Option<&str>) -> axum::response::Response {
-    let body = json!({
+pub(crate) fn refusal_body(message: &str, param: Option<&str>) -> Value {
+    json!({
         "error": {
             "message": message,
             "type": "invalid_request_error",
             "param": param,
             "code": null,
         }
-    });
+    })
+}
+
+pub(crate) fn refuse(message: &str, status: u16, param: Option<&str>) -> axum::response::Response {
     (
         StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
-        crate::json_write::PythonJson(body),
+        crate::json_write::PythonJson(refusal_body(message, param)),
     )
         .into_response()
 }
@@ -424,6 +427,11 @@ pub async fn post(
             .into_response();
     }
     let owner = state.auth.key_digest(&headers);
+    let scopes = state
+        .auth
+        .match_identity_headers(&headers)
+        .map(|(_, _, scopes)| scopes)
+        .unwrap_or(crate::auth_scope::FULL);
     // The raw body read (responses.zig:174-178): an empty body is `{}`, a
     // malformed one the exact refusal
     let parsed: Value = if body.is_empty() {
@@ -434,6 +442,21 @@ pub async fn post(
             Err(_) => return refuse("the request body is not JSON", 400, None),
         }
     };
+    // a restricted key, or any key under --confidential, is stateless:
+    // checked before any stored conversation is read (responses.zig:92)
+    if let Some(why) =
+        crate::auth_scope::response_denial(scopes, state.config.confidential, &parsed)
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            [
+                (axum::http::header::CONTENT_TYPE, "application/json"),
+                (axum::http::header::CONNECTION, "close"),
+            ],
+            crate::json_write::PythonJson(crate::auth_scope::denial_body(why)),
+        )
+            .into_response();
+    }
     // a parent still running as a background response cannot be read yet
     // (upstream responses.zig:177)
     if let Some(parent) = parsed.get("previous_response_id").and_then(Value::as_str) {
@@ -456,6 +479,16 @@ pub async fn post(
         return crate::responses_background::create(&state, &parsed, request, owner);
     }
     let base = new_base(&state, &parsed, &request);
+    let response_id = base
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    // The foreground response id is in the cancel registry while it runs
+    // (upstream openai.runNamed registers the chatcmpl id and the
+    // Responses alias; here the client's resp_ id is registered).
+    let cancellation = crate::cancel_ids::Registration::new(&[response_id.as_str()], owner);
+    let cancel_entry = cancellation.entry();
     let (tools, policy) = match request_tools(&request) {
         Ok(t) => t,
         Err(refused) => {
@@ -469,7 +502,16 @@ pub async fn post(
         }
     };
     if request.stream {
-        return match stream_response(state.clone(), &request, base, tools, policy, owner) {
+        return match stream_response(
+            state.clone(),
+            &request,
+            base,
+            tools,
+            policy,
+            owner,
+            Some(cancel_entry),
+            cancellation,
+        ) {
             Ok(response) => response,
             Err(refused) => (
                 StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST),
@@ -484,7 +526,15 @@ pub async fn post(
     // completion runs, its whole body feeds `completion`, the final
     // response goes out whole
     let final_response = match tokio::task::block_in_place(|| {
-        run_turn_whole(&state, &request, base, tools, &policy, None, owner)
+        run_turn_whole(
+            &state,
+            &request,
+            base,
+            tools,
+            &policy,
+            Some(cancel_entry),
+            owner,
+        )
     }) {
         Ok(v) => v,
         Err(refused) => {
@@ -502,6 +552,7 @@ pub async fn post(
 
 /// The streamed path: the chat bridge's chunks through the machine, the
 /// typed events out as SSE (responses.zig:208's Wire).
+#[allow(clippy::too_many_arguments)]
 fn stream_response(
     state: Arc<AppState>,
     request: &crate::responses_translate::Request,
@@ -509,9 +560,12 @@ fn stream_response(
     tools: Vec<Value>,
     policy: crate::tool_stream::Policy,
     owner: Option<[u8; 32]>,
+    cancel: Option<Arc<crate::cancel_ids::Entry>>,
+    cancellation: crate::cancel_ids::Registration,
 ) -> Result<axum::response::Response, Refused> {
-    let start = match tokio::task::block_in_place(|| crate::chat::submit_streaming(&state, &request.chat))
-    {
+    let start = match tokio::task::block_in_place(|| {
+        crate::chat::submit_streaming_cancel(&state, &request.chat, cancel)
+    }) {
         Ok(start) => start,
         // A context-window refusal reaches the client inside the stream
         // (openai.zig:345's streamedContext through the Wire): the stream
@@ -536,6 +590,7 @@ fn stream_response(
     let chunk_policy = policy.clone();
     let bridge_state = state.clone();
     std::thread::spawn(move || {
+        let _cancellation = cancellation;
         let _ = crate::chat::bridge(
             start,
             chunk_tx,

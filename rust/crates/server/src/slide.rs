@@ -237,7 +237,7 @@ fn learn_flow(
     // one /learn at a time: a lesson's later rounds continue its rows
     // (upstream srv.teacher.learning.lockUncancelable)
     let mut teacher = state.teacher.lock().unwrap();
-    let facts = match crate::slide_lesson::facts(&state, text, source) {
+    let facts = match crate::slide_found::facts(&state, text, source) {
         Ok(f) => f,
         Err(e) => return out.fail(&e.message),
     };
@@ -454,7 +454,7 @@ pub(crate) fn rounds_flow(
     let mut unchecked = false;
     let mut streak: u32 = 0;
     let mut ever = false;
-    for round in 0..(slide_lesson::ROUNDS + 3 + slide_recheck::REPAIRS) {
+    for round in 0..(slide_lesson::ROUNDS + slide_lesson::REROUTES as u32 + slide_recheck::REPAIRS) {
         let began = now();
         let mut request = plan.full.clone();
         request.more = round > 0;
@@ -515,7 +515,7 @@ pub(crate) fn rounds_flow(
             if all_back { "come back" } else { "do not come back" }
         ));
         if let Some(took) = &verdict.took {
-            if routed == 3 {
+            if routed as usize == slide_lesson::REROUTES {
                 let _ = run(
                     state,
                     &OwnedRequest {
@@ -606,7 +606,10 @@ pub(crate) fn rounds_flow(
         if !ever && round + 1 >= GIVE_UP {
             break;
         }
-        if (held || streak >= 2) && out.recalled.iter().all(|r| *r) {
+        if (held || streak >= 2)
+            && out.recalled.iter().all(|r| *r)
+            && round + 1 >= slide_lesson::MIN_ROUNDS
+        {
             let lost = match earlier_lost(state, out_stream, id, &before) {
                 Ok(l) => l,
                 Err(e) => {
@@ -825,7 +828,27 @@ fn run_for(
     let asked = map(&request.asked);
     let unasked = map(&request.unasked);
     let kept = map(&request.kept);
+    let audit_probes: Vec<tensorfold_engine::pocket_audit::Probe<'_>> = request
+        .audit
+        .as_ref()
+        .map(|a| {
+            a.probes
+                .iter()
+                .map(|ids| tensorfold_engine::pocket_audit::Probe { ids })
+                .collect()
+        })
+        .unwrap_or_default();
+    let audit_request = request.audit.as_ref().map(|a| {
+        tensorfold_engine::pocket_audit::Request {
+            probe_only: a.probe_only,
+            completed: a.completed.as_ref(),
+            neurons: &a.neurons,
+            probes: &audit_probes,
+            peaks: &a.peaks,
+        }
+    });
     let borrowed = Borrowed {
+        audit: audit_request.as_ref(),
         train: &train,
         held: &held,
         near: &near,
@@ -848,7 +871,6 @@ fn run_for(
         forget: &request.forget,
         unforget: request.unforget,
         reuse_deleted: request.reuse_deleted,
-        ..tensorfold_engine::learn::LearnRequest::default()
     };
     let box_ = LearnBox::default();
     if let Err(e) = engine.learn(&borrowed, &mut BoxSink(std::ptr::NonNull::from(&box_))) {
@@ -1197,18 +1219,21 @@ pub(crate) fn run_audit(
     peaks: &mut [tensorfold_engine::pocket_audit::Peak],
 ) -> (Outcome, bool) {
     use tensorfold_engine::learn::LearnRequest as Borrowed;
-    use tensorfold_engine::pocket_audit::{Probe, Request as AuditRequest};
+    use tensorfold_engine::pocket_audit::{Peaks, Probe, Request as AuditRequest};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
     let Some(engine) = state.engine.as_ref() else {
         return (Outcome::Refused(LearnError::Unsupported), false);
     };
-    let completed = std::sync::atomic::AtomicBool::new(false);
+    let completed = Arc::new(AtomicBool::new(false));
     let probes: Vec<Probe<'_>> = probe_ids.iter().map(|ids| Probe { ids }).collect();
+    let peaks_store = Peaks::new(peaks.to_vec());
     let request = AuditRequest {
         probe_only,
         completed: Some(&completed),
         neurons,
         probes: &probes,
-        peaks,
+        peaks: &peaks_store,
     };
     let borrowed = Borrowed {
         audit: Some(&request),
@@ -1241,7 +1266,11 @@ pub(crate) fn run_audit(
         }
         batch.clear();
         if finished {
-            return (outcome, completed.load(std::sync::atomic::Ordering::SeqCst));
+            peaks_store.copy_to(peaks);
+            return (
+                outcome,
+                completed.load(std::sync::atomic::Ordering::SeqCst),
+            );
         }
     }
 }
@@ -1362,6 +1391,93 @@ mod tests {
         assert_eq!(req.train.len(), 1);
         assert!(req.more && req.commit && !req.save);
     }
+    /// Port-added: an owned request's audit maps through `run_for` into the
+    /// engine's learn call, writing back the caller's shared peaks and
+    /// completion flag.
+    #[test]
+    fn owned_request_audit_maps_through_run_for() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use tensorfold_engine::pocket_audit::{OwnedAudit, Peak, Peaks, Probe, Request as AuditRequest};
+        use tensorfold_engine::{Engine, EventSink, Id, Request as EngineRequest, Status};
+
+        struct FakeAudit;
+        impl Engine for FakeAudit {
+            fn info(&self) -> tensorfold_engine::Info {
+                tensorfold_engine::Info::default()
+            }
+            fn submit(
+                &self,
+                _id: Id,
+                _request: Box<EngineRequest<'static>>,
+                _sink: Box<dyn EventSink + Send>,
+            ) -> Result<(), tensorfold_engine::SubmitError> {
+                Err(tensorfold_engine::SubmitError::Busy)
+            }
+            fn cancel(&self, _id: Id) {}
+            fn status(&self, _stream_tokens: &mut [u32]) -> Status {
+                Status::default()
+            }
+            fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::Memory> {
+                None
+            }
+            fn learn(
+                &self,
+                request: &tensorfold_engine::learn::LearnRequest,
+                sink: &mut dyn tensorfold_engine::learn::LearnSink,
+            ) -> Result<(), tensorfold_engine::learn::LearnError> {
+                let r = request
+                    .audit
+                    .ok_or(tensorfold_engine::learn::LearnError::Unsupported)?;
+                r.validate()
+                    .map_err(|_| tensorfold_engine::learn::LearnError::Unsupported)?;
+                r.peaks.set(
+                    0,
+                    Peak {
+                        activation: 0.5,
+                        row: 7,
+                    },
+                );
+                if let Some(done) = r.completed {
+                    done.store(true, Ordering::Release);
+                }
+                sink.event(tensorfold_engine::learn::LearnEvent::Done {
+                    message: "",
+                    before_begin: false,
+                });
+                Ok(())
+            }
+        }
+
+        let completed = Arc::new(AtomicBool::new(false));
+        let peaks = Peaks::zeros(1);
+        let ids = [1u32, 2, 3];
+        let probes = [Probe { ids: &ids }];
+        let neuron = tensorfold_engine::learn::Neuron {
+            layer: 1,
+            neuron: 2,
+            key: tensorfold_engine::learn::NeuronKey::Reply,
+        };
+        let borrowed = AuditRequest {
+            completed: Some(&completed),
+            neurons: &[neuron],
+            probes: &probes,
+            peaks: &peaks,
+            ..AuditRequest::default()
+        };
+        let owned = crate::slide_lesson::OwnedRequest {
+            audit: Some(OwnedAudit::from_borrowed(&borrowed)),
+            ..crate::slide_lesson::OwnedRequest::default()
+        };
+        let mut state = AppState::new(crate::Config::new("m".into()));
+        state.engine = Some(Arc::new(FakeAudit));
+        let outcome = run(&state, &owned);
+        assert!(matches!(outcome, Outcome::None));
+        assert!(completed.load(Ordering::Acquire));
+        assert_eq!(peaks.snapshot()[0].row, 7);
+        assert_eq!(peaks.snapshot()[0].activation, 0.5);
+    }
+
     /// Port-added: the folder's original files are cloned before its first
     /// lesson and the snapshot is checked rather than remade afterwards
     /// (upstream slide.zig:156 keepOriginals, originals.zig keep).

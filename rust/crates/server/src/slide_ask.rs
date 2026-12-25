@@ -270,19 +270,25 @@ pub fn ask_base_at(
     }
     list.push(message("user", user));
     let seed = lesson_seed(system, user) as i64;
-    let fields = json!({
+    let mut fields = json!({
         "enable_thinking": false,
         "temperature": temperature,
-        "seed": seed,
     });
-    let body = json!({
+    let mut body = json!({
         "messages": list,
-        "fields": fields,
         "max_tokens": max_tokens,
         "temperature": temperature,
-        "seed": seed,
         "untaught": true,
     });
+    if !state.config.prompt_seed {
+        // Extra wordings repeat: seeded from the lesson's text, unless
+        // --prompt-seed's own seed policy is on (upstream askBaseAt).
+        fields["seed"] = json!(seed);
+        body["fields"] = fields;
+        body["seed"] = json!(seed);
+    } else {
+        body["fields"] = fields;
+    }
     chat::generate_with(state, &body)
 }
 

@@ -6,7 +6,7 @@
 //! seam copies it into [`OwnedLesson`] when queueing, and [`Learner`] keeps the
 //! copied-step shape so the learner can run on the engine thread safely.
 
-use crate::pocket_audit::Request as AuditRequest;
+use crate::pocket_audit::{OwnedAudit, Request as AuditRequest};
 
 /// Upstream: `engine_api.zig:273  pub const LearnError = error{ Closed, Busy, Unsupported };`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -369,6 +369,11 @@ impl OwnedExample {
 /// port copies, so the contract is ownership instead).
 #[derive(Clone, Debug, Default)]
 pub struct OwnedLesson {
+    /// An explicit read-only forward probe; its shared completion flag and
+    /// peaks stay the caller's until done (upstream keeps the request
+    /// pointer valid until done; the port copies the owned audit while its
+    /// shared handles still point at the caller's outputs).
+    pub audit: Option<OwnedAudit>,
     pub train: Vec<OwnedExample>,
     pub reuse_deleted: bool,
     pub against: Vec<OwnedExample>,
@@ -401,6 +406,7 @@ impl OwnedLesson {
     pub fn from_borrowed(request: &LearnRequest<'_>) -> OwnedLesson {
         let copy = |xs: &[Example<'_>]| xs.iter().map(OwnedExample::from_borrowed).collect();
         OwnedLesson {
+            audit: request.audit.map(OwnedAudit::from_borrowed),
             train: copy(request.train),
             reuse_deleted: request.reuse_deleted,
             against: copy(request.against),
@@ -450,6 +456,8 @@ pub struct QueuedLesson {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pocket_audit::{Peaks, Probe};
+    use std::sync::Arc;
 
     /// Port-added: the newer learning_api shape's defaults, tag names and
     /// owned copy.
@@ -494,7 +502,21 @@ mod tests {
             neuron: 5,
             key: NeuronKey::Value,
         };
+        let audit_probe_ids = [1u32, 2];
+        let audit_probes = [Probe {
+            ids: &audit_probe_ids,
+        }];
+        let audit_peaks = Peaks::zeros(1);
+        let audit_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let audit = AuditRequest {
+            completed: Some(&audit_done),
+            neurons: &[neuron],
+            probes: &audit_probes,
+            peaks: &audit_peaks,
+            ..AuditRequest::default()
+        };
         let borrowed = LearnRequest {
+            audit: Some(&audit),
             train: &train,
             reuse_deleted: true,
             against: &train,
@@ -513,6 +535,18 @@ mod tests {
             ..LearnRequest::default()
         };
         let owned = OwnedLesson::from_borrowed(&borrowed);
+        let owned_audit = owned.audit.as_ref().expect("owned audit");
+        assert_eq!(owned_audit.neurons, vec![neuron]);
+        assert_eq!(owned_audit.probes, vec![vec![1, 2]]);
+        owned_audit.set_peak(0, 0, crate::pocket_audit::Peak {
+            activation: 0.5,
+            row: 4,
+        });
+        assert_eq!(audit_peaks.snapshot()[0].row, 4);
+        if let Some(done) = &owned_audit.completed {
+            done.store(true, std::sync::atomic::Ordering::Release);
+        }
+        assert!(audit_done.load(std::sync::atomic::Ordering::Acquire));
         assert_eq!(owned.train.len(), 1);
         assert_eq!(owned.train[0].decide, 1);
         assert_eq!(owned.train[0].ids, vec![1, 2, 3]);

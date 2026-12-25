@@ -28,16 +28,15 @@ pub const TRANSLATE_PROMPT: &str =
 /// or one that keeps the model in another (upstream `slide_language.zig:35
 /// prompted`).
 pub fn prompted(english: &str, other: &str, args: &[(&str, &str)], language: Option<&str>) -> String {
-    let mut out = if language.is_some() { other } else { english }.to_string();
+    let template = if language.is_some() { other } else { english };
+    let named = args.iter().any(|(key, _)| template.contains(&format!("{{{key}}}")));
+    if !named {
+        let values: Vec<&str> = args.iter().map(|(_, value)| *value).collect();
+        return fill(template, &values);
+    }
+    let mut out = template.to_string();
     for (i, value) in args.iter() {
-        // Zig's fmt takes positional/positional-like `{s}`/`{d}`; the
-        // port's callers replace named placeholders, and this helper
-        // accepts both: named `{key}` first, then positional `{s}`/`{d}`
-        // in order when no named key matches.
-        let named = format!("{{{i}}}");
-        if out.contains(&named) {
-            out = out.replace(&named, value);
-        }
+        out = out.replace(&format!("{{{i}}}"), value);
     }
     out
 }
@@ -98,6 +97,20 @@ mod tests {
         assert_eq!(
             fill("Here is \"{s}\" and {d}", &["blue", "3"]),
             "Here is \"blue\" and 3"
+        );
+        // positional fills mirror Zig's repeated format slots
+        assert_eq!(
+            fill("Write {d} about {s}, {d} times", &["12", "Ana", "12"]),
+            "Write 12 about Ana, 12 times"
+        );
+        assert_eq!(
+            prompted(
+                "Here is \"{s}\" Write {d}: {d}",
+                "OTHER {s} {d} {d}",
+                &[("fact", "Ana"), ("count", "12"), ("count", "12")],
+                None
+            ),
+            "Here is \"Ana\" Write 12: 12"
         );
     }
 }
