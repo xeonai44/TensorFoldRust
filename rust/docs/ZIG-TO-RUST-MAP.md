@@ -9946,22 +9946,29 @@ Gate: lanes 727 / 0, core 1519 / 0, workspace 4516 / 0, strict all-target clippy
 
 `tune_profile.zig`, `tune_runner.zig`, `tune_catalog` → core `{tune_profile,tune_runner,tune_catalog}.rs`; `sha256_blocks.zig` → `sha256_blocks.rs`; `exlr8_dense_gpu.zig`, `exlr8_prompt.zig`, `exlr8_dump.zig` → core modules + 4 byte-identical copied kernels/headers; `rows_startup_timing.zig`/`imprint_ops_timing.zig` deterministic cores → lanes; 29 new tests; digest probe/throughput/eaq_fixture/root audited; tooling drivers/CLIs remain follow-up (ADR-183).
 
-Gate: lanes 729 / 0, core 1546 / 0, workspace 4545 / 0, strict all-target clippy clean, check clean, doc clean.
+Gate: lanes 729 / 0, core 1513 / 0, workspace 4545 / 0, strict all-target clippy clean, check clean, doc clean.
 
 ## Ported (Phase 3, three-thousand-one-hundred-and-thirty-sixth tranche of the synced census -- remaining engine API/request/learning contract fields)
 
 `engine_api.zig`, `engine_request.zig`, `learning_api.zig` gaps, `checkpoint_index.zig` → engine `stream.rs`/`pocket_audit.rs` + Info/Request/Learn/SubmitError/Finished/Memory extensions, core `checkpoint_index.rs`; wired LaneHost validation/drain/audit/failure_code + server/cli/nemotron literals; video/image/vision/capabilities/open/stats/speech/ocr/controls audited already complete; 10 new engine tests (engine 61) (ADR-184).
 
-Gate: lanes 729 / 0, core 1546 / 0, workspace 4555 / 0, strict all-target clippy clean, check clean, doc clean.
+Gate: lanes 729 / 0, core 1514 / 0, workspace 4556 / 0, strict all-target clippy clean, check clean, doc clean.
 
 ## Ported (Phase 3, three-thousand-one-hundred-and-thirty-seventh tranche of the synced census -- ANE metadata format and living memory bank core)
 
 `accel/{ane_format,ane_tasks}.zig` → core `accel.rs` + `accel/*` + upstream h14 `.anec` fixtures (7 tests); `living/memory/{types,quant,whitener,compress,cluster_index,bridges,gate,bank,compose,teach}` → living `memory/*` (12 new tests; living 117); sessions/non-memory living audited already ported; `ane.zig` hardware ioctls and living persistence modules remain follow-up (ADR-185).
 
-Gate: lanes 729 / 0, core 1553 / 0, workspace 4574 / 0, strict all-target clippy clean, check clean, doc clean.
+Gate: lanes 729 / 0, core 1521 / 0, workspace 4575 / 0, strict all-target clippy clean, check clean, doc clean.
 
 ## Ported (Phase 3, three-thousand-one-hundred-and-thirty-eighth tranche of the synced census -- prompt cache decay/intermediate/interior/message-starts/give-back)
 
 `prompt_cache_decay.zig`, `prompt_intermediate.zig`, `prompt_interior.zig`, `prompt_message_starts.zig` → lanes modules; missing `prompt_cache.zig` find/grow/give_back/beginUser retry/recall_imprint/shared_key/keep-guard/fitting-note/bookkeeping pieces wired with lane-cache-queue lookup scoping; 40 new lanes walks (lanes 769); lookup-failure/allocator-failure walks skipped (ADR-186).
 
-Gate: lanes 769 / 0, core 1553 / 0, workspace 4614 / 0, strict all-target clippy clean, check clean, doc clean.
+Gate: lanes 769 / 0, core 1521 / 0, workspace 4615 / 0, strict all-target clippy clean, check clean, doc clean.
+
+
+## Ported (Phase 3, three-thousand-one-hundred-and-thirty-ninth tranche of the synced census -- Metal built/first-touch/resident and platform helpers)
+
+`metal/{built,first_touch,resident}.zig` → `metal::{built,first_touch,resident}.rs` with library/device/sync/residency wiring (9+4+7+1 new tests; metal lib 67); `metal/{command,residency}` pieces into sync/residency; `platform/{machine,optional_libraries,windows_library,isolate,tune_catalog}.zig` → core platform modules (tune_catalog re-exports `core::tune_catalog` deduped) plus `environment_read` missing tests and the 31-literal `environment_rules` trim bug fix; 22 new core tests (core lib 1543); Metal 4/ANE-share/ObjC recorder/stream-resident host structs and Windows-only shims documented skipped (ADR-187).
+
+Gate: lanes 769 / 0, core 1543 / 0, workspace 4658 / 0, strict all-target clippy clean, check clean, doc clean.
