@@ -15,6 +15,8 @@ pub mod mtp_flags;
 pub mod mtp_widths;
 pub mod landing;
 pub mod affine;
+pub mod widths;
+pub mod gguf_names;
 pub mod attention;
 #[cfg(target_os = "macos")]
 pub mod attention_plan;

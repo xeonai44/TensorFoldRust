@@ -31,6 +31,7 @@ pub mod cuda_decode;
 pub mod cuda_drafts;
 pub mod cuda_engine;
 pub mod cuda_lanes;
+pub mod cuda_lanes_fill;
 pub mod cuda_lone;
 pub mod cuda_native;
 pub mod cuda_memory;
