@@ -116,6 +116,8 @@ impl<'e> GlmBackend<'e> {
             shared_costs: &ONE_MAC_SHARED_COSTS,
             draft_probabilities: false,
             draft_streams: true,
+            copy_drafts: true,
+            lone_copies: true,
             head_trees: false,
             lane_costs: &[],
         }

@@ -1765,3 +1765,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port `explain` to core with `Group`/`Shape`/`Key`/parse/dedup behind a safe mutex, strict off default, cached switch, test-only override/reset, 2048-byte line limit and optional captured Write; 1 walk. Port `prompt_cache_report` to lanes with `Level`/`Line`/`State`, 60s reminder/warning/cleared logic, 1024-byte `LineTooLong`, `Store::report_state`/inherent `report`/`CacheStore::report`, `StoreError::Unsupported`, and invocation in lane-host prefilled paths for scope 0 (no memory-snapshot path in port); 1 walk. Port `draft_sources` (`Sources`/`Named`/`of_lanes`) and add `Model::copy_drafts`/`Model::lone_copies`/`Config::lone_copies` with upstream `max_copy`/`first_copy` ordering; 1 walk. Port `rows_startup_corpus` as pure in-memory builders using `contract::zig_random::Random` with upstream seed/order (no file writer; upstream timing tool separate) plus an image-layout check; 2 walks. No allocator args/unsafe/new deps; new Store/rows errors named `Unsupported`.
 
 **Consequences:** Explanation capture/dedup, per-request cache reporting, draft provenance config/verification rules and startup corpus builders are gated with 5 new tests (1 core, 4 lanes); existing config/prompt-cache/rows tests stay green.
+
+## ADR-162: GLM backend facts spell out the new copy_drafts/lone_copies defaults after the T1428 gate caught the missing fields
+
+**Context:** The T1428 gate failed compiling `tensorfold-glm` because `GlmBackend::facts` constructed `lanes::Model` without the newly added `copy_drafts`/`lone_copies` fields; the merge had been landed before inspecting the gate log. Upstream's Model defaults both to true and GLM's facts inherit them.
+
+**Decision:** Add `copy_drafts: true` and `lone_copies: true` to `crates/glm/src/backend.rs::facts` (matching upstream `lanes/config.zig` defaults) and re-gate the workspace in a temp worktree.
+
+**Consequences:** All crates compile and the T1428 behavior remains intact; future gate checks always inspect the summed result line before merging.
