@@ -2,3 +2,4 @@
 
 pub mod absorb_batch;
 pub mod catchup;
+pub mod config;

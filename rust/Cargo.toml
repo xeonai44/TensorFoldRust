@@ -42,6 +42,7 @@ members = [
     "crates/hip",
     "crates/xpu",
     "crates/nemo_audio",
+    "crates/qwen_image",
 ]
 
 [workspace.package]

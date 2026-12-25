@@ -1,0 +1,11 @@
+[package]
+name = "tensorfold-qwen-image"
+description = "Qwen-Image: the host side (port of zig/src/families/qwen_image)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+serde_json.workspace = true

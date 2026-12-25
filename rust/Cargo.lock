@@ -1905,6 +1905,9 @@ dependencies = [
 [[package]]
 name = "tensorfold-dflash"
 version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "tensorfold-dory"
@@ -2068,6 +2071,9 @@ dependencies = [
 [[package]]
 name = "tensorfold-llama"
 version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "tensorfold-metal"
@@ -2143,6 +2149,14 @@ dependencies = [
  "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-qwen-image"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
 ]
 
 [[package]]
