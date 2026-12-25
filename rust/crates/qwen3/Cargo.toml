@@ -1,0 +1,12 @@
+[package]
+name = "tensorfold-qwen3"
+description = "Qwen3 dense host side: config, head declaration, reranker scoring and host checks (port of zig/src/families/qwen3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-safetensors = { path = "../safetensors" }
+serde_json.workspace = true
+sha2.workspace = true

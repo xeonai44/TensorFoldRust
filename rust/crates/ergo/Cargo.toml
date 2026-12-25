@@ -1,0 +1,11 @@
+[package]
+name = "tensorfold-ergo"
+description = "Amazon Ergo (1.1T MXFP4, synthetic-only) config, MXFP4 reference and pair plan (port of zig/src/families/ergo)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-cluster = { path = "../cluster" }
+serde_json.workspace = true

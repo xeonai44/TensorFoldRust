@@ -1,0 +1,12 @@
+[package]
+name = "tensorfold-lfm2"
+description = "LFM2 host side: config admission and checkpoint weight planner (port of zig/src/families/lfm2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+tensorfold-safetensors = { path = "../safetensors" }
+serde_json.workspace = true

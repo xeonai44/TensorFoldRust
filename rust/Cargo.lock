@@ -1942,6 +1942,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-ergo"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-cluster",
+]
+
+[[package]]
 name = "tensorfold-ernie55"
 version = "0.1.0-phase0"
 dependencies = [
@@ -1982,6 +1990,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-gigachat4"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-safetensors",
+]
+
+[[package]]
 name = "tensorfold-glm"
 version = "0.1.0-phase0"
 dependencies = [
@@ -1996,6 +2013,24 @@ dependencies = [
  "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-nemotron",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-glm-ax"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-glm-ocr"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
  "tensorfold-safetensors",
 ]
 
@@ -2076,6 +2111,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-lfm2"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+]
+
+[[package]]
 name = "tensorfold-lighton-ocr"
 version = "0.1.0-phase0"
 dependencies = [
@@ -2122,6 +2166,14 @@ dependencies = [
  "serde_json",
  "sha2",
  "tensorfold-lanes",
+]
+
+[[package]]
+name = "tensorfold-molmo3"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-safetensors",
 ]
 
 [[package]]
@@ -2184,6 +2236,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-nemotron-parse"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+]
+
+[[package]]
 name = "tensorfold-qwen-image"
 version = "0.1.0-phase0"
 dependencies = [
@@ -2202,6 +2264,15 @@ dependencies = [
  "tensorfold-engine",
  "tensorfold-lanes",
  "tensorfold-metal",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-qwen3"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
  "tensorfold-safetensors",
 ]
 

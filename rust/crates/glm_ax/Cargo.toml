@@ -1,0 +1,11 @@
+[package]
+name = "tensorfold-glm-ax"
+description = "GLM-5.3 MLX q4g64 pack host side (port of zig/src/families/glm_ax)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tensorfold-safetensors = { path = "../safetensors" }
