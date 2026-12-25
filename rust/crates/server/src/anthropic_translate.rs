@@ -155,15 +155,26 @@ fn translate_messages(
                 }));
             } else if kind == "tool_result" && user {
                 let mut texts: Vec<String> = Vec::new();
+                let mut result_parts: Vec<Value> = Vec::new();
+                let mut has_reference = false;
                 for part in parts(block.get("content").or(Some(&json!(""))))? {
                     if part.get("type").and_then(Value::as_str) == Some("text") {
                         let t = string(part.get("text"), "tool_result.text", true)?;
+                        result_parts.push(crate::messages::text_part(&t));
                         texts.push(t);
                     } else if part.get("type").and_then(Value::as_str) == Some("image") {
                         return Err(
                             "this server accepts text only; image, audio and video inputs are unsupported"
                                 .into(),
                         );
+                    } else if part.get("type").and_then(Value::as_str) == Some("tool_reference") {
+                        let name = string(
+                            part.get("tool_name"),
+                            "tool_reference.tool_name",
+                            false,
+                        )?;
+                        result_parts.push(json!({"type": "tool_reference", "name": name}));
+                        has_reference = true;
                     } else {
                         return Err(format!(
                             "unsupported tool_result content type {}",
@@ -177,11 +188,12 @@ fn translate_messages(
                         || e.as_str().is_some_and(|s| !s.is_empty() && s != "false")
                 }) {
                     text = format!("Tool error: {}", text);
+                    result_parts.insert(0, crate::messages::text_part("Tool error: "));
                 }
                 out.push(json!({
                     "role": "tool",
                     "tool_call_id": string(block.get("tool_use_id"), "tool_use_id", false)?,
-                    "content": text,
+                    "content": if has_reference { Value::Array(result_parts) } else { Value::String(text) },
                 }));
                 continue;
             } else if kind.is_empty() {
@@ -298,6 +310,7 @@ pub fn translate(body: &Value, count: bool) -> Result<Value, String> {
         return Err("tools must be an array".into());
     };
     let mut translated: Vec<Value> = Vec::new();
+    let mut deferred: usize = 0;
     for tool in tool_list {
         let kind = tool
             .get("type")
@@ -320,7 +333,20 @@ pub fn translate(body: &Value, count: bool) -> Result<Value, String> {
                 Value::String(string(Some(description), "tool.description", true)?),
             );
         }
+        if let Some(d) = tool.get("defer_loading") {
+            if !d.is_boolean() {
+                return Err("tool.defer_loading must be a boolean".into());
+            }
+            if d.as_bool() == Some(true) {
+                // false is the default: the tool translates as without the field
+                function.insert("defer_loading".into(), d.clone());
+                deferred += 1;
+            }
+        }
         translated.push(json!({"type": "function", "function": function}));
+    }
+    if deferred > 0 && deferred == translated.len() {
+        return Err("At least one tool must have defer_loading=false. All tools cannot be deferred.".into());
     }
     if !translated.is_empty() {
         chat.insert("tools".into(), Value::Array(translated));
@@ -481,5 +507,53 @@ mod tests {
         assert_eq!(messages[2]["tool_call_id"], "t1");
         assert_eq!(messages[2]["content"], "42 rows");
         assert_eq!(messages[1]["tool_calls"][0]["function"]["name"], "f");
+    }
+
+    /// Upstream: `deferred_tools_test.zig:36  test "deferred tools: Messages translation carries defer_loading and tool_reference, and refuses what Anthropic does"`.
+    #[test]
+    fn deferred_tools_messages_translation_carries_defer_loading_and_tool_reference_and_refuses_what_anthropic_does() {
+        let body = json!({
+            "model": "m", "max_tokens": 16,
+            "tools": [
+                {"name": "on", "input_schema": {"type": "object"}},
+                {"name": "off", "description": "E", "input_schema": {"type": "object"}, "defer_loading": true}
+            ],
+            "messages": [
+                {"role": "user", "content": "H"},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "on", "input": {}}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": [{"type": "text", "text": "found"}, {"type": "tool_reference", "tool_name": "off"}]}]}
+            ]
+        });
+        let chat = translate(&body, false).unwrap();
+        assert_eq!(
+            chat["tools"],
+            json!([
+                {"type": "function", "function": {"name": "on", "parameters": {"type": "object"}}},
+                {"type": "function", "function": {"name": "off", "parameters": {"type": "object"}, "description": "E", "defer_loading": true}}
+            ])
+        );
+        assert_eq!(
+            chat["messages"][2],
+            json!({"role": "tool", "tool_call_id": "c1", "content": [{"type": "text", "text": "found"}, {"type": "tool_reference", "name": "off"}]})
+        );
+        let head = r#"{"model":"m","max_tokens":16,"messages":[{"role":"user","content":"H"}],"tools":["#;
+        let off: Value = serde_json::from_str(&format!("{head}{{\"name\":\"t\",\"input_schema\":{{}},\"defer_loading\":false}}]}}")).unwrap();
+        let bare: Value = serde_json::from_str(&format!("{head}{{\"name\":\"t\",\"input_schema\":{{}}}}]}}")).unwrap();
+        assert_eq!(translate(&off, false).unwrap(), translate(&bare, false).unwrap());
+        for (tool, want) in [
+            (r#"{"name":"t","input_schema":{},"defer_loading":"yes"}]}"#, "tool.defer_loading must be a boolean"),
+            (r#"{"name":"t","input_schema":{},"defer_loading":true}]}"#, "At least one tool must have defer_loading=false. All tools cannot be deferred."),
+            (r#"{"type":"tool_search_tool_regex_20251119","name":"tool_search_tool_regex"}]}"#, "only client-defined function tools are supported"),
+        ] {
+            let v: Value = serde_json::from_str(&format!("{head}{tool}")).unwrap();
+            assert_eq!(translate(&v, false).unwrap_err(), want);
+        }
+        let nameless: Value = serde_json::from_str(
+            r#"{"model":"m","max_tokens":16,"tools":[{"name":"on","input_schema":{}}],"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":[{"type":"tool_reference"}]}]}]}"#,
+        ).unwrap();
+        assert_eq!(
+            translate(&nameless, false).unwrap_err(),
+            "tool_reference.tool_name must be a nonempty string"
+        );
     }
 }

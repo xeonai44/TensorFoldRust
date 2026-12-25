@@ -65,6 +65,7 @@ pub mod image_pieces;
 pub mod images;
 pub mod images_generations;
 pub mod media_fetch;
+pub mod media_fetch_net;
 pub mod images_route;
 pub mod video_jobs_types;
 pub mod video_jobs;
@@ -154,6 +155,13 @@ pub mod live;
 pub mod process_memory;
 pub mod request_log;
 pub mod request_trace;
+pub mod prefill;
+pub mod completion_fim;
+pub mod completion_echo;
+#[cfg(unix)]
+pub mod gpu_turn;
+#[cfg(unix)]
+pub mod listener;
 pub mod load_metrics;
 pub mod cache_why;
 pub mod guard_mw;
@@ -284,6 +292,13 @@ pub struct Config {
     pub seed_salt: i64,
     /// Where chat and completion bodies are appended; None: nowhere.
     pub request_log: Option<std::path::PathBuf>,
+    /// TENSORFOLD_REQUEST_LOG_REPLIES: append one typed reply record instead
+    /// of the plain request body line.
+    pub request_log_replies: bool,
+    /// TENSORFOLD_REQUEST_JOURNAL: the shared request journal, when serve
+    /// opened it; None keeps every request as without one.
+    #[cfg(unix)]
+    pub journal: Option<crate::request_trace::SharedJournal>,
     /// None keeps every reply identical to a server that has no compaction.
     pub compact_at: Option<CompactAt>,
     /// Tokens of the recent tail kept whole. None uses min(20000, a quarter of the
@@ -382,6 +397,9 @@ impl Config {
             use_drafts: true,
             seed_salt: 0,
             request_log: None,
+            request_log_replies: false,
+            #[cfg(unix)]
+            journal: None,
             compact_at: None,
             compact_keep: None,
             compact_memory: None,

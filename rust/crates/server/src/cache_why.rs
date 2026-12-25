@@ -88,6 +88,16 @@ pub fn value(w: &PromptCacheWhy, starts: &[u32], is_chat: bool) -> Value {
     Value::Object(o)
 }
 
+/// Puts the `tensorfold.prompt_cache` field on a reply's runtime object when
+/// the engine reported a reason (TF_CACHE_WHY on).
+///
+/// Upstream: `chat_generation.zig:471`.
+pub fn apply(runtime: &mut Value, why: Option<&PromptCacheWhy>, starts: &[u32], is_chat: bool) {
+    if let Some(w) = why {
+        runtime["prompt_cache"] = value(w, starts, is_chat);
+    }
+}
+
 /// The rendered message holding token `n`, using exact starts rather than
 /// token spellings.
 ///
@@ -268,5 +278,26 @@ mod tests {
         assert!(out.contains("tensorfold:prompt_cache_lookups_total{reason=\"evicted\"} 1\n"));
         assert!(out.contains("tensorfold:prompt_cache_lost_tokens_total{reason=\"evicted\"} 40\n"));
         assert_eq!(counts.lookups.iter().sum::<u64>(), 1);
+    }
+
+    /// Port-added: the runtime annotation only inserts the field when a why
+    /// was reported, and keeps chat-only message numbering.
+    #[test]
+    fn cache_why_runtime_annotation_inserts_only_when_reported() {
+        let mut runtime = json!({"enable_thinking": false});
+        apply(&mut runtime, None, &[], true);
+        assert!(runtime.get("prompt_cache").is_none());
+        let w = PromptCacheWhy {
+            reason: PromptCacheReason::Evicted,
+            shared: 5,
+            resumed: 0,
+        };
+        apply(&mut runtime, Some(&w), &[0, 4], true);
+        assert_eq!(runtime["prompt_cache"]["reason"], "evicted");
+        assert_eq!(runtime["prompt_cache"]["lost"], 5);
+        assert_eq!(runtime["prompt_cache"]["message"], 1);
+        let mut raw = json!({});
+        apply(&mut raw, Some(&w), &[0, 4], false);
+        assert!(raw["prompt_cache"].get("message").is_none());
     }
 }

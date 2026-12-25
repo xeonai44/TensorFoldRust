@@ -18,3 +18,5 @@ pub mod research;
 pub mod search;
 pub mod tools;
 pub mod web;
+#[cfg(test)]
+mod fuzz;
