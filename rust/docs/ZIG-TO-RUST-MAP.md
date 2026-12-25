@@ -10057,4 +10057,4 @@ Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5608 / 0, strict a
 
 CUDA `{int4,qmmf,exl3,exl3_candidate,exl3_midm,exl3_block_dense,exl3_block_exl3,exl3_block_lin2,exl3_block_x3gm,p2p_nccl_log,p2p_nvml,p2p_cuda,p2p_probe,p2p_report,carveout_lend}` and HIP `{policy,launches,convolution,attention_aotriton,graph_cache,blas,blas_fixed}` host modules; +99 tests (cuda 148, hip 30); live driver/FFI/socket/device walks and remaining CUDA graph_cache/copy_source/exl3_upload/tp_watch documented gaps (ADR-202).
 
-Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5707 / 0, strict all-target clippy clean, check clean, doc clean.
+Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5708 / 0, strict all-target clippy clean, check clean, doc clean.
