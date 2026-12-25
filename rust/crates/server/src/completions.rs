@@ -11,7 +11,7 @@
 
 use crate::state::AppState;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{KeepAlive, Sse};
 use axum::response::sse::Event as SseEvent;
 use axum::response::IntoResponse;
@@ -22,8 +22,21 @@ use std::sync::Arc;
 /// POST /v1/completions (openai.zig:218's run with `is_chat = false`).
 pub async fn completions(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
+    // The gate every engine-using POST passes (upstream request_gate.zig); the
+    // counts and admission reservation stay held until the reply ends.
+    let gate = crate::request_gate::enter(
+        &state,
+        state.auth.key_digest(&headers),
+        crate::load_ledger::RouteGroup::Completions,
+        crate::request_gate::RouteKind::TEXT,
+    );
+    if let Some(refusal) = gate.refusal.clone() {
+        return crate::request_gate::refuse_response(refusal, false);
+    }
+    let gate_held = gate.held;
     if state.engine.is_none() || state.text.is_none() {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -47,6 +60,16 @@ pub async fn completions(
                 .into_response()
         }
     };
+    // A restricted key without read scope cannot bind the execution witness
+    // (upstream openai.zig:59 witnessDenial).
+    let scopes = state
+        .auth
+        .match_identity_headers(&headers)
+        .map(|(_, _, scopes)| scopes)
+        .unwrap_or(crate::auth_scope::FULL);
+    if let Some(why) = crate::auth_scope::witness_denial(scopes, &body) {
+        return crate::request_gate::deny_response(why);
+    }
     // `parallel_tool_calls` must be a boolean (openai.zig:164-166)
     if let Some(p) = body.get("parallel_tool_calls") {
         if p.as_bool().is_none() {
@@ -81,6 +104,9 @@ pub async fn completions(
         }
     };
     let id = crate::ids::make("cmpl-", 32);
+    let owner = state.auth.key_digest(&headers);
+    let cancellation = crate::cancel_ids::Registration::new(&[id.as_str()], owner);
+    let cancel_entry = cancellation.entry();
     let created = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -91,7 +117,12 @@ pub async fn completions(
         // completion shape, the usage a chunk of its own when asked, the
         // context refusal inside the stream
         let start = match tokio::task::block_in_place(|| {
-            crate::chat::submit_prepared_streaming(&state, prepared, Value::Null)
+            crate::chat::submit_prepared_streaming_cancel(
+                &state,
+                prepared,
+                Value::Null,
+                Some(cancel_entry.clone()),
+            )
         }) {
             Ok(start) => start,
             Err(refused) if refused.kind == crate::errors::Kind::ContextLength => {
@@ -115,6 +146,8 @@ pub async fn completions(
         let tools = Vec::new();
         let policy = crate::tool_stream::Policy::new(false);
         std::thread::spawn(move || {
+            let _cancellation = cancellation;
+            let _gate = gate_held;
             let _ = crate::chat::bridge(
                 start,
                 chunk_tx,
@@ -151,7 +184,9 @@ pub async fn completions(
     }
     // The whole reply (openai.zig:355's whole): the completion body from
     // the chat reply, its extras the same
-    let reply = tokio::task::block_in_place(|| crate::chat::generate_prepared(&state, prepared));
+    let reply = tokio::task::block_in_place(|| {
+        crate::chat::generate_prepared_cancel(&state, prepared, Some(cancel_entry))
+    });
     if let Some(refused) = &reply.failed {
         let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
         return (

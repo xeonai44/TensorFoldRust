@@ -397,7 +397,7 @@ pub fn subject_of(
     state: &crate::state::AppState,
     q: &str,
 ) -> Result<Option<String>, crate::errors::Refused> {
-    let prompt = crate::slide_prompts::SUBJECT_PROMPT.replace("{q}", q);
+    let prompt = crate::slide_prompts::SUBJECT_PROMPT.replace("{s}", q);
     let said = crate::slide_ask::ask_base(state, None, &prompt, 16)?;
     let subject = said
         .content

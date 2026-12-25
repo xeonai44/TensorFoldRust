@@ -1,0 +1,14 @@
+[package]
+name = "tensorfold-lighton-ocr"
+description = "LightOnOCR-3-1B: the host side (port of zig/src/families/lighton_ocr)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+serde_json.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true

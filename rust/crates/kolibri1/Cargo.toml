@@ -1,0 +1,12 @@
+[package]
+name = "tensorfold-kolibri1"
+description = "Kolibri-1 / 1.1 host side: config admission, sparse indexer policy, tree plans, context pricing, counters, row costs, indexed splits, taps, snapshot planning and host pack math (port of zig/src/families/kolibri1)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+tensorfold-cuda = { path = "../cuda" }
+serde_json.workspace = true

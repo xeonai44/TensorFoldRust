@@ -5,7 +5,7 @@
 //! `std.Io.Mutex` and raw `i96` clock become a `std::sync::Mutex` and `i128`
 //! nanoseconds; leases borrow their controller instead of carrying a pointer.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Upstream: `request_admission.zig:4  pub const max_limit`.
 pub const MAX_LIMIT: u32 = 128;
@@ -187,6 +187,110 @@ impl Lease<'_> {
     }
 }
 
+/// An admission place owned through an `Arc<Controller>`, movable across
+/// threads and into a holder that outlives a route such as a background
+/// Responses job (upstream `request_gate.Held`'s lease handoff). It
+/// releases on drop once; explicit `release` is idempotent.
+pub struct Held {
+    controller: Arc<Controller>,
+    slot: Option<usize>,
+    released: bool,
+    extra: u32,
+}
+
+impl Held {
+    /// Acquire an admission place on `controller` at the current clock.
+    pub fn acquire(
+        controller: &Arc<Controller>,
+        limits: Limits,
+        principal: Principal,
+    ) -> std::result::Result<Held, Refusal> {
+        Held::acquire_at(controller, limits, principal, crate::clock::now_ns())
+    }
+
+    /// Acquire at an explicit time (the boundary tests' seam).
+    pub fn acquire_at(
+        controller: &Arc<Controller>,
+        limits: Limits,
+        principal: Principal,
+        now_ns: i128,
+    ) -> std::result::Result<Held, Refusal> {
+        let slot = controller.acquire_slot(limits, principal, now_ns)?;
+        Ok(Held {
+            controller: Arc::clone(controller),
+            slot,
+            released: false,
+            extra: 0,
+        })
+    }
+
+    /// Release every place this lease holds; safe to call more than once.
+    pub fn release(&mut self) {
+        if self.released {
+            return;
+        }
+        let mut inner = self.controller.lock();
+        let held = 1 + self.extra;
+        debug_assert!(inner.inflight >= held);
+        inner.inflight -= held;
+        if let Some(i) = self.slot {
+            let slot = &mut inner.slots[i];
+            debug_assert!(slot.count >= held);
+            slot.count -= held;
+            if slot.count == 0 && slot.rate == 0 {
+                *slot = Slot::default();
+            }
+        }
+        self.released = true;
+        self.extra = 0;
+    }
+
+    /// `extra` more in-flight places, all or none, under acquire's caps.
+    pub fn widen(&mut self, limits: Limits, extra: u32) -> Option<Refusal> {
+        let mut inner = self.controller.lock();
+        if limits.max_inflight > 0 && inner.inflight + extra > limits.max_inflight {
+            inner.rejected_global = inner.rejected_global.saturating_add(1);
+            return Some(Refusal {
+                reason: Reason::GlobalLimit,
+                retry_after_s: 1,
+            });
+        }
+        if let Some(i) = self.slot {
+            if limits.max_inflight_per_key > 0
+                && inner.slots[i].count + extra > limits.max_inflight_per_key
+            {
+                inner.rejected_key = inner.rejected_key.saturating_add(1);
+                return Some(Refusal {
+                    reason: Reason::KeyLimit,
+                    retry_after_s: 1,
+                });
+            }
+        }
+        inner.inflight += extra;
+        inner.peak = inner.peak.max(inner.inflight);
+        if let Some(i) = self.slot {
+            inner.slots[i].count += extra;
+        }
+        self.extra += extra;
+        None
+    }
+
+    /// The number of in-flight places this lease holds now (0 once released).
+    pub fn held(&self) -> u32 {
+        if self.released {
+            0
+        } else {
+            1 + self.extra
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 /// An acquire's result.
 ///
 /// Upstream: `request_admission.zig:104  pub const Result`.
@@ -244,10 +348,29 @@ impl Controller {
     ///
     /// Upstream: `request_admission.zig:122  pub fn acquireAt`.
     pub fn acquire_at(&self, limits: Limits, principal: Principal, now_ns: i128) -> Result<'_> {
+        match self.acquire_slot(limits, principal, now_ns) {
+            Ok(slot) => Result::Accepted(Lease {
+                owner: self,
+                slot,
+                released: false,
+                extra: 0,
+            }),
+            Err(refusal) => Result::Rejected(refusal),
+        }
+    }
+
+    /// The shared acquire body, returning the slot index to attach to a
+    /// borrowed or owned lease.
+    fn acquire_slot(
+        &self,
+        limits: Limits,
+        principal: Principal,
+        now_ns: i128,
+    ) -> std::result::Result<Option<usize>, Refusal> {
         let mut c = self.lock();
         if limits.max_inflight > 0 && c.inflight >= limits.max_inflight {
             c.rejected_global = c.rejected_global.saturating_add(1);
-            return Result::Rejected(Refusal {
+            return Err(Refusal {
                 reason: Reason::GlobalLimit,
                 retry_after_s: 1,
             });
@@ -275,7 +398,7 @@ impl Controller {
                     && c.slots[i].count >= limits.max_inflight_per_key
                 {
                     c.rejected_key = c.rejected_key.saturating_add(1);
-                    return Result::Rejected(Refusal {
+                    return Err(Refusal {
                         reason: Reason::KeyLimit,
                         retry_after_s: 1,
                     });
@@ -284,7 +407,7 @@ impl Controller {
                 index = empty;
                 let Some(i) = index else {
                     c.rejected_capacity = c.rejected_capacity.saturating_add(1);
-                    return Result::Rejected(Refusal {
+                    return Err(Refusal {
                         reason: Reason::PrincipalCapacity,
                         retry_after_s: 1,
                     });
@@ -313,7 +436,7 @@ impl Controller {
                     let wait_s = wait_ns.div_ceil(TOKEN_NS);
                     let retry_after_s = u32::try_from(wait_s.max(1)).unwrap_or(u32::MAX);
                     c.rejected_rate = c.rejected_rate.saturating_add(1);
-                    return Result::Rejected(Refusal {
+                    return Err(Refusal {
                         reason: Reason::RateLimit,
                         retry_after_s,
                     });
@@ -325,12 +448,7 @@ impl Controller {
         c.inflight += 1;
         c.peak = c.peak.max(c.inflight);
         c.admitted = c.admitted.saturating_add(1);
-        Result::Accepted(Lease {
-            owner: self,
-            slot: index,
-            released: false,
-            extra: 0,
-        })
+        Ok(index)
     }
 
     /// Upstream: `request_admission.zig:183  pub fn snapshot`.
@@ -779,6 +897,42 @@ mod tests {
         assert_eq!(snap.peak, 3);
         assert_eq!(snap.rejected_key, 1);
         assert_eq!(snap.rejected_global, 1);
+    }
+
+    /// Port-added: an owned Held lease moves across threads, widens and
+    /// releases once; dropping it gives every place back.
+    #[test]
+    fn a_held_lease_moves_across_threads_widens_and_releases_once() {
+        let c = Arc::new(Controller::default());
+        let limits = Limits {
+            max_inflight: 3,
+            max_inflight_per_key: 2,
+            ..Limits::default()
+        };
+        let mut held = Held::acquire(&c, limits, principal(1)).expect("held");
+        assert_eq!(held.held(), 1);
+        assert!(held.widen(limits, 1).is_none());
+        assert_eq!(held.held(), 2);
+        assert_eq!(
+            held.widen(limits, 1).expect("refused").reason,
+            Reason::KeyLimit
+        );
+        assert_eq!(c.snapshot().inflight, 2);
+        let moved = std::thread::spawn(move || {
+            let mut h = held;
+            h.release();
+            h.release();
+            h.held()
+        })
+        .join()
+        .unwrap();
+        assert_eq!(moved, 0);
+        assert_eq!(c.snapshot().inflight, 0);
+        assert_eq!(c.snapshot().principals, 0);
+        let dropped = Held::acquire_at(&c, limits, principal(2), 0).expect("held");
+        assert_eq!(c.snapshot().inflight, 1);
+        drop(dropped);
+        assert_eq!(c.snapshot().inflight, 0);
     }
 
     /// Upstream has no walk of the refusal words; this pins the exact

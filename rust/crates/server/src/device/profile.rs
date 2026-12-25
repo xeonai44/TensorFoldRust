@@ -96,21 +96,29 @@ fn doc_value(doc: &Doc) -> serde_json::Value {
     m.insert("binary_version".into(), json!(doc.binary_version));
     m.insert("fingerprint".into(), json!(doc.fingerprint));
     m.insert("scan".into(), json!(doc.scan.tag()));
-    let mut machine = Map::new();
-    machine.insert("os".into(), json!(doc.machine.os.tag()));
-    machine.insert("os_version".into(), json!(doc.machine.os_version));
-    machine.insert("arch".into(), json!(doc.machine.arch));
-    machine.insert("cpu".into(), json!(doc.machine.cpu));
-    machine.insert("cores".into(), json!(doc.machine.cores));
-    machine.insert("performance_cores".into(), json!(doc.machine.performance_cores));
-    machine.insert("efficiency_cores".into(), json!(doc.machine.efficiency_cores));
-    machine.insert("ram".into(), json!(doc.machine.ram));
-    machine.insert("gpu_wired_limit".into(), json!(doc.machine.gpu_wired_limit));
-    machine.insert("wsl".into(), json!(doc.machine.wsl));
-    machine.insert(
+    m.insert("machine".into(), machine_value(&doc.machine));
+    m.insert("support".into(), support_value(&doc.support));
+    Value::Object(m)
+}
+
+/// A machine record as the profile and `tensorfold device --json` write it.
+pub(crate) fn machine_value(machine: &Machine) -> serde_json::Value {
+    use serde_json::{json, Map, Value};
+    let mut machine_map = Map::new();
+    machine_map.insert("os".into(), json!(machine.os.tag()));
+    machine_map.insert("os_version".into(), json!(machine.os_version));
+    machine_map.insert("arch".into(), json!(machine.arch));
+    machine_map.insert("cpu".into(), json!(machine.cpu));
+    machine_map.insert("cores".into(), json!(machine.cores));
+    machine_map.insert("performance_cores".into(), json!(machine.performance_cores));
+    machine_map.insert("efficiency_cores".into(), json!(machine.efficiency_cores));
+    machine_map.insert("ram".into(), json!(machine.ram));
+    machine_map.insert("gpu_wired_limit".into(), json!(machine.gpu_wired_limit));
+    machine_map.insert("wsl".into(), json!(machine.wsl));
+    machine_map.insert(
         "gpus".into(),
         Value::Array(
-            doc.machine
+            machine
                 .gpus
                 .iter()
                 .map(|g| {
@@ -128,8 +136,12 @@ fn doc_value(doc: &Doc) -> serde_json::Value {
                 .collect(),
         ),
     );
-    m.insert("machine".into(), Value::Object(machine));
-    let s = &doc.support;
+    Value::Object(machine_map)
+}
+
+/// A support record as the profile and `tensorfold device --json` write it.
+pub(crate) fn support_value(s: &Support) -> serde_json::Value {
+    use serde_json::{json, Map, Value};
     let mut support = Map::new();
     support.insert("backend".into(), s.backend.map_or(Value::Null, |b| json!(b)));
     support.insert("gpu".into(), s.gpu.map_or(Value::Null, |g| json!(g)));
@@ -155,8 +167,7 @@ fn doc_value(doc: &Doc) -> serde_json::Value {
     support.insert("budget".into(), json!(s.budget));
     support.insert("budget_known".into(), json!(s.budget_known));
     support.insert("budget_rule".into(), json!(s.budget_rule));
-    m.insert("support".into(), Value::Object(support));
-    Value::Object(m)
+    Value::Object(support)
 }
 
 fn source_tag(source: Source) -> &'static str {

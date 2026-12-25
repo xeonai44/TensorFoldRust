@@ -26,6 +26,7 @@ tensorfold-qwen27 = { path = "../qwen27" }
 tensorfold-flashnext = { path = "../flashnext" }
 tensorfold-nemotron = { path = "../nemotron" }
 tensorfold-cuda = { path = "../cuda" }
+tensorfold-hip = { path = "../hip" }
 clap.workspace = true
 tokio.workspace = true
 serde.workspace = true

@@ -1053,4 +1053,159 @@ mod route_http_tests {
         assert_eq!(status, 200, "{json}");
         assert_eq!(json["pages"][0]["markdown"], "Hello");
     }
+
+    /// A page-Markdown reader (geometry none, as GLM-OCR): the whole reply,
+    /// trimmed, as one page block.
+    struct PageOcr {
+        prompt: String,
+        whole_page: bool,
+    }
+    impl Ocr for PageOcr {
+        fn prompt(&self) -> &str {
+            &self.prompt
+        }
+        fn geometry(&self) -> Geometry {
+            if self.whole_page {
+                Geometry::None
+            } else {
+                Geometry::Block
+            }
+        }
+        fn parse(&self, text: &[u8], original: Size, frame: Size) -> Result<Vec<OcrBlock>, ParseError> {
+            if self.whole_page {
+                let page = String::from_utf8_lossy(text);
+                let page = page.trim_matches(|c: char| c.is_ascii_whitespace());
+                if page.is_empty() {
+                    return Ok(Vec::new());
+                }
+                return Ok(vec![OcrBlock {
+                    content: page.as_bytes().to_vec(),
+                    quad: None,
+                    kind: tensorfold_engine::ocr::Kind::Page,
+                }]);
+            }
+            crate::ocr::test_support::parse(text, original, frame)
+                .map_err(|e| -> ParseError { e.into() })
+        }
+    }
+
+    struct PageEngine {
+        replies: Mutex<std::collections::VecDeque<String>>,
+        reader: PageOcr,
+    }
+    impl Engine for PageEngine {
+        fn info(&self) -> Info {
+            Info {
+                context_window: 4096,
+                ocr: Some(std::sync::Arc::new(PageOcr {
+                    prompt: self.reader.prompt.clone(),
+                    whole_page: self.reader.whole_page,
+                }) as std::sync::Arc<dyn Ocr>),
+                vision: Some(std::sync::Arc::new(FakeVision {
+                    frame: Some(Size { width: 100, height: 50 }),
+                }) as std::sync::Arc<dyn Vision>),
+                ..Info::default()
+            }
+        }
+        fn submit(
+            &self,
+            id: Id,
+            _request: Box<EngineRequest<'static>>,
+            mut sink: Box<dyn EventSink + Send>,
+        ) -> Result<(), SubmitError> {
+            let reply = self
+                .replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| "OK".into());
+            let tokens: Vec<u32> = reply.bytes().map(u32::from).collect();
+            sink.event(id, Event::Prefilled(0));
+            if !tokens.is_empty() {
+                sink.event(id, Event::Tokens(&tokens));
+            }
+            sink.event(
+                id,
+                Event::Finished(Finished {
+                    reason: Reason::Stop,
+                    stats: Stats::default(),
+                    message: String::new(),
+                    failure_code: None,
+                }),
+            );
+            Ok(())
+        }
+        fn cancel(&self, _id: Id) {}
+        fn status(&self, _tokens: &mut [u32]) -> Status {
+            Status::default()
+        }
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+
+    /// Upstream: `ocr/page_markdown_test.zig:31  test "ocr mistral: a page-Markdown reader's page markdown is the chat route's reply for the same image and prompt"`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ocr_page_markdown_reader_markdown_is_the_chat_routes_reply_for_the_same_image_and_prompt() {
+        let reply = "# Invoice 0042\n\n- Apples: 3\n- Pears: 5\n\n| Item | Qty |\n| --- | --- |\n| Apples | 3 |\n\nArea $\\pi r^2$, `code`\n";
+        let engine = Arc::new(PageEngine {
+            replies: Mutex::new(std::collections::VecDeque::from([
+                reply.to_string(),
+                reply.to_string(),
+            ])),
+            reader: PageOcr {
+                prompt: "Text Recognition:".into(),
+                whole_page: true,
+            },
+        });
+        let tokenizer = byte_tokenizer(true);
+        let template = tensorfold_core::ChatTemplate::open(&fixture_dir("page_markdown")).unwrap();
+        let text = Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let mut config = crate::Config::new("m".into());
+        config.enable_thinking = false;
+        config.use_drafts = false;
+        let state = Arc::new(crate::state::AppState::new(config).with_engine(engine, text));
+        let png = crate::ocr::test_support::png(40, 20);
+        let url = crate::pdf::make_data_url("image/png", &png);
+        let ocr_body = serde_json::json!({
+            "model": "m",
+            "document": {"type": "image_url", "image_url": url},
+        });
+        let (status, ocr) = send(
+            state.clone(),
+            "/v1/ocr",
+            Some("application/json"),
+            serde_json::to_vec(&ocr_body).unwrap(),
+        )
+        .await;
+        assert_eq!(status, 200, "{ocr}");
+        let chat_body = serde_json::json!({
+            "model": "m",
+            "temperature": 0,
+            "chat_template_kwargs": {"enable_thinking": false},
+            "messages": [{"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": url}},
+                {"type": "text", "text": "Text Recognition:"},
+            ]}],
+        });
+        let (status, chat) = send(
+            state,
+            "/v1/chat/completions",
+            Some("application/json"),
+            serde_json::to_vec(&chat_body).unwrap(),
+        )
+        .await;
+        assert_eq!(status, 200, "{chat}");
+        let content = chat["choices"][0]["message"]["content"].as_str().unwrap();
+        assert_eq!(content, reply);
+        let page = &ocr["pages"][0];
+        // the page markdown is the reply byte for byte, only trimmed; a reader
+        // without boxes gives no blocks
+        assert_eq!(
+            page["markdown"].as_str().unwrap(),
+            reply.trim_matches(|c: char| c.is_ascii_whitespace())
+        );
+        assert_eq!(page["blocks"].as_array().unwrap().len(), 0);
+        assert_eq!(page["tables"].as_array().unwrap().len(), 0);
+    }
 }

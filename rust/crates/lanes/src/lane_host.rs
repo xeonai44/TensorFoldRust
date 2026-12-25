@@ -241,6 +241,10 @@ pub struct LaneHost {
     /// lane_host.zig:46's `lesson_open` — an atomic so the host stays
     /// Sync for the Arc`<dyn Engine>`)
     lesson_open: std::sync::atomic::AtomicBool,
+    /// The learner's last step: a put-back has not reached the device, so
+    /// replies are refused and audits answer Busy (upstream
+    /// lane_host.zig:49's `stale`).
+    pub(crate) stale: std::sync::atomic::AtomicBool,
     /// The exact page tier below the prompt radix store (upstream
     /// lane_host.zig:60's `page_disk: ?*Tier` — the port's engine-thread seam).
     page_disk: Option<crate::lane_host_fetch::PageDiskSlot>,
@@ -354,6 +358,7 @@ impl LaneHost {
             recall: Mutex::new(None),
             open_sink: Mutex::new(None),
             lesson_open: std::sync::atomic::AtomicBool::new(false),
+            stale: std::sync::atomic::AtomicBool::new(false),
             page_disk: None,
             unread_limits: crate::lane_host_backlog::Limits::default(),
             pressure: Mutex::new(None),
@@ -1110,6 +1115,15 @@ impl Engine for LaneHost {
         self.info.clone()
     }
 
+    /// Upstream: `engine_api.zig:331  vtable.imprint` — the rows ask queued on
+    /// the engine thread; false when the host is closing or has no store.
+    fn imprint(&self, ask: Box<dyn std::any::Any + Send + Sync>) -> bool {
+        match ask.downcast::<crate::rows_ask::Queued>() {
+            Ok(queued) => self.imprint_ask(*queued),
+            Err(_) => false,
+        }
+    }
+
     /// Upstream: `keepaliveFn` (lane_host.zig:161) — the family's queue
     /// as a keepalive target, when it set one.
     fn keepalive(&self) -> Option<std::sync::Arc<dyn Fn() + Send + Sync>> {
@@ -1139,6 +1153,10 @@ impl Engine for LaneHost {
             if request.audit.is_some() && !learner.read_only_audit() {
                 return Err(LearnError::Unsupported);
             }
+        }
+        // an audit cannot answer while a put-back has not reached the device
+        if request.audit.is_some() && self.stale.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(LearnError::Busy);
         }
         // upstream `lane_host_learn.zig:15`: restore work before queueing
         if self.restore_work().is_err() {
@@ -1223,6 +1241,9 @@ impl Engine for LaneHost {
         let mut shared = self.lock();
         if shared.closing {
             return Err(SubmitError::Closed);
+        }
+        if self.stale.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(SubmitError::Stale);
         }
         if crate::lane_host_pressure::refuses(self) {
             return Err(SubmitError::MemoryPressure);
@@ -1505,6 +1526,19 @@ fn learn_step(h: &Arc<LaneHost>) {
             lessons.remove(0)
         };
         let sink = entry.sink;
+        // an audit queued just before a step put a job stale cannot run
+        // (upstream lane_host_learn.zig:43 blocked -> AuditUnresolved)
+        if entry.lesson.audit.is_some()
+            && h.stale.load(std::sync::atomic::Ordering::Acquire)
+        {
+            unsafe {
+                (*sink.0).event(LearnEvent::Done {
+                    message: "AuditUnresolved",
+                    before_begin: true,
+                });
+            }
+            return;
+        }
         let began = h
             .learner
             .lock()
@@ -1528,6 +1562,10 @@ fn learn_step(h: &Arc<LaneHost>) {
             .store(true, std::sync::atomic::Ordering::Release);
     }
     let s: LearnerStep = h.learner.lock().unwrap().as_mut().unwrap().step();
+    // learn requests still come in while stale, so the learner can try
+    // the put-back again; replies wait for it (upstream lane_host_learn.zig:64)
+    h.stale
+        .store(s.stale, std::sync::atomic::Ordering::Release);
     if s.changed {
         if let Some(cache) = &h.cache {
             let mut store = cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -3060,6 +3098,206 @@ mod engine_tests {
         assert_eq!(f.lanes_count(), 0);
     }
 
+    /// Port-added: an audit queued through the lane host reaches the
+    /// learner as an owned audit whose shared peaks and completion flag
+    /// update the waiting caller, and a stale host refuses audits until a
+    /// step clears it (upstream `lane_host_learn.zig` lines 13-14, 43).
+    #[test]
+    fn audit_forwarding_writes_the_callers_peaks_and_stale_refuses_audits() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use tensorfold_engine::pocket_audit::{OwnedAudit, Peak, Peaks, Probe, Request as AuditRequest};
+
+        #[derive(Clone, Default)]
+        struct AuditState {
+            begun: Arc<AtomicUsize>,
+            audit: Arc<Mutex<Option<OwnedAudit>>>,
+            stale: Arc<AtomicBool>,
+        }
+        struct AuditLearner {
+            state: AuditState,
+            done: bool,
+        }
+        impl Learner for AuditLearner {
+            fn read_only_audit(&self) -> bool {
+                true
+            }
+            fn begin(&mut self, lesson: &OwnedLesson) -> Result<(), String> {
+                self.state.begun.fetch_add(1, Ordering::AcqRel);
+                let Some(audit) = &lesson.audit else {
+                    return Err("no audit".into());
+                };
+                audit.validate().map_err(|e| e.to_string())?;
+                *self.state.audit.lock().unwrap() = Some(audit.clone());
+                self.done = false;
+                Ok(())
+            }
+            fn step(&mut self) -> LearnerStep {
+                let guard = self.state.audit.lock().unwrap();
+                let Some(audit) = guard.as_ref() else {
+                    return LearnerStep {
+                        done: true,
+                        ..LearnerStep::default()
+                    };
+                };
+                if audit.probe_only {
+                    if let Some(done) = &audit.completed {
+                        done.store(true, Ordering::Release);
+                    }
+                    self.done = true;
+                    return LearnerStep {
+                        done: true,
+                        stale: self.state.stale.load(Ordering::Acquire),
+                        ..LearnerStep::default()
+                    };
+                }
+                let probes = audit.probes.len();
+                let neurons = audit.neurons.len();
+                for p in 0..probes {
+                    for n in 0..neurons {
+                        audit.set_peak(
+                            p,
+                            n,
+                            Peak {
+                                activation: 1.0,
+                                row: (p * neurons + n) as u32,
+                            },
+                        );
+                    }
+                }
+                if let Some(done) = &audit.completed {
+                    done.store(true, Ordering::Release);
+                }
+                self.done = true;
+                LearnerStep {
+                    done: true,
+                    stale: self.state.stale.load(Ordering::Acquire),
+                    ..LearnerStep::default()
+                }
+            }
+            fn abort(&mut self) {
+                self.done = true;
+            }
+        }
+
+        let model = Model {
+            exact_width: 8,
+            gpu_tokens: true,
+            hidden_rows: true,
+            ..Model::default()
+        };
+        let neuron = tensorfold_engine::learn::Neuron {
+            layer: 1,
+            neuron: 2,
+            key: tensorfold_engine::learn::NeuronKey::Reply,
+        };
+        let ids = [3u32, 4, 5];
+        let probes = [Probe { ids: &ids }];
+        let peaks = Peaks::zeros(1);
+        let completed = Arc::new(AtomicBool::new(false));
+        let audit = AuditRequest {
+            completed: Some(&completed),
+            neurons: &[neuron],
+            probes: &probes,
+            peaks: &peaks,
+            ..AuditRequest::default()
+        };
+        let request = LearnRequest {
+            audit: Some(&audit),
+            ..LearnRequest::default()
+        };
+
+        let state = AuditState::default();
+        let (core, _fake) = core_with(model, 8, 7, |_| {});
+        let host = LaneHost::new(
+            core,
+            Info {
+                lanes: 1,
+                ..Info::default()
+            },
+        )
+        .with_learner(Box::new(AuditLearner {
+            state: state.clone(),
+            done: false,
+        }))
+        .start();
+        let box_ = LearnBox::new();
+        let mut sink = box_.clone();
+        host.learn(&request, &mut sink).expect("the audit queue");
+        box_.wait();
+        {
+            let g = box_.inner.lock().unwrap();
+            assert_eq!(g.tags, ["done"]);
+            assert_eq!(g.messages, [""]);
+        }
+        assert_eq!(state.begun.load(Ordering::Acquire), 1);
+        let seen = state.audit.lock().unwrap().clone().expect("audit seen");
+        assert_eq!(seen.neurons, vec![neuron]);
+        assert_eq!(seen.probes, vec![vec![3, 4, 5]]);
+        assert!(completed.load(Ordering::Acquire));
+        assert_eq!(peaks.snapshot()[0].row, 0);
+        assert_eq!(peaks.snapshot()[0].activation, 1.0);
+
+        // once a step reports stale, a new audit is refused Busy and a
+        // non-audit request is refused Stale on submit.
+        state.stale.store(true, Ordering::Release);
+        let again = LearnBox::new();
+        let mut again_sink = again.clone();
+        host.learn(&request, &mut again_sink)
+            .expect("the queue");
+        again.wait();
+        // the first step of this lesson has not run yet: wait for the
+        // engine thread to report stale through the done event, then a
+        // fresh audit is refused Busy.
+        for _ in 0..2000 {
+            if host.stale.load(Ordering::Acquire) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(host.stale.load(Ordering::Acquire));
+        let refused = LearnBox::new();
+        let mut refused_sink = refused.clone();
+        assert_eq!(
+            host.learn(&request, &mut refused_sink),
+            Err(tensorfold_engine::learn::LearnError::Busy)
+        );
+        let reply = ReplyBox::new();
+        assert_eq!(
+            host.submit(99, leaky_request(&[1, 2, 3], 2, None), Box::new(reply.clone())),
+            Err(tensorfold_engine::engine::SubmitError::Stale)
+        );
+        host.stop();
+
+        // a lesson already queued when the host turns stale answers done
+        // with AuditUnresolved without beginning the learner
+        state.stale.store(true, Ordering::Release);
+        let (core, _fake) = core_with(model, 8, 7, |_| {});
+        let host = Arc::new(
+            LaneHost::new(
+                core,
+                Info {
+                    lanes: 1,
+                    ..Info::default()
+                },
+            )
+            .with_learner(Box::new(AuditLearner {
+                state: state.clone(),
+                done: false,
+            })),
+        );
+        let queued = LearnBox::new();
+        let mut queued_sink = queued.clone();
+        host.learn(&request, &mut queued_sink)
+            .expect("the queue before stale");
+        host.stale.store(true, Ordering::Release);
+        let before = state.begun.load(Ordering::Acquire);
+        learn_step(&host);
+        let g = queued.inner.lock().unwrap();
+        assert_eq!(g.tags, ["done"]);
+        assert_eq!(g.messages, ["AuditUnresolved"]);
+        assert_eq!(state.begun.load(Ordering::Acquire), before);
+    }
+
     /// A learner that takes `total` steps over a lesson, then reports it
     /// learned in that many (upstream lane_host_test.zig:207's
     /// FakeLearner — the port's LearnerStep.report carries the events
@@ -3123,6 +3361,7 @@ mod engine_tests {
     #[derive(Default)]
     struct LearnInner {
         tags: Vec<&'static str>,
+        messages: Vec<String>,
         steps: u32,
         done: bool,
     }
@@ -3135,8 +3374,9 @@ mod engine_tests {
                     g.tags.push("learned");
                     g.steps = steps;
                 }
-                LearnEvent::Done { .. } => {
+                LearnEvent::Done { message, .. } => {
                     g.tags.push("done");
+                    g.messages.push(message.to_string());
                     g.done = true;
                 }
                 LearnEvent::Progress(_) => {}

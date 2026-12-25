@@ -215,6 +215,7 @@ pub mod owned;
 #[cfg(target_os = "macos")]
 pub mod paced_read;
 pub mod page_disk_manifest;
+pub mod persistence_policy;
 pub mod parked_pages;
 pub mod slide_adapter;
 pub mod picture;

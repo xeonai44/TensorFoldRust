@@ -1,0 +1,14 @@
+[package]
+name = "tensorfold-gigachat4"
+description = "GigaChat 4: config, layer plan, norm sites, weight map and memory floors (port of zig/src/families/gigachat4)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tensorfold-safetensors = { path = "../safetensors" }
+
+[dev-dependencies]
+sha2.workspace = true

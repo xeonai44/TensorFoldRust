@@ -18,6 +18,7 @@ pub mod eos_phase;
 pub mod ocr_draw;
 pub mod ocr;
 pub mod pdf;
+pub mod pdf_worker;
 pub mod ocr_reader;
 pub mod qwen4_release_assets;
 pub mod public_address;
@@ -37,6 +38,7 @@ pub mod seen;
 pub mod stop;
 pub mod cortheon;
 pub mod device;
+pub mod device_cli;
 pub mod speech_tempo;
 pub mod drama_admission;
 pub mod drama_allow;
@@ -65,6 +67,7 @@ pub mod image_pieces;
 pub mod images;
 pub mod images_generations;
 pub mod media_fetch;
+pub mod media_fetch_net;
 pub mod images_route;
 pub mod video_jobs_types;
 pub mod video_jobs;
@@ -147,12 +150,32 @@ pub mod errors;
 pub mod fields;
 pub mod glp_startup;
 pub mod grammar;
+pub mod grammar_budget;
 pub mod handover;
 pub mod hf_text_parse;
 pub mod launch_cli;
 pub mod live;
 pub mod process_memory;
 pub mod request_log;
+pub mod request_trace;
+pub mod prefill;
+pub mod completion_fim;
+pub mod completion_echo;
+#[cfg(unix)]
+pub mod gpu_turn;
+#[cfg(unix)]
+pub mod listener;
+pub mod load_metrics;
+pub mod cache_why;
+pub mod cache_flush;
+pub mod guard_mw;
+pub mod stats_snapshot;
+pub mod spill_default;
+pub mod thinking_reserve;
+pub mod engine_refusal;
+pub mod deferred_tools;
+pub mod token_stream;
+pub mod ws_frame;
 pub mod request_journal;
 pub mod memory_routes;
 pub mod ids;
@@ -198,7 +221,10 @@ pub mod multipart;
 pub mod reply_text;
 pub mod recipient_reply;
 pub mod request_admission;
+pub mod request_gate;
 pub mod request_guard;
+pub mod idle_unload;
+pub mod idle_unload_policy;
 pub mod cors;
 pub mod profile_line;
 pub mod routes;
@@ -273,6 +299,13 @@ pub struct Config {
     pub seed_salt: i64,
     /// Where chat and completion bodies are appended; None: nowhere.
     pub request_log: Option<std::path::PathBuf>,
+    /// TENSORFOLD_REQUEST_LOG_REPLIES: append one typed reply record instead
+    /// of the plain request body line.
+    pub request_log_replies: bool,
+    /// TENSORFOLD_REQUEST_JOURNAL: the shared request journal, when serve
+    /// opened it; None keeps every request as without one.
+    #[cfg(unix)]
+    pub journal: Option<crate::request_trace::SharedJournal>,
     /// None keeps every reply identical to a server that has no compaction.
     pub compact_at: Option<CompactAt>,
     /// Tokens of the recent tail kept whole. None uses min(20000, a quarter of the
@@ -338,6 +371,22 @@ pub struct Config {
     /// --confidential: keeps no request content on disk and refuses stored
     /// or external-media features.
     pub confidential: bool,
+    /// --thinking-reserve: extra reply tokens the engine may spend thinking
+    /// while the answer keeps max_tokens (upstream config.thinking_reserve).
+    pub thinking_reserve: i64,
+    /// TF_CACHE_WHY: report each reply's prompt-cache reason in runtime.
+    pub cache_why: bool,
+    /// --allowed-host entries (request_guard host admission).
+    pub allowed_hosts: Vec<String>,
+    /// --allowed-origin entries (browser origin admission).
+    pub allowed_origins: Vec<String>,
+    /// --cors-origin entries (exact CORS echoes and preflights).
+    pub cors_origins: Vec<String>,
+    /// Whether the server binds loopback only (request_guard's host rule).
+    pub bind_loopback: bool,
+    /// Opt-in request admission (in-flight caps and per-key rates; upstream
+    /// `config.admission`). All zero: admission off.
+    pub admission: request_admission::Limits,
 }
 
 impl Config {
@@ -358,6 +407,9 @@ impl Config {
             use_drafts: true,
             seed_salt: 0,
             request_log: None,
+            request_log_replies: false,
+            #[cfg(unix)]
+            journal: None,
             compact_at: None,
             compact_keep: None,
             compact_memory: None,
@@ -386,6 +438,13 @@ impl Config {
             voice: VoiceConfig::default(),
             cfg: None,
             confidential: false,
+            thinking_reserve: 0,
+            cache_why: false,
+            allowed_hosts: Vec::new(),
+            allowed_origins: Vec::new(),
+            cors_origins: Vec::new(),
+            bind_loopback: true,
+            admission: request_admission::Limits::default(),
         }
     }
 }
@@ -404,11 +463,14 @@ pub async fn serve(
     #[cfg(target_os = "macos")]
     state.ensure_inflight();
     let app = routes::router(state.clone());
-    let result = axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await;
+    let result = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await;
     // background jobs stop and end before the server state goes (upstream
     // server.zig:219 srv.background_jobs.shutdown)
     state.background_jobs.shutdown();
@@ -438,12 +500,18 @@ pub mod chat_cli;
 pub mod start_cli;
 pub mod chat_cli_child;
 pub mod slide_pin_cli;
+pub mod slide_cli;
 pub mod cli_gpu_flags;
 pub mod connection_cli;
 pub mod admission_cli;
 pub mod cli_recall;
 pub mod cli_late;
 pub mod cli_args;
+pub mod voice_cli;
+pub mod listen_fd;
+pub mod cli;
+pub mod cli_capabilities;
+pub mod cli_config;
 #[cfg(test)]
 pub mod benchmark_fake;
 pub mod benchmark_suite;

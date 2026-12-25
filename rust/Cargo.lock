@@ -1885,6 +1885,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-cosmos3"
+version = "0.1.0-phase0"
+dependencies = [
+ "tensorfold-safetensors",
+]
+
+[[package]]
 name = "tensorfold-cuda"
 version = "0.1.0-phase0"
 dependencies = [
@@ -1912,6 +1919,21 @@ dependencies = [
 [[package]]
 name = "tensorfold-dory"
 version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-dots-mocr"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+]
 
 [[package]]
 name = "tensorfold-drama3"
@@ -1927,6 +1949,14 @@ dependencies = [
  "criterion",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "tensorfold-ergo"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-cluster",
 ]
 
 [[package]]
@@ -1956,8 +1986,17 @@ dependencies = [
  "serde_json",
  "sha2",
  "tensorfold-core",
+ "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-flint"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
 ]
 
 [[package]]
@@ -1966,6 +2005,15 @@ version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
  "tensorfold-core",
+]
+
+[[package]]
+name = "tensorfold-gigachat4"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-safetensors",
 ]
 
 [[package]]
@@ -1983,6 +2031,41 @@ dependencies = [
  "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-nemotron",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-glm-ax"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-glm-dsa"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+]
+
+[[package]]
+name = "tensorfold-glm-ocr"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-gpt-oss"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
  "tensorfold-safetensors",
 ]
 
@@ -2040,6 +2123,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-kolibri1"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+ "tensorfold-cuda",
+]
+
+[[package]]
 name = "tensorfold-lanes"
 version = "0.1.0-phase0"
 dependencies = [
@@ -2054,11 +2146,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-lfm2"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+ "tokenizers",
+]
+
+[[package]]
+name = "tensorfold-lfm2-moe"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "tensorfold-lfm3"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-lighton-ocr"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+]
+
+[[package]]
 name = "tensorfold-ling"
 version = "0.1.0-phase0"
 dependencies = [
  "sha2",
 ]
+
+[[package]]
+name = "tensorfold-liquid"
+version = "0.1.0-phase0"
 
 [[package]]
 name = "tensorfold-living"
@@ -2094,6 +2227,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-molmo3"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-safetensors",
+]
+
+[[package]]
 name = "tensorfold-moss-image"
 version = "0.1.0-phase0"
 dependencies = [
@@ -2101,6 +2242,15 @@ dependencies = [
  "serde_json",
  "sha2",
  "tensorfold-core",
+]
+
+[[package]]
+name = "tensorfold-muse-spark"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+ "tensorfold-cuda",
 ]
 
 [[package]]
@@ -2117,6 +2267,7 @@ dependencies = [
  "tensorfold-engine",
  "tensorfold-flashnext",
  "tensorfold-glm",
+ "tensorfold-hip",
  "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-nemotron",
@@ -2152,10 +2303,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-nemotron-parse"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+]
+
+[[package]]
 name = "tensorfold-qwen-image"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "tensorfold-core",
+]
+
+[[package]]
+name = "tensorfold-qwen-shared"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
  "tensorfold-core",
 ]
 
@@ -2170,6 +2340,15 @@ dependencies = [
  "tensorfold-engine",
  "tensorfold-lanes",
  "tensorfold-metal",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-qwen3"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
  "tensorfold-safetensors",
 ]
 
@@ -2208,6 +2387,18 @@ dependencies = [
 [[package]]
 name = "tensorfold-radio"
 version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-ricursive"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "tensorfold-safetensors"
@@ -2249,6 +2440,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-spark25"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+]
+
+[[package]]
+name = "tensorfold-step5"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-safetensors",
+]
+
+[[package]]
 name = "tensorfold-uocr"
 version = "0.1.0-phase0"
 
@@ -2262,6 +2469,7 @@ version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
  "tensorfold-core",
+ "tensorfold-lanes",
 ]
 
 [[package]]

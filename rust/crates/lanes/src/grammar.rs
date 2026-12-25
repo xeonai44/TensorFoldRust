@@ -1070,6 +1070,14 @@ impl Compiled {
         Ok(self.budget_readiness()? == Status::Ready)
     }
 
+    /// Whether the loaded library exposes either budget readiness hook (the
+    /// current `budget_status` or the older `budget_ready`).
+    ///
+    /// Upstream: `grammar_budget.zig:5  if (g.f.budget_ready == null and g.f.budget_status == null)`.
+    pub fn has_budget_hook(&self) -> bool {
+        self.f.budget_status.is_some() || self.f.budget_ready.is_some()
+    }
+
     /// The same, retaining extended resource, deadline and slot causes when
     /// the runtime supports them.
     ///

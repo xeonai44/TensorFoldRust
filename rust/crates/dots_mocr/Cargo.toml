@@ -1,0 +1,15 @@
+[package]
+name = "tensorfold-dots-mocr"
+description = "dots.mocr host side: config admission, image processor, weight inventory and HIP allocation plan (port of zig/src/families/dots_mocr)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+tensorfold-safetensors = { path = "../safetensors" }
+serde_json.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true

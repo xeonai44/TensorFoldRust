@@ -131,7 +131,7 @@ pub fn learn(
     facts: &[String],
     supplied: &[String],
     recall: &[Item],
-    _reserved: Reserved,
+    reserved: Reserved,
     correcting: bool,
 ) -> bool {
     state.slide.mark(id, crate::slide_graph::State::Learning);
@@ -155,7 +155,16 @@ pub fn learn(
             give_way(state, fact, id)
         };
         let told = [fact.to_string()];
-        let mut plan = match slide_lesson::lesson(state, teacher, &told, &mut kept) {
+        let mut plan = match slide_lesson::with_recall(
+            state,
+            teacher,
+            &told,
+            &mut kept,
+            document,
+            facts,
+            supplied,
+            reserved.clone(),
+        ) {
             Ok(Some(p)) => p,
             Ok(None) => {
                 missed(state, out, id, "too few clean answers to learn from");
@@ -176,8 +185,6 @@ pub fn learn(
             }
         }
         plan.full.reuse_deleted = retired;
-        let _ = facts;
-        let _ = supplied;
         crate::log::line(&format!(
             "slide: fact {id}'s lesson written in {:.1} s",
             (crate::slide_graph::now_ms() - written) as f64 / 1000.0

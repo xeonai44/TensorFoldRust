@@ -135,7 +135,26 @@ enum Command {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    // `serve --config FILE`: the config file's flags come before the command
+    // line's, and clap reads the expanded arguments (cli_config.zig:34).
+    let mut raw: Vec<String> = std::env::args().collect();
+    if raw.get(1).map(String::as_str) == Some("serve") {
+        let serve_args = &raw[2..];
+        if serve_args.iter().any(|a| a == "--config" || a.starts_with("--config=")) {
+            match serve::expand_config_args(serve_args) {
+                Ok(expanded) => {
+                    let mut out = vec![raw.remove(0), "serve".to_string()];
+                    out.extend(expanded);
+                    raw = out;
+                }
+                Err(message) => {
+                    let _ = writeln!(std::io::stderr(), "tensorfold-native: {message}");
+                    std::process::exit(2);
+                }
+            }
+        }
+    }
+    let cli = Cli::parse_from(raw);
     let code = match cli.command {
         Command::Capabilities { json } => capabilities::run(json),
         Command::Models { json } => models::run_with(

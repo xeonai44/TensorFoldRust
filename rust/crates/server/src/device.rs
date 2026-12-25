@@ -8,3 +8,4 @@ pub mod support;
 pub mod profile;
 pub mod scan;
 pub mod report;
+pub mod read;

@@ -12,7 +12,7 @@
 
 use crate::state::AppState;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{KeepAlive, Sse};
 use axum::response::IntoResponse;
 use serde_json::{json, Value};
@@ -287,6 +287,17 @@ pub fn submit_streaming(
     state: &AppState,
     raw: &Value,
 ) -> Result<StreamStart, crate::errors::Refused> {
+    submit_streaming_cancel(state, raw, None)
+}
+
+/// `submit_streaming` with the request's cancel registry entry: the
+/// engine's request is cancelled when the entry is asked (upstream
+/// `openai.runNamed`'s `input.cancel` check).
+pub fn submit_streaming_cancel(
+    state: &AppState,
+    raw: &Value,
+    cancel: Option<Arc<crate::cancel_ids::Entry>>,
+) -> Result<StreamStart, crate::errors::Refused> {
     // The same prepared request the non-streaming path runs — through
     // compaction when the server compacts (openai.zig:465's compact.prepare):
     // the stream only differs in its mailbox
@@ -297,7 +308,7 @@ pub fn submit_streaming(
         },
         None => (prepare(state, raw)?, Value::Null),
     };
-    submit_prepared_streaming(state, prepared, compaction)
+    submit_prepared_streaming_cancel(state, prepared, compaction, cancel)
 }
 
 /// The streaming submit over an already-prepared request (the completions
@@ -307,6 +318,16 @@ pub fn submit_prepared_streaming(
     state: &AppState,
     prepared: Prepared,
     compaction: Value,
+) -> Result<StreamStart, crate::errors::Refused> {
+    submit_prepared_streaming_cancel(state, prepared, compaction, None)
+}
+
+/// `submit_prepared_streaming` with a cancel registry entry.
+pub fn submit_prepared_streaming_cancel(
+    state: &AppState,
+    prepared: Prepared,
+    compaction: Value,
+    cancel: Option<Arc<crate::cancel_ids::Entry>>,
 ) -> Result<StreamStart, crate::errors::Refused> {
     let Prepared {
         request,
@@ -351,10 +372,12 @@ pub fn submit_prepared_streaming(
         )),
         sender,
     };
-    state
+    let engine = state
         .engine
-        .as_ref()
-        .ok_or_else(|| crate::errors::Refused::other("the scheduler is closed"))?
+        .clone()
+        .ok_or_else(|| crate::errors::Refused::other("the scheduler is closed"))?;
+    let done_shared = Arc::clone(&mailbox.shared);
+    engine
         .submit(id, request, Box::new(mailbox))
         .map_err(|e| match e {
             // The engine's own failures (chat.zig:238-242)
@@ -371,6 +394,24 @@ pub fn submit_prepared_streaming(
                 crate::errors::Refused::request("the request does not match the loaded model")
             }
         })?;
+    if let Some(entry) = cancel {
+        let engine = Arc::clone(&engine);
+        std::thread::Builder::new()
+            .name("tf-stream-cancel".into())
+            .spawn(move || loop {
+                if done_shared.0.lock().unwrap().finished {
+                    break;
+                }
+                if entry.is_asked() {
+                    if !done_shared.0.lock().unwrap().finished {
+                        engine.cancel(id);
+                    }
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            })
+            .ok();
+    }
     Ok(StreamStart {
         id,
         receiver,
@@ -1127,6 +1168,8 @@ pub struct Prepared {
     /// Each image part's tower input size, in part order (upstream
     /// chat.zig:250 `frames`), read by the OCR page loop.
     pub frames: Vec<Option<tensorfold_engine::vision::Size>>,
+    /// Whether this is a chat request (the cache-why `message` field is chat only).
+    pub is_chat: bool,
 }
 
 /// The failed Reply every refusal path answers with.
@@ -1228,6 +1271,18 @@ pub(crate) fn render_prompt(
     generation: bool,
     tools: &[Value],
 ) -> Result<Vec<u32>, crate::errors::Refused> {
+    // The template that cannot read defer_loading lists only the tools it shows
+    // (deferred_tools.zig:27 shown; model_text.zig:231).
+    let deferred_native = crate::deferred_tools::native(text.template.source());
+    let shown: Vec<Value> = if deferred_native || tools.is_empty() {
+        Vec::new()
+    } else {
+        match crate::deferred_tools::shown(Some(&Value::Array(tools.to_vec()))) {
+            Some(Value::Array(list)) => list,
+            _ => Vec::new(),
+        }
+    };
+    let template_tools: &[Value] = if deferred_native { tools } else { &shown };
     let mut ids = tensorfold_core::render_ids(
         &text.template,
         &text.tokenizer,
@@ -1236,7 +1291,7 @@ pub(crate) fn render_prompt(
             add_generation_prompt: generation,
             enable_thinking: thinking,
             reasoning_effort: if thinking { effort } else { None },
-            tools: if tools.is_empty() { None } else { Some(tools) },
+            tools: if template_tools.is_empty() { None } else { Some(template_tools) },
         },
     )
     .map_err(|e| crate::errors::Refused::server(format!("the template: {e}")))?;
@@ -1476,14 +1531,23 @@ pub(crate) fn prepare_messages(
     // The request body appended when a log is named (openai.zig:123) —
     // images redacted, background work skipped
     if let Some(path) = &state.config.request_log {
-        crate::request_log::append(path, body);
+        crate::request_log::append(path, body, crate::request_log::FILE_LIMIT);
     }
     // A malformed grammar, or one beside a required call, refused before
     // anything else (openai.zig:145's grammar.refusal)
     if let Err(m) = crate::grammar::refusal(body) {
         return Err(crate::errors::Refused::request(m));
     }
-    let messages: &[Value] = normalized;
+    // Deferred tool references resolve against every offered tool, as text
+    // where the template cannot read them (openai.zig:143).
+    let template_reads = crate::deferred_tools::native(text.template.source());
+    let resolved = crate::deferred_tools::resolve(
+        &Value::Array(normalized.to_vec()),
+        raw.get("tools"),
+        template_reads,
+    )?;
+    let normalized_owned: Vec<Value> = resolved.as_array().cloned().unwrap_or_default();
+    let messages: &[Value] = &normalized_owned;
     let (named_max, max_tokens) = max_tokens_of(state, body);
     // The tools the template offers (tool_specs.zig:58's active): none for
     // "none", only the named one for a named function
@@ -1624,6 +1688,7 @@ pub(crate) fn prepare_messages(
         images,
         cache_key,
         frames,
+        true,
     )
 }
 
@@ -1741,23 +1806,34 @@ pub(crate) fn prepare_completion(
         Err(m) => return Err(crate::errors::Refused::request(m)),
     };
     if let Some(path) = &state.config.request_log {
-        crate::request_log::append(path, &body);
+        crate::request_log::append(path, &body, crate::request_log::FILE_LIMIT);
     }
     if let Err(m) = crate::grammar::refusal(&body) {
         return Err(crate::errors::Refused::request(m));
     }
     // The input (openai.zig:126-131): messages when a non-empty list, else
     // the legacy prompt
+    let template_reads = crate::deferred_tools::native(text.template.source());
     let messages: Vec<Value> = match body.get("messages").and_then(Value::as_array) {
-        Some(list) if !list.is_empty() => crate::messages::tool_arguments(
-            crate::messages::normalize_with(
-                Some(&Value::Array(list.clone())),
-                "system",
-                text.needs_user_after_tool,
-                state.media(),
-            )
-            .map_err(crate::errors::Refused::request)?,
-        ),
+        Some(list) if !list.is_empty() => {
+            let normalized = crate::messages::tool_arguments(
+                crate::messages::normalize_with(
+                    Some(&Value::Array(list.clone())),
+                    "system",
+                    text.needs_user_after_tool,
+                    state.media(),
+                )
+                .map_err(crate::errors::Refused::request)?,
+            );
+            crate::deferred_tools::resolve(
+                &Value::Array(normalized),
+                body.get("tools"),
+                template_reads,
+            )?
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+        }
         _ => Vec::new(),
     };
     let prompt = if messages.is_empty() {
@@ -1909,6 +1985,7 @@ pub(crate) fn prepare_completion(
         completion_images.2,
         completion_images.3,
         completion_images.4,
+        false,
     )
 }
 
@@ -1939,6 +2016,7 @@ fn finish_prepare(
     images: Vec<tensorfold_engine::Image<'static>>,
     cache_key: Vec<u32>,
     frames: Vec<Option<tensorfold_engine::vision::Size>>,
+    is_chat: bool,
 ) -> Result<Prepared, crate::errors::Refused> {
     let untaught = body.get("untaught").and_then(Value::as_bool).unwrap_or(false);
     let decide = body
@@ -2035,7 +2113,16 @@ fn finish_prepare(
     // (chat.zig:181)
     let drafts = state.config.use_drafts
         && body.get("draft").and_then(Value::as_bool) != Some(false);
-    let request: Box<Request<'static>> = Box::new(Request {
+    let tools_json: &'static str = if active_tools.is_empty() {
+        ""
+    } else {
+        Box::leak(
+            serde_json::to_string(&active_tools)
+                .unwrap_or_default()
+                .into_boxed_str(),
+        )
+    };
+    let mut request: Box<Request<'static>> = Box::new(Request {
         prompt: Box::leak(ids.into_boxed_slice()),
         return_progress: false,
         untaught,
@@ -2060,7 +2147,7 @@ fn finish_prepare(
         think_budget,
         think_close,
         think_end: think_end_token,
-        tools_json: "",
+        tools_json,
         call,
         structure,
         loop_guard,
@@ -2079,6 +2166,25 @@ fn finish_prepare(
         images: Box::leak(images.into_boxed_slice()),
         ..Request::default()
     });
+    // The answer quota is separate only on engines that enforce it.
+    if thinking && state.engine_info.as_ref().is_some_and(|i| i.answer_limit) {
+        let room = if window > 0 {
+            window - prompt_len as i64
+        } else {
+            i64::from(u32::MAX)
+        };
+        crate::thinking_reserve::apply(
+            &mut request,
+            state.config.thinking_reserve,
+            room,
+            text.think_close_end,
+        );
+    }
+    if let Some(engine) = state.engine.as_deref() {
+        if let Some(message) = crate::engine_refusal::of(engine, &request) {
+            return Err(crate::errors::Refused::request(message));
+        }
+    }
     Ok(Prepared {
         request,
         prompt_len,
@@ -2094,6 +2200,7 @@ fn finish_prepare(
         return_token_ids,
         learn_exchange,
         frames,
+        is_chat,
     })
 }
 
@@ -2125,6 +2232,7 @@ pub(crate) fn generate_prepared_cancel(
     let logprobs_count = prepared.logprobs_count;
     let return_token_ids = prepared.return_token_ids;
     let learn_exchange = prepared.learn_exchange.clone();
+    let is_chat = prepared.is_chat;
     let fail = failed_reply;
     let Some(text) = state.text.as_ref() else {
         return fail(crate::errors::Refused::request(state.engineless_problem.clone()));
@@ -2202,6 +2310,9 @@ pub(crate) fn generate_prepared_cancel(
         None,
         None,
     );
+    if let Some(w) = &stats.prompt_cache {
+        state.metrics.note_cache(w);
+    }
     // The runtime and speculative objects (chat.zig:513-547)
     let (mut runtime, speculative) = runtime_objects(
         thinking,
@@ -2220,6 +2331,9 @@ pub(crate) fn generate_prepared_cancel(
         first,
         finished,
     );
+    if state.config.cache_why {
+        crate::cache_why::apply(&mut runtime, stats.prompt_cache.as_ref(), &[], is_chat);
+    }
     if return_token_ids {
         runtime["token_ids"] = json!(tokens);
     }
@@ -2307,10 +2421,24 @@ pub(crate) fn generate_prepared_cancel(
 /// usage's final chunk, as OpenAI's stream_options.usage shapes it).
 pub async fn chat_completions(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
     #[cfg(target_os = "macos")]
     state.ensure_inflight();
+    // The gate every engine-using POST passes (upstream request_gate.zig): its
+    // counts, drain and opt-in admission reservation stay held until the reply
+    // ends (moved into the stream's worker when streamed).
+    let gate = crate::request_gate::enter(
+        &state,
+        state.auth.key_digest(&headers),
+        crate::load_ledger::RouteGroup::ChatCompletions,
+        crate::request_gate::RouteKind::TEXT,
+    );
+    if let Some(refusal) = gate.refusal.clone() {
+        return crate::request_gate::refuse_response(refusal, false);
+    }
+    let gate_held = gate.held;
     if state.engine.is_none() || state.text.is_none() {
         // The none-backend's refusal, the same words every inference route uses.
         return (
@@ -2336,6 +2464,16 @@ pub async fn chat_completions(
                 .into_response();
         }
     };
+    // A restricted key without read scope cannot bind the execution witness
+    // (upstream openai.zig:59 witnessDenial; auth_scope_reply.zig deny).
+    let scopes = state
+        .auth
+        .match_identity_headers(&headers)
+        .map(|(_, _, scopes)| scopes)
+        .unwrap_or(crate::auth_scope::FULL);
+    if let Some(why) = crate::auth_scope::witness_denial(scopes, &body) {
+        return crate::request_gate::deny_response(why);
+    }
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     // parallel_tool_calls must be a boolean (openai.zig:164-166): false keeps
     // one call and filters the streamed prose.
@@ -2369,6 +2507,11 @@ pub async fn chat_completions(
     // The reply's id: the prefix then 32 random hex digits (openai.zig:220's
     // ids.make)
     let id = crate::ids::make("chatcmpl-", 32);
+    // The reply's public id is in the cancel registry while it runs
+    // (upstream openai.zig:230 runNamed's registry.add + defer remove).
+    let owner = state.auth.key_digest(&headers);
+    let cancellation = crate::cancel_ids::Registration::new(&[id.as_str()], owner);
+    let cancel_entry = cancellation.entry();
     let created = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -2437,8 +2580,9 @@ pub async fn chat_completions(
         // The real stream (upstream chat.zig's streaming): the role chunk, one
         // content chunk a round through the incremental decode, the last chunk
         // with the finish reason and the usage, then [DONE].
-        let start = match tokio::task::block_in_place(|| submit_streaming(&state, &body))
-        {
+        let start = match tokio::task::block_in_place(|| {
+            submit_streaming_cancel(&state, &body, Some(cancel_entry.clone()))
+        }) {
             Ok(parts) => parts,
             // A context refusal reaches the client inside the stream the way
             // upstream's does (openai.zig:348 streamedContext): the stream
@@ -2484,6 +2628,8 @@ pub async fn chat_completions(
         let tools = tools.clone();
         let policy = policy.clone();
         std::thread::spawn(move || {
+            let _cancellation = cancellation;
+            let _gate = gate_held;
             let separate_usage = body
                 .get("stream_options")
                 .and_then(Value::as_object)
@@ -2551,7 +2697,9 @@ pub async fn chat_completions(
         cortheon_tools = Some(input.tools.clone());
         (reply, calls)
     } else {
-        let mut reply = match tokio::task::block_in_place(|| generate_with(&state, &body)) {
+        let mut reply = match tokio::task::block_in_place(|| {
+            generate_with_cancel(&state, &body, Some(cancel_entry))
+        }) {
             Ok(reply) => reply,
             Err(refused) => {
                 let code =
@@ -2826,6 +2974,7 @@ impl Bridge {
         completion_tokens: usize,
         cached: u32,
         stats: &tensorfold_engine::Stats,
+        cache_why: bool,
     ) -> Result<(), SendError> {
         let finished = std::time::Instant::now();
         // The eos the model wrote ends the reply: the strip before the
@@ -2984,6 +3133,9 @@ impl Bridge {
         // The compaction object of the stamp (compact.zig:83's stamp, the
         // streamed shape)
         let mut runtime = runtime;
+        if cache_why {
+            crate::cache_why::apply(&mut runtime, stats.prompt_cache.as_ref(), &[], self.is_chat);
+        }
         if let Some(c) = &self.compaction {
             // the stamp's window and the prompt's use of it ride the
             // compaction object's own fields (compact.zig:106/118-119)
@@ -3078,6 +3230,7 @@ pub(crate) fn bridge(
         engine,
         received,
         compaction,
+        &state,
     );
     if result.is_err() {
         // The consumer is gone (upstream: the sink's emit failing,
@@ -3122,6 +3275,7 @@ fn bridge_inner(
     engine: String,
     received: std::time::Instant,
     compaction: Option<Value>,
+    state: &crate::state::AppState,
 ) -> Result<(), SendError> {
     let has_tools = !tools.is_empty();
     let mut b = Bridge {
@@ -3173,7 +3327,17 @@ fn bridge_inner(
                 stats,
                 ..
             } => {
-                b.finish(reason, prompt_len, completion_tokens, cached, &stats)?;
+                if let Some(w) = &stats.prompt_cache {
+                    state.metrics.note_cache(w);
+                }
+                b.finish(
+                    reason,
+                    prompt_len,
+                    completion_tokens,
+                    cached,
+                    &stats,
+                    state.config.cache_why,
+                )?;
                 return Ok(());
             }
         }

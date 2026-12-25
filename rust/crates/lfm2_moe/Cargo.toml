@@ -1,0 +1,10 @@
+[package]
+name = "tensorfold-lfm2-moe"
+description = "LFM2.5-24B-A2B MoE host side: config admission, cache snapshot bytes, state layout and stepped prompt planning (port of zig/src/families/lfm2_moe)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true

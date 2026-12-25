@@ -1,0 +1,11 @@
+[package]
+name = "tensorfold-step5"
+description = "Step-5 host side: config admission, snapshot piece planning, image patcher geometry and vision tensor validation (port of zig/src/families/step5)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-safetensors = { path = "../safetensors" }
+serde_json.workspace = true

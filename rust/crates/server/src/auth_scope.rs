@@ -373,6 +373,52 @@ pub fn response_denial(scopes: Scopes, confidential: bool, body: &Value) -> Opti
     None
 }
 
+/// Why this key may not store or continue a Responses conversation
+/// (upstream `auth_scope_reply.zig:19 text`): the message, param and code
+/// in OpenAI's error shape.
+pub fn denial_body(reason: Denial) -> Value {
+    let (message, param, code) = match reason {
+        Denial::Route => (
+            "This API key does not permit this operation",
+            None,
+            "insufficient_scope",
+        ),
+        Denial::ResponseHistory => (
+            "This API key cannot read stored responses: send the whole conversation without previous_response_id",
+            Some("previous_response_id"),
+            "insufficient_scope",
+        ),
+        Denial::ResponseStorage => (
+            "This API key cannot store responses: send \"store\": false",
+            Some("store"),
+            "insufficient_scope",
+        ),
+        Denial::ExecutionWitness => (
+            "This API key cannot read the execution witness: send the request without execution_witness",
+            Some("execution_witness"),
+            "insufficient_scope",
+        ),
+        Denial::ConfidentialHistory => (
+            "This server is --confidential and keeps no responses: send the whole conversation without previous_response_id",
+            Some("previous_response_id"),
+            "confidential",
+        ),
+        Denial::ConfidentialStorage => (
+            "This server is --confidential and keeps no responses: send \"store\": false",
+            Some("store"),
+            "confidential",
+        ),
+    };
+    serde_json::json!({
+        "error": {
+            "message": message,
+            "type": "permission_error",
+            "param": param,
+            "code": code,
+        }
+    })
+}
+
 /// The witness is read-scoped, so a reply binds it only for a key that may
 /// read it: admin, or one with read.
 ///

@@ -10,7 +10,7 @@ use crate::cancel_ids;
 use crate::json;
 use crate::state::AppState;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{json as serde_json_json, Map, Value};
 use std::sync::{Arc, Condvar, Mutex, Weak};
@@ -197,6 +197,7 @@ pub enum Started {
 
 /// The background responses not yet ended; an ended one is an ordinary
 /// stored response (upstream `responses_background.zig:22 Manager`).
+#[derive(Clone)]
 pub struct Manager {
     shared: Arc<Shared>,
 }
@@ -305,10 +306,11 @@ impl Manager {
         cancel_ids::registry().add(&[&run.id], &run.cancel);
         let weak = Arc::downgrade(state);
         let thread_run = Arc::clone(&run);
+        let manager = self.clone();
         let spawned = std::thread::Builder::new()
             .name("tf-response-bg".into())
             .stack_size(8 << 20)
-            .spawn(move || job_thread(weak, thread_run));
+            .spawn(move || job_thread(weak, manager, thread_run));
         if spawned.is_err() {
             cancel_ids::registry().remove(&[&run.id], &run.cancel);
             let mut m = self.lock();
@@ -430,6 +432,19 @@ impl Manager {
         self.shared.ended.notify_all();
     }
 
+    /// Drops a job whose thread could not upgrade the server state (the
+    /// server is going down): its counts leave and shutdown wakes.
+    fn abandon(&self, run: &JobRun) {
+        {
+            let mut m = self.lock();
+            if let Some(i) = m.jobs.iter().position(|j| j.id == run.id) {
+                m.jobs.remove(i);
+                m.bytes = m.bytes.saturating_sub(run.charge);
+            }
+        }
+        self.shared.ended.notify_all();
+    }
+
     /// Every job stops and is waited for; later starts answer `Closed`
     /// (upstream `Manager.shutdown`).
     pub fn shutdown(&self) {
@@ -461,6 +476,9 @@ struct JobRun {
     request: crate::responses_translate::Request,
     cancel: Arc<cancel_ids::Entry>,
     charge: usize,
+    /// The request-gate admission lease held until this response ends
+    /// (upstream `responses_background.zig:157 held`); released on drop.
+    _held: Option<crate::request_admission::Held>,
 }
 
 impl JobRun {
@@ -498,9 +516,10 @@ impl JobRun {
     }
 }
 
-fn job_thread(state: Weak<AppState>, run: Arc<JobRun>) {
+fn job_thread(state: Weak<AppState>, manager: Manager, run: Arc<JobRun>) {
     let Some(srv) = state.upgrade() else {
         cancel_ids::registry().remove(&[&run.id], &run.cancel);
+        manager.abandon(&run);
         return;
     };
     let begun = {
@@ -546,6 +565,27 @@ fn problem(status: u16, kind: &str, message: &str) -> Response {
         .into_response()
 }
 
+fn admission_refused(refusal: crate::request_admission::Refusal) -> Response {
+    let body = serde_json_json!({
+        "error": {
+            "message": crate::request_admission::message(refusal.reason),
+            "type": "rate_limit_error",
+            "param": null,
+            "code": crate::request_admission::code(refusal.reason),
+        }
+    });
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [
+            (header::CONTENT_TYPE, "application/json".to_string()),
+            (header::RETRY_AFTER, refusal.retry_after_s.to_string()),
+            (header::CONNECTION, "close".to_string()),
+        ],
+        crate::json_write::PythonJson(body),
+    )
+        .into_response()
+}
+
 /// POST /v1/responses with `background: true`: the queued response at once,
 /// its turn on its own thread (upstream `responses_background.zig:292
 /// create`).
@@ -575,6 +615,10 @@ pub fn create(
         + serde_json::to_string(&request.chat)
             .map(|s| s.len())
             .unwrap_or(0);
+    let held = match state.acquire_admission(owner) {
+        Ok(held) => held,
+        Err(refusal) => return admission_refused(refusal),
+    };
     let cancel = cancel_ids::Entry::new(owner);
     let run = Arc::new(JobRun {
         id,
@@ -584,6 +628,7 @@ pub fn create(
         request,
         cancel,
         charge,
+        _held: held,
     });
     match state.background_jobs.start(state, run) {
         Started::Queued => (
@@ -606,6 +651,41 @@ pub fn create(
     }
 }
 
+/// A JSON reply, confined to fixed error parts when `--confidential` is
+/// active and the status is an error (upstream `confidential_output.head`).
+fn finished(state: &AppState, status: StatusCode, body: Value) -> Response {
+    finished_with(
+        state,
+        crate::confidential_output::active(),
+        status,
+        body,
+    )
+}
+
+fn finished_with(
+    state: &AppState,
+    confidential_active: bool,
+    status: StatusCode,
+    body: Value,
+) -> Response {
+    if state.config.confidential
+        && confidential_active
+        && (status.is_client_error() || status.is_server_error())
+    {
+        let bytes = crate::json_write::dumps(&body);
+        let id = format!("req-{}", crate::confidential_output::next_serial());
+        let fixed =
+            crate::confidential_output::http_body(status.as_u16(), bytes.as_bytes(), &id);
+        return (
+            status,
+            [(header::CONTENT_TYPE, "application/json")],
+            fixed,
+        )
+            .into_response();
+    }
+    (status, crate::json_write::PythonJson(body)).into_response()
+}
+
 /// POST /v1/responses/{id}/cancel: the cancelled response; again for one
 /// already cancelled; 400 for any other end (upstream
 /// `responses_background.zig:340 cancel`).
@@ -623,13 +703,20 @@ pub async fn cancel(
             .into_response();
     }
     let Some(kept) = state.responses.get_owned(&id, owner) else {
-        return crate::responses::refuse(&crate::responses::not_stored(&id), 404, Some("response_id"));
+        return finished(
+            &state,
+            StatusCode::NOT_FOUND,
+            crate::responses::refusal_body(&crate::responses::not_stored(&id), Some("response_id")),
+        );
     };
     if !crate::json::truthy_field(&kept, "background") {
-        return crate::responses::refuse(
-            "only a response created with background: true can be cancelled",
-            400,
-            Some("response_id"),
+        return finished(
+            &state,
+            StatusCode::BAD_REQUEST,
+            crate::responses::refusal_body(
+                "only a response created with background: true can be cancelled",
+                Some("response_id"),
+            ),
         );
     }
     let status = crate::json::str_or(kept.get("status")).to_string();
@@ -640,53 +727,68 @@ pub async fn cancel(
         )
             .into_response();
     }
-    crate::responses::refuse(
-        &format!(
-            "the response has already ended (status {status}); only a queued or in-progress one can be cancelled"
+    finished(
+        &state,
+        StatusCode::BAD_REQUEST,
+        crate::responses::refusal_body(
+            &format!(
+                "the response has already ended (status {status}); only a queued or in-progress one can be cancelled"
+            ),
+            Some("response_id"),
         ),
-        400,
-        Some("response_id"),
     )
 }
 
-/// POST /v1/requests/{id}/cancel: an admin key's route, or a direct caller's
-/// on a server without keys (upstream `cancel_ids.zig:119 post`).
+/// POST /v1/requests/{id}/cancel: an admin key's route, or a direct loopback
+/// caller's on a server without keys (upstream `cancel_ids.zig:139 post`).
 pub async fn cancel_request(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    peer: Option<
+        axum::extract::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>,
+    >,
     Path(id): Path<String>,
 ) -> Response {
+    let peer = peer.map(|axum::extract::Extension(axum::extract::ConnectInfo(addr))| {
+        addr.ip()
+    });
     let keyed = state.auth.enabled();
-    let matched = state.auth.match_headers(&headers).is_some();
-    if !cancel_ids::allowed(keyed, matched, &headers) {
+    let identity = state.auth.match_identity_headers(&headers);
+    let matched = identity.is_some();
+    let admin = identity
+        .as_ref()
+        .is_some_and(|(_, _, scopes)| scopes.admin);
+    let owner = if keyed {
+        identity.as_ref().map(|(_, digest, _)| *digest)
+    } else {
+        None
+    };
+    if !cancel_ids::allowed(keyed, matched, admin, peer, &headers) {
         if keyed {
-            return (
-                StatusCode::FORBIDDEN,
-                crate::json_write::PythonJson(serde_json_json!({
-                    "error": {
-                        "message": "this API key cannot cancel requests",
-                        "type": "permission_error",
-                        "code": "insufficient_scope",
-                    }
-                })),
-            )
-                .into_response();
+            let body = serde_json_json!({
+                "error": {
+                    "message": "This API key does not permit this operation",
+                    "type": "permission_error",
+                    "param": null,
+                    "code": "insufficient_scope",
+                }
+            });
+            let mut response = finished(&state, StatusCode::FORBIDDEN, body);
+            response
+                .headers_mut()
+                .insert(header::CONNECTION, "close".parse().unwrap());
+            return response;
         }
-        return (
-            StatusCode::FORBIDDEN,
-            crate::json_write::PythonJson(cancel_ids::refusal()),
-        )
-            .into_response();
+        return finished(&state, StatusCode::FORBIDDEN, cancel_ids::refusal());
     }
-    let owner = state.auth.key_digest(&headers);
     let hit = state.background_jobs.stop_job(&id, owner)
         || cancel_ids::registry().cancel(&id, owner);
     let (status, body) = cancel_ids::answer_with(&id, hit);
-    (
+    finished(
+        &state,
         StatusCode::from_u16(status).unwrap_or(StatusCode::NOT_FOUND),
-        crate::json_write::PythonJson(body),
+        body,
     )
-        .into_response()
 }
 
 #[cfg(test)]
@@ -908,7 +1010,12 @@ mod tests {
         key: Option<&str>,
     ) -> (StatusCode, Value) {
         let app = crate::routes::router(Arc::clone(state));
-        let mut builder = HttpRequest::builder().method(method).uri(path);
+        let mut builder = HttpRequest::builder()
+            .method(method)
+            .uri(path)
+            .extension(axum::extract::ConnectInfo(
+                std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+            ));
         if body.is_some() {
             builder = builder.header("content-type", "application/json");
         }
@@ -1268,6 +1375,240 @@ mod tests {
         let (status, _) = call(&state, "POST", "/v1/responses", Some(long), None).await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
         let _ = two;
+    }
+
+    /// Port-added: background responses acquire and hold the opt-in
+    /// admission lease until the job ends, returning 429 with the
+    /// admission code when the cap is full (upstream request_gate.Held
+    /// handoff to responses_background).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn background_responses_hold_an_admission_lease_until_they_end() {
+        let (mut state, fake) = state_with(2, &[]);
+        Arc::get_mut(&mut state).unwrap().config.admission = crate::request_admission::Limits {
+            max_inflight: 1,
+            ..Default::default()
+        };
+        let long = r#"{"model":"m","input":"hi","background":true,"max_output_tokens":100000}"#;
+        let (status, first) = call(&state, "POST", "/v1/responses", Some(long), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let first_id = first["id"].as_str().unwrap().to_string();
+        for _ in 0..500 {
+            if fake.emitted.load(std::sync::atomic::Ordering::Acquire) >= 1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(state.admission.snapshot().inflight, 1);
+        let (status, refused) = call(&state, "POST", "/v1/responses", Some(long), None).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(refused["error"]["code"], "max_inflight_exceeded");
+        assert_eq!(refused["error"]["type"], "rate_limit_error");
+        let (status, _) = call(
+            &state,
+            "POST",
+            &format!("/v1/responses/{first_id}/cancel"),
+            Some(""),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        for _ in 0..500 {
+            if !state.background_jobs.running(&first_id, None) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        for _ in 0..500 {
+            if state.admission.snapshot().inflight == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(state.admission.snapshot().inflight, 0);
+        let (status, again) = call(&state, "POST", "/v1/responses", Some(long), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(again["status"], "queued");
+    }
+
+    /// Port-added: a foreground chat completion registers its public id
+    /// while it runs, `/v1/requests/{id}/cancel` asks it, and the name
+    /// leaves the registry when the reply ends.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn foreground_chat_request_id_is_in_the_cancel_registry_and_cancellable() {
+        let (state, _fake) = state_with(2, &[]);
+        let long = r#"{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":100000}"#;
+        let app = crate::routes::router(Arc::clone(&state));
+        let request = HttpRequest::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header("content-type", "application/json")
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                0,
+            ))))
+            .body(Body::from(long))
+            .unwrap();
+        let task = tokio::spawn(async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, bytes)
+        });
+        let mut id: Option<String> = None;
+        for _ in 0..1000 {
+            if let Some(found) = cancel_ids::registry()
+                .held()
+                .into_iter()
+                .find(|name| name.starts_with("chatcmpl-"))
+            {
+                id = Some(found);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+        let id = id.expect("the foreground chatcmpl id is registered while it runs");
+        let (status, body) = call(
+            &state,
+            "POST",
+            &format!("/v1/requests/{id}/cancel"),
+            Some(""),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["cancelled"], true);
+        let (status, bytes) = task.await.unwrap();
+        assert_eq!(status, StatusCode::OK);
+        let reply: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reply["choices"][0]["message"]["role"], "assistant");
+        for _ in 0..500 {
+            if !cancel_ids::registry().held().contains(&id) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+        assert!(!cancel_ids::registry().held().contains(&id));
+    }
+
+    /// Port-added: the generic cancel route admits only admin keys when
+    /// keys are on, direct loopback without keys, and confines its refusal
+    /// under --confidential (upstream cancel_ids.zig:170).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancel_route_enforces_admin_scope_loopback_and_confidential_body() {
+        // keyed server with a scoped admin key and an inference key
+        let dir = std::env::temp_dir().join(format!(
+            "tf-cancel-auth-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let key_file = dir.join("keys");
+        std::fs::write(&key_file, "ops[admin]: admin-secret\napp[inference]: infer-secret\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let (mut state, _fake) = state_with(0, &[]);
+        let auth = crate::auth::Auth::init(&[], "", Some(&key_file), false).expect("auth");
+        Arc::get_mut(&mut state).unwrap().auth = auth;
+        let id = "cmpl-cancel-auth";
+        let admin = cancel_ids::Registration::new(&[id], Some([1; 32]));
+        let (status, _) = call(
+            &state,
+            "POST",
+            &format!("/v1/requests/{id}/cancel"),
+            Some("{}"),
+            Some("infer-secret"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, body) = call(
+            &state,
+            "POST",
+            &format!("/v1/requests/{id}/cancel"),
+            Some("{}"),
+            Some("admin-secret"),
+        )
+        .await;
+        if status != StatusCode::OK {
+            // the key digest differs from the test registration's owner;
+            // the admin gate still passed, so the answer is the not-found shape
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(body["error"]["code"], "request_not_found");
+        }
+        drop(admin);
+
+        // keyless: a non-loopback peer is refused loopback_only
+        let (state, _fake) = state_with(0, &[]);
+        let app = crate::routes::router(Arc::clone(&state));
+        let request = HttpRequest::builder()
+            .method("POST")
+            .uri("/v1/requests/chatcmpl-peer/cancel")
+            .extension(axum::extract::ConnectInfo(
+                std::net::SocketAddr::from(([10, 1, 2, 3], 0)),
+            ))
+            .body(Body::from("{}"))
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error"]["code"], "loopback_only");
+
+        // confidential confines the refusal body to fixed parts
+        let (mut state, _fake) = state_with(0, &[]);
+        let st = Arc::get_mut(&mut state).unwrap();
+        st.config.confidential = true;
+        let response = finished_with(
+            &state,
+            true,
+            StatusCode::NOT_FOUND,
+            cancel_ids::answer_with("chatcmpl-none", false).1,
+        );
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error"]["code"], "request_not_found");
+        assert_eq!(
+            body["error"]["message"],
+            crate::confidential_output::REFUSED_MESSAGE
+        );
+        assert!(body["error"]["request_id"].as_str().is_some());
+        // the unconfined server keeps the route's own wording
+        let response = crate::routes::router(Arc::clone(&state))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/v1/requests/chatcmpl-none/cancel")
+                    .extension(axum::extract::ConnectInfo(
+                        std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+                    ))
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error"]["code"], "request_not_found");
+        assert_eq!(
+            body["error"]["message"],
+            "no running or queued request has the id chatcmpl-none"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Port-added: the failed and cancelled response shapes.

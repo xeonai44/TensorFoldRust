@@ -1,9 +1,10 @@
 //! --confidential's output rule: an error the client or the log sees has a
 //! fixed message, allowed code, request id.
 //!
-//! Port of `zig/src/server/confidential_output.zig` (229 lines): the
-//! pure error-object/event/HTTP-body reconstruction and the process flag.
-//! The connection-bound log/head hooks wait for the axum middleware seam.
+//! Port of `zig/src/server/confidential_output.zig` (229 lines): the pure
+//! error-object/event/HTTP-body reconstruction, the process flag and the axum
+//! response middleware seam (the connection-bound log line stays with the
+//! port's logger).
 
 use crate::errors;
 use crate::json;
@@ -287,6 +288,67 @@ pub fn event(value: Value, request_id: &str) -> Value {
     Value::Object(o)
 }
 
+/// The response head and body after `--confidential`'s rule, or the route's
+/// own when the status is under 400: the fixed JSON body with its own
+/// Content-Type and Content-Length in place of the route's, other headers
+/// kept, and no body for HEAD.
+///
+/// Upstream: `confidential_output.zig:196  pub fn head`.
+pub fn rewrite_response(
+    status: u16,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+    request_id: &str,
+    head: bool,
+) -> (axum::http::HeaderMap, Vec<u8>) {
+    if status < 400 {
+        return (headers.clone(), body.to_vec());
+    }
+    let fixed = http_body(status, body, request_id);
+    let mut out = headers.clone();
+    out.insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
+    if let Ok(len) = axum::http::HeaderValue::from_str(&fixed.len().to_string()) {
+        out.insert(axum::http::header::CONTENT_LENGTH, len);
+    }
+    let sent = if head { Vec::new() } else { fixed };
+    (out, sent)
+}
+
+/// The axum middleware: under `--confidential`, an error status's body is
+/// rebuilt from fixed parts with a process-made request id; other replies
+/// pass as they were.
+///
+/// Upstream: the `head` call in `http_conn.zig`'s reply finish.
+pub async fn middleware(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let head = req.method() == axum::http::Method::HEAD;
+    let response = next.run(req).await;
+    if !active() || response.status().as_u16() < 400 {
+        return response;
+    }
+    let (parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, 8 << 20)
+        .await
+        .unwrap_or_default();
+    let id = format!("req-{}", next_serial());
+    let (headers, sent) = rewrite_response(
+        parts.status.as_u16(),
+        &parts.headers,
+        &bytes,
+        &id,
+        head,
+    );
+    let mut out = axum::response::Response::new(axum::body::Body::from(sent));
+    *out.status_mut() = parts.status;
+    *out.headers_mut() = headers;
+    out
+}
+
 /// An error's status: the one it names, else its class from its type and
 /// code (a refusal is 4xx, a failure 5xx).
 fn status_of(named: Option<&Value>, kind: Option<&str>, code: Option<&str>) -> u16 {
@@ -465,6 +527,37 @@ mod tests {
             assert!(source.contains(code), "{code} missing from producer");
             assert_eq!(allowed_code(Some(code)), Some(code));
         }
+    }
+
+    /// Port-added: the connection-bound head helper keeps only the fixed body
+    /// and its Content-Type/Length, leaving other headers and HEAD's empty
+    /// body as upstream does.
+    #[test]
+    fn confidential_rewrite_response_replaces_error_bodies_and_keeps_other_headers_under_confidential() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("content-type", "text/plain".parse().unwrap());
+        headers.insert("connection", "close".parse().unwrap());
+        let (out, sent) = rewrite_response(
+            400,
+            &headers,
+            b"{\"error\":{\"message\":\"MARKER-7f3a\",\"type\":\"bogus\",\"code\":\"bogus\"}}",
+            "req-4",
+            false,
+        );
+        assert_eq!(out["content-type"], "application/json");
+        assert_eq!(out["connection"], "close");
+        assert_eq!(
+            out["content-length"].to_str().unwrap(),
+            sent.len().to_string()
+        );
+        let text = String::from_utf8(sent.clone()).unwrap();
+        assert!(!text.contains("MARKER-7f3a"));
+        assert!(text.contains("\"request_id\":\"req-4\"") || text.contains("\"request_id\": \"req-4\""));
+        let (_, empty) = rewrite_response(500, &headers, b"MARKER", "req-5", true);
+        assert!(empty.is_empty());
+        let (same, body) = rewrite_response(200, &headers, b"ok", "req-6", false);
+        assert_eq!(same["content-type"], "text/plain");
+        assert_eq!(body, b"ok");
     }
 
     /// Port-added: `next_serial` counts from one and `truthy` stays linked.
