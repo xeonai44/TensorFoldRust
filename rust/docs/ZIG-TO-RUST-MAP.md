@@ -10217,4 +10217,6 @@ Eight new crates + LFM2 image/vision host + Llama contracts/snapshot/CacheShape 
 
 ## Gate follow-up to the three-thousand-one-hundred-and-seventy-fourth through eighty-second tranches
 
-T1483, T1486–T1493 were merged together on the integration branch and gated as one combined tree; exact combined counts recorded below.
+T1483, T1486–T1493 were merged together on the integration branch and gated as one combined tree.
+
+Gate: lanes 967 / 0, core 1727 / 0 (1 ignored), engine 70 / 0, server 1322 / 0, CLI/native 358 / 0, workspace 7805 / 0, strict all-target clippy clean, check clean, doc clean.
