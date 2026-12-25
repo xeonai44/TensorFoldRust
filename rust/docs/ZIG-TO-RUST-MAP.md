@@ -10178,3 +10178,43 @@ Lanes `gpu_rule`, `gpu_select`, `gpu_full` remainder, `shape_prefixes` + `shape`
 T1484 and T1485 were merged together and gated as a combined tree.
 
 Gate: lanes 966 / 0, core 1726 / 0 (1 ignored), server 1125 / 0, workspace 7129 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-seventy-fourth tranche of the synced census -- server full CLI/config/capabilities, ws frames, request/reply logs, load metrics, stats snapshot, cache-why/thinking-reserve/engine-refusal/deferred-tools and guard/CORS middleware)
+
+Server `cli`/`cli_args`/`cli_config`/`cli_capabilities`/`voice_cli`/`listen_fd`, `ws_frame`, full `request_log`, `request_trace` reply-log, `load_metrics` + `/metrics`/`/v1/load`, `cache_why`, `spill_default`, `thinking_reserve`, `engine_refusal`, `deferred_tools`, `token_stream`, `stats_snapshot` + `/stats`, `guard_mw`; +98 server tests; journal/live CLI/route gaps documented (ADR-225).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-seventy-fifth tranche of the synced census -- family batch six: GLM host, Llama budget, Ling KDA, Qwen27 MTP pick, FlashNext slots/GX, Dory, Gemma4 assistant weights, LightOn OCR/Cosmos3/GPT-OSS crates)
+
+glm `load_fit`/`fit_reading`/`round_prof`/`affine`, llama `state`/`budget`, ling `kda`, qwen27 `mtp_pick`, flashnext `slots`/`gx_shared`, dory `config`/`names`, gemma4 `assistant_weights`; new crates `tensorfold-lighton-ocr`, `tensorfold-cosmos3`, `tensorfold-gpt-oss`; +92 tests (ADR-226).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-seventy-sixth tranche of the synced census -- native host halves: metal/hip/cuda refusals+disk+drafted+glm disk/page+witness+slide, cuda load_gpu/kept, xpu dflash2, flashnext constraint cache/pick, moss LoRA policy, persistence policy)
+
+CLI `metal_refusal`/`hip_refusal`/`cuda_disk`/`cuda_drafted`/`cuda_glm_disk`/`cuda_glm_page_disk`/`cuda_witness`/`metal_slide`, core `persistence_policy` + disk_identity ByteHash, cuda `load_gpu`/`kept`, xpu `dflash2`, flashnext `constraint_run`, moss_image serving; runtime/device gaps documented (ADR-227).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-seventy-seventh tranche of the synced census -- slide live audit forwarding, lesson parity/rollback CLI, speech startup refusal, background admission lease, cancel auth/loopback/confidential confinement, foreground cancel IDs)
+
+Engine/lanes shared audit peaks + LaneHost learn audit forwarding/stale refusal; slide lesson with_recall rewrite/placeholders/slide_cli; speech startup refusal codes; owned `Held` lease/AppState admission/draining/Drop shutdown; cancel_ids Registration/admin/loopback/relayed-header; responses auth_scope denial; foreground public ID cancel registry; server 1125→1138 on base (later combined 1275) (ADR-228).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-seventy-eighth tranche of the synced census -- server gpu_turn/listener/media_fetch_net/device read/prefill/completion/FIM/echo/cortheon fuzz/request-trace journal/cache-why streaming/deferred tools/serve --config)
+
+Server `gpu_turn`, `listener`, `media_fetch_net`, `device/read`, `prefill`, `completion_fim`, `completion_echo`, `cortheon/fuzz`, `request_trace` journal, `cache_why` runtime+streaming metrics, deferred-tool wiring, OCR page-markdown test, CLI serve --config expansion/overrides/journal env; +39 server, +3 CLI bin (ADR-229).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-seventy-ninth tranche of the synced census -- family batch seven: gigachat4, glm_ax, ergo, molmo3, lfm2, nemotron_parse, qwen3, glm_ocr crates)
+
+Eight new host crates with 99 tests + fixtures (ADR-230).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eightieth tranche of the synced census -- family batch eight: radio image/video/rows/weights, lfm3, dots_mocr, spark25, step5 crates)
+
+Radio extensions + four new host crates, ~94 tests + fixtures (ADR-231).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eighty-first tranche of the synced census -- server request gate/admission/witness denial, idle unload, PDF worker, cache flush route/Engine imprint, grammar budget, device CLI, confidential output middleware, engine refusal routes)
+
+Server `request_gate` foreground wiring, `idle_unload`/cases/policy, `pdf`+`pdf_worker`, `cache_flush`+`Engine::imprint`, `grammar_budget`, `device_cli`, `confidential_output` middleware, engine refusal route tests; server 1275→1322 (+47) (ADR-232).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eighty-second tranche of the synced census -- family batch nine: qwen_shared, flint, glm_dsa, muse_spark, ricursive, kolibri1, lfm2_moe, liquid crates + LFM2 vision host, Llama contracts/snapshot, cluster canon tiles)
+
+Eight new crates + LFM2 image/vision host + Llama contracts/snapshot/CacheShape + cluster canon tiles; ~139 tests + fixtures (ADR-233).
+
+## Gate follow-up to the three-thousand-one-hundred-and-seventy-fourth through eighty-second tranches
+
+T1483, T1486–T1493 were merged together on the integration branch and gated as one combined tree; exact combined counts recorded below.
