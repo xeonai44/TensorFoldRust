@@ -1,0 +1,11 @@
+[package]
+name = "tensorfold-nemo-audio"
+description = "Nemotron 3.5 Transcribe's audio encoder host side: config admission, WAV reader, streaming speaker cache, weights layout and kernel registry (port of zig/src/families/nemo_audio)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+serde_json.workspace = true
