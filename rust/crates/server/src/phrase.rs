@@ -29,6 +29,9 @@ fn fold(text: &[u8], i: usize) -> u8 {
 /// case-insensitively, preserving the UTF-8 byte offsets (upstream
 /// phrase.zig:4 findIgnoreCasePos).
 pub fn find_ignore_case_pos(text: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+    if from > text.len() || needle.len() > text.len() {
+        return None;
+    }
     let ascii = needle.iter().all(|c| c.is_ascii());
     if ascii {
         // Zig's ascii find: the byte-wise case-insensitive search

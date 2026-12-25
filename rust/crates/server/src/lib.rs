@@ -16,6 +16,8 @@
 
 pub mod eos_phase;
 pub mod ocr_draw;
+pub mod ocr;
+pub mod pdf;
 pub mod ocr_reader;
 pub mod qwen4_release_assets;
 pub mod public_address;
