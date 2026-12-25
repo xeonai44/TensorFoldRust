@@ -241,6 +241,7 @@ pub mod xpu_attn_ref;
 pub mod xpu_limits;
 pub mod xpu_merge_ref;
 pub mod xpu_pref_ref;
+pub mod xpu_ref;
 pub mod zebin;
 pub mod zeinfo;
 pub mod zig_random;

@@ -129,6 +129,12 @@ pub struct Model<'a> {
     pub head_trees: bool,
     /// A lone stream's window ms by rows, up to its widest tree (timed at load).
     pub lane_costs: &'a [Cost],
+    /// Rounds priced from the cost tables alone, no wall clock
+    /// (config.zig:117 timed).
+    pub timed: bool,
+    /// Live lone-window pricing probes at these target row boundaries
+    /// (0: off) (config.zig:71 lone_cost_tile).
+    pub lone_cost_tile: u32,
 }
 
 impl Default for Model<'_> {
@@ -170,6 +176,8 @@ impl Default for Model<'_> {
             lone_copies: true,
             head_trees: false,
             lane_costs: &[],
+            timed: true,
+            lone_cost_tile: 0,
         }
     }
 }
@@ -226,6 +234,14 @@ pub struct Config {
     pub enter_match: i64,
     /// A copied token's chance of landing in allocation.
     pub copy_rate: f64,
+    /// A head whose steps cost more than the floor's cut saves
+    /// (config.zig:41 draft_confidence).
+    pub draft_confidence: Option<f64>,
+    /// `false`: rounds priced from the cost tables alone (config.zig:117).
+    pub timed: bool,
+    /// Live lone-window pricing probes at target row boundaries
+    /// (config.zig:126 lone_cost_tile).
+    pub lone_cost_tile: u32,
     pub k: Constants<'static>,
 }
 
@@ -304,6 +320,9 @@ impl Config {
             mtp_step_ms: m.mtp_step_ms,
             enter_match: 8,
             copy_rate: 0.94,
+            draft_confidence: m.draft_confidence,
+            timed: m.timed,
+            lone_cost_tile: m.lone_cost_tile,
             k: Constants {
                 shared_step_ms: m.shared_step_ms,
                 fixed_draft_block: m.fixed_draft_block,

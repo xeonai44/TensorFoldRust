@@ -74,6 +74,9 @@ pub struct Who {
     pub gain: Option<f64>,
     /// The grant stopped short of the held drafts: the width did not bind.
     pub grant_short: bool,
+    /// A lone round priced from the stream's own times (lone_costs),
+    /// whatever plain_guard says (depth.zig:44 lone).
+    pub lone: bool,
     pub stream: Option<*mut Stream<'static>>,
 }
 
@@ -126,6 +129,8 @@ pub struct Rule {
     pub batch_rows: u32,
     /// A round's wall time by drafts, shared by every stream.
     pub round_ms: Table,
+    /// round_ms from greedy rounds alone: what greedy streams price by.
+    pub greedy_ms: Table,
     /// A shared round's ms past its forward, by streams (insertion order).
     pub overhead: Vec<Overhead>,
     /// The same for rounds without a sampled stream.
@@ -172,6 +177,7 @@ impl Rule {
             node_probabilities,
             batch_rows,
             round_ms: Table::new(),
+            greedy_ms: Table::new(),
             overhead: Vec::new(),
             greedy_overhead: Vec::new(),
             row_cost: RowCost::default(),
@@ -226,22 +232,20 @@ impl Rule {
     ///
     /// Safety: `who.state` per crate invariants.
     fn costs(&self, who: Option<Who>) -> Result<*mut Table, Error> {
-        match who {
-            None => Ok(&self.round_ms as *const Table as *mut Table),
-            Some(w) => {
-                if !self.plain_guard {
-                    return Ok(&self.round_ms as *const Table as *mut Table);
-                }
-                self.rates(w)?;
-                unsafe {
-                    let slot = &mut *w.state;
-                    let st = slot.as_mut().unwrap();
-                    if st.ms.is_none() {
-                        st.ms = Some(Table::new());
-                    }
-                    Ok(st.ms.as_mut().unwrap() as *mut Table)
-                }
+        let Some(w) = who else {
+            return Ok(&self.round_ms as *const Table as *mut Table);
+        };
+        if !self.plain_guard && !w.lone {
+            return Ok(&self.round_ms as *const Table as *mut Table);
+        }
+        self.rates(w)?;
+        unsafe {
+            let slot = &mut *w.state;
+            let st = slot.as_mut().unwrap();
+            if st.ms.is_none() {
+                st.ms = Some(Table::new());
             }
+            Ok(st.ms.as_mut().unwrap() as *mut Table)
         }
     }
 
@@ -1184,6 +1188,7 @@ mod tests {
             granted: None,
             gain: None,
             grant_short: false,
+            lone: false,
             stream: None,
         };
         assert_eq!(rule.depth(who).unwrap(), 3);

@@ -12,6 +12,7 @@ use crate::events::{f, Value};
 use crate::fill;
 use crate::shape;
 use crate::stream::Stream;
+use crate::table::Table;
 use crate::Error;
 
 /// Upstream: `windows.zig:16  pub const Kind`.
@@ -55,6 +56,9 @@ pub struct Plan<'s> {
     pub kind: Kind,
     /// Head drafts the backend holds.
     pub held: u32,
+    /// An unseen width selected for calibration, confirmed by a matching
+    /// completed round (windows.zig:32 cost_probe_rows).
+    pub cost_probe_rows: Option<u32>,
     /// A depth probe's rows this round: a lone window keeps them.
     pub probe_rows: Option<u32>,
     /// Drafts known on the host (forced, copied, tree).
@@ -103,6 +107,7 @@ where
         position: stream.cache_len,
         kind: Kind::None,
         held: 0,
+        cost_probe_rows: None,
         probe_rows: None,
         tokens: &[],
         forced: &[],
@@ -415,6 +420,7 @@ pub unsafe fn who(s: *mut Stream<'_>) -> Who {
             granted: stream.granted,
             gain: stream.grant_gain,
             grant_short: stream.grant_short,
+            lone: false,
             stream: Some(s),
         }
     }
@@ -454,7 +460,27 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
     // The explicit floor path needs `draft_confidence`, not ported yet, so
     // `explicit` is false as upstream's default (windows.zig:268).
     let most = plans.len().max(e.cfg.batch_rows as usize) as u64;
-    let counts = match e.rule.verify_price(plans.len(), sampled) {
+    let live = plans.len() == 1 && crate::lone_costs::enabled(e, &plans[0]);
+    let mut _own = Table::new();
+    let mut counts = if live {
+        if !unsafe { (*plans[0].stream).prices_seeded } {
+            // Safety: the stream pointer, under the crate invariants.
+            let sref = unsafe { &mut *plans[0].stream };
+            sref.prices_seeded = true;
+            let who = unsafe { who(plans[0].stream) };
+            let _ = e.rule.rates(who);
+            let kept = crate::lone_costs::slot(&mut e.lone_kept, sref);
+            let kept = kept.as_ref();
+            crate::lone_costs::seed(kept, sref);
+        }
+        let pick = crate::lone_costs::choose(e, &mut plans[0], probs[0], 0, false);
+        _own = pick.prices;
+        if let Some(rows) = pick.trial {
+            plans[0].cost_probe_rows = Some(rows);
+        }
+        pick.counts
+    } else {
+        match e.rule.verify_price(plans.len(), sampled) {
         // the verify price pairs the draft curve with the measured head
         Some(p) => allocate::allocate_drafts(
             &fixed,
@@ -484,7 +510,11 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
                 },
             )
         }
+        }
     };
+    if live {
+        keep_probe(&plans[0], &mut counts);
+    }
     for (p, (&chances, &c)) in plans.iter_mut().zip(probs.iter().zip(counts.iter())) {
         if p.kind == Kind::Head {
             // Safety: the stream pointer.

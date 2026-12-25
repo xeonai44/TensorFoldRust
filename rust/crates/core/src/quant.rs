@@ -17,3 +17,4 @@ pub mod mlx_widths;
 pub mod nvfp4;
 pub mod slice;
 pub mod types;
+pub mod widen;
