@@ -1998,6 +1998,10 @@ dependencies = [
 [[package]]
 name = "tensorfold-hip"
 version = "0.1.0-phase0"
+dependencies = [
+ "libc",
+ "tensorfold-core",
+]
 
 [[package]]
 name = "tensorfold-hy4flash"

@@ -10102,3 +10102,9 @@ Server cortheon `{budget,checks,html,live,memory,program,research,search,tools,w
 T1465, T1467, T1468, T1469 and T1470 were merged together and gated as one combined branch.
 
 Gate: lanes 806 / 0, core 1620 / 0, server 950 / 0, workspace 6306 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-sixtieth tranche of the synced census -- fabric RoCE relay/collectives, HIP comm link, Qwen vision CUDA weights/dequant, living memory store/journal)
+
+`fabric/tp/{roce_relay,roce_relay_collectives}` → fabric; `hip/comm/link` → hip comm + core/libc internal deps; `vision/{qwen_cuda_weights,qwen_cuda_dequant}` → qwen27; `living/memory/{store,journal}` → living memory; +36 tests (fabric 150, hip 38, living 130, qwen27 +10); remaining network/device/stress/persistence wiring gaps documented (ADR-211).
+
+Gate: lanes 806 / 0, core 1620 / 0, server 950 / 0, workspace 6342 / 0 (lib counts; combined gate), strict all-target clippy clean, check clean, doc clean.
