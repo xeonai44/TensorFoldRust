@@ -10164,3 +10164,15 @@ CUDA `graph_cache` (29), `exl3_upload` (14), `tp_watch` (7); core `session_disk_
 T1478–T1482 were merged together on the integration branch and gated as one combined tree.
 
 Gate: lanes 935 / 0, core 1726 / 0 (1 ignored), engine 69 / 0, server 1125 / 0, workspace 7018 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-seventy-second tranche of the synced census -- family batch five: DFlash/Llama config, Ling routing, Idol octree/PLY, Drama3 guidance/prompt, Qwen-Image host crate)
+
+dflash/llama config, ling route, idol octree/gaussian/reference/decode_reference, drama3 guidance/prompt, new `tensorfold-qwen-image` crate config/host/model + fixtures; +80 tests; remaining family candidate/missing-family gaps documented (ADR-223).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-seventy-third tranche of the synced census -- lanes residual GPU rule/select/full sampling, shape prefixes/Cursor, drafter depth sweep, invariance gates)
+
+Lanes `gpu_rule`, `gpu_select`, `gpu_full` remainder, `shape_prefixes` + `shape` Cursor/Lane, `drafter_depth_sweep`, `invariance` + test fixtures; lanes lib +35 tests; shared-draft/head-cost/stop-boundary/engine-fixture gaps documented (ADR-224).
+
+## Gate follow-up to the three-thousand-one-hundred-and-seventy-second and seventy-third tranches
+
+T1484 and T1485 were merged together and gated as a combined tree; exact combined counts recorded below.
