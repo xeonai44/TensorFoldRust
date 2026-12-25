@@ -143,6 +143,13 @@ pub fn compute_expert_range(num_experts: u32, world: u32, rank: u32) -> Result<R
     })
 }
 
+/// The mixed-rowblk sharding half of the TFQ5 TP contract
+/// (tfq_tp.zig:450 mixed): the same module as `tfq_tp_mixed`.
+pub use crate::tfq_tp_mixed as mixed;
+pub use crate::tfq_tp_mixed::{
+    Tfq5MixedShard, col_span_tfq5_mixed, slice_tfq5_col_mixed, slice_tfq5_row_mixed,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
