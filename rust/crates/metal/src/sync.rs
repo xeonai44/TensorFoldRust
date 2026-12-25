@@ -11,6 +11,12 @@ use ::objc::{msg_send, sel, sel_impl};
 use crate::Device;
 use crate::objc::Id;
 
+/// The host's wait for one command buffer: ten minutes, far past any healthy
+/// pass, then it fails by name.
+///
+/// Upstream: `command.zig:15  pub const wait_ms`.
+pub const WAIT_MS: u64 = 600_000;
+
 /// Upstream: sync.zig:6  SharedEvent.
 pub struct SharedEvent {
     pub(crate) id: Id,
@@ -147,11 +153,14 @@ impl CommandBuffer {
         }
     }
 
-    /// Upstream: command.zig:81  `wait` — block until completed.
+    /// Upstream: command.zig:81  `wait` — until completed or failed; a GPU
+    /// that never signals stops the process by name, never hangs a thread.
     pub fn wait(&self) {
-        // Safety: a live, committed command buffer.
-        unsafe {
-            let _: () = msg_send![self.id, waitUntilCompleted];
+        if let Err(err) = self.wait_within(WAIT_MS) {
+            panic!(
+                "{err}: a Metal command buffer did not complete within {} s: the GPU stopped signalling; restart the process",
+                WAIT_MS / 1000
+            );
         }
     }
 
@@ -365,6 +374,21 @@ impl OwnedPass {
     }
 }
 
+/// The next at-most-1-GiB fill piece (upstream `command.zig:249  nextFill`).
+fn next_fill(remaining: &mut metal::NSRange) -> Option<metal::NSRange> {
+    if remaining.length == 0 {
+        return None;
+    }
+    let length = remaining.length.min(1 << 30);
+    let part = metal::NSRange {
+        location: remaining.location,
+        length,
+    };
+    remaining.location += length;
+    remaining.length -= length;
+    Some(part)
+}
+
 /// The retained buffer's own blit encoder (upstream `cb.blit()` — the
 /// snapshot's one-pass part copies). The encoder is autoreleased into the
 /// caller's pool, exactly the compute path's rule.
@@ -413,16 +437,24 @@ impl OwnedBlit {
         }
     }
 
-    /// One buffer fill (upstream `e.fill(buffer, offset, bytes, value)`).
+    /// One buffer fill (upstream `e.fill(buffer, offset, bytes, value)`),
+    /// split into at most 1 GiB pieces so a single large fill never leaves
+    /// bytes above 4 GiB untouched on Apple GPUs.
     pub fn fill(&self, buffer: &crate::device::Buffer, offset: usize, bytes: usize, value: u8) {
-        // Safety: live encoders and buffers.
-        unsafe {
-            let _: () = msg_send![
-                self.encoder,
-                fillBuffer: buffer.id()
-                range: metal::NSRange { location: offset as u64, length: bytes as u64 }
-                value: value
-            ];
+        let mut remaining = metal::NSRange {
+            location: offset as u64,
+            length: bytes as u64,
+        };
+        while let Some(part) = next_fill(&mut remaining) {
+            // Safety: live encoder and buffer; each range is in bounds.
+            unsafe {
+                let _: () = msg_send![
+                    self.encoder,
+                    fillBuffer: buffer.id()
+                    range: part
+                    value: value
+                ];
+            }
         }
     }
 
@@ -487,5 +519,31 @@ mod owned_tests {
             assert!(cb2.failure().is_none());
             assert_eq!(1, ev.value());
         });
+    }
+}
+
+#[cfg(test)]
+mod blit_fill_tests {
+    use super::next_fill;
+
+    /// Upstream: `command.zig:392  test "Metal blit fills cover long buffers
+    /// and high offsets without wrapping"`.
+    #[test]
+    fn metal_blit_fills_cover_long_buffers_and_high_offsets_without_wrapping() {
+        let gib: u64 = 1 << 30;
+        let offset: u64 = gib * 5 + 16;
+        for length in [0u64, 1, gib - 1, gib, gib + 1, 25 * gib + 123456] {
+            let mut remaining = metal::NSRange {
+                location: offset,
+                length,
+            };
+            let mut covered: u64 = 0;
+            while let Some(part) = next_fill(&mut remaining) {
+                assert_eq!(offset + covered, part.location);
+                assert!(part.length > 0 && part.length <= gib);
+                covered += part.length;
+            }
+            assert_eq!(length, covered);
+        }
     }
 }

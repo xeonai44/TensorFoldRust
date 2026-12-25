@@ -14,12 +14,14 @@
 #![allow(unexpected_cfgs)]
 
 pub mod ane;
+pub mod built;
 pub mod checkpoint;
 pub mod command_session;
 pub mod command_session_metal;
 pub mod counters;
 pub mod device;
 pub mod encoder;
+pub mod first_touch;
 pub mod gpu_counters;
 pub mod gpu_profile;
 pub mod icb;
@@ -34,6 +36,7 @@ pub mod purgeable;
 pub mod pipeline;
 pub mod queue_epoch;
 pub mod residency;
+pub mod resident;
 pub mod resident_fields;
 pub mod residency_policy;
 pub mod sync;

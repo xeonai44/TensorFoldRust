@@ -1,5 +1,11 @@
 //! The platform shims' host-independent pieces (upstream `zig/src/platform/`).
 
+pub mod isolate;
+pub mod machine;
+pub mod optional_libraries;
+pub mod tune_catalog;
+pub mod windows_library;
+
 pub mod grammar_library {
     //! The optional grammar runtime's source pin and source-build
     //! instruction.
@@ -37,9 +43,33 @@ pub mod working_set {
                     max: usize,
                 ) -> i32;
             }
+            // SAFETY: both handles are the current process and the call only
+            // trims its working set; failure is ignored best-effort.
             unsafe {
                 SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Upstream: `working_set_test.zig:6  test "release trims the process
+        /// working set and leaves every byte it was given as it was"`.
+        /// Runs on every host: off Windows `release` is a no-op and the bytes
+        /// must still be unchanged.
+        #[test]
+        fn release_trims_the_process_working_set_and_leaves_every_byte_it_was_given_as_it_was() {
+            let page = 4096usize;
+            let mut bytes: Vec<u8> = (0..4 * page)
+                .map(|i| (i.wrapping_mul(37).wrapping_add(11) & 0xff) as u8)
+                .collect();
+            let kept = bytes.clone();
+            release();
+            release();
+            assert_eq!(kept, bytes);
+            bytes.clear();
         }
     }
 }

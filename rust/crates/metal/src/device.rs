@@ -37,6 +37,30 @@ impl Queue {
     pub fn device(&self) -> Device {
         Device(self.0.device().to_owned())
     }
+
+    /// Make `set` resident for every command buffer of this queue.
+    ///
+    /// Upstream: `command.zig:71  pub fn addResidencySet`.
+    pub fn add_residency_set(&self, set: &crate::residency::ResidencySet) {
+        use metal::foreign_types::ForeignType;
+        let id = self.0.as_ptr() as crate::objc::Id;
+        // Safety: live queue and residency set; the message only adds a set
+        // reference.
+        unsafe {
+            let _: () = msg_send![id, addResidencySet: set.id()];
+        }
+    }
+
+    /// Upstream: `command.zig:75  pub fn removeResidencySet`.
+    pub fn remove_residency_set(&self, set: &crate::residency::ResidencySet) {
+        use metal::foreign_types::ForeignType;
+        let id = self.0.as_ptr() as crate::objc::Id;
+        // Safety: live queue and residency set; the message only removes a
+        // set reference.
+        unsafe {
+            let _: () = msg_send![id, removeResidencySet: set.id()];
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -423,6 +447,21 @@ impl MappedFile {
         // Safety: a read-only shared mapping, PROT_READ|MAP_SHARED.
         let bytes = unsafe { libc::mmap(std::ptr::null_mut(), mapped_len, 1, 1, fd, 0) };
         Ok(MappedFile { bytes, size, mapped_len })
+    }
+
+    /// The mapping's bytes; valid while the file stays mapped and untruncated.
+    pub fn as_slice(&self) -> &[u8] {
+        // Safety: `open` mapped `mapped_len` bytes at `bytes` and the mapping
+        // lives until `deinit`; `size` is within the file's mapped length.
+        unsafe { std::slice::from_raw_parts(self.bytes, self.size) }
+    }
+
+    /// Touch synchronously; the caller keeps the file mapped and untruncated
+    /// until return.
+    ///
+    /// Upstream: `device.zig:197  pub fn touchResident`.
+    pub fn touch_resident(&self, opts: &crate::first_touch::Options) -> crate::first_touch::Report {
+        crate::first_touch::touch(self.as_slice(), opts)
     }
 
     /// The mapping's drop (upstream device.zig:154  deinit).
