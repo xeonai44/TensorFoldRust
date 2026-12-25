@@ -10,11 +10,13 @@ use tensorfold_core::DType;
 use tensorfold_safetensors::MAX_RANK;
 
 /// Why a pack read refused.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PackError {
     BadPack,
     Io,
     Json,
+    PackHasNoSource,
+    PackSourceMismatch,
 }
 
 impl std::fmt::Display for PackError {
@@ -23,6 +25,8 @@ impl std::fmt::Display for PackError {
             PackError::BadPack => write!(f, "bad pack"),
             PackError::Io => write!(f, "the pack or shard would not read"),
             PackError::Json => write!(f, "bad pack json"),
+            PackError::PackHasNoSource => write!(f, "pack has no recorded source"),
+            PackError::PackSourceMismatch => write!(f, "pack is from another checkpoint"),
         }
     }
 }
@@ -254,6 +258,95 @@ pub fn identity_from_headers(
     Ok(identity_string(index_bytes.map(hash_bytes), &ids))
 }
 
+/// Version 5 separates stable metadata keys from deterministic build-time
+/// source-content attestations (upstream pack_io.zig:136 pack_format).
+pub const PACK_FORMAT: u64 = 5;
+
+/// The version-5 identity text: pack format, index and config hashes (the
+/// config names the widths), each shard's id (upstream pack_io.zig:141
+/// identityString).
+pub fn identity_string_v5(
+    index_sha256: Option<[u8; 32]>,
+    config_sha256: Option<[u8; 32]>,
+    shards: &[ShardId],
+) -> String {
+    let mut sorted = shards.to_vec();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut w = format!("flashnext pack {PACK_FORMAT}\n");
+    match index_sha256 {
+        Some(h) => w.push_str(&format!("index {}\n", hex(&h))),
+        None => w.push_str("index absent\n"),
+    }
+    match config_sha256 {
+        Some(h) => w.push_str(&format!("config {}\n", hex(&h))),
+        None => w.push_str("config absent\n"),
+    }
+    for s in &sorted {
+        w.push_str(&format!(
+            "shard {} {} {}\n",
+            s.name,
+            s.size,
+            hex(&s.header_sha256)
+        ));
+    }
+    w
+}
+
+/// The version-5 source identity: config.json and the index hashes plus each
+/// shard's header hash (upstream pack_io.zig:193 sourceIdentity).
+///
+/// # Errors
+/// [`PackError::BadPack`] for an unreadable or malformed index/shard header.
+pub fn source_identity_v5(model_dir: &str) -> Result<String, PackError> {
+    let config_bytes = match std::fs::read(format!("{model_dir}/config.json")) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err(PackError::Io),
+    };
+    let index_path = format!("{model_dir}/model.safetensors.index.json");
+    let index_bytes = match std::fs::read(&index_path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(identity_string_v5(
+                None,
+                config_bytes.as_deref().map(hash_bytes),
+                &[],
+            ));
+        }
+        Err(_) => return Err(PackError::BadPack),
+    };
+    let parsed: serde_json::Value =
+        serde_json::from_slice(index_bytes.as_deref().unwrap()).map_err(|_| PackError::BadPack)?;
+    let weight_map = parsed
+        .get("weight_map")
+        .and_then(|m| m.as_object())
+        .ok_or(PackError::BadPack)?;
+    let mut names: Vec<&str> = Vec::new();
+    for v in weight_map.values() {
+        let name = v.as_str().ok_or(PackError::BadPack)?;
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let mut shards = Vec::with_capacity(names.len());
+    for name in &names {
+        shards.push(ShardHeader::read(format!("{model_dir}/{name}"), name)?);
+    }
+    let ids: Vec<ShardId> = shards
+        .iter()
+        .map(|s| ShardId {
+            name: s.name.clone(),
+            size: s.size,
+            header_sha256: hash_bytes(s.json()),
+        })
+        .collect();
+    Ok(identity_string_v5(
+        index_bytes.as_deref().map(hash_bytes),
+        config_bytes.as_deref().map(hash_bytes),
+        &ids,
+    ))
+}
+
 /// A checkpoint identity is the index hash plus each shard size and header
 /// hash.
 ///
@@ -389,6 +482,108 @@ pub fn read_pack(pack_bytes: &[u8]) -> Result<(String, Vec<PackEntry>), PackErro
         });
     }
     Ok((source, entries))
+}
+
+/// Read a pack file's bounded header prefix without touching its tensor body.
+/// Returns the header length and header bytes, or None when the file is short
+/// or its length prefix is out of range.
+fn read_pack_header(path: &str) -> Option<(u64, Vec<u8>)> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len < 8 {
+        return None;
+    }
+    let mut prefix = [0u8; 8];
+    file.read_exact(&mut prefix).ok()?;
+    let hl = u64::from_le_bytes(prefix);
+    if hl == 0 || hl > len - 8 || hl > 64 << 20 {
+        return None;
+    }
+    let mut header = vec![0u8; hl as usize];
+    file.read_exact(&mut header).ok()?;
+    Some((hl, header))
+}
+
+/// Normal caches require explicit matching source metadata and valid,
+/// non-empty tensor ranges (upstream pack_io.zig:458 packReady).
+pub fn pack_ready(path: &str, identity: &str) -> bool {
+    let Some((hl, header)) = read_pack_header(path) else {
+        return false;
+    };
+    let Ok(recorded) = recorded_source(&header) else {
+        return false;
+    };
+    let Some(recorded) = recorded else {
+        return false;
+    };
+    if !crate::pack_source_binding::matches(&recorded, identity) {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(&header) else {
+        return false;
+    };
+    let len = match std::fs::metadata(path) {
+        Ok(m) => m.len(),
+        Err(_) => return false,
+    };
+    let Some(data_len) = len.checked_sub(8 + hl) else {
+        return false;
+    };
+    let Ok(tensors) = tensorfold_safetensors::parse_header(text, data_len as usize) else {
+        return false;
+    };
+    let mut end: usize = 0;
+    for tensor in tensors.values() {
+        end = end.max(tensor.end);
+    }
+    !tensors.is_empty() && end > 0 && end as u64 == data_len
+}
+
+/// Add locally verified content checks without changing the cache API's
+/// independently supplied metadata key (upstream pack_io.zig:369
+/// checkKnownContentPath).
+///
+/// # Errors
+/// [`PackError::BadPack`], [`PackError::PackHasNoSource`] or
+/// [`PackError::PackSourceMismatch`].
+pub fn check_known_content_path(path: &str, model_dir: &str) -> Result<(), PackError> {
+    let Some((_hl, header)) = read_pack_header(path) else {
+        return Err(PackError::BadPack);
+    };
+    let recorded = recorded_source(&header)?;
+    let Some(recorded) = recorded else {
+        return Err(PackError::PackHasNoSource);
+    };
+    let current = source_identity_v5(model_dir)?;
+    if !crate::pack_source_binding::matches_known(&recorded, &current) {
+        return Err(PackError::PackSourceMismatch);
+    }
+    Ok(())
+}
+
+/// Validate a supplied pack's existing identity policy using only its header
+/// (upstream pack_io.zig:347 checkIdentityPath).
+///
+/// # Errors
+/// [`PackError::BadPack`], [`PackError::PackHasNoSource`] or
+/// [`PackError::PackSourceMismatch`].
+pub fn check_identity_path(path: &str, identity: &str, model_dir: &str) -> Result<(), PackError> {
+    let Some((_hl, header)) = read_pack_header(path) else {
+        return Err(PackError::BadPack);
+    };
+    let recorded = recorded_source(&header)?;
+    let Some(recorded) = recorded else {
+        return Err(PackError::PackHasNoSource);
+    };
+    if !crate::pack_source_binding::matches(&recorded, identity) {
+        return Err(PackError::PackSourceMismatch);
+    }
+    let current = source_identity_v5(model_dir)?;
+    if !crate::pack_source_binding::matches(&recorded, &current) {
+        return Err(PackError::PackSourceMismatch);
+    }
+    Ok(())
 }
 
 /// Whether the pack cache beside the checkpoint still serves: the decode
