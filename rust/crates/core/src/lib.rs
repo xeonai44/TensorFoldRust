@@ -362,6 +362,7 @@ pub mod test_rng;
 pub mod tfq3_format;
 pub mod tfq4_format;
 pub mod tfq6_format;
+pub mod tfq6_moe_layout;
 pub mod torch_zip;
 pub mod torch_pth;
 pub mod tfq5_format;

@@ -9889,3 +9889,9 @@ Gate: lanes 639 / 0, core 1489 / 0, workspace 4362 / 0, strict all-target clippy
 `tile_qmm.zig` → `tile_qmm.rs`, `qk_projection.zig` → `qk_projection.rs`, `simd_qmm_bits.zig` → `simd_qmm_bits.rs`, with byte-identical copied tile_qmm/tile_qmv/tile_qmv_rows/qk/simd_qmm_bits kernels and safe Encoder::set_threadgroup_memory + simd_qmm::chunks + lane_projection accessors; 4+2+2 walks ported (live pipeline/twin M4 checks, QK tensor-unit compile branch skipped) (ADR-173).
 
 Gate: lanes 639 / 0, core 1497 / 0, workspace 4370 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-twenty-sixth tranche of the synced census -- TFQ6 MoE layout binding)
+
+`tfq6_moe_layout.zig` → `crates/core/src/tfq6_moe_layout.rs`: Geometry/Activation/activation/Expert/Layer/read with owned entries, merged format/layout errors and mirrored inline walk (1 test) (ADR-174).
+
+Gate: lanes 639 / 0, core 1498 / 0, workspace 4371 / 0, strict all-target clippy clean, check clean, doc clean.

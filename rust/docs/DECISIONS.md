@@ -1861,3 +1861,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Copy byte-identical `tile_qmm.metal`, `tile_qmv.metal`, `tile_qmv_rows.metal`, `qk.metal`, `simd_qmm_bits.metal` into rust kernels and port the three modules (macOS-gated) to safe owned wrappers over `tensorfold-metal`/existing `simd_qmm`/`lane_projection` with lazy pipeline caches, exact constants/args/source selection/refusal names/encode helpers and tests. Add minimal safe accessors in Encoder (`set_threadgroup_memory`) and core `simd_qmm::chunks`/`lane_projection`; no unsafe/new deps/allocator args. Port 4 tile_qmm tests (live pipeline/twin check; twin_exact true on M4), 2 qk tests (schedule refusals live; qk compile branch skipped on M4 no tensor units; available false), 2 simd_qmm_bits tests (live pipeline/twin check; twin_exact false chip-dependent but launches complete).
 
 **Consequences:** Tile/QK/SIMD-QMM pipeline selection, checks, encode helpers and twin paths are gated with 8 new core tests; tensor-unit-only QK compile path is documented unexercised on this M4.
+
+## ADR-174: TFQ6 MoE layout metadata uses owned copied entries and merged format/layout error names
+
+**Context:** `tfq6_moe_layout.zig` binds TFQ6 routed/shared expert dimensions and per-projection activation/flags from tensor metadata, validating geometry/projection presence/expert counts/rates; it imports `tfq6_format.zig` (Rust `tfq6_format.rs` already ported) and uses allocator-owned layer entries.
+
+**Decision:** Port into `crates/core/src/tfq6_moe_layout.rs`: `Geometry`, `Activation`, `activation(meta)`, `Expert`, `Layer`, `read(bytes, geometry)` with owned `Vec`/copied metadata (no allocator args/deinit), merged format/layout error set (`MissingTfq6ExpertProjection`, `InvalidTfq6ExpertCount`, geometry/format errors) and exact names, plus the mirrored inline walk checking all projection shapes/rates/flags, routed/shared activations, rate_x2 == 8, shared down orig_c and refusals. No unsafe/new deps.
+
+**Consequences:** TFQ6 MoE geometry/projection/activation binding and refusals are gated with 1 new core test; existing tfq6_format tests stay green.
