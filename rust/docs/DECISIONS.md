@@ -1773,3 +1773,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add `copy_drafts: true` and `lone_copies: true` to `crates/glm/src/backend.rs::facts` (matching upstream `lanes/config.zig` defaults) and re-gate the workspace in a temp worktree.
 
 **Consequences:** All crates compile and the T1428 behavior remains intact; future gate checks always inspect the summed result line before merging.
+
+## ADR-163: EXLR8 contract fixtures use an owning `Context<B>`/trait backend and EXL3 row reference returns compensated FP32 over unpacked fp16 bits
+
+**Context:** `exlr8_contract_cases.zig` supplies qualification cases (13 dense layouts, 8 codebooks) and an independent ordered lane reference over `exlr8_codec`/`job`/`dense`/`native`/`pack` with a temporary host backend and Zig PRNG/allocator; `exl3_projection_row_ref.zig` provides add/dot row references over `exl3_format.unpack` with fp16 inputs. Rust has all underlying exlr8/exl3 core modules ported; f16 is unstable and debug tests take ~2 minutes.
+
+**Decision:** Port `exlr8_contract_cases` into `crates/core/src/exlr8_contract_cases.rs`: `DenseCase`/`DENSE_CASES` in upstream order, `Data`/`Context`/`Reference`/qualification kernels over owned `Vec` buffers (fp16 as `u16` bits), `Context<B>` owning a trait backend replacing ctx/vtable and implementing `contract::gates::Hooks`, deterministic `contract::zig_random::Random::float()` casts for stress fills (documented divergence from bit-exact f32 PRNG), reusing ported exlr8 modules/xxhash64. Port both `exlr8_contract_cases_test.zig` walks into `crates/core/tests/exlr8_contract_cases.rs` with a local Host backend. Port `exl3_projection_row_ref.rs` (`add`/`dot` over `exl3_format::unpack`, fp16 u16 bits) and its inline compensated-chain walk; Metal GPU row tests are out of scope.
+
+**Consequences:** All 8 codebook gates and 13 dense qualification cases plus EXL3 row-reference arithmetic are gated with 3 new core tests (long ~116 s debug contract test); existing exlr8 tests stay green.
