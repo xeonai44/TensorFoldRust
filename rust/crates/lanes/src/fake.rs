@@ -16,6 +16,9 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use tensorfold_engine::{key_bits, LogprobRow, Sampling};
 
+/// A stream-aware prefill hook: (stream, chunk index).
+pub type PrefillStreamHook = Box<dyn for<'a> FnMut(*mut Stream<'a>, usize)>;
+
 /// A test backend's score hook (upstream's vtable score override).
 pub type ScoreHook =
     Box<dyn FnMut(&[u32], &[u32], &mut [f64], bool) -> Result<f64, Error> + Send>;
@@ -137,6 +140,9 @@ pub struct Fake {
     pub prefill_chunks: usize,
     pub prefill_count: usize,
     pub prefill_hook: Option<Box<dyn FnMut(usize)>>,
+    /// The stream-aware hook (upstream's `prefill_hook(ctx, s, chunk)`: a test
+    /// walks warm passes and stream fields the chunk index alone cannot name).
+    pub prefill_stream_hook: Option<PrefillStreamHook>,
     /// The target fills prompts a chunk a call (`prefill_step`), as upstream's
     /// `target.stepped()` (fake.zig:140).
     stepped_prefill: bool,
@@ -152,6 +158,12 @@ pub struct Fake {
     pub score_hook: Option<ScoreHook>,
     /// A test backend's decide hook (upstream's vtable decide override).
     pub decide_hook: Option<DecideHook>,
+    /// Prefill past this many live lanes fails with `Error::LaneMemory`
+    /// (upstream `fake.zig:79  memory_lanes`); None: unlimited.
+    pub memory_lanes: Option<usize>,
+    /// Prompt chunks a `prefill` call yields at when the stream's yield hook
+    /// asks (upstream's `yield_check`).
+    pub warm_images: bool,
 }
 
 impl Default for Fake {
@@ -167,12 +179,15 @@ impl Default for Fake {
             prefill_chunks: 0,
             prefill_count: 0,
             prefill_hook: None,
+            prefill_stream_hook: None,
             stepped_prefill: false,
             chunk_invariant: true,
             reports_fill: true,
             refuse_sampled: false,
             score_hook: None,
             decide_hook: None,
+            memory_lanes: None,
+            warm_images: true,
         }
     }
 }
@@ -257,26 +272,46 @@ impl Fake {
 impl Backend for Fake {
     /// Upstream: `prefill` (fake.zig:141).
     fn prefill(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
-        // Safety: the stream pointer.
-        let stream = unsafe { &mut *s };
-        if self.refuse_sampled && stream.sampling.is_some() {
+        // Safety: the stream pointer, reborrowed after test hooks that may
+        // re-enter the host with it.
+        if self.refuse_sampled && unsafe { (*s).sampling.is_some() } {
             return Err(Error::Backend("sampling refused".into()));
+        }
+        if let Some(n) = self.memory_lanes
+            && !self.lanes.contains_key(&(s as usize))
+            && self.lanes.len() >= n
+        {
+            return Err(Error::LaneMemory);
         }
         self.lanes.insert(s as usize, Lane::default());
         let chunks = if self.prefill_chunks == 0 { 1 } else { self.prefill_chunks };
         for chunk in 0..chunks {
             self.prefill_count += 1;
-            stream.fill_at.store(
-                (stream.prompt_len as u64 * (chunk as u64 + 1) / chunks as u64) as u32,
-                Ordering::Relaxed,
-            );
+            unsafe {
+                (*s).fill_at.store(
+                    ((*s).prompt_len as u64 * (chunk as u64 + 1) / chunks as u64) as u32,
+                    Ordering::Relaxed,
+                );
+            }
             if let Some(hook) = &mut self.prefill_hook {
                 hook(chunk);
             }
-            if stream.is_cancelled() {
+            if let Some(hook) = &mut self.prefill_stream_hook {
+                hook(s, chunk);
+            }
+            // Safety: the stream pointer.
+            let cancelled = unsafe { (*s).is_cancelled() };
+            if cancelled {
                 return Err(Error::Cancelled);
             }
+            // Safety: the stream pointer.
+            let yielded = unsafe { (*s).yields() };
+            if yielded {
+                return Err(Error::Yielded);
+            }
         }
+        // Safety: the stream pointer.
+        let stream = unsafe { &mut *s };
         self.fill_history(s, stream)
     }
 
@@ -291,6 +326,12 @@ impl Backend for Fake {
         let stream = unsafe { &mut *s };
         if self.refuse_sampled && stream.sampling.is_some() {
             return Err(Error::Backend("sampling refused".into()));
+        }
+        if let Some(n) = self.memory_lanes
+            && !self.lanes.contains_key(&(s as usize))
+            && self.lanes.len() >= n
+        {
+            return Err(Error::LaneMemory);
         }
         let filled = {
             let lane = self.lanes.entry(s as usize).or_default();
@@ -307,6 +348,10 @@ impl Backend for Fake {
         if let Some(hook) = &mut self.prefill_hook {
             hook(filled);
         }
+        if let Some(hook) = &mut self.prefill_stream_hook {
+            hook(s, filled);
+        }
+        let stream = unsafe { &mut *s };
         if stream.is_cancelled() {
             return Err(Error::Cancelled);
         }

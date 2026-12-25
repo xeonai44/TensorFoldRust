@@ -369,6 +369,17 @@ fn fallback_locked(inner: &mut Inner, job: &mut Job) {
     }
 }
 
+/// A job requeued after a lane-memory refusal: count it and, when admission
+/// limited lanes, remember how many lanes ran (`lane_host_end.zig:195`).
+pub fn requeued(h: &LaneHost, memory_lanes: Option<usize>) {
+    let mut inner = h.load.lock();
+    inner.requeued += 1;
+    drop(inner);
+    if let Some(n) = memory_lanes {
+        h.set_memory_lanes(Some(n));
+    }
+}
+
 /// A background pass gave its lane up to foreground work.
 pub fn yielded(h: &LaneHost) {
     h.load.lock().yields += 1;
