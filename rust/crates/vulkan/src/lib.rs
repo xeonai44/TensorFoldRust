@@ -1,6 +1,25 @@
+// The upstream host layer threads device/buffer handles as raw pointers; the
+// port keeps that topology and the documented lifetimes, so the raw-pointer
+// deref lint fires on the public host surface.
+#![allow(clippy::not_unsafe_ptr_arg_deref)]
+
 //! Vulkan: the host side (port of `zig/src/vulkan`).
 
+pub mod commands;
+#[cfg(test)]
+mod commands_test;
+pub mod device;
+pub mod dispatch;
 pub mod hazard;
+pub mod memory;
+pub mod norm_mlp;
+pub mod ops;
+pub mod ops_q4;
 pub mod params;
+pub mod qwen4_dense;
+pub mod runtime;
+pub mod tensor;
+pub mod tfq6_a8;
 pub mod tfq6_abi;
 pub mod tile;
+pub mod vk;
