@@ -120,6 +120,8 @@ impl<'e> GlmBackend<'e> {
             lone_copies: true,
             head_trees: false,
             lane_costs: &[],
+            timed: true,
+            lone_cost_tile: 0,
         }
     }
 

@@ -18,6 +18,7 @@ fn a_lone_window_keeps_the_probe_a_depth_rule_asked_for() {
         position: 0,
         kind: Kind::Head,
         held: 2,
+        cost_probe_rows: None,
         probe_rows: Some(2),
         tokens: &[],
         forced: &[],
@@ -36,6 +37,7 @@ fn a_lone_window_keeps_the_probe_a_depth_rule_asked_for() {
     win::keep_probe(&probed, &mut counts);
     assert_eq!(counts[0], 3);
     let priced = Plan {
+        cost_probe_rows: None,
         probe_rows: None,
         ..probed
     };
@@ -81,6 +83,7 @@ fn a_noisy_round_does_not_take_a_stream_off_the_depth_it_holds() {
         granted: None,
         gain: None,
         grant_short: false,
+        lone: false,
         stream: None,
     };
     r.observe_cost(1, 18.1, false, Some(who)).unwrap();
@@ -134,6 +137,7 @@ fn a_probe_asks_one_draft_past_the_depth_a_stream_holds() {
         granted: None,
         gain: None,
         grant_short: false,
+        lone: false,
         stream: None,
     };
     r.observe_cost(1, 18.1, false, Some(who)).unwrap();

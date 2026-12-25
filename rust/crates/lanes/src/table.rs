@@ -6,7 +6,7 @@
 /// A table of `f64` slots keyed by small non-negative integers (rows, drafts).
 ///
 /// Upstream: `table.zig:5  pub const Table = struct { slots: []?f64 }`.
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Table {
     slots: Vec<Option<f64>>,
 }
@@ -43,6 +43,38 @@ impl Table {
     /// The slots in key order, for the trail's table listing.
     pub fn slots(&self) -> &[Option<f64>] {
         &self.slots
+    }
+
+    /// A table cloning `slots` (the kept calibration's duplicated slots).
+    pub fn from_slots(slots: Vec<Option<f64>>) -> Table {
+        Table { slots }
+    }
+
+    /// The slot count (the table's reported extent, nulls included).
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Clear an existing slot, false when the table does not reach it.
+    pub fn clear_slot(&mut self, index: usize) -> bool {
+        match self.slots.get_mut(index) {
+            Some(slot) => {
+                *slot = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Overwrite an existing slot, false when the table does not reach it.
+    pub fn set_slot(&mut self, index: usize, value: f64) -> bool {
+        match self.slots.get_mut(index) {
+            Some(slot) => {
+                *slot = Some(value);
+                true
+            }
+            None => false,
+        }
     }
 }
 

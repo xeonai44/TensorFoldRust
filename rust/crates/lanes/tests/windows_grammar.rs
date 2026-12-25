@@ -135,6 +135,7 @@ fn a_tree_shaped_as_a_chain_takes_the_grammars_own_drafts_as_chain_rows() {
             position: PROMPT.len() as u64,
             kind: Kind::Fill,
             held: 0,
+            cost_probe_rows: None,
             probe_rows: None,
             tokens,
             forced: &[],

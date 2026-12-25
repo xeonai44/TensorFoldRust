@@ -55,6 +55,7 @@ fn a_model_override_reaches_shared_budgets_and_overhead_lone_rounds_keep_their_m
                 granted: None,
                 gain: None,
                 grant_short: false,
+                lone: false,
                 stream: None,
             },
             Who {
@@ -66,6 +67,7 @@ fn a_model_override_reaches_shared_budgets_and_overhead_lone_rounds_keep_their_m
                 granted: None,
                 gain: None,
                 grant_short: false,
+                lone: false,
                 stream: None,
             },
         ];
