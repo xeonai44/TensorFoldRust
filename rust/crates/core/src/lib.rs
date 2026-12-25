@@ -323,6 +323,10 @@ pub mod block_rows;
 pub mod row_glue;
 #[cfg(target_os = "macos")]
 pub mod nvfp4_round_metal;
+#[cfg(target_os = "macos")]
+pub mod moe_sigmoid;
+#[cfg(target_os = "macos")]
+pub mod binned_projection;
 pub mod explain;
 pub mod exl3_load;
 pub mod exl3_layout;
