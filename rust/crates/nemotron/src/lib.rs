@@ -50,6 +50,7 @@ pub mod cuda_state;
 pub mod cuda_dump;
 pub mod cuda_forward;
 pub mod cuda_weights;
+pub mod cuda_worker;
 pub mod cuda_torch_ops;
 pub mod cuda_triton;
 pub mod draft_ids;

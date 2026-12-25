@@ -4,7 +4,11 @@
 //! docs/ZIG-TO-RUST-MAP.md for status.
 
 pub mod checkpoint_metadata;
+pub mod block;
 pub mod block_calls;
+pub mod ced;
+pub mod model_supervisor;
+pub mod round_progress;
 pub mod calib;
 pub mod engram_hash;
 pub mod engram_rows;

@@ -19,6 +19,7 @@ pub mod config_checks;
 pub mod cuda_request_starts;
 pub mod cuda_launch_trace;
 pub mod cuda_mtp_prompt;
+pub mod cuda_prefill;
 pub mod cuda_signatures;
 pub mod checkpoint;
 pub mod draft_prior;

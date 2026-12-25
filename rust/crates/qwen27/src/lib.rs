@@ -8,6 +8,7 @@
 //! The tests ride upstream's own fixture and edits.
 
 pub mod prompt_marks;
+pub mod idle_release;
 pub mod attention_input;
 pub mod startup_line;
 pub mod mtp_flags;
