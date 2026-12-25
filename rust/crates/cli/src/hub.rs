@@ -39,13 +39,32 @@ pub fn family(model_type: &str) -> Option<Family> {
 /// HF_HUB_CACHE, or HF_HOME/hub, or the default cache under the home
 /// directory. Upstream: `cacheDir` (hub.zig:33).
 pub fn cache_dir() -> PathBuf {
-    if let Ok(over) = std::env::var("HF_HUB_CACHE") {
+    cache_dir_with(None, None)
+}
+
+/// [`cache_dir`] reading the passed environment map and cache override; an
+/// explicit environment map replaces the process environment (port-added,
+/// mirroring upstream `hub.cacheDir(env, override)`).
+pub fn cache_dir_with(
+    env: Option<&std::collections::HashMap<String, String>>,
+    override_dir: Option<&str>,
+) -> PathBuf {
+    if let Some(o) = override_dir {
+        return PathBuf::from(o);
+    }
+    let get = |name: &str| -> Option<String> {
+        match env {
+            Some(m) => m.get(name).cloned(),
+            None => std::env::var(name).ok(),
+        }
+    };
+    if let Some(over) = get("HF_HUB_CACHE") {
         return PathBuf::from(over);
     }
-    if let Ok(home) = std::env::var("HF_HOME") {
+    if let Some(home) = get("HF_HOME") {
         return PathBuf::from(home).join("hub");
     }
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = get("HOME").or_else(|| get("USERPROFILE")).unwrap_or_default();
     PathBuf::from(home).join(".cache/huggingface/hub")
 }
 

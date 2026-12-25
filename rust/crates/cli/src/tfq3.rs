@@ -198,7 +198,9 @@ pub trait Host {
     ) -> i32;
     fn find_converter(&mut self, env: Option<&EnvMap>, explicit: Option<&str>)
         -> Option<String>;
-    fn spawn(&mut self, argv: &[String]) -> i32;
+    /// Spawns the external converter; `env` is the explicit environment map
+    /// when the caller provided one (the child gets exactly that map).
+    fn spawn(&mut self, env: Option<&EnvMap>, argv: &[String]) -> i32;
 }
 
 /// The production host: pull into the Hugging Face cache, find `tfq3` on
@@ -208,13 +210,13 @@ pub struct RealHost;
 impl Host for RealHost {
     fn pull(
         &mut self,
-        _env: Option<&EnvMap>,
-        _cache_override: Option<&str>,
+        env: Option<&EnvMap>,
+        cache_override: Option<&str>,
         out: &mut dyn Write,
         _err: &mut dyn Write,
         spec: &str,
     ) -> i32 {
-        crate::pull::run(out, spec) as i32
+        crate::pull::run_with(out, env, cache_override, spec) as i32
     }
 
     fn find_converter(
@@ -259,34 +261,59 @@ impl Host for RealHost {
         find_on_path(env, exe_name)
     }
 
-    fn spawn(&mut self, argv: &[String]) -> i32 {
-        let Some((program, rest)) = argv.split_first() else {
+    fn spawn(&mut self, env: Option<&EnvMap>, argv: &[String]) -> i32 {
+        let Some(mut cmd) = command_for_spawn(argv, env) else {
             return 1;
         };
-        let mut cmd = std::process::Command::new(program);
-        cmd.args(rest);
         match cmd.status() {
-            Ok(status) => {
-                if let Some(code) = status.code() {
-                    code.min(255)
-                } else {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::process::ExitStatusExt;
-                        let sig = status.signal().unwrap_or(0).min(127);
-                        128 + sig
-                    }
-                    #[cfg(not(unix))]
-                    {
-                        1
-                    }
-                }
-            }
+            Ok(status) => status_code(status.code(), exit_signal(&status)),
             Err(e) => {
                 let _ = writeln!(std::io::stderr(), "tensorfold tfq3: {e}");
                 1
             }
         }
+    }
+}
+
+/// The command for an external converter: when `env` is present the child
+/// gets exactly that map (cleared first), as Zig's `environ_map = ctx.env`.
+/// Upstream: `tfq3.zig  defaultSpawn` (port-added host-testable helper).
+fn command_for_spawn(argv: &[String], env: Option<&EnvMap>) -> Option<std::process::Command> {
+    let (program, rest) = argv.split_first()?;
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(rest);
+    if let Some(map) = env {
+        cmd.env_clear();
+        for (k, v) in map {
+            cmd.env(k, v);
+        }
+    }
+    Some(cmd)
+}
+
+fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        None
+    }
+}
+
+/// Upstream: `tfq3.zig  defaultSpawn`'s exit mapping: code capped at 255,
+/// a signalled child 128 + signal (capped at 127), else 1.
+#[must_use]
+pub fn status_code(code: Option<i32>, signal: Option<i32>) -> i32 {
+    match code {
+        Some(c) => c.min(255),
+        None => match signal {
+            Some(sig) => 128 + sig.min(127),
+            None => 1,
+        },
     }
 }
 
@@ -551,7 +578,7 @@ fn run_doctor(ctx: &mut Context<'_>, o: &Options) -> std::io::Result<u8> {
     let conv = ctx.host.find_converter(ctx.env, o.converter.as_deref());
     if let Some(c) = conv {
         ctx.out.flush()?;
-        return Ok(ctx.host.spawn(&[c, "doctor".to_string()]) as u8);
+        return Ok(ctx.host.spawn(ctx.env, &[c, "doctor".to_string()]) as u8);
     }
     if o.converter.is_some() {
         missing_converter(ctx.err, o.converter.as_deref(), None)?;
@@ -580,7 +607,7 @@ fn run_inspect(ctx: &mut Context<'_>, o: &Options) -> std::io::Result<u8> {
             argv.push("-v".into());
         }
         argv.push(dir);
-        return Ok(ctx.host.spawn(&argv) as u8);
+        return Ok(ctx.host.spawn(ctx.env, &argv) as u8);
     }
     if o.converter.is_some() {
         missing_converter(ctx.err, o.converter.as_deref(), None)?;
@@ -794,7 +821,7 @@ fn run_convert(ctx: &mut Context<'_>, o: &Options) -> std::io::Result<u8> {
         return Ok(1);
     }
     ctx.out.flush()?;
-    Ok(ctx.host.spawn(&argv) as u8)
+    Ok(ctx.host.spawn(ctx.env, &argv) as u8)
 }
 
 fn reject_native_options(

@@ -95,8 +95,63 @@ struct Link {
     at: Option<Instant>,
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().redirects(0).build()
+/// A transfer's deterministic final summary (port-added).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Summary {
+    pub bytes: u64,
+    pub total: u64,
+    pub elapsed: Duration,
+}
+
+/// Receives deterministic progress updates and the final summary (port-added).
+pub trait ProgressSink {
+    /// Called once at the start with `(0, total, 0)` and once at the end
+    /// with the final byte count and elapsed time.
+    fn on_progress(&mut self, done: u64, total: u64, elapsed: Duration);
+    /// Called once when the fetch settles, after the final progress update.
+    fn on_finish(&mut self, summary: &Summary);
+}
+
+/// The progress line upstream prints: `  x of y GiB, z MiB/s`.
+///
+/// Port-added: the shared formatter for writers and injected sinks.
+#[must_use]
+pub fn progress_line(done: u64, total: u64, elapsed: Duration) -> String {
+    let secs = elapsed.as_secs_f64();
+    let rate = if secs > 0.0 {
+        done as f64 / (1 << 20) as f64 / secs
+    } else {
+        0.0
+    };
+    format!(
+        "  {:.2} of {:.2} GiB, {rate:.1} MiB/s",
+        done as f64 / (1u64 << 30) as f64,
+        total as f64 / (1u64 << 30) as f64
+    )
+}
+
+struct WriterSink<'a> {
+    writer: &'a mut dyn Write,
+}
+
+impl ProgressSink for WriterSink<'_> {
+    fn on_progress(&mut self, done: u64, total: u64, elapsed: Duration) {
+        let _ = writeln!(self.writer, "{}", progress_line(done, total, elapsed));
+        let _ = self.writer.flush();
+    }
+
+    fn on_finish(&mut self, summary: &Summary) {
+        self.on_progress(summary.bytes, summary.total, summary.elapsed);
+    }
+}
+
+fn route_agent(url: &str) -> Result<ureq::Agent, Error> {
+    if let Some(o) = crate::pull_route::origin_of(url) {
+        if crate::pull_route::note(o.tls, &o.host, o.port).is_err() {
+            return Err(Error::HubStatus);
+        }
+    }
+    crate::pull_route::ureq_agent(&crate::pull_route::settings(), url).ok_or(Error::HubStatus)
 }
 
 fn request(
@@ -105,7 +160,8 @@ fn request(
     auth: &Auth,
     headers: &[(&str, &str)],
 ) -> Result<ureq::Response, Error> {
-    let mut req = agent().request(method, url);
+    let agent = route_agent(url)?;
+    let mut req = agent.request(method, url);
     if let Some(h) = auth.header(url) {
         req = req.set("Authorization", h);
     }
@@ -116,7 +172,10 @@ fn request(
     match req.call() {
         Ok(r) => Ok(r),
         Err(ureq::Error::Status(_, r)) => Ok(r),
-        Err(_) => Err(Error::ReadFailed),
+        Err(e) => {
+            crate::pull_route::record_transport_failure(url, &e);
+            Err(Error::ReadFailed)
+        }
     }
 }
 
@@ -282,6 +341,28 @@ pub fn fetch(
     auth: &Auth,
     progress: Option<&mut dyn Write>,
 ) -> Result<(), Error> {
+    match progress {
+        Some(writer) => {
+            let mut sink = WriterSink { writer };
+            fetch_with_progress(targets, runs, check, auth, Some(&mut sink))
+        }
+        None => fetch_with_progress(targets, runs, check, auth, None),
+    }
+}
+
+/// Like [`fetch`], delivering deterministic progress updates to an injected
+/// sink instead of a progress writer (port-added; upstream's periodic poll
+/// had no final summary).
+///
+/// # Errors
+/// The release's or hub's refusal; target files are deleted on a credential body.
+pub fn fetch_with_progress(
+    targets: &[Target],
+    runs: &[Run],
+    check: &Check<'_>,
+    auth: &Auth,
+    mut progress: Option<&mut dyn ProgressSink>,
+) -> Result<(), Error> {
     if runs.is_empty() {
         return Ok(());
     }
@@ -322,6 +403,11 @@ pub fn fetch(
         failure: Mutex::new(None),
         bytes: AtomicU64::new(0),
     };
+    let total: u64 = runs.iter().map(|r| r.end.saturating_sub(r.first)).sum();
+    if let Some(p) = progress.as_mut() {
+        p.on_progress(0, total, Duration::ZERO);
+    }
+    let started = Instant::now();
     let result: Result<(), Error> = if auth.bearer.is_some() {
         fetch_authenticated(&shared)
     } else {
@@ -336,16 +422,15 @@ pub fn fetch(
         }
         return Err(Error::HubCredentialBody);
     }
-    if let Some(p) = progress {
-        let got = shared.bytes.load(Ordering::Relaxed);
-        let left: u64 = runs.iter().map(|r| r.end - r.first).sum();
-        let _ = writeln!(
-            p,
-            "  {:.2} of {:.2} GiB",
-            got as f64 / (1u64 << 30) as f64,
-            left as f64 / (1u64 << 30) as f64
-        );
-        let _ = p.flush();
+    let elapsed = started.elapsed();
+    let summary = Summary {
+        bytes: shared.bytes.load(Ordering::Relaxed),
+        total,
+        elapsed,
+    };
+    if let Some(p) = progress.as_mut() {
+        p.on_progress(summary.bytes, summary.total, elapsed);
+        p.on_finish(&summary);
     }
     result?;
     if let Some(e) = *shared.failure.lock().unwrap_or_else(|e| e.into_inner()) {
@@ -646,5 +731,94 @@ mod tests {
                 units: [10, 12]
             }
         );
+    }
+
+    /// Port-added: the shared progress line carries GiB counts and MiB/s.
+    #[test]
+    fn progress_line_reports_gib_and_rate() {
+        let line = progress_line(2 << 30, 4 << 30, Duration::from_secs(10));
+        assert_eq!(line, "  2.00 of 4.00 GiB, 204.8 MiB/s");
+        assert_eq!(
+            progress_line(0, 0, Duration::ZERO),
+            "  0.00 of 0.00 GiB, 0.0 MiB/s"
+        );
+    }
+
+    /// Port-added: an empty run list settles without work or callbacks.
+    #[test]
+    fn fetch_with_progress_empty_runs_is_a_noop() {
+        struct Sink {
+            calls: usize,
+        }
+        impl ProgressSink for Sink {
+            fn on_progress(&mut self, _: u64, _: u64, _: Duration) {
+                self.calls += 1;
+            }
+            fn on_finish(&mut self, _: &Summary) {
+                self.calls += 1;
+            }
+        }
+        let auth = Auth::default();
+        let mut sink = Sink { calls: 0 };
+        let check = Check {
+            run: &|_, _| true,
+        };
+        fetch_with_progress(&[], &[], &check, &auth, Some(&mut sink)).unwrap();
+        assert_eq!(sink.calls, 0);
+    }
+
+    /// Port-added: a cached target containing the bearer token is deleted and
+    /// refuses before any transfer.
+    #[test]
+    fn fetch_deletes_a_target_holding_a_credential_body() {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-pull-runs-cred-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cached.bin");
+        let secret = "hf_fixturesecrettoken";
+        std::fs::write(&path, format!("xx{secret}yy")).unwrap();
+        let auth = Auth {
+            endpoint: "https://hub.test".into(),
+            bearer: Some(format!("Bearer {secret}")),
+            source: "HF_TOKEN".into(),
+        };
+        let target = Target {
+            url: "https://hub.test/x".into(),
+            path: path.to_string_lossy().into_owned(),
+            size: 16,
+        };
+        let run = Run {
+            file: 0,
+            first: 0,
+            end: 16,
+            units: [0, 0],
+        };
+        let check = Check {
+            run: &|_, _| true,
+        };
+        assert_eq!(
+            fetch_with_progress(&[target], &[run], &check, &auth, None),
+            Err(Error::HubCredentialBody)
+        );
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Port-added: `breaks` accepts only bytes no raw or percent-encoded
+    /// credential can contain.
+    #[test]
+    fn credential_break_bytes_exclude_secret_hex_and_percent() {
+        let secret = b"hf_secret";
+        assert!(breaks(secret, b' '));
+        assert!(!breaks(secret, b'%'));
+        assert!(!breaks(secret, b'a'));
+        assert!(!breaks(secret, b'F'));
+        assert!(!breaks(secret, b'h'));
     }
 }

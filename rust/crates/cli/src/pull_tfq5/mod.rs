@@ -41,6 +41,7 @@ pub enum Error {
     HttpRedirectLocationMissing,
     RelativeRedirect,
     HubCredentialRedirect,
+    ProxyUnsupported,
     Io,
 }
 
@@ -66,6 +67,7 @@ impl std::fmt::Display for Error {
             Error::HttpRedirectLocationMissing => "HttpRedirectLocationMissing",
             Error::RelativeRedirect => "RelativeRedirect",
             Error::HubCredentialRedirect => "HubCredentialRedirect",
+            Error::ProxyUnsupported => "ProxyUnsupported",
             Error::Io => "Io",
         })
     }
@@ -156,8 +158,17 @@ struct Transport {
     stats: PullStats,
 }
 
-fn http_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().redirects(0).build()
+/// A ureq agent routed by `pull_route` (proxy per scheme, NO_PROXY, timeouts).
+///
+/// Port-added: the Zig stack applied `pull_route` in its socket vtable; ureq
+/// gets one agent per origin so a redirect hop picks its own route.
+fn http_agent_for(url: &str) -> Result<ureq::Agent, Error> {
+    if let Some(o) = pull_route::origin_of(url) {
+        if pull_route::note(o.tls, &o.host, o.port).is_err() {
+            return Err(Error::HubStatus);
+        }
+    }
+    pull_route::ureq_agent(&pull_route::settings(), url).ok_or(Error::ProxyUnsupported)
 }
 
 fn http_request(
@@ -166,7 +177,8 @@ fn http_request(
     auth: &Auth,
     headers: &[(&str, &str)],
 ) -> Result<ureq::Response, Error> {
-    let mut req = http_agent().request(method, url);
+    let agent = http_agent_for(url)?;
+    let mut req = agent.request(method, url);
     if let Some(h) = auth.header(url) {
         req = req.set("Authorization", h);
     }
@@ -177,7 +189,10 @@ fn http_request(
     match req.call() {
         Ok(r) => Ok(r),
         Err(ureq::Error::Status(_, r)) => Ok(r),
-        Err(_) => Err(Error::HubStatus),
+        Err(e) => {
+            pull_route::record_transport_failure(url, &e);
+            Err(Error::HubStatus)
+        }
     }
 }
 
@@ -405,7 +420,7 @@ pub fn run(
         let stats = match execute_pull(Some(out), Source::Local(local_dir), &o) {
             Ok(s) => s,
             Err(e) => {
-                writeln!(err_out, "tensorfold pull --tfq5: {spec}: failed ({e})")?;
+                report_failure(err_out, spec, e)?;
                 return Ok(1);
             }
         };
@@ -432,6 +447,9 @@ pub fn run(
             Err(Error::HubDenied) => return auth.refuse(err_out, repo),
             Err(e) => {
                 writeln!(err_out, "{repo}@{rev}: revision lookup failed ({e})")?;
+                if e == Error::HubStatus {
+                    explain_route(err_out)?;
+                }
                 return Ok(1);
             }
         };
@@ -449,12 +467,34 @@ pub fn run(
         Ok(s) => s,
         Err(Error::HubDenied) => return auth.refuse(err_out, spec),
         Err(e) => {
-            writeln!(err_out, "tensorfold pull --tfq5: {spec}: failed ({e})")?;
+            report_failure(err_out, spec, e)?;
             return Ok(1);
         }
     };
     print_done(out, spec, &o, &stats)?;
     Ok(0)
+}
+
+/// Reports a pull refusal; a transport failure carries the redacted route
+/// explanation (proxy host and why, never credentials).
+fn report_failure(err_out: &mut dyn Write, spec: &str, e: Error) -> std::io::Result<()> {
+    write!(err_out, "tensorfold pull --tfq5: {spec}: failed ({e})")?;
+    if e == Error::HubStatus
+        && !matches!(pull_route::last_failure(), pull_route::Failure::None)
+    {
+        write!(err_out, ": ")?;
+        pull_route::explain(err_out, &e)?;
+    }
+    writeln!(err_out)
+}
+
+fn explain_route(err_out: &mut dyn Write) -> std::io::Result<()> {
+    if !matches!(pull_route::last_failure(), pull_route::Failure::None) {
+        write!(err_out, "  ")?;
+        pull_route::explain(err_out, &Error::HubStatus)?;
+        writeln!(err_out)?;
+    }
+    Ok(())
 }
 
 fn resolve_revision(auth: &Auth, repo: &str, revision: &str) -> Result<String, Error> {

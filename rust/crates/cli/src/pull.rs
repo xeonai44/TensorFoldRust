@@ -9,6 +9,7 @@
 //! becomes a blob — is the same here, noted in the map as deferred.
 
 use crate::hub;
+use crate::pull_auth::EnvMap;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
@@ -25,7 +26,20 @@ pub struct PullError {
 /// Downloads `repo[@revision]` into the cache and prints where it landed.
 /// Upstream: `run`/`runWith` (pull.zig:22).
 pub fn run(out: &mut dyn Write, spec: &str) -> u8 {
-    match try_run(out, spec) {
+    run_with(out, None, None, spec)
+}
+
+/// Like [`run`], but reads its endpoint/cache overrides from the passed
+/// environment/cache map (port-added for `tfq3`'s host seam; an explicit map
+/// replaces the process environment, while `None` keeps the CLI's process
+/// environment).
+pub fn run_with(
+    out: &mut dyn Write,
+    env: Option<&EnvMap>,
+    cache_override: Option<&str>,
+    spec: &str,
+) -> u8 {
+    match try_run(out, env, cache_override, spec) {
         Ok(code) => code,
         Err(e) => {
             let _ = writeln!(out, "{}", e.message);
@@ -34,11 +48,23 @@ pub fn run(out: &mut dyn Write, spec: &str) -> u8 {
     }
 }
 
+fn env_value(env: Option<&EnvMap>, name: &str) -> Option<String> {
+    match env {
+        Some(m) => m.get(name).cloned(),
+        None => std::env::var(name).ok(),
+    }
+}
+
 fn err(message: String) -> PullError {
     PullError { message, code: 1 }
 }
 
-fn try_run(out: &mut dyn Write, spec: &str) -> Result<u8, PullError> {
+fn try_run(
+    out: &mut dyn Write,
+    env: Option<&EnvMap>,
+    cache_override: Option<&str>,
+    spec: &str,
+) -> Result<u8, PullError> {
     let (repo, revision) = match spec.find('@') {
         Some(i) => (&spec[..i], &spec[i + 1..]),
         None => (spec, "main"),
@@ -49,8 +75,9 @@ fn try_run(out: &mut dyn Write, spec: &str) -> Result<u8, PullError> {
             code: 2,
         });
     }
-    let endpoint = std::env::var("HF_ENDPOINT").unwrap_or_else(|_| "https://huggingface.co".into());
-    let root = hub::cache_dir();
+    let endpoint = env_value(env, "HF_ENDPOINT")
+        .unwrap_or_else(|| "https://huggingface.co".into());
+    let root = hub::cache_dir_with(env, cache_override);
 
     let sha = resolve_revision(&endpoint, repo, revision)
         .map_err(err)?;
