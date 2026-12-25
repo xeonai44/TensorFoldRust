@@ -494,6 +494,7 @@ pub struct Projection {
     sums_buffer: Option<Buffer>,
     pub n: usize,
     pub k: usize,
+    pub group_count: usize,
     pub weight_bytes: usize,
     pub metadata_bytes: usize,
     pub output_bytes: usize,
@@ -508,6 +509,28 @@ impl Projection {
     /// launches; upstream's Projection.pipe field).
     pub fn pipe(&self) -> &tensorfold_metal::Pipeline {
         &self.pipe
+    }
+
+    /// Rows one encode takes: the reg kernel's row limit, else 16
+    /// (upstream `lane_projection.zig:357  max_rows`).
+    pub fn max_rows(&self) -> usize {
+        if self.reg {
+            REG_ROWS
+        } else {
+            16
+        }
+    }
+
+    /// The group sums pipeline, when the layout precomputes sums
+    /// (upstream `lane_projection.zig:349  sums_pipe`).
+    pub fn sums_pipe(&self) -> Option<&Pipeline> {
+        self.sums_pipe.as_ref()
+    }
+
+    /// The precomputed sums scratch (upstream `lane_projection.zig:350
+    /// sums_buffer`).
+    pub fn sums_buffer(&self) -> Option<&Buffer> {
+        self.sums_buffer.as_ref()
     }
 
     /// Upstream: lane_projection.zig:118  init.
@@ -557,6 +580,7 @@ impl Projection {
             sums_buffer,
             n: l.n,
             k: l.k,
+            group_count: l.k / l.format.group,
             weight_bytes: l.weight_words() * 4,
             metadata_bytes: l.metadata_elements() * 2,
             output_bytes: if l.output == Output::F32 { 4 } else { 2 },

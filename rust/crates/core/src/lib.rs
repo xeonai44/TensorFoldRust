@@ -327,6 +327,12 @@ pub mod nvfp4_round_metal;
 pub mod moe_sigmoid;
 #[cfg(target_os = "macos")]
 pub mod binned_projection;
+#[cfg(target_os = "macos")]
+pub mod qk_projection;
+#[cfg(target_os = "macos")]
+pub mod simd_qmm_bits;
+#[cfg(target_os = "macos")]
+pub mod tile_qmm;
 pub mod explain;
 pub mod exl3_load;
 pub mod exl3_layout;

@@ -47,6 +47,12 @@ pub fn splits(n: usize) -> u32 {
     }
 }
 
+/// Chunks for `n`; a split rank passes the whole width as `whole` so it
+/// keeps that width's tree (0 keeps `n`; upstream simd_qmm.zig:10  chunks).
+pub fn chunks(n: usize, whole: usize) -> u32 {
+    splits(if whole != 0 { whole } else { n })
+}
+
 /// Whether a tile shape's reduction buffer fits 16 KB (the only shapes
 /// `tiles` picks, and the only ones built; upstream simd_qmm.zig:23  fits).
 fn fits(s: u32, nt: u32, rt: u32) -> bool {
