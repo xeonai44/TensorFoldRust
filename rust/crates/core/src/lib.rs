@@ -42,6 +42,8 @@ pub mod day0_loader;
 pub mod deltanet_kernels;
 pub mod dense_ref;
 pub mod dflash_affine;
+#[cfg(target_os = "macos")]
+pub mod dflash_projection;
 pub mod dflash_checkpoint;
 #[cfg(all(test, unix))]
 mod digest_fixture;
@@ -313,10 +315,26 @@ pub mod drafter_release;
 pub mod dspine;
 pub mod eaq_container;
 pub mod exl3_format;
+#[cfg(target_os = "macos")]
+pub mod pair_rows_layout;
+#[cfg(target_os = "macos")]
+pub mod block_rows;
+#[cfg(target_os = "macos")]
+pub mod row_glue;
+#[cfg(target_os = "macos")]
+pub mod nvfp4_round_metal;
 pub mod explain;
 pub mod exl3_load;
 pub mod exl3_layout;
 pub mod exl3_projection_decode;
+#[cfg(target_os = "macos")]
+pub mod exl3_gate_up;
+#[cfg(target_os = "macos")]
+pub mod exl3_metal_load;
+#[cfg(target_os = "macos")]
+pub mod exl3_projection;
+#[cfg(target_os = "macos")]
+pub mod exl3_projection_units;
 pub mod exl3_projection_row_ref;
 pub mod heat;
 pub mod ids_json;

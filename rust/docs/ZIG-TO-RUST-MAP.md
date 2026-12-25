@@ -9865,3 +9865,9 @@ Gate: lanes 627 / 0, core 1468 / 0, workspace 4329 / 0, strict all-target clippy
 ## Gate follow-up to the three-thousand-one-hundred-and-twenty-first tranche
 
 Qwen27 dflash runtime encoder borrow scopes fixed for Metal Encoder's Drop (ADR-167); re-gate restores **4329 / 0** (core 1468, lanes 627).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-twenty-second tranche of the synced census -- EXL3/DFly2 projections and Metal runtime kernels)
+
+`exl3_projection.zig` + `exl3_projection_units.zig` + `exl3_gate_up.zig` + `exl3_metal_load.zig` → core modules (View/Matrix/Routes/Rows/Experts/Pipelines/rows groups/checks/encode/units/gate-up/load, copied Metal kernels; 5 inline + 1 row_ref + 2 live Metal checks; 7 tests) (ADR-168). `dflash_projection.zig` → `dflash_projection.rs` + `lane_projection::reg_order8`/validation alignment (4 upstream + 2 production-path walks; 6 tests) (ADR-169). `pair_rows_layout.zig`, `block_rows.zig`, `row_glue.zig`, `nvfp4_round_metal.zig` → core modules + copied Metal kernels (4 inline tests) (ADR-170).
+
+Gate: lanes 627 / 0, core 1485 / 0, workspace 4346 / 0, strict all-target clippy clean, check clean, doc clean.
