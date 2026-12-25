@@ -9877,3 +9877,15 @@ Gate: lanes 627 / 0, core 1485 / 0, workspace 4346 / 0, strict all-target clippy
 `lane_host_rows.zig` → `crates/lanes/src/lane_host_rows.rs` + tests (STOP_NS, drain_thread, ask/answer, idle actions/turn, close, prefilled, flush/scope cleanup; 5 walks) and `handover_engine.zig` → `handover_engine.rs` + tests (bundle export/import/claim/delete, scope open/drop/deinit, decoded-span keying, Handover errors; 7 adapted walks) wired into LaneHost and `Store.scoped` with CacheStore/Snapshots seams and GLM/Nemotron Snaps Copy/Clone; skipped full request-scope flow/shared-disk/failure_code/status snapshots documented (ADR-171).
 
 Gate: lanes 639 / 0, core 1485 / 0, workspace 4358 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-twenty-fourth tranche of the synced census -- Metal MoE sigmoid and binned projection wrappers)
+
+`moe_sigmoid.zig` → `moe_sigmoid.rs` and `binned_projection.zig` → `binned_projection.rs` with byte-identical copied `moe_sigmoid.metal`/`binned_projection.metal` (safe block/row/frag wrappers, Route/slots/check/args/source/Pipes/encode/apply and bit widths/groups/names/args/scratch/prepare/dense/encode; 2+2 walks incl. live pipeline compilation on M4) (ADR-172).
+
+Gate: lanes 639 / 0, core 1489 / 0, workspace 4362 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-twenty-fifth tranche of the synced census -- Metal tile/QK/SIMD-QMM wrappers)
+
+`tile_qmm.zig` → `tile_qmm.rs`, `qk_projection.zig` → `qk_projection.rs`, `simd_qmm_bits.zig` → `simd_qmm_bits.rs`, with byte-identical copied tile_qmm/tile_qmv/tile_qmv_rows/qk/simd_qmm_bits kernels and safe Encoder::set_threadgroup_memory + simd_qmm::chunks + lane_projection accessors; 4+2+2 walks ported (live pipeline/twin M4 checks, QK tensor-unit compile branch skipped) (ADR-173).
+
+Gate: lanes 639 / 0, core 1497 / 0, workspace 4370 / 0, strict all-target clippy clean, check clean, doc clean.

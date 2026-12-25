@@ -298,6 +298,13 @@ impl<'a> Encoder<'a> {
             .set_buffer(index as u64, Some(&buffer.inner), offset as u64);
     }
 
+    /// Upstream `setThreadgroupMemory(length, index)` — dynamic
+    /// threadgroup memory bytes for the current dispatch.
+    pub fn set_threadgroup_memory(&self, length: usize, index: usize) {
+        self.raw()
+            .set_threadgroup_memory_length(index as u64, length as u64);
+    }
+
     /// Upstream: `command.zig:142  setBytes(bytes, index)`.
     pub fn set_bytes(&self, index: usize, bytes: &[u8]) {
         self.raw()
