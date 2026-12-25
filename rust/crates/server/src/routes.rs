@@ -98,6 +98,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/requests/{id}/cancel",
             post(crate::responses_background::cancel_request),
         )
+        .route(
+            crate::cache_flush::PATH,
+            post(crate::cache_flush::post),
+        )
         .route("/v1/messages", post(crate::anthropic::messages))
         .route("/v1/messages/count_tokens", post(crate::anthropic::count_tokens))
         .route("/v1/audio/speech", post(crate::speech_route::speech))
@@ -138,6 +142,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(state.clone())
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth_and_count))
         .layer(axum::middleware::from_fn_with_state(state, crate::guard_mw::guard))
+        .layer(axum::middleware::from_fn(crate::confidential_output::middleware))
 }
 
 /// POST /v1/decisions (decisions.zig:37's post) — the body checked the
@@ -3392,4 +3397,538 @@ mod tests {
         assert!(idle.get("fill_unknown").is_none());
     }
 
+    /// The chat/completions/responses state with a chosen admission limit.
+    fn gated_state(tag: &str, limits: crate::request_admission::Limits) -> Arc<AppState> {
+        let tokenizer = byte_tokenizer();
+        let template =
+            tensorfold_core::ChatTemplate::open(&fixture_dir(tag)).expect("the template");
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let mut config = Config::new("local-model".to_string());
+        config.admission = limits;
+        config.enable_thinking = false;
+        config.use_drafts = false;
+        Arc::new(AppState::new(config).with_engine(FakeEngine::hi_wide(), text))
+    }
+
+    async fn post_json(
+        state: &Arc<AppState>,
+        uri: &str,
+        body: Value,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, axum::http::HeaderMap, Value) {
+        let app = router(Arc::clone(state));
+        let mut builder = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json");
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let response = app
+            .oneshot(builder.body(Body::from(serde_json::to_vec(&body).unwrap())).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json = serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into()));
+        (status, headers, json)
+    }
+
+    /// Port-added: upstream request_admission_http_test.zig:173 — every
+    /// foreground model route refuses with the admission 429 before engine
+    /// work, and the ledger counts the refusal under its own code; other
+    /// routes stay open and a disabled server reserves nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn foreground_routes_refuse_under_request_admission_before_engine_work() {
+        let limits = crate::request_admission::Limits {
+            max_inflight: 1,
+            ..Default::default()
+        };
+        let state = gated_state("admission-gate", limits);
+        let held = state.acquire_admission(None).expect("taken").expect("on");
+        let bodies = [
+            (
+                "/v1/chat/completions",
+                serde_json::json!({"model": "local-model", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4}),
+            ),
+            (
+                "/v1/completions",
+                serde_json::json!({"model": "local-model", "prompt": "hi", "max_tokens": 4}),
+            ),
+            (
+                "/v1/responses",
+                serde_json::json!({"model": "local-model", "input": "hi", "max_output_tokens": 4}),
+            ),
+        ];
+        for (uri, body) in &bodies {
+            let (status, headers, json) = post_json(&state, uri, body.clone(), &[]).await;
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{uri}");
+            assert_eq!(headers["retry-after"], "1", "{uri}");
+            assert_eq!(headers["connection"], "close", "{uri}");
+            assert_eq!(json["error"]["type"], "rate_limit_error", "{uri}");
+            assert_eq!(json["error"]["code"], "max_inflight_exceeded", "{uri}");
+            assert_eq!(json["error"]["param"], Value::Null, "{uri}");
+        }
+        // the refusal took no place and left no count behind
+        assert_eq!(state.admission.snapshot().inflight, 1);
+        assert_eq!(
+            state
+                .generating
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        let snap = state.load.read();
+        assert_eq!(
+            snap.refusals[crate::load_ledger::reasons::Refusal::MaxInflightExceeded as usize],
+            bodies.len() as u64
+        );
+        drop(held);
+        assert_eq!(state.admission.snapshot().inflight, 0);
+        // a non-model route stays open under the full cap
+        let app = router(Arc::clone(&state));
+        let response = app
+            .oneshot(Request::builder().uri("/v1/models").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        // with admission off nothing is reserved or counted
+        let plain = gated_state(
+            "admission-off",
+            crate::request_admission::Limits::default(),
+        );
+        let body = serde_json::json!({"model": "local-model", "prompt": "hi", "max_tokens": 1});
+        let (status, _, _) = post_json(&plain, "/v1/completions", body, &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(plain.admission.snapshot().inflight, 0);
+        assert_eq!(plain.admission.snapshot().admitted, 0);
+    }
+
+    /// Port-added: upstream request_admission_http_test.zig:229 — a verified
+    /// key's reservation is its own; a parse error releases the place it
+    /// already took, and a request that runs frees its place when it ends.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn foreground_admission_scopes_reservations_to_keys_and_releases_after_reply() {
+        let limits = crate::request_admission::Limits {
+            max_inflight_per_key: 1,
+            ..Default::default()
+        };
+        let tokenizer = byte_tokenizer();
+        let template =
+            tensorfold_core::ChatTemplate::open(&fixture_dir("admission-keys"))
+                .expect("the template");
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let mut config = Config::new("local-model".to_string());
+        config.admission = limits;
+        config.enable_thinking = false;
+        config.use_drafts = false;
+        let state = Arc::new(
+            AppState::new(config)
+                .with_engine(FakeEngine::hi_wide(), text)
+                .with_auth(
+                    Auth::init(
+                        &["first".to_string(), "second".to_string()],
+                        "",
+                        None,
+                        false,
+                    )
+                    .unwrap(),
+                ),
+        );
+        let digest = state
+            .auth
+            .match_identity_headers(&{
+                let mut h = axum::http::HeaderMap::new();
+                h.insert("authorization", "Bearer first".parse().unwrap());
+                h
+            })
+            .unwrap()
+            .1;
+        let held = state.acquire_admission(Some(digest)).expect("taken").expect("on");
+        let body = serde_json::json!({"model": "local-model", "prompt": "hi", "max_tokens": 1});
+        let (refused, _, json) = post_json(
+            &state,
+            "/v1/completions",
+            body.clone(),
+            &[("authorization", "Bearer first")],
+        )
+        .await;
+        assert_eq!(refused, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(json["error"]["code"], "max_inflight_per_key_exceeded");
+        // the other key has its own place
+        let (ok, _, _) = post_json(
+            &state,
+            "/v1/completions",
+            body.clone(),
+            &[("x-api-key", "second")],
+        )
+        .await;
+        assert_eq!(ok, StatusCode::OK);
+        // a malformed body releases the place the gate already took
+        let app = router(Arc::clone(&state));
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/completions")
+                    .header("content-type", "application/json")
+                    .header("x-api-key", "second")
+                    .body(Body::from("{"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(state.admission.snapshot().inflight, 1); // only the externally held lease
+        drop(held);
+        assert_eq!(state.admission.snapshot().inflight, 0);
+        assert_eq!(
+            state
+                .generating
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        let (ok, _, _) = post_json(
+            &state,
+            "/v1/completions",
+            body,
+            &[("authorization", "Bearer first")],
+        )
+        .await;
+        assert_eq!(ok, StatusCode::OK);
+        assert_eq!(state.admission.snapshot().inflight, 0);
+    }
+
+    /// Port-added: upstream request_admission_http_test.zig:536 — draining
+    /// refuses every foreground model route with the 503 restart wait and
+    /// leaves no in-progress count behind.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn foreground_routes_refuse_while_draining() {
+        let state = gated_state("draining-gate", Default::default());
+        state
+            .draining
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        for (uri, body) in [
+            (
+                "/v1/chat/completions",
+                serde_json::json!({"model": "local-model", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4}),
+            ),
+            (
+                "/v1/completions",
+                serde_json::json!({"model": "local-model", "prompt": "hi", "max_tokens": 4}),
+            ),
+            (
+                "/v1/responses",
+                serde_json::json!({"model": "local-model", "input": "hi", "max_output_tokens": 4}),
+            ),
+        ] {
+            let (status, headers, json) = post_json(&state, uri, body, &[]).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+            assert_eq!(headers["retry-after"], "30", "{uri}");
+            assert_eq!(headers["connection"], "close", "{uri}");
+            assert_eq!(json["error"]["code"], "server_restarting", "{uri}");
+        }
+        assert_eq!(
+            state
+                .generating
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        state
+            .draining
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let (status, _, json) = post_json(
+            &state,
+            "/v1/completions",
+            serde_json::json!({"model": "local-model", "prompt": "hi", "max_tokens": 1}),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["object"], "text_completion");
+    }
+
+    /// Port-added: upstream openai.zig:59 — a restricted key without read
+    /// scope cannot bind execution_witness on chat or completions; a full key
+    /// is not denied by the scope check.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn restricted_inference_key_cannot_bind_execution_witness() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = fixture_dir("witness-denial");
+        let key_file = dir.join("keys.txt");
+        std::fs::write(&key_file, "infer[inference]: sk-infer\nfull[admin]: sk-full\n")
+            .unwrap();
+        std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let tokenizer = byte_tokenizer();
+        let template =
+            tensorfold_core::ChatTemplate::open(&dir).expect("the template");
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let state = Arc::new(
+            AppState::new(Config::new("local-model".to_string()))
+                .with_engine(FakeEngine::hi_wide(), text)
+                .with_auth(
+                    Auth::init(&[], "", Some(&key_file), false).expect("the key file"),
+                ),
+        );
+        for (uri, body) in [
+            (
+                "/v1/chat/completions",
+                serde_json::json!({
+                    "model": "local-model",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "max_tokens": 4,
+                    "execution_witness": true
+                }),
+            ),
+            (
+                "/v1/completions",
+                serde_json::json!({
+                    "model": "local-model",
+                    "prompt": "hi",
+                    "max_tokens": 4,
+                    "execution_witness": true
+                }),
+            ),
+        ] {
+            let (status, headers, json) = post_json(
+                &state,
+                uri,
+                body.clone(),
+                &[("x-api-key", "sk-infer")],
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+            assert_eq!(headers["connection"], "close", "{uri}");
+            assert_eq!(json["error"]["code"], "insufficient_scope", "{uri}");
+            assert_eq!(json["error"]["param"], "execution_witness", "{uri}");
+            assert_eq!(json["error"]["type"], "permission_error", "{uri}");
+            let (status, _, _) = post_json(
+                &state,
+                uri,
+                body,
+                &[("x-api-key", "sk-full")],
+            )
+            .await;
+            assert_ne!(status, StatusCode::FORBIDDEN, "{uri}");
+        }
+    }
+
+    /// The engine's own refusal seam for the route-level walks (upstream
+    /// engine_refusal_test.zig's Refuser).
+    struct RefusingEngine {
+        mode: u8, // 0: none, 1: always, 2: only with tools
+        asked: std::sync::atomic::AtomicUsize,
+        submissions: std::sync::atomic::AtomicUsize,
+    }
+
+    impl tensorfold_engine::Engine for RefusingEngine {
+        fn info(&self) -> tensorfold_engine::engine::Info {
+            tensorfold_engine::engine::Info {
+                context_window: 4096,
+                ..tensorfold_engine::engine::Info::default()
+            }
+        }
+
+        fn submit(
+            &self,
+            id: tensorfold_engine::Id,
+            _request: Box<tensorfold_engine::request::Request<'static>>,
+            mut sink: Box<dyn tensorfold_engine::engine::EventSink + Send>,
+        ) -> Result<(), tensorfold_engine::engine::SubmitError> {
+            self.submissions
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            sink.event(id, Event::Prefilled(0));
+            sink.event(id, Event::Tokens(&[b'h' as u32, b'i' as u32]));
+            sink.event(
+                id,
+                Event::Finished(tensorfold_engine::event::Finished {
+                    reason: Reason::Stop,
+                    stats: Stats::default(),
+                    message: String::new(),
+                    failure_code: None,
+                }),
+            );
+            Ok(())
+        }
+
+        fn cancel(&self, _id: tensorfold_engine::Id) {}
+
+        fn status(&self, _stream_tokens: &mut [u32]) -> tensorfold_engine::engine::Status {
+            tensorfold_engine::engine::Status::default()
+        }
+
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+
+        fn refusal(
+            &self,
+            request: &tensorfold_engine::request::Request<'_>,
+            _out: &mut [u8],
+        ) -> Option<String> {
+            if self.mode == 0 {
+                return None;
+            }
+            self.asked
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            match self.mode {
+                1 => Some("the engine cannot serve this request as asked".into()),
+                2 if !request.tools_json.is_empty() => {
+                    Some("this engine serves tools that name one parameter".into())
+                }
+                _ => None,
+            }
+        }
+    }
+
+    fn refusing_state(engine: Arc<RefusingEngine>, tag: &str) -> Arc<AppState> {
+        let tokenizer = byte_tokenizer();
+        let template =
+            tensorfold_core::ChatTemplate::open(&fixture_dir(tag)).expect("the template");
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let config = Config::new("test-model".to_string());
+        Arc::new(AppState::new(config).with_engine(engine, text))
+    }
+
+    /// Mirrors `engine_refusal_test.zig:170` / `:192` / `:221`: the engine's
+    /// refusal reaches every route as a 400 before a stream opens, the whole
+    /// request is asked once and never submitted, and no refusal leaks into
+    /// the next request.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn engine_refusal_routes_answer_400_before_a_stream_and_never_submit() {
+        // no refusal entry keeps today's path
+        let plain = Arc::new(RefusingEngine {
+            mode: 0,
+            asked: Default::default(),
+            submissions: Default::default(),
+        });
+        let state = refusing_state(Arc::clone(&plain), "engine-refusal-off");
+        let (status, _, _) = post_json(
+            &state,
+            "/v1/chat/completions",
+            serde_json::json!({"model": "test-model", "messages": [{"role": "user", "content": "x"}], "max_tokens": 2}),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(plain.asked.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(
+            plain.submissions.load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+
+        let tool = serde_json::json!([{
+            "type": "function",
+            "function": {"name": "f", "parameters": {"type": "object"}}
+        }]);
+        let cases = [
+            (
+                "/v1/chat/completions",
+                serde_json::json!({
+                    "model": "test-model",
+                    "messages": [{"role": "user", "content": "x"}],
+                    "max_tokens": 2, "tools": tool, "stream": true,
+                    "temperature": 0.5
+                }),
+            ),
+            (
+                "/v1/completions",
+                serde_json::json!({
+                    "model": "test-model",
+                    "prompt": "hello", "max_tokens": 2
+                }),
+            ),
+            (
+                "/v1/responses",
+                serde_json::json!({
+                    "model": "test-model",
+                    "input": "x", "max_output_tokens": 2, "stream": true
+                }),
+            ),
+            (
+                "/v1/messages",
+                serde_json::json!({
+                    "model": "test-model",
+                    "max_tokens": 2,
+                    "messages": [{"role": "user", "content": "x"}],
+                    "stream": false
+                }),
+            ),
+        ];
+        for (uri, body) in cases {
+            let engine = Arc::new(RefusingEngine {
+                mode: 1,
+                asked: Default::default(),
+                submissions: Default::default(),
+            });
+            let state = refusing_state(Arc::clone(&engine), "engine-refusal-on");
+            let (status, headers, json) = post_json(&state, uri, body, &[]).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+            assert!(
+                !headers
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .contains("event-stream"),
+                "{uri}"
+            );
+            let message = json["error"]["message"]
+                .as_str()
+                .or_else(|| json["message"].as_str())
+                .unwrap_or("");
+            assert_eq!(message, "the engine cannot serve this request as asked", "{uri}");
+            assert_eq!(engine.asked.load(std::sync::atomic::Ordering::Relaxed), 1, "{uri}");
+            assert_eq!(
+                engine.submissions.load(std::sync::atomic::Ordering::Relaxed),
+                0,
+                "{uri}"
+            );
+            assert_eq!(
+                state
+                    .generating
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                0,
+                "{uri}"
+            );
+        }
+
+        // a message for one request and none for the next does not leak
+        let engine = Arc::new(RefusingEngine {
+            mode: 2,
+            asked: Default::default(),
+            submissions: Default::default(),
+        });
+        let state = refusing_state(Arc::clone(&engine), "engine-refusal-tools");
+        let with_tools = serde_json::json!({
+            "model": "test-model",
+            "messages": [{"role": "user", "content": "x"}],
+            "max_tokens": 2,
+            "tools": [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]
+        });
+        let (status, _, json) =
+            post_json(&state, "/v1/chat/completions", with_tools, &[]).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            json["error"]["message"],
+            "this engine serves tools that name one parameter"
+        );
+        let (status, _, _) = post_json(
+            &state,
+            "/v1/chat/completions",
+            serde_json::json!({"model": "test-model", "messages": [{"role": "user", "content": "x"}], "max_tokens": 2}),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(engine.asked.load(std::sync::atomic::Ordering::Relaxed), 2);
+        assert_eq!(
+            engine.submissions.load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+    }
 }

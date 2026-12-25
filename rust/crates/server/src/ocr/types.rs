@@ -141,7 +141,7 @@ impl Fault {
     /// Upstream: `types.zig:46  pub fn fromCx`.
     pub fn from_cx(&mut self, refused: &Refused) -> Result<(), StepError> {
         let class = match refused.kind {
-            Kind::Request | Kind::ContextLength => Class::BadInput,
+            Kind::Request | Kind::ContextLength | Kind::Unimplemented => Class::BadInput,
             Kind::Capacity => Class::Capacity,
             Kind::Other | Kind::Server => Class::Internal,
         };

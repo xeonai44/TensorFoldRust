@@ -145,6 +145,43 @@ pub struct ServeFlags {
     /// Extra reply tokens the engine may spend thinking while the answer keeps max_tokens.
     #[arg(long = "thinking-reserve", default_value_t = 0, overrides_with = "thinking_reserve")]
     pub thinking_reserve: i64,
+    /// Admit at most N model requests in flight (0: off).
+    #[arg(long = "max-inflight", default_value_t = 0, overrides_with = "max_inflight")]
+    pub max_inflight: u32,
+    /// Admit at most N model requests in flight per API key (0: off).
+    #[arg(long = "max-inflight-per-key", default_value_t = 0, overrides_with = "max_inflight_per_key")]
+    pub max_inflight_per_key: u32,
+    /// Refill each API key's admission burst at N requests per second (0: off).
+    #[arg(long = "requests-per-second", default_value_t = 0, overrides_with = "requests_per_second")]
+    pub requests_per_second: u32,
+    /// An API key's admission burst credit (0: the rate; standalone: off).
+    #[arg(long = "request-burst", default_value_t = 0, overrides_with = "request_burst")]
+    pub request_burst: u32,
+}
+
+/// The admission limits from the serve flags, validated with the ported
+/// `admission_cli::apply` bounds (0..=128 caps, 0..=100000 rates).
+fn admission_limits(flags: &ServeFlags) -> Result<tensorfold_server::request_admission::Limits, String> {
+    let mut limits = tensorfold_server::request_admission::Limits::default();
+    let mut usage = tensorfold_server::cli_args::Usage::default();
+    for (name, value) in [
+        ("--max-inflight", flags.max_inflight),
+        ("--max-inflight-per-key", flags.max_inflight_per_key),
+        ("--requests-per-second", flags.requests_per_second),
+        ("--request-burst", flags.request_burst),
+    ] {
+        if tensorfold_server::admission_cli::apply(
+            &mut limits,
+            name,
+            &value.to_string(),
+            &mut usage,
+        )
+        .is_err()
+        {
+            return Err(usage.message);
+        }
+    }
+    Ok(limits)
 }
 
 impl ServeFlags {
@@ -274,6 +311,13 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     // The server config (serve.zig:111's fields, the ones Phase 0 keeps).
     let mut server_config = Config::new(model_ids[0].clone());
     server_config.model_ids = model_ids;
+    server_config.admission = match admission_limits(flags) {
+        Ok(limits) => limits,
+        Err(message) => {
+            eprintln!("tensorfold-native: {message}");
+            std::process::exit(2);
+        }
+    };
     server_config.default_max_tokens = flags.max_tokens;
     server_config.enable_thinking = flags.enable_thinking();
     server_config.reasoning_effort = flags.reasoning_effort.clone();

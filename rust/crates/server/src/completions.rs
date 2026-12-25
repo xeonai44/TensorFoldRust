@@ -25,6 +25,18 @@ pub async fn completions(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
+    // The gate every engine-using POST passes (upstream request_gate.zig); the
+    // counts and admission reservation stay held until the reply ends.
+    let gate = crate::request_gate::enter(
+        &state,
+        state.auth.key_digest(&headers),
+        crate::load_ledger::RouteGroup::Completions,
+        crate::request_gate::RouteKind::TEXT,
+    );
+    if let Some(refusal) = gate.refusal.clone() {
+        return crate::request_gate::refuse_response(refusal, false);
+    }
+    let gate_held = gate.held;
     if state.engine.is_none() || state.text.is_none() {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -48,6 +60,16 @@ pub async fn completions(
                 .into_response()
         }
     };
+    // A restricted key without read scope cannot bind the execution witness
+    // (upstream openai.zig:59 witnessDenial).
+    let scopes = state
+        .auth
+        .match_identity_headers(&headers)
+        .map(|(_, _, scopes)| scopes)
+        .unwrap_or(crate::auth_scope::FULL);
+    if let Some(why) = crate::auth_scope::witness_denial(scopes, &body) {
+        return crate::request_gate::deny_response(why);
+    }
     // `parallel_tool_calls` must be a boolean (openai.zig:164-166)
     if let Some(p) = body.get("parallel_tool_calls") {
         if p.as_bool().is_none() {
@@ -125,6 +147,7 @@ pub async fn completions(
         let policy = crate::tool_stream::Policy::new(false);
         std::thread::spawn(move || {
             let _cancellation = cancellation;
+            let _gate = gate_held;
             let _ = crate::chat::bridge(
                 start,
                 chunk_tx,
