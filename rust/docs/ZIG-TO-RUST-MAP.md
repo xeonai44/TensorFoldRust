@@ -10074,3 +10074,31 @@ Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5737 / 0, strict a
 `inkling2/{hip_device,hip_conv,hip_norms,hip_experts,hip_logits,hip_loop,hip_native,hip_attention,hip_dense,nvfp4_dense,metal/vision_image}` → inkling2; `deepseek_v41/{ced,model_supervisor,round_progress,block}` → deepseekv41; `hy4_flash/{engram,bf16_rows,engram_trellis}` → hy4flash; `qwen27/idle_release` → qwen27; `qwen3_5/cuda_prefill` → qwen35; `nemotron/cuda_worker` → nemotron; `flashnext/cuda_modelopt_threads` → flashnext; +207 tests; GLM pages, lanes fill, dots_mocr tower, MTP drafter, hip_engine gaps documented (ADR-205).
 
 Gate: lanes 784 / 0, core 1583 / 0, server 712 / 0, workspace 5944 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fifty-fifth tranche of the synced census -- server speech/image/video/rerank routes and video job manager)
+
+Server `drama_prompt`, `speech_route`, `images_route`, `rerank_route`, `video_jobs` manager, `videos_route` + routes/auth/state/lib/Config wiring; +26 server tests (server 738; engine 63); responses-background manager/voice catalog/ZONOS/prompt expansion/video pin accounting/score aliases/stats fill fields documented gaps (ADR-206).
+
+Gate (combined with T1465/T1468/T1469/T1470): lanes 806 / 0, core 1620 / 0, server 950 / 0, workspace 6306 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fifty-sixth tranche of the synced census -- CLI pull/tfq3/info and server CLI flags)
+
+CLI `pull_tfq5` (manifest/plan/XXH64/TFP5 writer/executor/receipt), `pull_exlr8_plan`/extended `pull_exlr8`, `pull_runs`, `pull_http` pure helpers, `pull_tunnel`, `pull_windows` pure status, `info_hexagon`, `info_qwen4`, `tfq3` orchestration+tests; server `chat_cli`, `chat_cli_child`, `start_cli` parse/help, `cli_args` subset, `cli_late`, `cli_recall`, `admission_cli`, `connection_cli`, `cli_gpu_flags`, `slide_pin_cli`, `auth::valid_key`; CLI lib +42/bin +23, server +16; gaps documented (ADR-207).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fifty-seventh tranche of the synced census -- slide remaining helpers, routes, memory seam and lesson/think/stream wiring)
+
+Server slide `capacity`/`fact`/`memory`/`model`/`key`/`take`/`think`/`stream`/`usage_stream`/`pin`, extended slide/lesson/forget/audit/audit_cli/shrink/teacher/ask/usage, `/v1/slide/*` routes, state MemoryOps seam, CLI `--slide` gate/HostMemory; server Cargo gains internal `tensorfold-living` dep; +26 tests; originals/inflight/live audit/lesson parity gaps documented (ADR-208).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fifty-eighth tranche of the synced census -- core subdirectory quant widen, contract xpu_ref, tokenizer regex, template cases, lanes lone costs/cost identity)
+
+Core `quant/widen`, `contract/xpu_ref`, `tokenizer/{regex,unicode,unicode_data}` + fixture, template remaining probe cases; lanes `lone_costs` + wiring, `cost_identity`; +37 core, +22 lanes; recorder/grammar_parallel/engine-bound gaps documented (ADR-209).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-fifty-ninth tranche of the synced census -- server Cortheon and OCR dialects/markdown/geometry/run)
+
+Server cortheon `{budget,checks,html,live,memory,program,research,search,tools,web}`, OCR `{types,geometry,lines,markdown,size,budget,route,run,doctr,liteparse,paddlex,paddlex_reply,mistral,mistral_reply,fetch,test_support}`, `pdf` pure helpers, OCR fixtures, phrase bounds fix; +170 server tests; state/loop/live HTTP/OCR routes/PDF/JPEG seam gaps documented (ADR-210).
+
+## Gate follow-up to the three-thousand-one-hundred-and-fifty-sixth through fifty-ninth tranches
+
+T1465, T1467, T1468, T1469 and T1470 were merged together and gated as one combined branch.
+
+Gate: lanes 806 / 0, core 1620 / 0, server 950 / 0, workspace 6306 / 0, strict all-target clippy clean, check clean, doc clean.

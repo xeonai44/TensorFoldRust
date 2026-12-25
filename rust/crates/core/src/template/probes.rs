@@ -391,3 +391,243 @@ fn feature_probes_match_python_jinja2() {
         expect(source, SHARED, Outcome { text, raised });
     }
 }
+
+/// Upstream: `tests.zig:123  test "engine bridge: NUL content, merged system
+/// prompt and generation prompt"`.
+#[test]
+fn engine_bridge_nul_content_merged_system_prompt_and_generation_prompt() {
+    expect(
+        "{% for m in messages %}{{m.role}}:{{m.content}}{% endfor %}{% if add_generation_prompt %}assistant:{% endif %}",
+        "{\"messages\":[{\"role\":\"system\",\"content\":\"first\\n\\nsecond\"},{\"role\":\"user\",\"content\":\"a\\u0000b\"}]}",
+        Outcome {
+            text: Some("system:first\n\nseconduser:a\u{0}bassistant:"),
+            raised: None,
+        },
+    );
+}
+
+/// Upstream: `tests.zig:129  test "engine context: thinking switches and
+/// effort defaults"`.
+#[test]
+fn engine_context_thinking_switches_and_effort_defaults() {
+    let source = "{{ 'on' if enable_thinking else 'off' }}:{{ reasoning_effort|default('unset') }}";
+    expect(
+        source,
+        "{\"enable_thinking\":true,\"reasoning_effort\":\"medium\"}",
+        Outcome {
+            text: Some("on:medium"),
+            raised: None,
+        },
+    );
+    expect(
+        source,
+        "{\"enable_thinking\":false}",
+        Outcome {
+            text: Some("off:unset"),
+            raised: None,
+        },
+    );
+}
+
+/// Upstream: `tests.zig:135  test "numeric members, undefined tools and
+/// documents"`.
+#[test]
+fn numeric_members_undefined_tools_and_documents() {
+    expect(
+        "{{ messages.0.role }}|{{ tools }}|{{ documents }}|{{ tools is defined }}",
+        "{\"messages\":[{\"role\":\"user\"}]}",
+        Outcome {
+            text: Some("user|None|None|True"),
+            raised: None,
+        },
+    );
+}
+
+/// Upstream: `tests.zig:139  test "syntax and unknown filters fail at compile
+/// time"`.
+#[test]
+fn syntax_and_unknown_filters_fail_at_compile_time() {
+    for source in ["{{ x | nofilter }}", "{% if %}", "{% for x in y %}"] {
+        expect(
+            source,
+            SHARED,
+            Outcome {
+                text: None,
+                raised: None,
+            },
+        );
+    }
+}
+
+/// Upstream: `tests.zig:148  fn expectRenderRejected`.
+fn expect_render_rejected(source: &str) {
+    let mut diag = Diag::default();
+    let compiled = engine::compile(source.as_bytes(), Some(&mut diag)).expect("a compile");
+    let context = Json::Object(serde_json::Map::new());
+    assert!(
+        engine::render(&compiled, &Json::Null, &Json::Null, &context, false, Some(&mut diag))
+            .is_err(),
+        "rendered instead of failing: {source}"
+    );
+}
+
+/// Upstream: `tests.zig:154  test "fromjson reads a string's JSON into values
+/// a template walks"`.
+#[test]
+fn fromjson_reads_a_strings_json_into_values_a_template_walks() {
+    expect(
+        "{% for k, x in '{\"city\": \"Paris\", \"days\": 3}' | fromjson | items %}{{ k }}={{ x }};{% endfor %}",
+        "{}",
+        Outcome {
+            text: Some("city=Paris;days=3;"),
+            raised: None,
+        },
+    );
+}
+
+/// Upstream: `tests.zig:158  test "dynamic keyword mappings feed dict
+/// constructors and scoped macros"`.
+#[test]
+fn dynamic_keyword_mappings_feed_dict_constructors_and_scoped_macros() {
+    for (source, vars, text) in [
+        (
+            "{{ dict({'a': 1}, b=2, **{'c': 3}) | tojson }}",
+            "{}",
+            "{\"a\": 1, \"b\": 2, \"c\": 3}",
+        ),
+        (
+            "{{ dict({'a': 1}, **{'a': 2}) | tojson }}",
+            "{}",
+            "{\"a\": 2}",
+        ),
+        (
+            "{{ dict(**{}) | tojson }}|{{ dict(a=1, **{},) | tojson }}",
+            "{}",
+            "{}|{\"a\": 1}",
+        ),
+        (
+            "{{ dict(**options) | tojson }}",
+            "{\"options\":{\"a\":1}}",
+            "{\"a\": 1}",
+        ),
+        (
+            "{% macro m(a, b=2, c=3) %}{{ a }}:{{ b }}:{{ c }}{% endmacro %}{% for options in [{'c': 9}, {}] %}{{ m(1, b=4, **options) }};{% endfor %}{{ m(**{'a': 5}) }}",
+            "{}",
+            "1:4:9;1:4:3;5:2:3",
+        ),
+        (
+            "{{ [1, 3, 2] | sort(**{'reverse': true}) | join(',') }}",
+            "{}",
+            "3,2,1",
+        ),
+    ] {
+        expect(
+            source,
+            vars,
+            Outcome {
+                text: Some(text),
+                raised: None,
+            },
+        );
+    }
+}
+
+/// Upstream: `tests.zig:167  test "dynamic keyword expansion rejects
+/// non-mappings and non-string keys"`.
+#[test]
+fn dynamic_keyword_expansion_rejects_non_mappings_and_non_string_keys() {
+    for source in [
+        "{{ dict(**[1, 2]) }}",
+        "{{ dict(**none) }}",
+        "{{ dict(**'x') }}",
+        "{{ dict(**1) }}",
+        "{{ dict(**missing) }}",
+        "{{ dict(**namespace(a=1)) }}",
+        "{{ dict(**{1: 'x'}) }}",
+        "{{ dict(**dict([(1, 'x')])) }}",
+    ] {
+        expect_render_rejected(source);
+    }
+}
+
+/// Upstream: `tests.zig:180  test "dynamic keyword expansion rejects duplicate
+/// and unknown keyword names"`.
+#[test]
+fn dynamic_keyword_expansion_rejects_duplicate_and_unknown_keyword_names() {
+    for source in [
+        "{{ dict(x=1, **{'x': 2}) }}",
+        "{% macro m(a) %}{{ a }}{% endmacro %}{{ m(a=1, **{'a': 2}) }}",
+        "{% macro m(a) %}{{ a }}{% endmacro %}{{ m(1, **{'a': 2}) }}",
+        "{% macro m(a) %}{{ a }}{% endmacro %}{{ m(**{'unknown': 2}) }}",
+    ] {
+        expect_render_rejected(source);
+    }
+    expect(
+        "{{ dict(x=1, x=2) }}",
+        "{}",
+        Outcome {
+            text: None,
+            raised: None,
+        },
+    );
+}
+
+/// Upstream: `tests.zig:188  test "dynamic keyword mapping must be the final
+/// call argument"`.
+#[test]
+fn dynamic_keyword_mapping_must_be_the_final_call_argument() {
+    for source in [
+        "{{ dict(**{}, a=1) }}",
+        "{{ dict(**{}, {}) }}",
+        "{{ dict(**{}, **{}) }}",
+        "{{ dict(a=1, {}) }}",
+        "{{ dict(*[]) }}",
+    ] {
+        expect(
+            source,
+            "{}",
+            Outcome {
+                text: None,
+                raised: None,
+            },
+        );
+    }
+}
+
+/// Upstream: `tests.zig:198  test "appending to a long string in a namespace
+/// stays linear in memory"`, the rendered text half (the port has no scoped
+/// fixed-buffer allocator to pin memory: ADR-050; concat_test covers the
+/// namespace append property).
+#[test]
+fn appending_to_a_long_string_in_a_namespace_stays_linear_in_memory() {
+    let filler = "x".repeat(1000);
+    let messages: Vec<Json> = (0..600)
+        .map(|_| serde_json::json!({"role": "user", "content": filler}))
+        .collect();
+    let context = serde_json::json!({"messages": messages});
+    let source = "{% set ns = namespace(out='') %}{% for m in messages %}{% set ns.out = ns.out + m.content %}{% set ns.out = ns.out ~ '|' %}{% endfor %}{{ ns.out }}";
+    let tilde = "{% set ns = namespace(out='') %}{% for m in messages %}{% set ns.out = ns.out ~ m.content ~ '|' %}{% endfor %}{{ ns.out }}";
+    let mut diag = Diag::default();
+    let out = engine::render_chat(
+        source.as_bytes(),
+        &context["messages"],
+        &Json::Null,
+        &context,
+        false,
+        Some(&mut diag),
+    )
+    .expect("a render");
+    assert_eq!(out.len(), 600 * 1001);
+    let prefix = format!("{}|{}|", "x".repeat(1000), "x".repeat(1000));
+    assert!(out.starts_with(prefix.as_bytes()));
+    let out2 = engine::render_chat(
+        tilde.as_bytes(),
+        &context["messages"],
+        &Json::Null,
+        &context,
+        false,
+        Some(&mut diag),
+    )
+    .expect("a render");
+    assert_eq!(out, out2);
+}

@@ -32,6 +32,7 @@ fn who(state: &mut Option<State>) -> Who {
         granted: None,
         gain: None,
         grant_short: false,
+        lone: false,
         stream: None,
     }
 }

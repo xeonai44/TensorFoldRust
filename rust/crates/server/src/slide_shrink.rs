@@ -30,6 +30,113 @@ pub fn drive<C: ShrinkContext>(ctx: &mut C) -> Result<(), C::Error> {
     Ok(())
 }
 
+/// The full shrink session over the lesson's plan and the learner
+/// (upstream `slide_shrink.zig:22 run`). macOS-gated with the live slide
+/// surface.
+#[cfg(target_os = "macos")]
+pub fn run(
+    state: &crate::state::AppState,
+    plan: &crate::slide_lesson::Plan,
+    out: &crate::slide::Out,
+    id: u32,
+) -> Result<(), crate::errors::Refused> {
+    use crate::slide::{self, Outcome};
+    use crate::slide_lesson::OwnedRequest;
+    use tensorfold_engine::learn::Shrink;
+    struct Context<'a> {
+        state: &'a crate::state::AppState,
+        plan: &'a crate::slide_lesson::Plan,
+        out: &'a crate::slide::Out,
+        id: u32,
+        before: Vec<crate::slide_graph::Earlier>,
+    }
+    impl<'a> ShrinkContext for Context<'a> {
+        type Error = crate::errors::Refused;
+        fn next(&mut self) -> Result<bool, Self::Error> {
+            self.before = self.state.slide.earlier(self.id);
+            Ok(match slide::run_reported(
+                self.state,
+                &OwnedRequest {
+                    shrink: Shrink::Next,
+                    ..OwnedRequest::default()
+                },
+                0,
+                None,
+            ) {
+                Outcome::Learned { candidate, .. } => candidate,
+                Outcome::None => false,
+                _ => {
+                    return Err(crate::errors::Refused::other("ShrinkFailed"));
+                }
+            })
+        }
+        fn passes(&mut self) -> Result<bool, Self::Error> {
+            let v = crate::slide_verify::verify(self.state, self.plan, true)?;
+            if v.damage.is_some()
+                || v.took.is_some()
+                || !v.recalled.iter().all(|r| *r)
+            {
+                return Ok(false);
+            }
+            let results = crate::slide_recheck::check(
+                self.state,
+                self.id,
+                crate::slide_recheck::Which::All,
+                &self.before,
+            )?;
+            Ok(crate::slide_recheck::forgotten(&results).is_empty())
+        }
+        fn keep(&mut self) -> Result<(), Self::Error> {
+            match slide::run_reported(
+                self.state,
+                &OwnedRequest {
+                    shrink: Shrink::Keep,
+                    ..OwnedRequest::default()
+                },
+                self.id,
+                Some(self.out),
+            ) {
+                Outcome::Learned { .. } => {
+                    self.out.event(
+                        "shrink",
+                        serde_json::json!({
+                            "id": self.id,
+                            "message": "one neuron removed; every lesson and earlier-fact check still passes",
+                        }),
+                    );
+                    Ok(())
+                }
+                _ => Err(crate::errors::Refused::other("ShrinkFailed")),
+            }
+        }
+        fn restore(&mut self) -> Result<(), Self::Error> {
+            match slide::run_reported(
+                self.state,
+                &OwnedRequest {
+                    shrink: Shrink::Restore,
+                    ..OwnedRequest::default()
+                },
+                0,
+                Some(self.out),
+            ) {
+                Outcome::Learned { .. } => {
+                    self.state.slide.restore_checks(&self.before);
+                    Ok(())
+                }
+                _ => Err(crate::errors::Refused::other("ShrinkFailed")),
+            }
+        }
+    }
+    let mut ctx = Context {
+        state,
+        plan,
+        out,
+        id,
+        before: Vec::new(),
+    };
+    drive(&mut ctx)
+}
+
 /// One shrink session over the learner (upstream's anonymous `ctx`).
 pub trait ShrinkContext {
     type Error;

@@ -180,19 +180,7 @@ pub fn keep_examples(
 /// `slide_think.zig:46 thinkingPoint` / `thinkingSteady` — the port
 /// returns its plain example when no reasoning head is available).
 fn thinking_steady(state: &AppState, q: &str) -> Result<Option<Example>, Refused> {
-    let Some(head) = slide_ask::thinking_head(state, q)? else {
-        return Ok(None);
-    };
-    let reply = slide_ask::ask(state, None, q, 64)?;
-    if reply.content.trim().is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(Example {
-        ids: head.clone(),
-        start: head.len(),
-        decide: slide_lesson::decide_of(state, &head),
-        ..Example::default()
-    }))
+    crate::slide_think::thinking_steady(state, q)
 }
 
 /// The personal bank as the taught model answers it before the server's

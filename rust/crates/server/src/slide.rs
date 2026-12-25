@@ -17,12 +17,12 @@
 
 use axum::extract::State;
 use axum::http::{header, StatusCode};
-use axum::response::sse::Event as SseEvent;
 use axum::response::{Html, IntoResponse, Response, Sse};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::state::AppState;
+use crate::{slide_graph, slide_lesson, slide_recheck};
 use tensorfold_engine::learn::{LearnEvent, LearnError, LearnSink};
 use crate::slide_lesson::OwnedRequest;
 use tensorfold_engine::learn::Example as BorrowedExample;
@@ -42,9 +42,23 @@ pub async fn view() -> Response {
         .into_response()
 }
 
-/// GET /v1/slide/graph: the facts as the graph renders them (upstream
-/// slide.zig:22 graph).
-pub async fn graph(State(state): State<Arc<AppState>>) -> Response {
+/// GET /v1/slide/graph: the facts as the graph renders them, or an
+/// explicit read-only audit with `?audit=1` (upstream slide.zig:22 graph).
+pub async fn graph(
+    State(state): State<Arc<AppState>>,
+    uri: axum::http::Uri,
+) -> Response {
+    let path = uri
+        .path_and_query()
+        .map(|p| p.as_str())
+        .unwrap_or_else(|| uri.path());
+    let opts = match crate::slide_audit::options(path) {
+        Ok(o) => o,
+        Err(_) => return refuse(400, "invalid audit options"),
+    };
+    if let Some(o) = opts {
+        return crate::slide_audit::serve(&state, o);
+    }
     (
         [(header::CONTENT_TYPE, "application/json")],
         state.slide.render(),
@@ -55,6 +69,16 @@ pub async fn graph(State(state): State<Arc<AppState>>) -> Response {
 /// DELETE /v1/slide/graph: the graph goes; the weights keep what they
 /// learned (upstream slide.zig:28 forget).
 pub async fn forget(State(state): State<Arc<AppState>>) -> Response {
+    // the bank's files go first: when they cannot, nothing is cleared and the reply says so
+    if state
+        .engine_info
+        .as_ref()
+        .is_some_and(|i| i.folded_memory)
+    {
+        if let Some(why) = crate::slide_memory::clear_all(&state) {
+            return refuse(500, &why);
+        }
+    }
     state.slide.clear();
     (
         [(header::CONTENT_TYPE, "application/json")],
@@ -87,6 +111,28 @@ pub async fn learn(
         .unwrap_or("chat")
         .to_string();
     let text = text.to_string();
+    if state
+        .engine_info
+        .as_ref()
+        .is_some_and(|i| i.folded_memory)
+    {
+        let opts = crate::slide_memory::learn_opts(&raw);
+        return sse_response(state, move |state, out| {
+            crate::slide_memory::learn(&state, out, &text, &source, opts);
+        });
+    }
+    let recall = match crate::slide_metrics_route::read(&state, &raw) {
+        Ok(r) => r,
+        Err(why) => return refuse(400, why),
+    };
+    let correcting = match crate::slide_correction::requested(&raw) {
+        Ok(c) => c,
+        Err(_) => return refuse(400, "correction must be true or false"),
+    };
+    let supplied = match crate::slide_supplied::read(&raw) {
+        Ok(q) => q,
+        Err(e) => return refuse(400, crate::slide_supplied::message(e)),
+    };
 
     // the engine can take a learn request at all (upstream's probe run
     // before the stream opens)
@@ -110,12 +156,50 @@ pub async fn learn(
     }
 
     let (tx, rx) =
-        tokio::sync::mpsc::unbounded_channel::<Result<SseEvent, std::convert::Infallible>>();
+        tokio::sync::mpsc::unbounded_channel::<crate::slide_stream::Frame>();
     let state_for_task = state.clone();
     tokio::task::spawn_blocking(move || {
-        learn_flow(state_for_task, tx, &text, &source);
+        let mut out = Out::new(tx);
+        if let Err(e) = out.start(5000) {
+            out.fail(&format!("the lesson stream could not start ({e})"));
+            return;
+        }
+        learn_flow(state_for_task, out, &text, &source, recall, supplied, correcting);
     });
     Sse::new(tokio_stream::wrappers::UnboundedReceiverStream::new(rx)).into_response()
+}
+
+/// POST /v1/slide/consolidate: sleep-time consolidation of Folded
+/// Memory Weights (upstream `slide_memory.zig:245 consolidate`).
+pub async fn consolidate(
+    State(state): State<Arc<AppState>>,
+    body: axum::body::Bytes,
+) -> Response {
+    if body.len() > BODY_LIMIT {
+        return refuse(400, "request body exceeds the 32 MiB limit");
+    }
+    let parsed: Value = match serde_json::from_slice(if body.is_empty() {
+        b"{}".as_slice()
+    } else {
+        &body
+    }) {
+        Ok(v) => v,
+        Err(e) => return refuse(400, &e.to_string()),
+    };
+    let state_for = state.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        crate::slide_memory::consolidate(&state_for, &parsed)
+    })
+    .await
+    .unwrap_or_else(|_| Err((500, "consolidation did not finish".to_string())));
+    match result {
+        Ok(body) => (
+            [(header::CONTENT_TYPE, "application/json")],
+            body,
+        )
+            .into_response(),
+        Err((code, message)) => refuse(code, &message),
+    }
 }
 
 /// The learn stream's body, off the async runtime (upstream learn after
@@ -123,14 +207,16 @@ pub async fn learn(
 /// lessons, the save at the end).
 fn learn_flow(
     state: Arc<AppState>,
-    tx: tokio::sync::mpsc::UnboundedSender<Result<SseEvent, std::convert::Infallible>>,
+    mut out: Out,
     text: &str,
     source: &str,
+    recall: Vec<crate::slide_recall_input::Item>,
+    supplied: Vec<String>,
+    correcting: bool,
 ) {
     // one /learn at a time: a lesson's later rounds continue its rows
     // (upstream srv.teacher.learning.lockUncancelable)
     let mut teacher = state.teacher.lock().unwrap();
-    let mut out = Out { tx, open: true };
     let facts = match crate::slide_lesson::facts(&state, text, source) {
         Ok(f) => f,
         Err(e) => return out.fail(&e.message),
@@ -143,189 +229,513 @@ fn learn_flow(
         out.done();
         return;
     }
+    let reserved = match crate::slide_reserved::Reserved::init(&state, &recall) {
+        Ok(r) => r,
+        Err(e) => return out.fail(&e.message),
+    };
     let mut ids = Vec::with_capacity(facts.len());
     for fact in &facts {
         let id = state.slide.add(fact, source, now());
         out.event("fact", json!({ "id": id, "text": fact }));
         ids.push(id);
     }
-    // the graph's rows are saved after the lessons (upstream's
-    // defer run(&.{ .save = true }), which runs after sse.done)
+    // facts learned before this server started asked once, so a fact a
+    // lesson finds forgotten is one it made forget
+    match slide_recheck::check(&state, 0, slide_recheck::Which::Unjudged, &[]) {
+        Ok(before) => {
+            for r in before {
+                out.event(
+                    "recheck",
+                    json!({
+                        "id": 0,
+                        "fact": r.fact.id,
+                        "text": r.fact.text,
+                        "recalled": r.recalled,
+                        "was": r.recalled,
+                    }),
+                );
+            }
+        }
+        Err(e) => crate::log::line(&format!(
+            "slide: the facts learned before could not be asked again: {}",
+            e.message
+        )),
+    }
     for (fact, id) in facts.iter().zip(ids.iter()) {
-        // the client left: the stream's sends stopped arriving
         if !out.alive() {
             break;
         }
-        state.slide.mark(*id, crate::slide_graph::State::Learning);
-        out.event("learning", json!({ "id": id }));
-        let mut kept = [false];
-        let plan = match crate::slide_lesson::lesson(&state, &mut teacher, std::slice::from_ref(fact), &mut kept)
-        {
-            Ok(Some(plan)) => plan,
-            Ok(None) => {
-                missed(&state, &mut out, *id, "too few clean answers to learn from");
-                continue;
-            }
-            Err(e) => {
-                missed(&state, &mut out, *id, &e.message);
-                continue;
-            }
-        };
-        let mut result = rounds(&state, &plan);
-        commit(&state, &plan, &mut result, &mut out);
-        let back = result.recalled.len() == 1 && result.recalled[0];
-        state.slide.mark(
+        crate::slide_fact::learn(
+            &state,
+            &mut teacher,
+            &out,
+            fact,
             *id,
-            if back {
-                crate::slide_graph::State::Learned
-            } else {
-                crate::slide_graph::State::Missed
-            },
+            source,
+            &facts,
+            &supplied,
+            &recall,
+            reserved.clone(),
+            correcting,
         );
-        let mut fields = json!({ "id": id, "recalled": back, "steps": result.steps });
-        if let Some(why) = &result.why {
-            fields["message"] = json!(why);
-        }
-        out.event("learned", fields);
+    }
+    finish_learning(&state, &mut out);
+}
+
+/// Save even after a disconnected client or lesson error, then close a
+/// stream only after its save result (upstream `slide.zig:145
+/// finishLearning`).
+pub fn finish_learning(state: &AppState, out: &mut Out) {
+    out.stage(0, "saving");
+    if let Some(why) = save_all(state) {
+        out.event("failed", json!({ "phase": "saving", "message": why }));
+    } else {
+        out.event("saved", json!({ "saved": true }));
     }
     out.done();
-    let _ = run(&state, &OwnedRequest {
-        save: true,
-        ..OwnedRequest::default()
-    });
 }
 
 /// What a lesson's rounds left: which facts come back, the steps taken,
 /// and why it stopped early (None: it did not) (upstream slide.zig:84
 /// Rounds).
-struct Rounds {
-    recalled: Vec<bool>,
-    steps: u32,
-    why: Option<String>,
+pub struct Rounds {
+    pub recalled: Vec<bool>,
+    pub steps: u32,
+    pub why: Option<String>,
 }
 
-/// A lesson in checked rounds until every fact comes back; a round
-/// that loops or leaks is taken back (upstream slide.zig:90 rounds).
-fn rounds(state: &AppState, plan: &crate::slide_lesson::Plan) -> Rounds {
+/// Rounds a lesson gets when no held-out answer ever came back (upstream
+/// `slide.zig:187 give_up`).
+const GIVE_UP: u32 = 5;
+
+/// The facts learned before `id` asked again, each verdict on the stream;
+/// those that came back before and not now (upstream `earlierLost`).
+fn earlier_lost(
+    state: &AppState,
+    out: &Out,
+    id: u32,
+    before: &[slide_graph::Earlier],
+) -> Result<Vec<slide_recheck::Result_>, String> {
+    let began = now();
+    let results = slide_recheck::check(state, id, slide_recheck::Which::All, before)
+        .map_err(|e| e.message.clone())?;
+    let mut back = 0u32;
+    for r in &results {
+        back += u32::from(r.recalled);
+        out.event(
+            "recheck",
+            json!({
+                "id": id,
+                "fact": r.fact.id,
+                "text": r.fact.text,
+                "recalled": r.recalled,
+                "was": r.was,
+            }),
+        );
+    }
+    let lost = slide_recheck::forgotten(&results);
+    if results.is_empty() {
+        return Ok(lost);
+    }
+    let took = (now() - began) as f64 / 1000.0;
+    crate::log::line(&format!(
+        "slide: fact {id}'s lesson: the {} facts learned before asked again in {took:.1} s: {back} come back, {} forgotten",
+        results.len(),
+        lost.len()
+    ));
+    out.event(
+        "rechecked",
+        json!({
+            "id": id,
+            "facts": results.len(),
+            "recalled": back,
+            "forgotten": lost.len(),
+            "seconds": took,
+        }),
+    );
+    Ok(lost)
+}
+
+/// The facts learned before asked again once a lesson is taken out
+/// (upstream `afterTakeOut`).
+fn after_take_out(
+    state: &AppState,
+    out: &Out,
+    id: u32,
+    before: &[slide_graph::Earlier],
+    lost: &[slide_recheck::Result_],
+) {
+    let still = match earlier_lost(state, out, id, before) {
+        Ok(s) => s,
+        Err(e) => {
+            crate::log::line(&format!(
+                "slide: fact {id}: the facts learned before could not be asked again after its take-out: {e}"
+            ));
+            return;
+        }
+    };
+    let mut back = 0u32;
+    for l in lost {
+        if !still.iter().any(|x| x.fact.id == l.fact.id) {
+            back += 1;
+        }
+    }
+    crate::log::line(&format!(
+        "slide: fact {id} taken out: of the {} facts it made forget, {back} come back; {} facts that came back before it do not now",
+        lost.len(),
+        still.len()
+    ));
+    out.event(
+        "restored",
+        json!({
+            "id": id,
+            "forgotten": lost.len(),
+            "back": back,
+            "lost": still.len(),
+        }),
+    );
+}
+
+/// The open lesson taken out whole, and why (upstream `takeOut`).
+fn take_out_lesson(state: &AppState, out: &mut Rounds, id: u32, why: String) {
+    let _ = run(
+        state,
+        &OwnedRequest {
+            drop: true,
+            ..OwnedRequest::default()
+        },
+    );
+    state.slide.placed(id, &[]);
+    out.recalled.iter_mut().for_each(|r| *r = false);
+    out.why = Some(why.clone());
+    crate::log::line(&format!("slide: fact {id}: {why}"));
+}
+
+/// A lesson in checked rounds until its fact comes back, then the facts
+/// before it asked again (upstream `slide.zig:90 rounds`).
+pub(crate) fn rounds_flow(
+    state: &AppState,
+    _teacher: &mut slide_lesson::Teacher,
+    plan: &slide_lesson::Plan,
+    out_stream: &Out,
+    id: u32,
+) -> Rounds {
     let mut out = Rounds {
         recalled: vec![false; plan.facts.len()],
         steps: 0,
         why: None,
     };
-    for round in 0..crate::slide_lesson::ROUNDS {
-        let mut request = plan.request.clone();
+    let mut routed: u32 = 0;
+    let mut repaired: u32 = 0;
+    let before = state.slide.earlier(id);
+    let mut committed = false;
+    let mut had_round = false;
+    let mut asked_after = false;
+    let mut unchecked = false;
+    let mut streak: u32 = 0;
+    let mut ever = false;
+    for round in 0..(slide_lesson::ROUNDS + 3 + slide_recheck::REPAIRS) {
+        let began = now();
+        let mut request = plan.full.clone();
         request.more = round > 0;
-        match run(state, &request) {
-            Outcome::Learned { steps, .. } => out.steps += steps,
+        state.slide.round(id, round + 1);
+        out_stream.stage(id, "initializing");
+        let held = match run_reported(state, &request, id, Some(out_stream)) {
+            Outcome::Learned {
+                recalled, steps, ..
+            } => {
+                had_round = true;
+                out.steps += steps;
+                recalled
+            }
             Outcome::Failed(message) => {
                 out.why = Some(message);
+                finish(&mut out, state, id, &before, asked_after, committed, had_round);
                 return out;
             }
-            _ => return out,
-        }
-        let (recalled, damage): (Vec<bool>, Option<String>) = match crate::slide_lesson::verify(state, plan)
-        {
-            Ok(v) => (v.recalled, v.damage.map(str::to_string)),
-            Err(e) => (out.recalled.clone(), Some(e.message)),
+            _ => {
+                finish(&mut out, state, id, &before, asked_after, committed, had_round);
+                return out;
+            }
         };
-        if let Some(why) = damage {
-            let _ = run(state, &OwnedRequest {
-                undo: true,
-                ..OwnedRequest::default()
-            });
-            out.why = Some(format!("round {} taken back: {}", round + 1, why));
+        let learned = (now() - began) as f64 / 1000.0;
+        unchecked = false;
+        let checked = now();
+        state.slide.phase(id, crate::slide_graph::Phase::Checking);
+        out_stream.stage(id, "checking");
+        let verdict = match crate::slide_verify::verify(
+            state,
+            plan,
+            held || round + 1 >= slide_lesson::ROUNDS,
+        ) {
+            Ok(v) => v,
+            Err(e) => crate::slide_verify::Verdict {
+                recalled: out.recalled.clone(),
+                took: None,
+                damage: Some(match e.message.as_str() {
+                    "it started repeating itself" => "it started repeating itself",
+                    "a fact leaked into an answer about something else" => {
+                        "a fact leaked into an answer about something else"
+                    }
+                    "an answer about something else changed" => {
+                        "an answer about something else changed"
+                    }
+                    _ => "a check failed",
+                }),
+            },
+        };
+        let all_back = verdict.recalled.iter().all(|r| *r);
+        state.slide.checked(id, verdict.damage.is_none() && all_back);
+        crate::log::line(&format!(
+            "slide: round {}: {} steps ({learned:.1} s learning, {:.1} s checking); the held-out answers {}, and {} when asked",
+            round + 1,
+            out.steps,
+            (now() - checked) as f64 / 1000.0,
+            if held { "come back" } else { "do not come back" },
+            if all_back { "come back" } else { "do not come back" }
+        ));
+        if let Some(took) = &verdict.took {
+            if routed == 3 {
+                let _ = run(
+                    state,
+                    &OwnedRequest {
+                        drop: true,
+                        ..OwnedRequest::default()
+                    },
+                );
+                state.slide.placed(id, &[]);
+                out.why = Some(format!(
+                    "taken out: sub-check took failed: it kept answering questions about something else, last \"{}\"",
+                    took.question
+                ));
+                out.recalled.iter_mut().for_each(|r| *r = false);
+                finish(&mut out, state, id, &before, asked_after, committed, had_round);
+                return out;
+            }
+            routed += 1;
+            let prompt = match crate::slide_ask::prompt_only(state, None, &took.question) {
+                Ok(p) => p,
+                Err(e) => {
+                    out.why = Some(e.message);
+                    finish(&mut out, state, id, &before, asked_after, committed, had_round);
+                    return out;
+                }
+            };
+            let kept_ex = match slide_lesson::example(
+                state,
+                None,
+                &took.question,
+                &took.before,
+                &[],
+            ) {
+                Ok(k) => k,
+                Err(e) => {
+                    out.why = Some(e.message);
+                    finish(&mut out, state, id, &before, asked_after, committed, had_round);
+                    return out;
+                }
+            };
+            if let Outcome::Failed(message) = run_reported(
+                state,
+                &OwnedRequest {
+                    unasked: vec![prompt],
+                    kept: vec![kept_ex],
+                    reroute: true,
+                    ..OwnedRequest::default()
+                },
+                id,
+                Some(out_stream),
+            ) {
+                out.why = Some(message);
+                finish(&mut out, state, id, &before, asked_after, committed, had_round);
+                return out;
+            }
+            crate::log::line(&format!(
+                "slide: \"{}\" is handed back to the lesson, its answer to stay as it was",
+                took.question
+            ));
+            state
+                .slide
+                .note(id, &format!("handed back to the lesson: \"{}\"", took.question));
+            continue;
+        }
+        if let Some(why) = verdict.damage {
+            let _ = run(
+                state,
+                &OwnedRequest {
+                    undo: true,
+                    ..OwnedRequest::default()
+                },
+            );
+            state.slide.placed(id, &[]);
+            out.recalled.iter_mut().for_each(|r| *r = false);
+            out.why = Some(format!(
+                "round {} taken back: sub-check damage failed: {why}",
+                round + 1
+            ));
+            finish(&mut out, state, id, &before, asked_after, committed, had_round);
             return out;
         }
-        out.recalled = recalled;
-        if out.recalled.iter().all(|&r| r) {
+        out.recalled = verdict.recalled;
+        streak = if out.recalled.iter().all(|r| *r) {
+            streak + 1
+        } else {
+            0
+        };
+        ever = ever || streak > 0;
+        if !ever && round + 1 >= GIVE_UP {
+            break;
+        }
+        if (held || streak >= 2) && out.recalled.iter().all(|r| *r) {
+            let lost = match earlier_lost(state, out_stream, id, &before) {
+                Ok(l) => l,
+                Err(e) => {
+                    take_out_lesson(
+                        state,
+                        &mut out,
+                        id,
+                        format!(
+                            "taken out: the facts learned before could not be asked again ({e})"
+                        ),
+                    );
+                    finish(&mut out, state, id, &before, asked_after, committed, had_round);
+                    return out;
+                }
+            };
+            if lost.is_empty() {
+                if let Err(e) = crate::slide_shrink::run(state, plan, out_stream, id) {
+                    out.why = Some(e.message);
+                    finish(&mut out, state, id, &before, asked_after, committed, had_round);
+                    return out;
+                }
+                if let Some(why) = crate::slide_metrics::candidate(state, plan, id) {
+                    take_out_lesson(state, &mut out, id, why);
+                    finish(&mut out, state, id, &before, asked_after, committed, had_round);
+                    return out;
+                }
+                committed = true;
+                if state.config.slide_take_out_check {
+                    take_out_lesson(
+                        state,
+                        &mut out,
+                        id,
+                        "taken out to check that a take-out puts the facts before it back (TF_SLIDE_TAKE_OUT_CHECK)".to_string(),
+                    );
+                    after_take_out(state, out_stream, id, &before, &[]);
+                    asked_after = true;
+                    finish(&mut out, state, id, &before, asked_after, committed, had_round);
+                }
+                return out;
+            }
+            let who = slide_recheck::names(&lost);
+            if repaired < slide_recheck::REPAIRS {
+                let (prompts, kept) = match slide_recheck::keeps(state, &lost) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        take_out_lesson(state, &mut out, id, e.message);
+                        finish(&mut out, state, id, &before, asked_after, committed, had_round);
+                        return out;
+                    }
+                };
+                if !kept.is_empty() {
+                    repaired += 1;
+                    crate::log::line(&format!(
+                        "slide: fact {id}'s lesson made the model forget {who}: fitted again with their held-out answers kept as they were (repair {repaired} of {})",
+                        slide_recheck::REPAIRS
+                    ));
+                    out_stream.event(
+                        "repair",
+                        json!({
+                            "id": id,
+                            "message": format!("it made the model forget {who}: fitted again with their answers kept"),
+                        }),
+                    );
+                    if let Outcome::Failed(message) = run_reported(
+                        state,
+                        &OwnedRequest {
+                            unasked: prompts,
+                            kept,
+                            reroute: true,
+                            ..OwnedRequest::default()
+                        },
+                        id,
+                        Some(out_stream),
+                    ) {
+                        take_out_lesson(state, &mut out, id, message);
+                        finish(&mut out, state, id, &before, asked_after, committed, had_round);
+                        return out;
+                    }
+                    unchecked = true;
+                    continue;
+                }
+            }
+            take_out_lesson(
+                state,
+                &mut out,
+                id,
+                if repaired > 0 {
+                    format!("taken out: it made the model forget {who}, still after {repaired} repairs")
+                } else {
+                    format!("taken out: it made the model forget {who}")
+                },
+            );
+            after_take_out(state, out_stream, id, &before, &lost);
+            asked_after = true;
+            finish(&mut out, state, id, &before, asked_after, committed, had_round);
             return out;
         }
     }
+    if unchecked {
+        take_out_lesson(
+            state,
+            &mut out,
+            id,
+            "taken out: its last repair was never checked".to_string(),
+        );
+        after_take_out(state, out_stream, id, &before, &[]);
+        asked_after = true;
+        finish(&mut out, state, id, &before, asked_after, committed, had_round);
+        return out;
+    }
+    if !out.recalled.iter().all(|r| *r) {
+        let _ = run(
+            state,
+            &OwnedRequest {
+                drop: true,
+                ..OwnedRequest::default()
+            },
+        );
+        state.slide.placed(id, &[]);
+    }
+    finish(&mut out, state, id, &before, asked_after, committed, had_round);
     out
 }
 
-/// The lesson made a plain weight change, its moved near misses trained
-/// back, then checked; taken out on damage (upstream slide.zig:112
-/// commit).
-fn commit(
-    state: &AppState,
-    plan: &crate::slide_lesson::Plan,
+fn finish(
     out: &mut Rounds,
-    stream: &mut Out,
+    state: &AppState,
+    id: u32,
+    before: &[slide_graph::Earlier],
+    asked_after: bool,
+    committed: bool,
+    had_round: bool,
 ) {
-    let mut request = plan.request.clone();
-    request.commit = true;
-    if !step(state, &request, out) {
-        return;
-    }
-    for _ in 0..crate::slide_lesson::MINING_ROUNDS {
-        // the client left (upstream's gone.check)
-        if !stream.alive() {
-            break;
-        }
-        let moved = match crate::slide_lesson::mine(state, plan) {
-            Ok(m) => m,
-            Err(_) => break,
-        };
-        let back = match crate::slide_lesson::recalled_all(state, plan) {
-            Ok(b) => b,
-            Err(_) => break,
-        };
-        if moved.is_empty() && back {
-            break;
-        }
-        let mut near = plan.request.near.clone();
-        for i in &moved {
-            for _ in 0..crate::slide_lesson::MINED_WEIGHT {
-                near.push(plan.request.near[*i].clone());
-            }
-        }
-        let mut more = plan.request.clone();
-        more.more = true;
-        more.near = near;
-        more.steps = crate::slide_lesson::MINING_STEPS;
-        if !step(state, &more, out) {
-            return;
+    if !committed && had_round {
+        if let Some(why) = &out.why {
+            let _ = run(
+                state,
+                &OwnedRequest {
+                    drop: true,
+                    ..OwnedRequest::default()
+                },
+            );
+            state.slide.placed(id, &[]);
+            crate::log::line(&format!("slide: fact {id}: {why}"));
         }
     }
-    let (recalled, damage): (Vec<bool>, Option<String>) = match crate::slide_lesson::verify(state, plan) {
-        Ok(v) => (v.recalled, v.damage.map(str::to_string)),
-        Err(e) => (out.recalled.clone(), Some(e.message)),
-    };
-    if let Some(why) = damage {
-        let _ = run(state, &OwnedRequest {
-            undo: true,
-            ..OwnedRequest::default()
-        });
-        out.why = Some(format!("the weight change was taken out: {}", why));
-        out.recalled = vec![false; out.recalled.len()];
-        return;
+    if !asked_after && !out.recalled.iter().all(|r| *r) {
+        state.slide.restore_checks(before);
     }
-    out.recalled = recalled;
-}
-
-/// One round of the plain change through the learner; false (and why)
-/// when it failed (upstream slide.zig:142 step).
-fn step(state: &AppState, request: &crate::slide_lesson::OwnedRequest, out: &mut Rounds) -> bool {
-    match run(state, request) {
-        Outcome::Learned { steps, .. } => {
-            out.steps += steps;
-            true
-        }
-        Outcome::Failed(message) => {
-            out.why = Some(message);
-            out.recalled = vec![false; out.recalled.len()];
-            false
-        }
-        _ => false,
-    }
-}
-
-/// A fact the lesson could not learn, and why (upstream slide.zig:155
-/// missed).
-fn missed(state: &AppState, out: &mut Out, id: u32, why: &str) {
-    state.slide.mark(id, crate::slide_graph::State::Missed);
-    out.event("learned", json!({ "id": id, "recalled": false, "message": why }));
 }
 
 /// What one lesson through the engine's learner left (upstream
@@ -348,7 +758,18 @@ pub(crate) enum Outcome {
 /// (upstream slide.zig:171 run — the events ride the Box off the
 /// engine's thread).
 pub(crate) fn run(state: &AppState, request: &crate::slide_lesson::OwnedRequest) -> Outcome {
-    run_for(state, request, 0)
+    run_for(state, request, 0, None)
+}
+
+/// One lesson whose progress also reaches its open stream (upstream
+/// `slide.zig:164 runReported`).
+pub(crate) fn run_reported(
+    state: &AppState,
+    request: &crate::slide_lesson::OwnedRequest,
+    id: u32,
+    out: Option<&Out>,
+) -> Outcome {
+    run_for(state, request, id, out)
 }
 
 /// One lesson through the engine's learner, with fact `id`'s progress and
@@ -357,6 +778,7 @@ fn run_for(
     state: &AppState,
     request: &crate::slide_lesson::OwnedRequest,
     id: u32,
+    out: Option<&Out>,
 ) -> Outcome {
     use tensorfold_engine::learn::LearnRequest as Borrowed;
     let Some(engine) = state.engine.as_ref() else {
@@ -439,6 +861,9 @@ fn run_for(
                                 neurons: &c.neurons,
                             };
                             state.slide.progress(id, &lp);
+                            if let Some(o) = out {
+                                o.progress(id, &lp);
+                            }
                         }
                     }
                 }
@@ -457,51 +882,8 @@ fn run_for(
 }
 
 /// The learn stream: events while the client listens (upstream
-/// slide.zig:198 Out — the frames ride the channel; a failed send is
-/// the client having left).
-struct Out {
-    tx: tokio::sync::mpsc::UnboundedSender<Result<SseEvent, std::convert::Infallible>>,
-    open: bool,
-}
-
-impl Out {
-    fn event(&mut self, kind: &str, fields: Value) {
-        if !self.open {
-            return;
-        }
-        let ev = SseEvent::default()
-            .event(kind)
-            .data(crate::json_write::dumps(&fields));
-        if self.tx.send(Ok(ev)).is_err() {
-            self.open = false;
-        }
-    }
-
-    fn fail(&mut self, message: &str) {
-        self.event("failed", json!({ "message": message }));
-        self.done();
-    }
-
-    /// upstream sse.zig:21 done — ``data: [DONE]`` and the stream's end.
-    fn done(&mut self) {
-        if !self.open {
-            return;
-        }
-        if self
-            .tx
-            .send(Ok(SseEvent::default().data("[DONE]")))
-            .is_err()
-        {
-            self.open = false;
-        }
-        self.open = false;
-    }
-
-    /// upstream's Gone.check: whether the client still listens.
-    fn alive(&self) -> bool {
-        self.open
-    }
-}
+/// slide.zig:198 Out -> slide_stream.zig).
+pub(crate) use crate::slide_stream::Out;
 
 /// The wall clock in milliseconds (upstream slide.zig:214 now — the
 /// real clock's nanoseconds over the millisecond).
@@ -514,7 +896,7 @@ fn now() -> i64 {
 
 /// The error body the slide routes refuse with (upstream slide.zig:218
 /// refuse — an OpenAI-shaped error object).
-fn refuse(code: u16, message: &str) -> Response {
+pub(crate) fn refuse(code: u16, message: &str) -> Response {
     (
         StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST),
         axum::Json(json!({
@@ -651,6 +1033,154 @@ impl LearnSink for BoxSink {
         // which is after the engine's learn has finished.
         unsafe { (*self.0.as_ptr()).on_event(event) }
     }
+}
+
+/// What the server says while a delete's put-back has not reached the
+/// device (upstream `slide.zig:487 unplaced`).
+pub const UNPLACED: &str = "a delete could not be put back on the device, so replies are refused until it is: send the delete again to retry it, or restart the server";
+
+/// What a delete says when a layer it touched would move again at the
+/// save (upstream `slide.zig:504 rounds_again`).
+pub const ROUNDS_AGAIN: &str = "a layer the delete touched would round to other 4-bit values when saved, so the delete was put back and nothing was written";
+
+/// An engine's failure message in words (upstream `slide.zig:490
+/// engineWords`).
+pub fn engine_words(message: &str) -> String {
+    if message == "LayerRoundsAgain" {
+        return ROUNDS_AGAIN.to_string();
+    }
+    if message == "PutBackNotOnDevice" {
+        return UNPLACED.to_string();
+    }
+    message.to_string()
+}
+
+/// A lesson failure in words (upstream `slide.zig:496 lessonWords`).
+pub fn lesson_words(message: &str) -> String {
+    if message == "LayerRoundsAgain" {
+        "a fitted layer would change its 4-bit values when saved, so this lesson could not be accepted".to_string()
+    } else {
+        message.to_string()
+    }
+}
+
+/// The folder's path as the graph's live view records it.
+pub(crate) fn folder(state: &AppState) -> Option<String> {
+    state.config.model_dir.as_ref().map(|p| p.display().to_string())
+}
+
+/// Every kept lesson into the model's shards, timed (upstream
+/// `slide.zig:374 saveAll`). The upstream `originals.keep` snapshot and
+/// `slide_model.written` scan are not ported (the port has no originals
+/// module or model scan wiring); a failed save returns its message.
+pub fn save_all(state: &AppState) -> Option<String> {
+    let dir = folder(state);
+    state.slide.saving(dir.as_deref());
+    let began = now();
+    let failed: Option<String> = match run(
+        state,
+        &OwnedRequest {
+            save: true,
+            ..OwnedRequest::default()
+        },
+    ) {
+        Outcome::Failed(message) => Some(lesson_words(&message)),
+        Outcome::Refused(_) => Some("the engine could not take the save".to_string()),
+        _ => None,
+    };
+    if let Some(why) = &failed {
+        crate::log::line(&format!(
+            "slide: the learned neurons could not be saved into the model's files: {why}"
+        ));
+    }
+    state.slide.save_ended(
+        dir.as_deref(),
+        (now() - began) as f64 / 1000.0,
+        failed.as_deref(),
+    );
+    failed
+}
+
+/// Request an explicit read-only audit from the engine (upstream
+/// `slide.run` with an `audit` request): `probe_only` asks whether the
+/// learner supports audits; otherwise the peaks are written by the fake
+/// or learner.
+pub(crate) fn run_audit(
+    state: &AppState,
+    probe_only: bool,
+    neurons: &[tensorfold_engine::learn::Neuron],
+    probe_ids: &[Vec<u32>],
+    peaks: &mut [tensorfold_engine::pocket_audit::Peak],
+) -> (Outcome, bool) {
+    use tensorfold_engine::learn::LearnRequest as Borrowed;
+    use tensorfold_engine::pocket_audit::{Probe, Request as AuditRequest};
+    let Some(engine) = state.engine.as_ref() else {
+        return (Outcome::Refused(LearnError::Unsupported), false);
+    };
+    let completed = std::sync::atomic::AtomicBool::new(false);
+    let probes: Vec<Probe<'_>> = probe_ids.iter().map(|ids| Probe { ids }).collect();
+    let request = AuditRequest {
+        probe_only,
+        completed: Some(&completed),
+        neurons,
+        probes: &probes,
+        peaks,
+    };
+    let borrowed = Borrowed {
+        audit: Some(&request),
+        ..Borrowed::default()
+    };
+    let box_ = LearnBox::default();
+    if let Err(e) = engine.learn(&borrowed, &mut BoxSink(std::ptr::NonNull::from(&box_))) {
+        return (Outcome::Refused(e), false);
+    }
+    let mut outcome = Outcome::None;
+    let mut batch = Vec::new();
+    loop {
+        let finished = box_.take(&mut batch);
+        for c in &batch {
+            match c.kind {
+                Kind::Learned => {
+                    outcome = Outcome::Learned {
+                        recalled: c.recalled,
+                        steps: c.steps,
+                        candidate: c.candidate,
+                    };
+                }
+                Kind::Progress => {}
+                Kind::Done => {
+                    if !c.text.is_empty() {
+                        outcome = Outcome::Failed(c.text.clone());
+                    }
+                }
+            }
+        }
+        batch.clear();
+        if finished {
+            return (outcome, completed.load(std::sync::atomic::Ordering::SeqCst));
+        }
+    }
+}
+
+/// A blocking lesson body as an SSE response: the body runs off the async
+/// runtime and feeds the stream through `Out` (upstream's raw connection
+/// write). The body owns its `Out` and must finish it (`done`/`fail`).
+pub(crate) fn sse_response<F>(state: Arc<AppState>, body: F) -> Response
+where
+    F: FnOnce(Arc<AppState>, &mut Out) + Send + 'static,
+{
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<crate::slide_stream::Frame>();
+    let mut out = Out::new(tx);
+    if let Err(e) = out.start(5000) {
+        out.fail(&format!("the lesson stream could not start ({e})"));
+        let stream = tokio_stream::wrappers::UnboundedReceiverStream::new(rx);
+        return Sse::new(stream).into_response();
+    }
+    tokio::task::spawn_blocking(move || {
+        body(state, &mut out);
+    });
+    let stream = tokio_stream::wrappers::UnboundedReceiverStream::new(rx);
+    Sse::new(stream).into_response()
 }
 
 #[cfg(test)]

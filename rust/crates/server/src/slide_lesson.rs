@@ -342,6 +342,13 @@ pub struct Verdict {
 #[derive(Default)]
 pub struct Parts {
     pub train: Vec<Example>,
+    /// every cold lesson question, including the training questions
+    pub all: Vec<Held>,
+    pub probes: Vec<Held>,
+    /// more wordings of the facts' questions, prompts only, for the router
+    pub asked: Vec<Example>,
+    /// questions it must not answer, for the router
+    pub unasked: Vec<Example>,
     pub held_ex: Vec<Example>,
     pub held: Vec<Held>,
     pub twins: Vec<Example>,
@@ -1061,6 +1068,41 @@ fn fact_lesson(
     if got.pairs.len() < MIN_PROBES {
         return Ok((false, Vec::new()));
     }
+    parts.all.extend(got.refs.iter().cloned());
+    // wordings the lesson never trains on, asked after each round: more
+    // sampled questions, filtered to ones not kept and in the fact's
+    // speaker's voice (upstream probes through routerData)
+    let extra_prompt = QUESTIONS_PROMPT
+        .replace("{fact}", fact)
+        .replace("{n}", "4");
+    if let Ok(reply) = crate::slide_ask::ask_base_at(state, None, &extra_prompt, 128, 0.9) {
+        for q in crate::slide_words::questions(&reply.content, 4) {
+            if got.refs.iter().any(|r| r.question == q)
+                || parts.probes.iter().any(|p| p.question == q)
+            {
+                continue;
+            }
+            if !crate::slide_words::first_person(&q)
+                || !crate::slide_words::same_script(fact, &q)
+            {
+                continue;
+            }
+            let note = crate::slide_prompts::TOLD_NOTE.replace("{s}", fact);
+            let short = crate::slide_take::short_answer(state, &note, &q).unwrap_or_default();
+            if !short.is_empty()
+                && crate::slide_recall_input::contains_ignore_case(&q, &short)
+            {
+                continue;
+            }
+            parts.probes.push(Held {
+                question: q,
+                answer: fact.to_string(),
+                fact: f,
+                short,
+                ..Held::default()
+            });
+        }
+    }
     // two held out, one from the middle and the last, so every way of
     // asking is also learned
     let n = got.pairs.len();
@@ -1200,6 +1242,7 @@ pub fn lesson(
     // prompts of every kind, as the model answers them
     let mut keep: Vec<Example> = Vec::new();
     let mut checks: Vec<Check> = Vec::new();
+    let mut stale = crate::slide_teacher::Stale::default();
     teacher.lessons += 1;
     for (i, q) in PERSONAL_PROMPTS.iter().enumerate() {
         if answered_by_any(state, told, kept, q)? {
@@ -1216,14 +1259,37 @@ pub fn lesson(
             keep.push(example(state, None, q, &reply.content, &ending(&reply, &end))?);
         }
     }
-    for (ex, q) in keep_examples(state, teacher, &end)?
+    for (i, (ex, q)) in keep_examples(state, teacher, &end)?
         .iter()
         .zip(KEEP_PROMPTS.iter())
+        .enumerate()
     {
         if !crate::slide_words::to_model(q) && answered_by_any(state, told, kept, q)? {
+            stale.keep.push(i);
             continue;
         }
         keep.push(ex.clone());
+    }
+    // the personal bank as first answered, some held back to check,
+    // except what a fact answers (upstream lesson's bankAnswers loop)
+    let nth = teacher.nth();
+    for (i, b) in crate::slide_teacher::bank_answers(state, teacher, &end)?
+        .iter()
+        .enumerate()
+    {
+        if answered_by_any(state, told, kept, &b.question)? {
+            stale.bank.push(i);
+            continue;
+        }
+        if (i + nth) % 6 == 0 {
+            checks.push(Check {
+                question: b.question.clone(),
+                before: b.before.clone(),
+                ..Check::default()
+            });
+        } else {
+            keep.push(b.ex.clone());
+        }
     }
     // a fact in another language: its own language's prompts held and
     // checked as the English ones are
@@ -1269,19 +1335,22 @@ pub fn lesson(
         save: false,
         ..OwnedRequest::default()
     };
+    let mut full = request.clone();
+    full.asked = parts.asked.clone();
+    full.unasked = parts.unasked.clone();
     Ok(Some(Plan {
-        request: request.clone(),
-        full: request,
-        questions: parts.held.clone(),
+        request,
+        full,
+        questions: parts.all.clone(),
         corrections: Vec::new(),
         facts: told.to_vec(),
         held: parts.held.clone(),
-        probes: Vec::new(),
+        probes: parts.probes.clone(),
         checks,
         pool: parts.near.clone(),
         thinks: false,
         document: false,
-        stale: crate::slide_teacher::Stale::default(),
+        stale,
     }))
 }
 

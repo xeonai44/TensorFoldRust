@@ -16,6 +16,8 @@
 
 pub mod eos_phase;
 pub mod ocr_draw;
+pub mod ocr;
+pub mod pdf;
 pub mod ocr_reader;
 pub mod qwen4_release_assets;
 pub mod public_address;
@@ -36,25 +38,46 @@ pub mod cortheon;
 pub mod device;
 pub mod speech_tempo;
 pub mod drama_allow;
+pub mod drama_prompt;
 pub mod speech_plain;
 pub mod speech_metadata;
 pub mod speech_redraw;
 pub mod speech_cli;
 pub mod rerank;
+pub mod rerank_route;
 pub mod status_routes;
 pub mod speech;
 pub mod speech_sampling;
 pub mod speech_stream;
+pub mod speech_route;
 pub mod responses_background;
 pub mod images;
 pub mod images_generations;
+pub mod images_route;
 pub mod video_jobs_types;
+pub mod video_jobs;
 pub mod videos;
 pub mod videos_generations;
+pub mod videos_route;
 pub mod audio_out;
 pub mod flac;
 pub mod video_library;
 pub mod slide_input;
+pub mod slide_key;
+pub mod slide_model;
+pub mod slide_pin;
+pub mod slide_stream;
+pub mod slide_usage_stream;
+#[cfg(target_os = "macos")]
+pub mod slide_capacity;
+#[cfg(target_os = "macos")]
+pub mod slide_fact;
+#[cfg(target_os = "macos")]
+pub mod slide_memory;
+#[cfg(target_os = "macos")]
+pub mod slide_take;
+#[cfg(target_os = "macos")]
+pub mod slide_think;
 #[cfg(target_os = "macos")]
 pub mod slide_pick;
 pub mod slide_span;
@@ -216,6 +239,11 @@ pub struct Config {
     pub model_dir: Option<std::path::PathBuf>,
     /// The server identity hashed into the drift profile (upstream config.identity).
     pub identity: String,
+    /// Release, engine backend and device name /stats and /health report
+    /// (upstream config.identity's version/backend/device).
+    pub identity_version: String,
+    pub identity_backend: String,
+    pub identity_device: String,
     /// Whether extra lesson wordings use the prompt seed policy (upstream --prompt-seed).
     pub prompt_seed: bool,
     /// Enables the fixed-panel drift gate and supplied recall sets.
@@ -228,6 +256,23 @@ pub struct Config {
     pub slide_take_out_check: bool,
     /// Allow /metrics without a key when API authentication is enabled.
     pub metrics_open: bool,
+    /// Delivery allowlist applied to speech input before validation
+    /// (upstream `allowed_controls`).
+    pub allowed_controls: Option<drama_allow::Policy>,
+    /// Whether a speech request may ask for speed other than 1
+    /// (upstream `--speech-speed`).
+    pub speech_speed: bool,
+    /// Whether a whole speech reply reports a mid-utterance silence trip
+    /// with `X-Silence-Mid-Trips` (upstream `silence_mid`).
+    pub silence_mid: bool,
+    /// Whether a redraw take that was not measured by the register guard may
+    /// still replace a held take (upstream `silence_guard`).
+    pub silence_guard: bool,
+    /// Speech redraw policy (upstream `--silence-redraws`, register flags,
+    /// deadline budget and delivery controls).
+    pub redraw: speech_redraw::Policy,
+    /// The video job store's limits (upstream `video_jobs.setLimits`).
+    pub video_jobs_limits: video_jobs_types::Limits,
 }
 
 impl Config {
@@ -254,12 +299,21 @@ impl Config {
             slide_graph: None,
             model_dir: None,
             identity: String::new(),
+            identity_version: String::new(),
+            identity_backend: String::new(),
+            identity_device: String::new(),
             prompt_seed: false,
             slide_drift_gate: false,
             slide_forget: false,
             slide_forget_fail: 0,
             slide_take_out_check: false,
             metrics_open: false,
+            allowed_controls: None,
+            speech_speed: false,
+            silence_mid: false,
+            silence_guard: false,
+            redraw: speech_redraw::Policy::default(),
+            video_jobs_limits: video_jobs_types::Limits::default(),
         }
     }
 }
@@ -302,6 +356,16 @@ pub mod chat_cli_history;
 pub mod chat_cli_args;
 pub mod chat_cli_reply;
 pub mod chat_cli_turn;
+pub mod chat_cli;
+pub mod start_cli;
+pub mod chat_cli_child;
+pub mod slide_pin_cli;
+pub mod cli_gpu_flags;
+pub mod connection_cli;
+pub mod admission_cli;
+pub mod cli_recall;
+pub mod cli_late;
+pub mod cli_args;
 #[cfg(test)]
 pub mod benchmark_fake;
 pub mod benchmark_suite;

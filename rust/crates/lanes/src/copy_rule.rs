@@ -103,6 +103,7 @@ mod tests {
             granted: None,
             gain: None,
             grant_short: false,
+            lone: false,
             stream: None,
         }
     }

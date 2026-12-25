@@ -64,6 +64,20 @@ fn digest(key: &str) -> Option<[u8; 32]> {
     Some(Sha256::digest(key.as_bytes()).into())
 }
 
+/// A managed-start key is 1-256 UTF-8 bytes whose scalars fit Latin-1 and exclude whitespace or controls.
+///
+/// Upstream: `auth.zig:255  pub fn validKey`.
+#[must_use]
+pub fn valid_key(key: &str) -> bool {
+    if key.is_empty() || key.len() > 256 {
+        return false;
+    }
+    key.chars().all(|ch| {
+        let cp = ch as u32;
+        (0x20..=0xff).contains(&cp) && !(0x7f..=0x9f).contains(&cp) && !is_space(ch)
+    })
+}
+
 /// Upstream: `isSpace` (auth.zig:333).
 fn is_space(cp: char) -> bool {
     matches!(
@@ -162,6 +176,13 @@ impl Auth {
                 checked: None,
             }),
         }
+    }
+
+    /// The labels of the keys registered at init, for upstream's registration
+    /// test's assertion (the port's keys are private).
+    #[cfg(test)]
+    pub(crate) fn static_labels(&self) -> Vec<String> {
+        self.static_keys.iter().map(|(_, label)| label.clone()).collect()
     }
 
     /// Whether any key source stands. Upstream: `enabled` (auth.zig:58).
@@ -362,6 +383,47 @@ impl Auth {
         label.map(str::to_string)
     }
 
+
+    /// The presented key's SHA-256 digest when authentication stands and the
+    /// credential matched, else None: the video store's owner key
+    /// (upstream's `conn.key_digest`, video_jobs.zig's owner).
+    pub fn key_digest(&self, headers: &HeaderMap) -> Option<[u8; 32]> {
+        if !self.enabled() {
+            return None;
+        }
+        self.refresh();
+        let mut candidates = [empty_digest(), empty_digest()];
+        if let Some(value) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
+            if let Some(space) = value.find(' ') {
+                if value[..space].eq_ignore_ascii_case("bearer") {
+                    let rest = value[space + 1..].trim_matches(|c: char| {
+                        matches!(
+                            c,
+                            ' ' | '\t' | '\r' | '\n' | '\u{b}' | '\u{c}'
+                                | '\u{1c}'..='\u{1f}' | '\u{85}' | '\u{a0}'
+                        )
+                    });
+                    candidates[0] = header_digest(rest.as_bytes());
+                }
+            }
+        }
+        if let Some(value) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
+            candidates[1] = header_digest(value.as_bytes());
+        }
+        let file = self.file.lock().unwrap();
+        if !file.valid {
+            return None;
+        }
+        for keys in [&self.static_keys, &file.keys] {
+            for (digest, _) in keys {
+                if candidates.iter().any(|c| timing_safe_eq(digest, c)) {
+                    return Some(*digest);
+                }
+            }
+        }
+        None
+    }
+
     /// The header reads through the middleware's request. Upstream: the
     /// conn's `Authorization` and `x-api-key` singles.
     pub fn match_headers(&self, headers: &HeaderMap) -> Option<String> {
@@ -397,6 +459,9 @@ pub fn gated(raw_path: &str, metrics_open: bool) -> bool {
         "/completions",
         "/decisions",
         "/responses",
+        "/rerank",
+        "/score",
+        "/v2/rerank",
     ] {
         if path == p {
             return true;

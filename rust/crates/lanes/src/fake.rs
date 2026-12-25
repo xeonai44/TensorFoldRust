@@ -178,6 +178,8 @@ pub struct Fake {
     /// Prompt chunks a `prefill` call yields at when the stream's yield hook
     /// asks (upstream's `yield_check`).
     pub warm_images: bool,
+    /// The last verify's rows, for test clocks (fake.zig:86 last_rows).
+    pub last_rows: usize,
 }
 
 impl Default for Fake {
@@ -207,6 +209,7 @@ impl Default for Fake {
             decide_hook: None,
             memory_lanes: None,
             warm_images: true,
+            last_rows: 0,
         }
     }
 }
@@ -524,7 +527,9 @@ impl Backend for Fake {
         if self.fail_round == Some(self.rounds) {
             return Err(Error::Backend("GpuFailed".into()));
         }
+        self.last_rows = 0;
         for (w, o) in windows.iter().zip(out.iter_mut()) {
+            self.last_rows += w.rows();
             // Safety: the window's stream pointer.
             let (sampling, logprobs) = unsafe { ((*w.stream).sampling, (*w.stream).logprobs) };
             let Fake {

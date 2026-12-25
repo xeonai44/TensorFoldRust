@@ -356,6 +356,28 @@ pub struct Stream<'a> {
     /// The grant stopped short of the held drafts: the width did not bind.
     pub grant_short: bool,
     pub copy_width: Option<u32>,
+    /// Completed rounds before the next calibration trial is owed
+    /// (stream.zig:220 cost_probe_after).
+    pub cost_probe_after: u64,
+    /// The latest trial interval, including its expected repayment bound
+    /// (stream.zig:221 cost_probe_spacing).
+    pub cost_probe_spacing: u64,
+    /// Per-width losing-trial retry deadlines (stream.zig:222 cost_probes).
+    pub cost_probes: [crate::lone_costs::Cooldown; 129],
+    /// Priced selection, consumed only by its completed width
+    /// (stream.zig:223 cost_probe_trial).
+    pub cost_probe_trial: Option<crate::lone_costs::Trial>,
+    /// A round beside another stream: its times are not this stream's alone
+    /// (stream.zig:224 shared_round).
+    pub shared_round: bool,
+    /// Its own prices started from the engine's kept calibration
+    /// (stream.zig:225 prices_seeded).
+    pub prices_seeded: bool,
+    /// A copy window's rows that landed, decayed, by source: context, Recall
+    /// (-1: unprimed) (stream.zig:230 copied_landed).
+    pub copied_landed: [f64; 2],
+    /// And its copies that broke before their end (stream.zig:231 copied_broke).
+    pub copied_broke: [f64; 2],
 }
 
 // Safety: a stream crosses threads exactly once, queued inside its job (the
@@ -435,6 +457,14 @@ impl<'a> Stream<'a> {
             memory_active: spec.memory_active,
             grant_short: false,
             copy_width: None,
+            cost_probe_after: 8,
+            cost_probe_spacing: 8,
+            cost_probes: [crate::lone_costs::Cooldown::default(); 129],
+            cost_probe_trial: None,
+            shared_round: false,
+            prices_seeded: false,
+            copied_landed: [-1.0, -1.0],
+            copied_broke: [0.0, 0.0],
             grammar: spec.grammar,
             problem: "",
             proposal_depth: None,

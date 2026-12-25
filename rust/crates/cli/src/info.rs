@@ -42,6 +42,15 @@ pub fn run(out: &mut dyn Write, override_cache: Option<&std::path::Path>, model:
         return code;
     }
     let model_type = hub::model_type(&dir);
+    if model_type == "qwen4_exp" || model_type == "qwen4_moe" {
+        if let Ok(bytes) = std::fs::read(dir.join("config.json")) {
+            match crate::info_qwen4::report(out, &dir, &bytes) {
+                Ok(Some(code)) => return i32::from(code),
+                Ok(None) => {}
+                Err(_) => return 1,
+            }
+        }
+    }
     let Some(family) = hub::family(&model_type) else {
         let _ = writeln!(
             out,

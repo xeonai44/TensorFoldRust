@@ -10,7 +10,10 @@
 //! appears, the hand-rolled port becomes the fallback and the crate goes.
 
 pub mod eos;
+pub mod regex;
 pub mod trie;
+pub mod unicode;
+pub mod unicode_data;
 
 use std::path::{Path, PathBuf};
 

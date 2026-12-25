@@ -9,6 +9,7 @@ use crate::config::Config;
 use crate::depth::{self, Rule};
 use crate::events::{f, Log, Value};
 use crate::fill;
+use crate::lone_costs;
 use crate::plan_lanes::{self, Costs, Grafts};
 use crate::shape;
 use crate::stream::{self, Held, Mode, Stream};
@@ -53,6 +54,9 @@ pub struct Engine<'a> {
     /// This step has one live stream: its copies may take their ramp.
     pub alone: bool,
     pub steps: u64,
+    /// The newest lone calibrations, greedy then sampled, a band each
+    /// (engine.zig:50 lone_kept).
+    pub lone_kept: [[Option<lone_costs::Kept>; lone_costs::BANDS]; 2],
     /// A round's temporaries.
     arena: Bump,
     /// Queued draws the log reads at the step's end (the trail resolves them).
@@ -73,7 +77,7 @@ impl<'a> Engine<'a> {
         backend: &'a mut dyn Backend,
         clock: &'a mut dyn Clock,
     ) -> Engine<'a> {
-        let rule = Rule::new(
+        let mut rule = Rule::new(
             cfg.k,
             &cfg.depth_prior,
             cfg.most_drafts,
@@ -84,6 +88,7 @@ impl<'a> Engine<'a> {
             cfg.node_probabilities,
             cfg.batch_rows,
         );
+        rule.confidence_floor = cfg.draft_confidence;
         Engine {
             cfg,
             backend,
@@ -96,6 +101,7 @@ impl<'a> Engine<'a> {
             shared_rounds: 0,
             alone: true,
             steps: 0,
+            lone_kept: std::array::from_fn(|_| std::array::from_fn(|_| None)),
             arena: Bump::new(),
             unread: Vec::new(),
         }
@@ -512,6 +518,14 @@ impl<'a> Engine<'a> {
             live.retain(|&s| unsafe { !(*s).finished });
         }
         self.alone = live.len() == 1;
+        if !self.alone {
+            for &s in &live {
+                // Safety: the stream pointer.
+                unsafe {
+                    (*s).shared_round = true;
+                }
+            }
+        }
         if live.len() > 1 && self.cfg.family_streams {
             let chosen = self.take_turns(&live)?;
             self.shared_rounds += 1;
@@ -637,7 +651,9 @@ impl<'a> Engine<'a> {
         // Safety: the stream pointer.
         let priced = unsafe { (*s).priced.take() };
         let mut plans = [self.plan_one(s, copied)?];
-        if plans[0].kind == Kind::Head && self.cfg.node_probabilities {
+        if plans[0].kind == Kind::Head
+            && (self.cfg.node_probabilities || lone_costs::enabled(self, &plans[0]))
+        {
             windows::allocate(self, &mut plans)?;
         }
         // The grammar walks the plan's rows before the window is built
@@ -648,6 +664,8 @@ impl<'a> Engine<'a> {
         let plan_parents = plans[0].parents.is_some();
         let plan_lanes = plans[0].lanes.is_some();
         let plan_position = plans[0].position;
+        let plan_cost_probe_rows = plans[0].cost_probe_rows;
+        let plan_lone = lone_costs::enabled(self, &plans[0]);
         let plan = &plans[0];
         let early = self.cfg.family_mtp
             && unsafe { (*s).drafts }
@@ -724,7 +742,9 @@ impl<'a> Engine<'a> {
                 }
                 self.draft_late(s, plan_position, o.follow, o.path, None)?;
             }
-            if plan_kind == Kind::Head || (plan_kind == Kind::None && self.cfg.plain_guard) {
+            if self.cfg.timed
+                && (plan_kind == Kind::Head || (plan_kind == Kind::None && self.cfg.plain_guard))
+            {
                 let ms = self.clock.elapsed_ms(Mark::Cost);
                 // Safety: the stream pointer.
                 let first = unsafe { (*s).rounds == 1 };
@@ -740,8 +760,14 @@ impl<'a> Engine<'a> {
                 )?;
                 // Safety: the stream pointer.
                 let who = unsafe { windows::who(s) };
-                self.rule
-                    .observe_cost(rows as i64 - 1, ms, first, Some(who))?;
+                self.rule.observe_cost(
+                    rows as i64 - 1,
+                    ms,
+                    first,
+                    Some(lone_costs::marked(who, plan_lone)),
+                )?;
+                // Safety: the stream pointer.
+                lone_costs::observe(unsafe { &mut *s }, plan_cost_probe_rows, rows, ms);
             }
         }
         // Safety: the stream pointer.
@@ -1536,6 +1562,12 @@ impl<'a> Engine<'a> {
     }
 
     fn release(&mut self, s: *mut Stream<'a>) {
+        if self.cfg.lone_cost_tile > 0 {
+            // Safety: the stream is live until this release drops its state.
+            let sref = unsafe { &*s };
+            let slot = lone_costs::slot(&mut self.lone_kept, sref);
+            lone_costs::keep(slot, sref);
+        }
         // Safety: the stream's round state.
         unsafe {
             (*s).drop_round_state();

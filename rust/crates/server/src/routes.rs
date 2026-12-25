@@ -37,7 +37,17 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/v1/slide/graph",
             get(crate::slide::graph).delete(crate::slide::forget),
         )
-        .route("/v1/slide/learn", post(crate::slide::learn));
+        .route("/v1/slide/learn", post(crate::slide::learn))
+        .route("/v1/slide/consolidate", post(crate::slide::consolidate))
+        .route("/v1/slide/facts", post(crate::slide_forget_many::route))
+        .route(
+            "/v1/slide/fact/{id}",
+            axum::routing::delete(crate::slide_forget::route),
+        )
+        .route(
+            "/v1/slide/facts/{id}/pin",
+            post(crate::slide_pin::route),
+        );
     router
         .route("/v1/decisions", post(decisions))
         .route("/tokenize", post(tokenize))
@@ -72,6 +82,22 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/v1/messages", post(crate::anthropic::messages))
         .route("/v1/messages/count_tokens", post(crate::anthropic::count_tokens))
+        .route("/v1/audio/speech", post(crate::speech_route::speech))
+        .route("/rerank", post(crate::rerank_route::post))
+        .route("/v1/rerank", post(crate::rerank_route::post))
+        .route("/v2/rerank", post(crate::rerank_route::post))
+        .route(
+            "/v1/images/generations",
+            post(crate::images_route::generations),
+        )
+        .route("/v1/videos", post(crate::videos_route::create))
+        .route(
+            "/v1/videos/{id}",
+            get(crate::videos_route::status).delete(crate::videos_route::delete),
+        )
+        .route("/v1/videos/{id}/content", get(crate::videos_route::content))
+        .route("/v1/videos/{id}/cancel", post(crate::videos_route::cancel))
+        .method_not_allowed_fallback(method_not_allowed)
         .fallback(unknown_path)
         .with_state(state.clone())
         .layer(axum::middleware::from_fn_with_state(state, auth_and_count))
@@ -143,12 +169,24 @@ async fn detokenize(
 
 /// Upstream's unknown-path refusal (routes.zig:82's `unknown`): the 404
 /// naming the path, no type.
-fn unknown(path: &str) -> axum::response::Response {
+pub(crate) fn unknown(path: &str) -> axum::response::Response {
     (
         StatusCode::NOT_FOUND,
         crate::json_write::PythonJson(json!({"error": {"message": format!("unknown path {path}")}})),
     )
         .into_response()
+}
+
+/// The method-mismatch fallback: the video routes keep their own JSON
+/// `video_method`/`video_not_found` shapes; other paths keep axum's 405.
+async fn method_not_allowed(
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
+    method: axum::http::Method,
+) -> axum::response::Response {
+    if let Some(response) = crate::videos_route::fallback(method.as_str(), uri.path()) {
+        return response;
+    }
+    StatusCode::METHOD_NOT_ALLOWED.into_response()
 }
 
 /// The router's fallback — upstream's dispatch tail (routes.zig:47-55):
@@ -158,7 +196,11 @@ fn unknown(path: &str) -> axum::response::Response {
 async fn unknown_path(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
     axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
+    method: axum::http::Method,
 ) -> axum::response::Response {
+    if let Some(response) = crate::videos_route::fallback(method.as_str(), uri.path()) {
+        return response;
+    }
     let route = uri.path().trim_end_matches('/');
     if route.is_empty() || route == "/health" {
         return health(State(state), axum::extract::OriginalUri(uri)).await;
@@ -360,14 +402,63 @@ async fn stats(State(state): State<Arc<AppState>>) -> axum::response::Response {
         .unwrap_or_default();
     let memory = state.engine.as_ref().and_then(|e| e.memory(false));
     let (prompt, generation, drafted, accepted, rounds) = state.metrics.totals();
+    let (cached, latency_ms, ttft_ms) = state.metrics.stats_timing();
+    let snap = state.load.read();
+    let (preemptions, requeued) = match &snap.requests {
+        Some(r) => (r.requeued + r.yields, r.requeued),
+        None => (0, 0),
+    };
+    let mut body = stats_snapshot(
+        status,
+        memory,
+        prompt,
+        generation,
+        drafted,
+        accepted,
+        rounds,
+        cached,
+        preemptions,
+        requeued,
+        latency_ms,
+        ttft_ms,
+        &state.config.served_name,
+        &state.config.identity_version,
+        &state.config.identity_backend,
+        &state.config.identity_device,
+    );
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("prefill_reuse".into(), {
+            let mut reuse = serde_json::Map::new();
+            if let Some(w) = snap.work {
+                reuse.insert("prefill_cache".into(), json!(w.prefill_cache));
+                reuse.insert("prefill_compute".into(), json!(w.prefill_compute));
+                let total = w.prefill_cache + w.prefill_compute;
+                if total > 0 {
+                    reuse.insert(
+                        "ratio".into(),
+                        json!(w.prefill_cache as f64 / total as f64),
+                    );
+                }
+            }
+            if reuse.is_empty() {
+                Value::Null
+            } else {
+                Value::Object(reuse)
+            }
+        });
+        if let Some(p) = status.preemptions {
+            obj.insert("preemptions_total".into(), json!(p));
+        }
+    }
     (
         StatusCode::OK,
-        crate::json_write::PythonJson(stats_snapshot(status, memory, prompt, generation, drafted, accepted, rounds)),
+        crate::json_write::PythonJson(body),
     )
         .into_response()
 }
 
 /// The /stats body (status_routes.zig:100's statsSnapshot).
+#[allow(clippy::too_many_arguments)]
 fn stats_snapshot(
     status: tensorfold_engine::Status,
     memory: Option<tensorfold_engine::Memory>,
@@ -376,27 +467,64 @@ fn stats_snapshot(
     drafted: u64,
     accepted: u64,
     rounds: u64,
+    cached: u64,
+    preemptions: u64,
+    requeued: u64,
+    latency_ms: Option<f64>,
+    ttft_ms: Option<f64>,
+    model: &str,
+    version: &str,
+    backend: &str,
+    device: &str,
 ) -> Value {
     let mem = memory.map(|m| {
-        json!({
-            "active": m.active,
-            "cache": m.cache,
-            "peak": m.peak,
-        })
+        let mut o = serde_json::Map::new();
+        o.insert("active".into(), json!(m.active));
+        o.insert("cache".into(), json!(m.cache));
+        o.insert("peak".into(), json!(m.peak));
+        if m.pinned != 0 {
+            o.insert("pinned".into(), json!(m.pinned));
+        }
+        if let Some(limit) = m.limit {
+            o.insert("limit".into(), json!(limit));
+        }
+        Value::Object(o)
     });
-    json!({
-        "running": status.running,
-        "waiting": status.waiting,
-        "decode_tokens_per_second": status.decode_tokens_per_second,
-        "prefill_tokens_per_second": status.prefill_tokens_per_second,
-        "generation_tokens_running": status.generation_tokens,
-        "prompt_tokens_total": prompt,
-        "generation_tokens_total": generation,
-        "mtp_drafted_total": drafted,
-        "mtp_accepted_total": accepted,
-        "decode_rounds_total": rounds,
-        "memory": mem.unwrap_or_else(|| json!({})),
-    })
+    let mut o = serde_json::Map::new();
+    o.insert("running".into(), json!(status.running));
+    o.insert("waiting".into(), json!(status.waiting));
+    o.insert(
+        "decode_tokens_per_second".into(),
+        json!(status.decode_tokens_per_second),
+    );
+    o.insert(
+        "prefill_tokens_per_second".into(),
+        json!(status.prefill_tokens_per_second),
+    );
+    o.insert(
+        "generation_tokens_running".into(),
+        json!(status.generation_tokens),
+    );
+    o.insert("prompt_tokens_total".into(), json!(prompt));
+    o.insert("cached_tokens_total".into(), json!(cached));
+    o.insert("preemptions_total".into(), json!(preemptions));
+    o.insert("requests_requeued".into(), json!(requeued));
+    if let Some(ms) = latency_ms {
+        o.insert("latency_p50_ms".into(), json!(ms));
+    }
+    if let Some(ms) = ttft_ms {
+        o.insert("ttft_p50_ms".into(), json!(ms));
+    }
+    o.insert("model".into(), json!(model));
+    o.insert("version".into(), json!(version));
+    o.insert("backend".into(), json!(backend));
+    o.insert("device".into(), json!(device));
+    o.insert("generation_tokens_total".into(), json!(generation));
+    o.insert("mtp_drafted_total".into(), json!(drafted));
+    o.insert("mtp_accepted_total".into(), json!(accepted));
+    o.insert("decode_rounds_total".into(), json!(rounds));
+    o.insert("memory".into(), mem.unwrap_or_else(|| json!({})));
+    Value::Object(o)
 }
 
 /// /v1/memory (memory_routes.zig:11): the sizing snapshot.
@@ -763,6 +891,120 @@ mod tests {
             .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["error"]["message"], "text is required");
+    }
+
+    /// Port-added: the wired slide transaction routes validate before any
+    /// model or learner call and refuse engine-less with upstream's words.
+    #[tokio::test]
+    #[cfg(target_os = "macos")]
+    async fn slide_fact_route_tranches_validate_and_refuse_engineless() {
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/v1/slide/fact/not-a-number")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/v1/slide/fact/3")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/slide/facts")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"ids":[1]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/slide/consolidate")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            json["error"]["message"],
+            "consolidation requires Folded Memory Weights (--slide)"
+        );
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/slide/facts/0/pin")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// Port-added: audit query parsing is wired on the graph route, so a
+    /// malformed option is refused and an explicit audit is engine-refused.
+    #[tokio::test]
+    #[cfg(target_os = "macos")]
+    async fn slide_graph_audit_options_are_wired() {
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/slide/graph?audit=0")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let app = router(state());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/slide/graph?audit=1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        // engineless: the audit probe refuses unsupported, served as 400
+        // with the error name (upstream refusal body)
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"]["message"], "AuditUnsupported");
     }
 
     fn state() -> Arc<AppState> {

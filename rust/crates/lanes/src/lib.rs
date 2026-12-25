@@ -36,12 +36,14 @@ pub mod backend;
 pub mod copy_price;
 pub mod copy_rule;
 pub mod cost_context;
+pub mod cost_identity;
 pub mod depth_constants;
 pub mod drafter_attention;
 pub mod metal_cost_heal;
 pub mod grammar_readiness;
 pub mod hold_price;
 pub mod lane_trace;
+pub mod lone_costs;
 pub mod long_loop;
 pub mod memory_restore;
 pub mod mtp_policy;
@@ -130,6 +132,8 @@ pub mod imprint_ops_timing;
 pub mod rows_startup_timing;
 #[cfg(test)]
 pub(crate) mod prompt_cache_fake;
+#[cfg(test)]
+mod lone_costs_test;
 #[cfg(test)]
 mod memory_pressure;
 #[cfg(test)]

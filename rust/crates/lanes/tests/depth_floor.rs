@@ -56,6 +56,7 @@ fn a_greedy_stream_under_a_floor_drafts_the_most_by_default_and_its_rates_depth_
             granted: None,
             gain: None,
             grant_short: false,
+            lone: false,
             stream: None,
         };
         let sampled = Who {
@@ -67,6 +68,7 @@ fn a_greedy_stream_under_a_floor_drafts_the_most_by_default_and_its_rates_depth_
             granted: None,
             gain: None,
             grant_short: false,
+            lone: false,
             stream: None,
         };
         let want: i64 = if keep { 1 } else { 15 };
