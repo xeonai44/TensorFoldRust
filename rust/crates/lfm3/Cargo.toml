@@ -1,0 +1,15 @@
+[package]
+name = "tensorfold-lfm3"
+description = "LFM3 host side: config admission, tensor names, vision layout, weight schema, greedy selection and image inputs (port of zig/src/families/lfm3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+tensorfold-safetensors = { path = "../safetensors" }
+serde_json.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true

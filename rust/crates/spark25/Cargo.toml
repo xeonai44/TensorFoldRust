@@ -1,0 +1,11 @@
+[package]
+name = "tensorfold-spark25"
+description = "Spark-X2.5/2.6 host side: config admission, RoPE, Metal state/snapshot/budget and CUDA snapshot run planning (port of zig/src/families/spark25)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
+serde_json.workspace = true

@@ -54,6 +54,10 @@ members = [
     "crates/nemotron_parse",
     "crates/qwen3",
     "crates/glm_ocr",
+    "crates/lfm3",
+    "crates/dots_mocr",
+    "crates/spark25",
+    "crates/step5",
 ]
 
 [workspace.package]

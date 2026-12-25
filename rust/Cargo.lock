@@ -1926,6 +1926,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensorfold-dots-mocr"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+]
+
+[[package]]
 name = "tensorfold-drama3"
 version = "0.1.0-phase0"
 dependencies = [
@@ -2115,6 +2125,16 @@ name = "tensorfold-lfm2"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+]
+
+[[package]]
+name = "tensorfold-lfm3"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "sha2",
  "tensorfold-core",
  "tensorfold-safetensors",
 ]
@@ -2311,6 +2331,11 @@ dependencies = [
 [[package]]
 name = "tensorfold-radio"
 version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+ "tensorfold-safetensors",
+]
 
 [[package]]
 name = "tensorfold-safetensors"
@@ -2349,6 +2374,22 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tower",
+]
+
+[[package]]
+name = "tensorfold-spark25"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-core",
+]
+
+[[package]]
+name = "tensorfold-step5"
+version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+ "tensorfold-safetensors",
 ]
 
 [[package]]
