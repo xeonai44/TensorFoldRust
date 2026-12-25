@@ -29,6 +29,8 @@ pub mod load_barrier;
 pub mod win_path;
 pub mod setup_agents;
 pub mod catalog;
+pub mod resident;
+pub mod tune;
 pub mod hub;
 pub mod journal_log;
 pub mod journal_show;

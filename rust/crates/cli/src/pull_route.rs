@@ -425,6 +425,279 @@ pub fn bypass(list: &str, host: &str, port: u16) -> bool {
     false
 }
 
+/// A URL's scheme, host and port, the key `pick` routes on.
+///
+/// Port-added (the Rust transport needs the origin ureq will connect to).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    pub tls: bool,
+    pub host: String,
+    pub port: u16,
+}
+
+/// Parses `scheme://host[:port][/...]`; IPv6 hosts are written in brackets.
+///
+/// Port-added for wiring the route table to ureq.
+#[must_use]
+pub fn origin_of(url: &str) -> Option<Origin> {
+    let (scheme, rest) = url.split_once("://")?;
+    let tls = if scheme.eq_ignore_ascii_case("https") {
+        true
+    } else if scheme.eq_ignore_ascii_case("http") {
+        false
+    } else {
+        return None;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let hostport = match authority.rsplit_once('@') {
+        Some((_, h)) => h,
+        None => authority,
+    };
+    let default_port = if tls { 443 } else { 80 };
+    let (host, port) = if let Some(inner) = hostport.strip_prefix('[') {
+        let end = inner.find(']')?;
+        let host = &inner[..end];
+        let after = &inner[end + 1..];
+        let port = if after.is_empty() {
+            default_port
+        } else {
+            after.strip_prefix(':')?.parse::<u16>().ok()?
+        };
+        (host, port)
+    } else if let Some((h, p)) = hostport.rsplit_once(':') {
+        if h.contains(':') {
+            return None;
+        }
+        (h, p.parse::<u16>().ok()?)
+    } else {
+        (hostport, default_port)
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some(Origin {
+        tls,
+        host: host.to_string(),
+        port,
+    })
+}
+
+/// The proxy a request to `url` takes under `s`, or None to go direct.
+///
+/// Port-added: applies [`pick`] (including NO_PROXY) to a URL.
+#[must_use]
+pub fn proxy_for_url(s: &Settings, url: &str) -> Option<Proxy> {
+    let o = origin_of(url)?;
+    pick(s, o.tls, &o.host, o.port)
+}
+
+/// The `user:password` inside an http proxy URL that ureq's `Proxy::new`
+/// accepts, from the route module's `Basic <base64>` auth header.
+///
+/// Port-added: ureq builds Basic auth itself from credentials.
+#[must_use]
+pub fn ureq_proxy_url(p: &Proxy) -> Option<String> {
+    if p.host.is_empty() || p.host.contains(':') {
+        return None; // ureq 2.12's proxy parser cannot carry an IPv6 host
+    }
+    let hostport = format!("{}:{}", p.host, p.port);
+    let Some(auth) = &p.auth else {
+        return Some(format!("http://{hostport}"));
+    };
+    let encoded = auth.strip_prefix("Basic ")?;
+    let creds = String::from_utf8(base64_decode(encoded)?).ok()?;
+    if creds.contains('@') {
+        return None; // `@` in credentials breaks ureq's proxy URL split
+    }
+    let creds = if creds.contains(':') {
+        creds
+    } else {
+        format!("{creds}:")
+    };
+    Some(format!("http://{creds}@{hostport}"))
+}
+
+/// The ureq proxy for a route proxy, or None when this transport cannot
+/// carry it.
+///
+/// Port-added.
+#[must_use]
+pub fn ureq_proxy(p: &Proxy) -> Option<ureq::Proxy> {
+    ureq::Proxy::new(ureq_proxy_url(p)?).ok()
+}
+
+/// A ureq agent that honours the route settings for `url`: proxy per scheme,
+/// NO_PROXY, and the connect/stall timeouts.
+///
+/// Port-added. Returns None when a proxy is configured but ureq cannot carry
+/// its form (an IPv6 proxy host or unusual credentials), never silently
+/// connecting direct.
+#[must_use]
+pub fn ureq_agent(s: &Settings, url: &str) -> Option<ureq::Agent> {
+    let mut builder = ureq::AgentBuilder::new()
+        .redirects(0)
+        .try_proxy_from_env(false)
+        .timeout_connect(Duration::from_secs(u64::from(s.connect_s)))
+        .timeout_read(Duration::from_secs(u64::from(s.stall_s)))
+        .timeout_write(Duration::from_secs(u64::from(s.stall_s)));
+    if let Some(p) = proxy_for_url(s, url) {
+        builder = builder.proxy(ureq_proxy(&p)?);
+    }
+    Some(builder.build())
+}
+
+/// The message pull prints for a failed request, naming the proxy and why
+/// without ever echoing credentials.
+///
+/// Port-added: maps ureq transport errors onto the route module's failure
+/// table so [`explain`] formats them the way it formats socket failures.
+pub fn record_transport_failure(url: &str, err: &ureq::Error) {
+    let s = settings();
+    let proxy = proxy_for_url(&s, url);
+    let ureq::Error::Transport(t) = err else {
+        return;
+    };
+    let failure = match t.kind() {
+        ureq::ErrorKind::ProxyUnauthorized => proxy
+            .map(|p| Failure::ProxyStatus {
+                proxy: p,
+                status: 407,
+            })
+            .unwrap_or(Failure::None),
+        ureq::ErrorKind::ProxyConnect | ureq::ErrorKind::InvalidProxyUrl => match proxy {
+            Some(p) => Failure::ProxyUnreachable {
+                proxy: p,
+                err: sanitize_error_text(&t.to_string()),
+            },
+            None => Failure::None,
+        },
+        ureq::ErrorKind::Io | ureq::ErrorKind::ConnectionFailed | ureq::ErrorKind::Dns => {
+            let timed_out = std::error::Error::source(t).is_some_and(source_is_timeout);
+            if timed_out {
+                Failure::ConnectTimeout(proxy)
+            } else if let Some(p) = proxy {
+                Failure::ProxyUnreachable {
+                    proxy: p,
+                    err: sanitize_error_text(&t.to_string()),
+                }
+            } else {
+                Failure::None
+            }
+        }
+        _ => Failure::None,
+    };
+    fail(failure);
+}
+
+fn source_is_timeout(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur = Some(err);
+    while let Some(e) = cur {
+        if let Some(io) = e.downcast_ref::<std::io::Error>() {
+            if matches!(
+                io.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) {
+                return true;
+            }
+        }
+        cur = e.source();
+    }
+    false
+}
+
+/// Strips Basic credentials and URL userinfo from a transport error text.
+///
+/// Port-added: proxy credentials must never reach stderr.
+#[must_use]
+pub fn sanitize_error_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < text.len() {
+        // URL userinfo: scheme://user:pass@host -> scheme://[redacted]@host
+        if text[i..].starts_with("://") {
+            out.push_str("://");
+            i += 3;
+            let start = i;
+            let mut end = None;
+            let mut j = i;
+            while j < text.len() {
+                let ch = text[j..].chars().next().expect("boundary");
+                if ch.is_whitespace()
+                    || matches!(ch, '/' | '?' | '#' | ')' | ',' | '"' | '\'')
+                {
+                    break;
+                }
+                if ch == '@' {
+                    end = Some(j);
+                }
+                j += ch.len_utf8();
+            }
+            if let Some(at) = end {
+                out.push_str("[redacted]@");
+                i = at + 1;
+            } else {
+                out.push_str(&text[start..j]);
+                i = j;
+            }
+            continue;
+        }
+        // "Basic <base64>" token (ureq proxy errors)
+        if text[i..].len() >= 6 && text[i..i + 6].eq_ignore_ascii_case("basic ") {
+            out.push_str("Basic [redacted]");
+            i += 6;
+            while i < text.len() {
+                let ch = text[i..].chars().next().expect("boundary");
+                if ch.is_whitespace() || matches!(ch, '"' | ',' | ')' | ';') {
+                    break;
+                }
+                i += ch.len_utf8();
+            }
+            continue;
+        }
+        let ch = text[i..].chars().next().expect("boundary");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut acc: u32 = 0;
+    let mut bits: u32 = 0;
+    let mut padding = 0usize;
+    for b in text.bytes() {
+        if b == b'=' {
+            padding += 1;
+            continue;
+        }
+        if padding > 0 {
+            return None;
+        }
+        let v = match b {
+            b'A'..=b'Z' => u32::from(b - b'A'),
+            b'a'..=b'z' => u32::from(b - b'a') + 26,
+            b'0'..=b'9' => u32::from(b - b'0') + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xFF) as u8);
+        }
+    }
+    if bits >= 6 {
+        return None;
+    }
+    if padding > 2 {
+        return None;
+    }
+    Some(out)
+}
+
 /// The proxy a request to `scheme://host:port` takes, or None to go direct.
 ///
 /// Upstream: `pull_route.zig:169  pub fn pick`.
@@ -1053,5 +1326,174 @@ mod tests {
         }
         let newest = IpAddr::from([10, 99, 0, 199]);
         assert!(address_deadline(newest, 443).is_some());
+    }
+
+    /// Port-added: URL origins key the proxy choice, default ports and IPv6 brackets included.
+    #[test]
+    fn pull_route_origin_parsing_and_proxy_selection_map_env_to_ureq() {
+        let http = origin_of("http://huggingface.co/x?y=1").unwrap();
+        assert_eq!(
+            http,
+            Origin {
+                tls: false,
+                host: "huggingface.co".into(),
+                port: 80
+            }
+        );
+        let https = origin_of("https://huggingface.co:8443/x").unwrap();
+        assert_eq!(
+            https,
+            Origin {
+                tls: true,
+                host: "huggingface.co".into(),
+                port: 8443
+            }
+        );
+        let v6 = origin_of("http://[::1]:9000/x").unwrap();
+        assert_eq!(
+            v6,
+            Origin {
+                tls: false,
+                host: "::1".into(),
+                port: 9000
+            }
+        );
+        assert!(origin_of("ftp://example.org").is_none());
+        assert!(origin_of("not a url").is_none());
+
+        let m = env(&[
+            ("HTTPS_PROXY", "http://ana:s3cret@secure.example:3128"),
+            ("HTTP_PROXY", "http://plain.example:8080"),
+            ("NO_PROXY", "localhost, .internal.example"),
+        ]);
+        let s = from_env(Some(&m)).unwrap();
+        assert_eq!(
+            proxy_for_url(&s, "https://huggingface.co/resolve/x")
+                .unwrap()
+                .host,
+            "secure.example"
+        );
+        assert_eq!(
+            proxy_for_url(&s, "http://huggingface.co/resolve/x")
+                .unwrap()
+                .host,
+            "plain.example"
+        );
+        assert!(proxy_for_url(&s, "https://api.internal.example/x").is_none());
+        assert!(proxy_for_url(&s, "http://localhost:8080/x").is_none());
+        assert!(ureq_agent(&s, "https://huggingface.co/x").is_some());
+        assert!(ureq_agent(&s, "https://localhost/x").is_some());
+    }
+
+    /// Port-added: route credentials become ureq proxy URLs without leaking and unsupported forms refuse.
+    #[test]
+    fn pull_route_ureq_proxy_url_decodes_basic_auth_and_refuses_ipv6() {
+        let p = from_env(Some(&env(&[(
+            "HTTPS_PROXY",
+            "http://ana:s3cret@proxy.example:3128",
+        )])))
+        .unwrap()
+        .https
+        .unwrap();
+        assert_eq!(
+            ureq_proxy_url(&p).as_deref(),
+            Some("http://ana:s3cret@proxy.example:3128")
+        );
+        assert!(ureq_proxy(&p).is_some());
+        let user_only = Proxy {
+            host: "proxy.example".into(),
+            port: 8080,
+            auth: Some(format!("Basic {}", base64_encode(b"ana"))),
+            from: "HTTP_PROXY".into(),
+        };
+        assert_eq!(
+            ureq_proxy_url(&user_only).as_deref(),
+            Some("http://ana:@proxy.example:8080")
+        );
+        let v6 = Proxy {
+            host: "::1".into(),
+            port: 3128,
+            auth: None,
+            from: "HTTP_PROXY".into(),
+        };
+        assert!(ureq_proxy_url(&v6).is_none());
+        let no_auth = Proxy {
+            host: "proxy.example".into(),
+            port: 3128,
+            auth: None,
+            from: "HTTP_PROXY".into(),
+        };
+        assert_eq!(
+            ureq_proxy_url(&no_auth).as_deref(),
+            Some("http://proxy.example:3128")
+        );
+        assert_eq!(
+            base64_decode("YW5hOnMzY3JldA==").as_deref(),
+            Some(&b"ana:s3cret"[..])
+        );
+        assert!(base64_decode("not base64!").is_none());
+    }
+
+    /// Port-added: transport error text loses Basic tokens and URL credentials.
+    #[test]
+    fn pull_route_error_text_redacts_basic_and_url_credentials() {
+        let redacted = sanitize_error_text(
+            "request to http://ana:s3cret@proxy.example:3128 failed (Proxy-Authorization: Basic YW5hOnMzY3JldA==)",
+        );
+        assert!(!redacted.contains("s3cret"), "{redacted}");
+        assert!(!redacted.contains("ana:"), "{redacted}");
+        assert!(!redacted.contains("YW5hOnMzY3JldA=="), "{redacted}");
+        assert!(redacted.contains("http://[redacted]@proxy.example:3128"));
+        assert!(redacted.contains("Basic [redacted]"));
+        let plain = sanitize_error_text("Dns Failed: resolve dns name 'hub.test:443'");
+        assert_eq!(plain, "Dns Failed: resolve dns name 'hub.test:443'");
+    }
+
+    /// Port-added: the executor consults `pull_route` for its request and
+    /// reports a failed proxy without ever printing its credentials.
+    #[test]
+    fn pull_route_tfq5_proxy_refusal_redacts_credentials() {
+        let _g = global();
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let proxy = format!("http://ana:s3cret@127.0.0.1:{port}");
+        let m = env(&[
+            ("HF_ENDPOINT", "http://hub.test:9999"),
+            ("HTTP_PROXY", proxy.as_str()),
+        ]);
+        let dir = std::env::temp_dir().join(format!(
+            "tf-pull-tfq5-proxy-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let o = crate::pull_tfq5::Options {
+            profile: "3.0b".into(),
+            node: crate::pull_tfq5::plan::NodeSpec::default(),
+            dir: dir.to_string_lossy().into_owned(),
+        };
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = crate::pull_tfq5::run(
+            &mut out,
+            &mut err,
+            Some(&m),
+            "Org/Tiny",
+            o,
+        )
+        .unwrap();
+        assert_eq!(code, 1);
+        let text = String::from_utf8_lossy(&err).to_string();
+        assert!(
+            text.contains(&format!("the proxy http://127.0.0.1:{port} (from HTTP_PROXY) is unreachable")),
+            "{text}"
+        );
+        assert!(!text.contains("s3cret") && !text.contains("ana:"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+        reset();
+        set_settings(Settings::default());
     }
 }

@@ -8,11 +8,15 @@ use crate::pull_runs::{self, Run, Target as RunTarget};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tensorfold_core::exlr8_experts::{Proj, SHARED};
 use tensorfold_core::exlr8_layer::Layer;
 use tensorfold_core::exlr8_manifest::{self, Manifest, WidthProj};
 use tensorfold_core::exlr8_node::Node;
 use tensorfold_core::exlr8_release;
+
+/// Parallel workers scanning on-disk runs (upstream `pull_exlr8_plan.zig:130`).
+pub const SCAN_WORKERS: usize = 8;
 
 /// The header every width file starts with; trellis data begins here.
 ///
@@ -350,40 +354,8 @@ impl Plan {
     /// # Errors
     /// [`ScanFailed`] when the run cannot be scanned.
     pub fn missing(&self, targets: &[RunTarget]) -> Result<Vec<Run>, String> {
-        let mut out = Vec::new();
-        let mut handles: HashMap<u32, Option<std::fs::File>> = HashMap::new();
-        let mut buf = vec![0u8; MAX_RUN as usize];
-        for r in &self.runs {
-            let t = targets
-                .get(r.file as usize)
-                .ok_or_else(|| "ScanFailed".to_string())?;
-            let handle = handles.entry(r.file).or_insert_with(|| {
-                let f = std::fs::File::open(&t.path).ok()?;
-                if f.metadata().ok()?.len() == t.size {
-                    Some(f)
-                } else {
-                    None
-                }
-            });
-            let Some(file) = handle.as_mut() else {
-                out.push(*r);
-                continue;
-            };
-            let len = (r.end - r.first) as usize;
-            if len > buf.len() {
-                return Err("ScanFailed".into());
-            }
-            let ok_read = (|| -> Option<()> {
-                file.seek(SeekFrom::Start(r.first)).ok()?;
-                file.read_exact(&mut buf[..len]).ok()?;
-                Some(())
-            })()
-            .is_some();
-            if !ok_read || !self.check_run(r, &buf[..len]) {
-                out.push(*r);
-            }
-        }
-        Ok(out)
+        let check = |r: &Run, bytes: &[u8]| self.check_run(r, bytes);
+        scan_missing(&self.runs, targets, &check, SCAN_WORKERS)
     }
 
     /// Upstream: `pull_exlr8_plan.zig:110  fn checkRun`.
@@ -416,6 +388,96 @@ impl Plan {
     pub fn check(&self) -> impl Fn(&Run, &[u8]) -> bool + Sync + '_ {
         move |r, bytes| self.check_run(r, bytes)
     }
+}
+
+/// Scans `runs` across `workers` threads and returns the failing runs in
+/// table order; an absent or wrong-sized target fails all of its runs.
+///
+/// Upstream: `pull_exlr8_plan.zig:126  Plan.missing` / `Scan.work`.
+///
+/// # Errors
+/// [`ScanFailed`] for an out-of-range run, an oversized run or allocation
+/// failure.
+pub(crate) fn scan_missing(
+    runs: &[Run],
+    targets: &[RunTarget],
+    check: &(dyn Fn(&Run, &[u8]) -> bool + Sync),
+    workers: usize,
+) -> Result<Vec<Run>, String> {
+    if runs.is_empty() {
+        return Ok(Vec::new());
+    }
+    for r in runs {
+        targets
+            .get(r.file as usize)
+            .ok_or_else(|| "ScanFailed".to_string())?;
+        if r.end < r.first || (r.end - r.first) > MAX_RUN {
+            return Err("ScanFailed".into());
+        }
+    }
+    let bad: Vec<AtomicBool> = (0..runs.len()).map(|_| AtomicBool::new(false)).collect();
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let n = workers.clamp(1, runs.len());
+    std::thread::scope(|scope| {
+        for _ in 0..n {
+            let bad = &bad;
+            let next = &next;
+            let failed = &failed;
+            scope.spawn(move || {
+                let mut buf: Vec<u8> = Vec::new();
+                if buf.try_reserve_exact(MAX_RUN as usize).is_err() {
+                    failed.store(true, Ordering::Release);
+                    return;
+                }
+                buf.resize(MAX_RUN as usize, 0);
+                let mut open_file: Option<u32> = None;
+                let mut file: Option<std::fs::File> = None;
+                loop {
+                    if failed.load(Ordering::Acquire) {
+                        return;
+                    }
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= runs.len() {
+                        return;
+                    }
+                    let r = &runs[i];
+                    if open_file != Some(r.file) {
+                        open_file = Some(r.file);
+                        file = None;
+                        if let Some(t) = targets.get(r.file as usize) {
+                            if let Ok(f) = std::fs::File::open(&t.path) {
+                                if f.metadata().map(|m| m.len() == t.size).unwrap_or(false) {
+                                    file = Some(f);
+                                }
+                            }
+                        }
+                    }
+                    let len = (r.end - r.first) as usize;
+                    let ok = match file.as_mut() {
+                        Some(f) => {
+                            f.seek(SeekFrom::Start(r.first)).is_ok()
+                                && f.read_exact(&mut buf[..len]).is_ok()
+                                && check(r, &buf[..len])
+                        }
+                        None => false,
+                    };
+                    if !ok {
+                        bad[i].store(true, Ordering::Release);
+                    }
+                }
+            });
+        }
+    });
+    if failed.load(Ordering::Acquire) {
+        return Err("ScanFailed".into());
+    }
+    Ok(runs
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| bad[*i].load(Ordering::Acquire))
+        .map(|(_, r)| *r)
+        .collect())
 }
 
 #[cfg(test)]
@@ -497,5 +559,166 @@ mod tests {
             bytes[8 + meta.len()..8 + meta.len() + entry.len()].copy_from_slice(entry.as_bytes());
             assert!(!header_ok(&t, &bytes), "{entry}");
         }
+    }
+
+    fn synthetic_unit(off: usize, trellis: &[u8]) -> Unit {
+        let chan = vec![1u8; 4];
+        let block = vec![2u8; 3];
+        let mut x = tensorfold_core::xxhash64::Hasher::init(0);
+        x.update(trellis);
+        x.update(&chan);
+        x.update(&block);
+        Unit {
+            off,
+            len: trellis.len(),
+            chan,
+            block,
+            checksum: x.final_(),
+            codebook_id: None,
+        }
+    }
+
+    /// Port-added: a run's units verify from their offset and refuse tampering
+    /// or out-of-range slices; header runs use `header_ok`.
+    #[test]
+    fn check_run_verifies_units_and_header_runs() {
+        let unit = synthetic_unit(16, b"abcd");
+        let plan = Plan {
+            targets: vec![Target {
+                rel: "experts/exlr8-layer-001.k2.safetensors".into(),
+                size: 64,
+                layer: 1,
+                k: 2,
+            }],
+            units: vec![unit],
+            runs: vec![],
+            layers: vec![],
+            expert_bytes: 4,
+        };
+        let run = Run {
+            file: 0,
+            first: 0,
+            end: 64,
+            units: [0, 1],
+        };
+        let mut bytes = vec![0u8; 64];
+        bytes[16..20].copy_from_slice(b"abcd");
+        assert!(plan.check_run(&run, &bytes));
+        bytes[17] ^= 1;
+        assert!(!plan.check_run(&run, &bytes));
+        assert!(!plan.check_run(&run, &bytes[..10]));
+        let header_run = Run {
+            file: 0,
+            first: 0,
+            end: HEADER_BYTES,
+            units: [0, 0],
+        };
+        assert!(!plan.check_run(&header_run, &[0u8; 64]));
+    }
+
+    /// Port-added: the missing-run scan runs across workers and returns failing
+    /// runs in table order, treating absent/wrong-size targets as missing.
+    #[test]
+    fn missing_scan_is_parallel_and_preserves_run_order() {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-exlr8-scan-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("good.bin");
+        let bad = dir.join("bad.bin");
+        let short = dir.join("short.bin");
+        std::fs::write(&good, b"AAAAAAABBBBBBB").unwrap();
+        std::fs::write(&bad, b"AAAAAAAXBBBBBB").unwrap();
+        std::fs::write(&short, b"AAA").unwrap();
+        let targets = vec![
+            RunTarget {
+                url: String::new(),
+                path: good.to_string_lossy().into_owned(),
+                size: 14,
+            },
+            RunTarget {
+                url: String::new(),
+                path: bad.to_string_lossy().into_owned(),
+                size: 14,
+            },
+            RunTarget {
+                url: String::new(),
+                path: short.to_string_lossy().into_owned(),
+                size: 14,
+            },
+            RunTarget {
+                url: String::new(),
+                path: dir.join("absent.bin").to_string_lossy().into_owned(),
+                size: 14,
+            },
+        ];
+        let runs = vec![
+            Run {
+                file: 0,
+                first: 0,
+                end: 7,
+                units: [0, 0],
+            },
+            Run {
+                file: 1,
+                first: 0,
+                end: 7,
+                units: [0, 0],
+            },
+            Run {
+                file: 0,
+                first: 7,
+                end: 14,
+                units: [0, 0],
+            },
+            Run {
+                file: 1,
+                first: 7,
+                end: 14,
+                units: [0, 0],
+            },
+            Run {
+                file: 2,
+                first: 0,
+                end: 3,
+                units: [0, 0],
+            },
+            Run {
+                file: 3,
+                first: 0,
+                end: 7,
+                units: [0, 0],
+            },
+        ];
+        let check = |r: &Run, bytes: &[u8]| -> bool {
+            let want: &[u8] = if r.first == 0 { b"AAAAAAA" } else { b"BBBBBBB" };
+            bytes == want
+        };
+        let missing = scan_missing(&runs, &targets, &check, 8).unwrap();
+        let keys: Vec<(u32, u64)> = missing.iter().map(|r| (r.file, r.first)).collect();
+        assert_eq!(
+            keys,
+            vec![
+                (1, 7),
+                (2, 0),
+                (3, 0),
+            ]
+        );
+        assert_eq!(
+            scan_missing(&runs[..1], &targets[..1], &check, 1).unwrap(),
+            Vec::new()
+        );
+        let mut too_big = runs.clone();
+        too_big[0].end = u64::MAX;
+        assert_eq!(
+            scan_missing(&too_big, &targets, &check, 2),
+            Err("ScanFailed".into())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
