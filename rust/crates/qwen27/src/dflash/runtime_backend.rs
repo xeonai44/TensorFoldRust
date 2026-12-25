@@ -707,21 +707,25 @@ impl Backend {
         let input = self.frame.ref_(&x).map_err(|_| BackendError::BadFrame)?;
         let output = self.frame.ref_(&y).map_err(|_| BackendError::BadFrame)?;
         let target = unsafe { &mut *self.target };
-        let frame = &self.frame;
-        let e = frame.encoder();
-        target.kernels.quant(
-            &e,
-            &self.head.linear,
-            &crate::glue_gpu::Ref { buffer: input.buf.clone(), offset: input.off },
-            None,
-            &target.frame.get(crate::gpu_frame::Field::Dims),
-            &crate::glue_gpu::Ref { buffer: output.buf.clone(), offset: output.off },
-            x.rows,
-        )
-        .map_err(|_| BackendError::BadFrame)?;
-        let frame = &self.frame;
-        let e = frame.encoder();
-        e.barrier();
+        {
+            let frame = &self.frame;
+            let e = frame.encoder();
+            target.kernels.quant(
+                &e,
+                &self.head.linear,
+                &crate::glue_gpu::Ref { buffer: input.buf.clone(), offset: input.off },
+                None,
+                &target.frame.get(crate::gpu_frame::Field::Dims),
+                &crate::glue_gpu::Ref { buffer: output.buf.clone(), offset: output.off },
+                x.rows,
+            )
+            .map_err(|_| BackendError::BadFrame)?;
+        }
+        {
+            let frame = &self.frame;
+            let e = frame.encoder();
+            e.barrier();
+        }
         let token_ids = match &self.head.ids {
             Some(ids) => Some(
                 self.frame
@@ -757,24 +761,28 @@ impl Backend {
             .map_err(|_| BackendError::BadFrame)?;
         let logits = self.frame.ref_(&h.logits).map_err(|_| BackendError::BadFrame)?;
         let out = self.frame.ref_(&output).map_err(|_| BackendError::BadFrame)?;
-        let frame = &self.frame;
-        let e = frame.encoder();
-        self.topk
-            .encode(
-                &e,
-                &bf16_topk_gpu::Ref { buf: &logits.buf, off: logits.off },
-                &bf16_topk_gpu::Ref { buf: &out.buf, off: out.off },
-                tensorfold_core::bf16_topk::Params {
-                    rows: h.logits.rows,
-                    vocab: h.logits.width,
-                    k: c.topk,
-                    stride: h.logits.stride,
-                },
-            )
-            .map_err(|_| BackendError::BadFrame)?;
-        let frame = &self.frame;
-        let e = frame.encoder();
-        e.barrier();
+        {
+            let frame = &self.frame;
+            let e = frame.encoder();
+            self.topk
+                .encode(
+                    &e,
+                    &bf16_topk_gpu::Ref { buf: &logits.buf, off: logits.off },
+                    &bf16_topk_gpu::Ref { buf: &out.buf, off: out.off },
+                    tensorfold_core::bf16_topk::Params {
+                        rows: h.logits.rows,
+                        vocab: h.logits.width,
+                        k: c.topk,
+                        stride: h.logits.stride,
+                    },
+                )
+                .map_err(|_| BackendError::BadFrame)?;
+        }
+        {
+            let frame = &self.frame;
+            let e = frame.encoder();
+            e.barrier();
+        }
         if self.frame.finish().is_err() {
             self.failed = true;
             return Err(BackendError::BadFrame);

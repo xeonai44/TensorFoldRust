@@ -1805,3 +1805,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add `crates/metal/src/counters.rs` (`Capability`, `Mode`, `ClockSample`, `TimestampResult`, `SamplingPoint`, `ERROR_VALUE`, `MAX_SAMPLES`, safe `SampleBuffer`/`Resolved`/`ComputePass`/`Fence`/query/sample_clocks wrappers using existing metal wrappers and minimal SAFETY-commented ObjC message sends for counter sets/names/NSData validation) and `gpu_counters.rs` (`Class` reuse, `Options`/`Span`/`Aggregate`/`Calibration`/`Recorder` with owned bounded Vec storage, begin/end/finish/cancel/read/discard/deinit, dispatch/stage sampling, `RecorderError`). Extend `Encoder` to own/replace handles with test-only detached handle, expose `Fence::id`/`Device::responds_to`, and extend `gpu_profile::Class` to 15 variants/`Shape.bits` with bits-aware matching. Port both counters inline walks and all 4 gpu_counters walks plus a guarded real-hardware round-trip test (passed on M4). Remaining `gpu_profile` APIs (report/round/record/Hold/Pause/every) and metal_counter_consumer harness remain follow-up.
 
 **Consequences:** Counter capability/mode/sampling, bounded recorder spans/aggregation/calibration and hardware round-trip are gated with 7 new metal tests (46 metal tests total); stage-only hardware path compiles and is documented unexercised.
+
+## ADR-167: Scope Qwen27 encoder borrows so Metal Encoder's Drop cannot outlive the frame borrow
+
+**Context:** The T1432 gate failed compiling `tensorfold-qwen27` after GPU-counter work gave the Metal `Encoder` an owning `Drop` (needed for counter stage encoder replacement). Qwen27's dflash runtime backend bound `let e = frame.encoder()` at function scope, letting `Drop` keep the immutable frame borrow alive across subsequent `self.frame` mutable calls (`add`, `finish`, E0502). The merge had landed before inspecting the gate result.
+
+**Decision:** Wrap the encoder borrow and its immediate use in explicit blocks in `crates/qwen27/src/dflash/runtime_backend.rs` (quant pass, topk encode, both `barrier()` calls) so each `Encoder` drops before mutating `self.frame`. No behavior change.
+
+**Consequences:** Workspace all-target check compiles again; the re-gate restores the GPU-counter tranche counts (**4329 / 0**, core 1468, lanes 627).
