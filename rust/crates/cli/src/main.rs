@@ -123,6 +123,18 @@ enum Command {
         args: Vec<String>,
     },
 
+    /// Report this machine's device profile and whether a model runs here.
+    Device {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    /// Pick a fitting catalog checkpoint, consent to its pull, serve and check.
+    Start {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
     /// Serve a local model directory.
     Serve {
         /// A complete local model directory, or an existing Hugging Face
@@ -312,6 +324,45 @@ fn main() {
                     let _ = writeln!(err, "tensorfold chat: {e}");
                     1
                 }
+            }
+        }
+        Command::Device { args } => match tensorfold_server::device_cli::parse_args(&args) {
+            tensorfold_server::device_cli::Parsed::Help => {
+                let _ = std::io::Write::write_all(
+                    &mut std::io::stdout(),
+                    tensorfold_server::device_cli::USAGE.as_bytes(),
+                );
+                0
+            }
+            tensorfold_server::device_cli::Parsed::UsageError => {
+                let _ = std::io::Write::write_all(
+                    &mut std::io::stderr(),
+                    tensorfold_server::device_cli::USAGE.as_bytes(),
+                );
+                2
+            }
+            tensorfold_server::device_cli::Parsed::Run(_) => {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "tensorfold device: the live machine scan is not available in this build"
+                );
+                1
+            }
+        },
+        Command::Start { args } => {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut out = std::io::stdout();
+            let mut err = std::io::stderr();
+            match tensorfold_server::start_cli::command_help(&mut out, &mut err, &refs) {
+                Ok(Some(code)) => code as i32,
+                Ok(None) => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "tensorfold start: the checkpoint registry is not available in this build"
+                    );
+                    1
+                }
+                Err(_) => 1,
             }
         }
         Command::Serve { model, flags } => serve::run(&model, &flags),

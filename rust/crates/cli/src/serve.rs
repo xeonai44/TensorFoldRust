@@ -157,6 +157,9 @@ pub struct ServeFlags {
     /// An API key's admission burst credit (0: the rate; standalone: off).
     #[arg(long = "request-burst", default_value_t = 0, overrides_with = "request_burst")]
     pub request_burst: u32,
+    /// Keep no request content on disk and refuse stored or external-media features.
+    #[arg(long)]
+    pub confidential: bool,
 }
 
 /// The admission limits from the serve flags, validated with the ported
@@ -182,6 +185,27 @@ fn admission_limits(flags: &ServeFlags) -> Result<tensorfold_server::request_adm
         }
     }
     Ok(limits)
+}
+
+/// The `--confidential` decision's inputs from the serve flags and the
+/// process environment.
+fn confidential_args(flags: &ServeFlags) -> tensorfold_server::confidential::Args {
+    tensorfold_server::confidential::Args {
+        prompt_cache_gib: flags.prompt_cache_gib,
+        learn_conversations: flags.learn_dir.is_some(),
+        learn: flags.learn,
+        slide: flags.slide,
+        slide_graph: flags
+            .slide_graph
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        compact_memory: flags
+            .compact_memory
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        confidential: flags.confidential,
+        ..tensorfold_server::confidential::Args::default()
+    }
 }
 
 impl ServeFlags {
@@ -223,6 +247,15 @@ pub fn expand_config_args(args: &[String]) -> Result<Vec<String>, String> {
 
 /// The Phase 0 serve path: everything up to the engine open, then the open's refusal.
 pub fn run(model: &str, flags: &ServeFlags) -> i32 {
+    // --confidential checks and hardens before anything loads.
+    if flags.confidential {
+        let env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+        let args = confidential_args(flags);
+        if let Some(why) = tensorfold_server::confidential::enforce(&args, Some(&env)) {
+            eprintln!("tensorfold: {why}");
+            return 2;
+        }
+    }
     // MODEL resolves to a local directory, else a Hugging Face cache entry
     // by repo id (hub.zig:23 resolve — the same resolution pull fills).
     let dir = match hub::resolve(model) {
@@ -347,6 +380,7 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     server_config.compact_memory = flags.compact_memory.clone();
     server_config.metrics_open = flags.metrics_open;
     server_config.thinking_reserve = flags.thinking_reserve;
+    server_config.confidential = flags.confidential;
     server_config.allowed_hosts = flags.allowed_host.clone();
     server_config.allowed_origins = flags.allowed_origin.clone();
     server_config.cors_origins = flags.cors_origin.clone();
@@ -2086,4 +2120,42 @@ mod tests {
             .collect();
         assert_eq!(expand_config_args(&argv).unwrap(), argv);
     }
+}
+
+/// Port-added: --confidential parses onto ServeFlags and maps the kept-content
+/// flags the process refusal reads.
+#[test]
+fn serve_confidential_flag_parses_and_maps_to_the_refusal_inputs() {
+    use clap::Parser as _;
+    #[derive(clap::Parser)]
+    struct Wrap {
+        #[arg(hide = true)]
+        model: Option<String>,
+        #[command(flatten)]
+        flags: ServeFlags,
+    }
+    let flags = Wrap::parse_from(["serve", "--confidential", "m"]).flags;
+    assert!(flags.confidential);
+    let args = confidential_args(&flags);
+    assert!(args.confidential);
+    assert_eq!(
+        tensorfold_server::confidential::kept(&args),
+        None
+    );
+    let mut kept = Wrap::parse_from(["serve", "--confidential", "--slide", "m"]).flags;
+    kept.confidential = true;
+    assert_eq!(
+        tensorfold_server::confidential::refusal(
+            &confidential_args(&kept),
+            &std::collections::BTreeMap::new()
+        )
+        .as_deref(),
+        Some("--confidential refuses --slide: it keeps, sends or fetches request content")
+    );
+    let mut learning = flags;
+    learning.learn_dir = Some(PathBuf::from("/tmp/learn"));
+    assert_eq!(
+        tensorfold_server::confidential::kept(&confidential_args(&learning)),
+        Some("--prompt-cache-disk or --learn-conversations")
+    );
 }

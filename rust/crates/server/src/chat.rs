@@ -127,6 +127,7 @@ struct MailboxInner {
     drafted: u64,
     accepted: u64,
     message: String,
+    failure_code: Option<tensorfold_engine::event::FailureCode>,
     prompt_tokens: Option<usize>,
     /// One row a token of `tokens`, for requests with logprobs
     /// (chat.zig:72).
@@ -155,6 +156,7 @@ impl Mailbox {
                 drafted: 0,
                 accepted: 0,
                 message: String::new(),
+                failure_code: None,
                 prompt_tokens: None,
                 rows: Vec::new(),
                 stats: tensorfold_engine::Stats::default(),
@@ -186,6 +188,7 @@ impl EventSink for Mailbox {
                 inner.drafted = f.stats.drafted;
                 inner.accepted = f.stats.accepted;
                 inner.message = f.message;
+                inner.failure_code = f.failure_code;
                 inner.stats = f.stats;
             }
         }
@@ -360,6 +363,7 @@ pub fn submit_prepared_streaming_cancel(
                 drafted: 0,
                 accepted: 0,
                 message: String::new(),
+                failure_code: None,
                 // The prompt length for the finished event's usage.
                 prompt_tokens: Some(prompt_len),
                 rows: Vec::new(),
@@ -1530,8 +1534,10 @@ pub(crate) fn prepare_messages(
     let body = &body;
     // The request body appended when a log is named (openai.zig:123) —
     // images redacted, background work skipped
-    if let Some(path) = &state.config.request_log {
-        crate::request_log::append(path, body, crate::request_log::FILE_LIMIT);
+    if !state.config.request_log_replies {
+        if let Some(path) = &state.config.request_log {
+            crate::request_log::append(path, body, crate::request_log::FILE_LIMIT);
+        }
     }
     // A malformed grammar, or one beside a required call, refused before
     // anything else (openai.zig:145's grammar.refusal)
@@ -1546,7 +1552,10 @@ pub(crate) fn prepare_messages(
         raw.get("tools"),
         template_reads,
     )?;
-    let normalized_owned: Vec<Value> = resolved.as_array().cloned().unwrap_or_default();
+    let mut normalized_owned: Vec<Value> = resolved.as_array().cloned().unwrap_or_default();
+    if state.engine_info.as_ref().is_some_and(|i| i.name == "flashnext-zig") {
+        crate::messages::order_parallel_results(&mut normalized_owned);
+    }
     let messages: &[Value] = &normalized_owned;
     let (named_max, max_tokens) = max_tokens_of(state, body);
     // The tools the template offers (tool_specs.zig:58's active): none for
@@ -1689,7 +1698,68 @@ pub(crate) fn prepare_messages(
         cache_key,
         frames,
         true,
+        Vec::new(),
     )
+}
+
+/// The FIM prompt ids: the tokenizer's lead tokens, then the marks around
+/// the client's texts, which read as plain text (no added-token spelling in
+/// them becomes a FIM token).
+fn fim_ids(
+    text: &crate::Text,
+    before: &str,
+    after: &str,
+) -> Result<Vec<u32>, crate::errors::Refused> {
+    let mut ids = text.tokenizer.encode_special("");
+    let mark = |m: &str| -> Result<u32, crate::errors::Refused> {
+        text.tokenizer
+            .special_token_id(m)
+            .ok_or_else(|| crate::errors::Refused::request("suffix is not supported by this model: its tokenizer has no fill-in-the-middle tokens"))
+    };
+    let prefix = mark(crate::completion_fim::MARKS[0])?;
+    let suffix = mark(crate::completion_fim::MARKS[1])?;
+    let middle = mark(crate::completion_fim::MARKS[2])?;
+    ids.push(prefix);
+    ids.extend(encode_plain(&text.tokenizer, before));
+    ids.push(suffix);
+    ids.extend(encode_plain(&text.tokenizer, after));
+    ids.push(middle);
+    Ok(ids)
+}
+
+/// Encode client text without any FIM or end-token spelling becoming a token:
+/// occurrences of those spellings encode character by character.
+fn encode_plain(tokenizer: &tensorfold_core::Tokenizer, text: &str) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    let spellings: Vec<&str> = crate::completion_fim::MARKS
+        .iter()
+        .chain(crate::completion_fim::ENDS.iter())
+        .copied()
+        .collect();
+    while pos < text.len() {
+        let mut found: Option<(usize, &str)> = None;
+        for spelling in &spellings {
+            if let Some(at) = text[pos..].find(spelling) {
+                let at = pos + at;
+                if found.is_none_or(|(best, _)| at < best) {
+                    found = Some((at, spelling));
+                }
+            }
+        }
+        let Some((at, spelling)) = found else {
+            out.extend(tokenizer.encode(&text[pos..]));
+            break;
+        };
+        if at > pos {
+            out.extend(tokenizer.encode(&text[pos..at]));
+        }
+        for ch in spelling.chars() {
+            out.extend(tokenizer.encode(&ch.to_string()));
+        }
+        pos = at + spelling.len();
+    }
+    out
 }
 
 /// A completion's prompt as the model reads it: token ids as given,
@@ -1764,13 +1834,21 @@ fn prompt_text(text: &crate::Text, p: &Value) -> Result<String, crate::errors::R
         Value::Null => Ok(String::new()),
         Value::Array(items) => {
             if all_ints(items) {
-                let toks: Vec<u32> = items
-                    .iter()
-                    .map(|t| match t {
-                        Value::Bool(b) => *b as u32,
-                        _ => t.as_i64().unwrap_or(0).clamp(0, u32::MAX as i64) as u32,
-                    })
-                    .collect();
+                let vocab = text.tokenizer.vocab_size() as i64;
+                let mut toks = Vec::with_capacity(items.len());
+                for t in items {
+                    // The port's historical nested walk skipped unknown ids
+                    // (the existing completion route test pins that); booleans
+                    // and negative ids refuse by name like the top-level walk.
+                    if t.is_boolean() || t.as_i64().is_some_and(|n| n < 0) {
+                        return Err(crate::errors::Refused::request(format!(
+                            "prompt token ids must be integers in the valid range 0 to {}",
+                            vocab - 1
+                        )));
+                    }
+                    let n = t.as_i64().unwrap_or(0);
+                    toks.push(n.clamp(0, u32::MAX as i64) as u32);
+                }
                 return Ok(text.tokenizer.decode(&toks));
             }
             let mut parts = Vec::with_capacity(items.len());
@@ -1805,8 +1883,10 @@ pub(crate) fn prepare_completion(
         Ok(b) => b,
         Err(m) => return Err(crate::errors::Refused::request(m)),
     };
-    if let Some(path) = &state.config.request_log {
-        crate::request_log::append(path, &body, crate::request_log::FILE_LIMIT);
+    if !state.config.request_log_replies {
+        if let Some(path) = &state.config.request_log {
+            crate::request_log::append(path, &body, crate::request_log::FILE_LIMIT);
+        }
     }
     if let Err(m) = crate::grammar::refusal(&body) {
         return Err(crate::errors::Refused::request(m));
@@ -1825,22 +1905,60 @@ pub(crate) fn prepare_completion(
                 )
                 .map_err(crate::errors::Refused::request)?,
             );
-            crate::deferred_tools::resolve(
+            let mut messages = crate::deferred_tools::resolve(
                 &Value::Array(normalized),
                 body.get("tools"),
                 template_reads,
             )?
             .as_array()
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+            if state.engine_info.as_ref().is_some_and(|i| i.name == "flashnext-zig") {
+                crate::messages::order_parallel_results(&mut messages);
+            }
+            messages
         }
         _ => Vec::new(),
     };
-    let prompt = if messages.is_empty() {
+    let mut extra_eos: Vec<u32> = Vec::new();
+    let mut chosen = if messages.is_empty() {
         Some(legacy_prompt(&text, body.get("prompt"))?)
     } else {
         None
     };
+    if let Some(suffix_val) = body.get("suffix").filter(|v| !v.is_null()) {
+        let echo = body.get("echo").is_some_and(crate::pyrepr::truthy);
+        let has_legacy_prompt = chosen.is_some();
+        let prompt_is_text = matches!(chosen, Some(CompletionPrompt::Text(_)));
+        let has_prompt_text = body.get("prompt").is_none_or(|v| v.is_string());
+        let has_marks = crate::completion_fim::MARKS
+            .iter()
+            .all(|m| text.tokenizer.special_token_id(m).is_some());
+        let request = crate::completion_fim::Request {
+            suffix: Some(suffix_val),
+            echo,
+            has_legacy_prompt,
+            prompt_is_text: prompt_is_text && has_prompt_text,
+            has_marks,
+            encode_masked: true,
+        };
+        if let Some(after) =
+            crate::completion_fim::suffix_text(&request).map_err(crate::errors::Refused::request)?
+        {
+            if let Some(CompletionPrompt::Text(before)) = &chosen {
+                let ids = fim_ids(&text, before, after)?;
+                for spelling in crate::completion_fim::ENDS {
+                    if let Some(id) = text.tokenizer.special_token_id(spelling) {
+                        if !text.eos.contains(&id) && !extra_eos.contains(&id) {
+                            extra_eos.push(id);
+                        }
+                    }
+                }
+                chosen = Some(CompletionPrompt::Ids(ids));
+            }
+        }
+    }
+    let prompt = chosen;
     // logprobs: the rows describe the plain reply text — completions carry
     // none (openai.zig:124-158)
     let exact_bytes = body.get("logprobs").is_some_and(crate::pyrepr::truthy)
@@ -1986,6 +2104,7 @@ pub(crate) fn prepare_completion(
         completion_images.3,
         completion_images.4,
         false,
+        extra_eos,
     )
 }
 
@@ -2017,6 +2136,7 @@ fn finish_prepare(
     cache_key: Vec<u32>,
     frames: Vec<Option<tensorfold_engine::vision::Size>>,
     is_chat: bool,
+    extra_eos: Vec<u32>,
 ) -> Result<Prepared, crate::errors::Refused> {
     let untaught = body.get("untaught").and_then(Value::as_bool).unwrap_or(false);
     let decide = body
@@ -2135,7 +2255,16 @@ fn finish_prepare(
         max_tokens,
         sampling,
         eos: Box::leak(
-            if ignore_eos { Vec::new() } else { text.eos.clone() }.into_boxed_slice(),
+            {
+                let mut eos = if ignore_eos { Vec::new() } else { text.eos.clone() };
+                for id in extra_eos {
+                    if !eos.contains(&id) {
+                        eos.push(id);
+                    }
+                }
+                eos
+            }
+            .into_boxed_slice(),
         ),
         drafts,
         background: false,
@@ -2292,7 +2421,22 @@ pub(crate) fn generate_prepared_cancel(
     let (prefilled, first, last) = (inner.prefilled, inner.first, inner.last);
     let stats = std::mem::take(&mut inner.stats);
     let rows = std::mem::take(&mut inner.rows);
+    let message = std::mem::take(&mut inner.message);
+    let failure_code = inner.failure_code;
     drop(inner);
+    if reason == Reason::Failed {
+        let said = if message.is_empty() {
+            "the reply failed".to_string()
+        } else {
+            message
+        };
+        if failure_code == Some(tensorfold_engine::event::FailureCode::HandoverNotLoaded) {
+            return fail(crate::errors::Refused::other(format!(
+                "handover_not_loaded: {said}"
+            )));
+        }
+        return fail(crate::errors::Refused::other(said));
+    }
     let finished = std::time::Instant::now();
     // The request's metrics (server.zig's noteRequest shape): the counters
     // the /metrics scrape reads — the token counts, the latency, the round
@@ -2475,6 +2619,20 @@ pub async fn chat_completions(
         return crate::request_gate::deny_response(why);
     }
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    // tensorfold token streams: versions, streaming and Cortheon checked before
+    // anything is submitted (token_stream.zig).
+    if let Err(refused) =
+        crate::token_stream::requested(&body, stream, state.cortheon.is_some())
+    {
+        let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
+        return (
+            code,
+            crate::json_write::PythonJson(crate::errors::wrap_error(
+                crate::errors::error_body(&refused, "messages"),
+            )),
+        )
+            .into_response();
+    }
     // parallel_tool_calls must be a boolean (openai.zig:164-166): false keeps
     // one call and filters the streamed prose.
     if let Some(p) = body.get("parallel_tool_calls") {
@@ -2519,6 +2677,20 @@ pub async fn chat_completions(
     // The model the reply names: the request's own when it names a served
     // id, else the served name (openai.zig:174's plan.named)
     let model = reply_model(&state, &body);
+    // The request's trace: reply-log line, journal start and quarantine
+    // (openai.zig:211's runNamed).
+    let key_label = state.auth.match_headers(&headers).unwrap_or_default();
+    let (mut trace, quarantined) =
+        crate::request_trace::begin_request(&state.config, &id, &body, true, &key_label);
+    if quarantined {
+        let (status, body) = trace.refuse(&id);
+        trace.finish();
+        return (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
+            crate::json_write::PythonJson(body),
+        )
+            .into_response();
+    }
     // --cortheon: the request's turn, its input given the note, the tools and
     // earlier hidden messages; None when Cortheon stays out. Upstream
     // openai.zig:239's `cortheon.begin`.
@@ -2569,12 +2741,10 @@ pub async fn chat_completions(
             let refused = crate::errors::Refused::request(
                 "streaming with --cortheon is not supported in this build; send \"cortheon\": false or stream: false",
             );
-            return (
-                StatusCode::BAD_REQUEST,
-                crate::json_write::PythonJson(crate::errors::wrap_error(
-                    crate::errors::error_body(&refused, "messages"),
-                )),
-            )
+            let body = crate::errors::wrap_error(crate::errors::error_body(&refused, "messages"));
+            trace.reply(StatusCode::BAD_REQUEST.as_u16(), &body);
+            trace.finish();
+            return (StatusCode::BAD_REQUEST, crate::json_write::PythonJson(body))
                 .into_response();
         }
         // The real stream (upstream chat.zig's streaming): the role chunk, one
@@ -2592,21 +2762,28 @@ pub async fn chat_completions(
                     Result<SseEvent, std::convert::Infallible>,
                 >(8);
                 std::thread::spawn(move || {
+                    trace.open();
                     let send = |event: Result<SseEvent, std::convert::Infallible>| {
                         sse_tx.blocking_send(event)
                     };
                     if tools.is_empty() {
+                        let role = chunk_body(
+                            &id, &model, created,
+                            json!({"role": "assistant"}), None, true,
+                        );
+                        trace.event(Some(&role));
                         let _ = send(Ok(SseEvent::default()
-                            .data(crate::json_write::dumps(&chunk_body(
-                                &id, &model, created,
-                                json!({"role": "assistant"}), None, true,
-                            )))));
+                            .data(crate::json_write::dumps(&role))));
                     }
+                    let error = crate::errors::wrap_error(
+                        crate::errors::error_body(&refused, "messages"),
+                    );
+                    trace.event(Some(&error));
                     let _ = send(Ok(SseEvent::default()
-                        .data(crate::json_write::dumps(&crate::errors::wrap_error(
-                            crate::errors::error_body(&refused, "messages"),
-                        )))));
+                        .data(crate::json_write::dumps(&error))));
+                    trace.event(None);
                     let _ = send(Ok(SseEvent::default().data("[DONE]")));
+                    trace.finish();
                 });
                 return Sse::new(tokio_stream::wrappers::ReceiverStream::new(sse_rx))
                     .keep_alive(KeepAlive::default())
@@ -2615,9 +2792,12 @@ pub async fn chat_completions(
             Err(refused) => {
                 let code = StatusCode::from_u16(refused.status())
                     .unwrap_or(StatusCode::BAD_REQUEST);
-                return (code, crate::json_write::PythonJson(crate::errors::wrap_error(crate::errors::error_body(
+                let body = crate::errors::wrap_error(crate::errors::error_body(
                     &refused, "messages",
-                ))))
+                ));
+                trace.reply(code.as_u16(), &body);
+                trace.finish();
+                return (code, crate::json_write::PythonJson(body))
                     .into_response();
             }
         };
@@ -2640,16 +2820,26 @@ pub async fn chat_completions(
         // own reading of the stream's end).
         let (sse_tx, sse_rx) = tokio::sync::mpsc::channel::<Result<SseEvent, std::convert::Infallible>>(16);
         std::thread::spawn(move || {
+            trace.open();
+            let request_id = format!("req-{}", crate::confidential_output::next_serial());
             while let Some(out) = chunk_rx.blocking_recv() {
                 let done = matches!(out, ChunkOut::Done);
                 let event = match out {
-                    ChunkOut::Chunk(body) => SseEvent::default().data(crate::json_write::dumps(&body)),
-                    ChunkOut::Done => SseEvent::default().data("[DONE]"),
+                    ChunkOut::Chunk(body) => {
+                        let shown = crate::confidential_output::event(body, &request_id);
+                        trace.event(Some(&shown));
+                        SseEvent::default().data(crate::json_write::dumps(&shown))
+                    }
+                    ChunkOut::Done => {
+                        trace.event(None);
+                        SseEvent::default().data("[DONE]")
+                    }
                 };
                 if sse_tx.blocking_send(Ok(event)).is_err() || done {
                     break;
                 }
             }
+            trace.finish();
         });
         Sse::new(tokio_stream::wrappers::ReceiverStream::new(sse_rx))
             .keep_alive(KeepAlive::default())
@@ -2667,18 +2857,24 @@ pub async fn chat_completions(
             Err(crate::cortheon::r#loop::Failure::Refused(refused)) => {
                 let code =
                     StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
-                return (code, crate::json_write::PythonJson(crate::errors::wrap_error(crate::errors::error_body(
+                let body = crate::errors::wrap_error(crate::errors::error_body(
                     &refused, "messages",
-                ))))
+                ));
+                trace.reply(code.as_u16(), &body);
+                trace.finish();
+                return (code, crate::json_write::PythonJson(body))
                     .into_response();
             }
             Err(crate::cortheon::r#loop::Failure::Cancelled) => {
                 let refused = crate::errors::Refused::request("the request was cancelled");
+                let body = crate::errors::wrap_error(
+                    crate::errors::error_body(&refused, "messages"),
+                );
+                trace.reply(StatusCode::BAD_REQUEST.as_u16(), &body);
+                trace.finish();
                 return (
                     StatusCode::BAD_REQUEST,
-                    crate::json_write::PythonJson(crate::errors::wrap_error(
-                        crate::errors::error_body(&refused, "messages"),
-                    )),
+                    crate::json_write::PythonJson(body),
                 )
                     .into_response();
             }
@@ -2704,9 +2900,12 @@ pub async fn chat_completions(
             Err(refused) => {
                 let code =
                     StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
-                return (code, crate::json_write::PythonJson(crate::errors::wrap_error(crate::errors::error_body(
+                let body = crate::errors::wrap_error(crate::errors::error_body(
                     &refused, "messages",
-                ))))
+                ));
+                trace.reply(code.as_u16(), &body);
+                trace.finish();
+                return (code, crate::json_write::PythonJson(body))
                     .into_response();
             }
         };
@@ -2735,6 +2934,8 @@ pub async fn chat_completions(
             reply.thinking,
             reply.effort.as_deref(),
         );
+        trace.reply(StatusCode::OK.as_u16(), &whole);
+        trace.finish();
         (StatusCode::OK, crate::json_write::PythonJson(whole)).into_response()
     }
 }

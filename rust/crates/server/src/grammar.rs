@@ -6,6 +6,10 @@
 use serde_json::{json, Value};
 use tensorfold_engine::StructureKind;
 
+/// The most bytes a request's grammar may hold. Upstream:
+/// `grammar.max_text` (524288).
+pub const MAX_TEXT: usize = 524288;
+
 /// Upstream: `fields` (grammar.zig:9).
 pub const FIELDS: [&str; 6] = [
     "response_format",
@@ -38,7 +42,7 @@ fn bare_message(full: &str) -> &str {
 /// The schema as JSON text. Upstream: `schemaText` (grammar.zig:22) — a
 /// string parsed, a bool the empty schema or null, an object kept; the
 /// text in Zig's wide JSON.
-fn schema_text(raw: &Value, at: &str) -> Result<String, String> {
+pub(crate) fn schema_text(raw: &Value, at: &str) -> Result<String, String> {
     let mut value = raw.clone();
     if let Value::String(s) = &raw {
         value = serde_json::from_str(s).map_err(|e| {
@@ -104,6 +108,13 @@ pub fn spec(body: &Value) -> Result<Option<Spec>, String> {
             return Ok(Some(Spec {
                 kind: StructureKind::Json,
                 text: String::new(),
+                field: "response_format",
+            }));
+        }
+        if name == "structural_tag" {
+            return Ok(Some(Spec {
+                kind: StructureKind::StructuralTag,
+                text: crate::structural_tag::build(rf)?,
                 field: "response_format",
             }));
         }
