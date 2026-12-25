@@ -9994,3 +9994,9 @@ Gate: lanes 777 / 0, core 1547 / 0, workspace 4853 / 0, strict all-target clippy
 ## Gate follow-up to the three-thousand-one-hundred-and-forty-second tranche
 
 `prompt_imprint` fault-test scratch paths add a nanosecond stamp and clear stale PID-reused temp directories (ADR-191); re-gate restores the expected counts.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-forty-third tranche of the synced census -- native parked pages, CUDA KV pool/ledger/snaps, Vulkan registry, Qwen27 share-fit and CUDA refusal startup)
+
+`native/{parked_pages,slide_adapter,cuda_kv_pool,cuda_ledger,cuda_snaps,qwen27_share_fit,vulkan,cuda_pool_after_warmup,cuda_refusal}.zig` → core {parked_pages,slide_adapter,cuda_kv_pool,cuda_ledger}, lanes cuda_snaps, qwen27 share_fit, vulkan native, nemotron pool_after_warmup, native/cli cuda_refusal; 87 new tests (core 1583, lanes 784, vulkan 70); existing flashnext_batch_budget/snap_rules/cuda_memory/cache_fit/widths mappings kept; live device/watch/family-loader gaps documented (ADR-192).
+
+Gate: lanes 784 / 0, core 1583 / 0, workspace 4940 / 0, strict all-target clippy clean, check clean, doc clean.

@@ -24,6 +24,7 @@ pub mod attention_memory;
 #[cfg(target_os = "macos")]
 pub mod attention_join;
 pub mod cache_fit;
+pub mod share_fit;
 pub mod checkpoint;
 pub mod config;
 pub mod projection;
