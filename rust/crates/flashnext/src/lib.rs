@@ -19,6 +19,7 @@ pub mod tp_settings;
 pub mod config;
 pub mod cuda_config;
 pub mod cuda_modelopt_experts;
+pub mod cuda_modelopt_threads;
 pub mod cuda_projection_load;
 pub mod cuda_widths;
 pub mod cuda_gradient_gate;
