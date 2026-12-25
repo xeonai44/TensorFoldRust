@@ -8,10 +8,10 @@
 //! (chunker, whitener constants, digest) is the workspace's
 //! `tensorfold_living::memory`.
 //!
-//! Skipped live paths: `learnBackground` (the in-flight chat worker,
-//! `slide_inflight::Worker` is not wired into `AppState`) and
-//! `inflightStatus` (reads that worker's status JSON). `clearAll`,
-//! `forgetOne`, `forgetMany`, `learn` and `consolidate` are ported.
+//! `learnBackground` (the in-flight chat worker over
+//! `slide_inflight::Worker`) and `inflightStatus` (`GET /v1/slide/inflight`)
+//! are wired too; `clearAll`, `forgetOne`, `forgetMany`, `learn` and
+//! `consolidate` are ported.
 
 use crate::slide::Out;
 use crate::slide_memory_cues::{generate_concept_cues, verify_contradiction_with_memory};
@@ -381,6 +381,7 @@ fn learn_core(
         state.slide.mark(old_id, crate::slide_graph::State::Replaced);
     }
     if superseded_pid > 0 {
+        state.inflight.note_revision();
         state
             .slide
             .note(superseded_pid, &format!("superseded by fact {id}"));
@@ -445,6 +446,37 @@ pub fn learn(state: &AppState, out: &mut Out, text: &str, source: &str, opts: Le
             out.done();
         }
     }
+}
+
+/// Non-blocking background learn entry point called by
+/// `slide_inflight::Worker` during live chat (upstream
+/// `slide_memory.zig:329 learnBackground`). Returns the new fact's id, or
+/// `None` when the lesson was skipped.
+pub fn learn_background(
+    state: &AppState,
+    text: &str,
+    source: &str,
+    opts: LearnOpts,
+) -> Option<u32> {
+    let teacher = state.teacher.lock().unwrap_or_else(|e| e.into_inner());
+    let res = learn_core(state, text, source, opts, None);
+    drop(teacher);
+    match res {
+        Ok(r) => Some(r.id),
+        Err(e) => {
+            crate::log::line(&format!(
+                "slide(v5) in-flight learn skipped ({})",
+                e.name()
+            ));
+            None
+        }
+    }
+}
+
+/// Live status of the background in-flight chat learner
+/// (`GET /v1/slide/inflight`) (upstream `slide_memory.zig:455 inflightStatus`).
+pub fn inflight_status(state: &AppState) -> serde_json::Value {
+    state.inflight.status_json()
 }
 
 /// Sleep-time consolidation (upstream `slide_memory.zig:245 consolidate`).
@@ -839,6 +871,138 @@ mod tests {
         };
         assert_eq!(clear_all(&s).as_deref(), Some("save failed"));
         assert_eq!(consolidate(&s, &json!({})), Err((501, "consolidation requires Folded Memory Weights (--slide)".to_string())));
+    }
+
+    fn byte_tokenizer() -> tensorfold_core::Tokenizer {
+        let mut cs: Vec<char> = Vec::with_capacity(256);
+        let mut bs: Vec<u8> = Vec::with_capacity(256);
+        for b in b'!'..=b'~' {
+            bs.push(b);
+        }
+        for b in 0xA1..=0xACu8 {
+            bs.push(b);
+        }
+        for b in 0xAE..=0xFFu8 {
+            bs.push(b);
+        }
+        let mut n: u32 = 0;
+        for b in 0u8..=255 {
+            if bs.contains(&b) {
+                cs.push(b as char);
+            } else {
+                bs.push(b);
+                cs.push(char::from_u32(256 + n).unwrap());
+                n += 1;
+            }
+        }
+        let mut vocab = ahash::HashMap::<String, u32>::with_capacity_and_hasher(
+            256,
+            ahash::RandomState::default(),
+        );
+        for (b, c) in cs.iter().enumerate() {
+            vocab.insert(c.to_string(), b as u32);
+        }
+        let bpe = tokenizers::models::bpe::BPE::builder()
+            .vocab_and_merges(vocab, Vec::new())
+            .build()
+            .expect("the byte vocab builds");
+        let mut inner = tokenizers::Tokenizer::new(bpe);
+        inner.with_pre_tokenizer(Some(
+            tokenizers::pre_tokenizers::byte_level::ByteLevel::new(false, false, false),
+        ));
+        inner.with_decoder(Some(
+            tokenizers::pre_tokenizers::byte_level::ByteLevel::new(false, false, true),
+        ));
+        tensorfold_core::Tokenizer::for_tests(inner)
+    }
+
+    fn folded_state(fake: std::sync::Arc<Fake>) -> AppState {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-slide-mem-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("chat_template.jinja"),
+            "{% for m in messages %}{{ m['role'] }}:{{ m['content'] }}\n{% endfor %}",
+        )
+        .unwrap();
+        let template = tensorfold_core::ChatTemplate::open(&dir).unwrap();
+        let text = crate::Text::read(byte_tokenizer(), template, vec![301]);
+        let mut s = AppState::new(crate::Config::new("m".into()));
+        s.engine_info = Some(tensorfold_engine::Info {
+            folded_memory: true,
+            ..tensorfold_engine::Info::default()
+        });
+        s.text = Some(std::sync::Arc::new(text));
+        s.with_memory(fake)
+    }
+
+    /// Port-added: folded memory's background learner compiles and publishes
+    /// a fact and records no recall verdict (mirrors
+    /// slide_memory_honest_test.zig:44).
+    #[test]
+    fn folded_memory_learn_background_records_no_recall_verdict() {
+        let fake = std::sync::Arc::new(Fake {
+            ops: Mutex::new(Vec::new()),
+            err: None,
+        });
+        let s = folded_state(fake.clone());
+        let id = learn_background(
+            &s,
+            "My dog is called Ginger.",
+            "chat",
+            LearnOpts::default(),
+        )
+        .expect("learned");
+        let ops = fake.ops.lock().unwrap().clone();
+        assert!(ops.contains(&"init"));
+        assert!(ops.contains(&"teach"));
+        assert!(ops.contains(&"publish"));
+        let f = s.slide.find(id).unwrap();
+        assert_eq!(f.state, crate::slide_graph::State::Learned);
+        assert_eq!(f.checks, 0);
+        assert_eq!(f.recalled, None);
+        let status = inflight_status(&s);
+        assert_eq!(status["enabled"], false);
+        assert_eq!(status["pending"], 0);
+        assert_eq!(status["learned"], 0);
+    }
+
+    /// Port-added: the in-flight worker queue learns a detected fact on its
+    /// thread and reports its counters (upstream slide_inflight.zig:373).
+    #[test]
+    fn inflight_worker_enqueues_learns_and_reports_status() {
+        let fake = std::sync::Arc::new(Fake {
+            ops: Mutex::new(Vec::new()),
+            err: None,
+        });
+        let state = std::sync::Arc::new(folded_state(fake));
+        state.inflight.start(std::sync::Arc::downgrade(&state));
+        state.inflight.maybe_enqueue_exchange(
+            None,
+            "My dog is called Ginger.",
+            &json!({}),
+        );
+        let mut learned = false;
+        for _ in 0..1000 {
+            let st = state.inflight.status_json();
+            if st["learned"].as_u64() == Some(1) && st["pending"].as_u64() == Some(0) {
+                learned = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(learned, "{}", state.inflight.status_json());
+        let st = state.inflight.status_json();
+        assert_eq!(st["enabled"], true);
+        assert!(st["last_id"].as_u64().unwrap() >= 1);
+        state.inflight.shutdown();
     }
 
     /// Port-added: cue helpers reachable through the module stay pure.

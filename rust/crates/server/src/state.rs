@@ -157,6 +157,9 @@ pub struct AppState {
     /// The newest stored responses, for GET, DELETE and
     /// ``previous_response_id`` (responses.zig:44's srv.store).
     pub responses: crate::responses::Store,
+    /// The background Responses jobs queued or running (upstream
+    /// `server.zig:89 srv.background_jobs`).
+    pub background_jobs: crate::responses_background::Manager,
     /// The bounded async /v1/videos job store (video_jobs.zig's Manager).
     pub video_jobs: crate::video_jobs::Manager,
     /// The engine's request ids, one a request (the cancel queue keys
@@ -179,6 +182,14 @@ pub struct AppState {
     /// lock — one /learn at a time, the teacher's sections under it.
     #[cfg(target_os = "macos")]
     pub teacher: std::sync::Mutex<crate::slide_lesson::Teacher>,
+    /// Non-blocking in-flight chat learner for Folded Memory Weights
+    /// (upstream `server.zig:120 srv.inflight`).
+    #[cfg(target_os = "macos")]
+    pub inflight: crate::slide_inflight::Worker,
+    /// The folder's snapshot made or hashed whole by this process
+    /// (upstream `server.zig:123 snapshot_checked`).
+    #[cfg(target_os = "macos")]
+    pub snapshot_checked: std::sync::atomic::AtomicBool,
 }
 
 impl AppState {
@@ -208,6 +219,7 @@ impl AppState {
             load: crate::load_ledger::Ledger::new(),
             chunk_plan: crate::chunk_plan::Plan::default(),
             responses: crate::responses::Store::default(),
+            background_jobs: crate::responses_background::Manager::new(),
             video_jobs,
             next_request_id: std::sync::atomic::AtomicU64::new(0),
             slide: slide_graph,
@@ -215,7 +227,30 @@ impl AppState {
             keepalive: std::sync::Mutex::new(None),
             #[cfg(target_os = "macos")]
             teacher: std::sync::Mutex::new(crate::slide_lesson::Teacher::default()),
+            #[cfg(target_os = "macos")]
+            inflight: crate::slide_inflight::Worker::default(),
+            #[cfg(target_os = "macos")]
+            snapshot_checked: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Start the in-flight chat learner when Folded Memory is served and
+    /// `TF_SLIDE_AUTO` did not turn it off (upstream `server.zig:209`).
+    #[cfg(target_os = "macos")]
+    pub fn ensure_inflight(self: &Arc<Self>) {
+        let folded = self
+            .engine_info
+            .as_ref()
+            .is_some_and(|i| i.folded_memory);
+        if !folded {
+            return;
+        }
+        let on = tensorfold_core::environment_read::read("TF_SLIDE_AUTO", true)
+            .unwrap_or(true);
+        if !on || self.inflight.enabled() {
+            return;
+        }
+        self.inflight.start(Arc::downgrade(self));
     }
 
     /// Attach the Folded Memory engine-thread operations.

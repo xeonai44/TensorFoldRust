@@ -59,9 +59,10 @@ pub async fn graph(
     if let Some(o) = opts {
         return crate::slide_audit::serve(&state, o);
     }
+    let dir = folder(&state);
     (
         [(header::CONTENT_TYPE, "application/json")],
-        state.slide.render(),
+        state.slide.render_at(dir.as_deref()),
     )
         .into_response()
 }
@@ -83,6 +84,17 @@ pub async fn forget(State(state): State<Arc<AppState>>) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
         "{\"cleared\": true}".to_string(),
+    )
+        .into_response()
+}
+
+/// GET /v1/slide/inflight: live status of the background in-flight chat
+/// learner (upstream `slide_memory.zig:455 inflightStatus`).
+pub async fn inflight(State(state): State<Arc<AppState>>) -> Response {
+    let body = crate::slide_memory::inflight_status(&state);
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        body.to_string(),
     )
         .into_response()
 }
@@ -155,6 +167,14 @@ pub async fn learn(
         _ => {}
     }
 
+    // the folder's originals are kept before its first lesson or delete
+    // (upstream slide.zig:115 keepOriginals inside the learning lock)
+    {
+        let _learning = state.teacher.lock().unwrap();
+        if let Err((code, why)) = keep_originals(&state) {
+            return refuse(code, &why);
+        }
+    }
     let (tx, rx) =
         tokio::sync::mpsc::unbounded_channel::<crate::slide_stream::Frame>();
     let state_for_task = state.clone();
@@ -1069,6 +1089,70 @@ pub(crate) fn folder(state: &AppState) -> Option<String> {
     state.config.model_dir.as_ref().map(|p| p.display().to_string())
 }
 
+/// The folder's original files kept before its first lesson or delete, else
+/// refused with why (upstream `slide.zig:156 keepOriginals`). `Err` carries
+/// the HTTP status and message; `Ok` means go on.
+pub fn keep_originals(state: &AppState) -> Result<(), (u16, String)> {
+    let Some(dir) = folder(state) else {
+        return Ok(());
+    };
+    let graph = state
+        .config
+        .slide_graph
+        .as_ref()
+        .map(|p| p.display().to_string());
+    let checked = state
+        .snapshot_checked
+        .load(std::sync::atomic::Ordering::Acquire);
+    let opts = tensorfold_lanes::originals::Options {
+        checked,
+        ..tensorfold_lanes::originals::Options::default()
+    };
+    let mut why = String::new();
+    let kept = match tensorfold_lanes::originals::keep(
+        &dir,
+        graph.as_deref(),
+        &opts,
+        &mut why,
+    ) {
+        Ok(k) => k,
+        Err(e) => {
+            if why.is_empty() {
+                why = e.name().to_string();
+            }
+            crate::log::line(&format!("slide: {why}"));
+            let status = if matches!(e, tensorfold_lanes::originals::Error::NoSpace) {
+                507
+            } else {
+                500
+            };
+            return Err((status, why));
+        }
+    };
+    state
+        .snapshot_checked
+        .store(true, std::sync::atomic::Ordering::Release);
+    let gb = kept.bytes as f64 / 1e9;
+    let at = tensorfold_lanes::originals::FOLDER_NAME;
+    let earlier = "; it had learned before, so a rollback returns it to this point, not to the model as pulled";
+    if kept.made {
+        crate::log::line(&format!(
+            "slide: {dir}'s original files kept in {at} before its first lesson or delete: {} files, {gb:.1} GB, {} cloned, in {:.1} s{}",
+            kept.files,
+            kept.cloned,
+            kept.seconds,
+            if kept.taught { earlier } else { "" }
+        ));
+    }
+    if kept.checked {
+        crate::log::line(&format!(
+            "slide: {dir}'s snapshot in {at} matches its manifest: {} files, {gb:.1} GB hashed in {:.1} s",
+            kept.files, kept.seconds
+        ));
+    }
+    Ok(())
+}
+
 /// Every kept lesson into the model's shards, timed (upstream
 /// `slide.zig:374 saveAll`). The upstream `originals.keep` snapshot and
 /// `slide_model.written` scan are not ported (the port has no originals
@@ -1278,4 +1362,33 @@ mod tests {
         assert_eq!(req.train.len(), 1);
         assert!(req.more && req.commit && !req.save);
     }
+    /// Port-added: the folder's original files are cloned before its first
+    /// lesson and the snapshot is checked rather than remade afterwards
+    /// (upstream slide.zig:156 keepOriginals, originals.zig keep).
+    #[test]
+    fn keep_originals_snapshots_the_model_folder_once_then_checks_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-slide-originals-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), b"{\"model_type\":\"x\"}").unwrap();
+        let mut cfg = crate::Config::new("m".into());
+        cfg.model_dir = Some(dir.clone());
+        let state = AppState::new(cfg);
+        keep_originals(&state).expect("snapshot");
+        assert!(dir.join(".tensorfold-original").join("config.json").is_file());
+        assert!(state
+            .snapshot_checked
+            .load(std::sync::atomic::Ordering::Acquire));
+        // the second time checks the existing manifest instead of remaking
+        keep_originals(&state).expect("checked");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

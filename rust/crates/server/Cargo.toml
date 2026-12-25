@@ -15,6 +15,7 @@ serde.workspace = true
 serde_json.workspace = true
 tensorfold-core = { path = "../core" }
 tensorfold-living = { path = "../living" }
+tensorfold-lanes = { path = "../lanes" }
 tokio-stream = "0.1"
 getrandom = "0.3"
 sha2.workspace = true

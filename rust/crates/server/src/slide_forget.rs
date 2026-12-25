@@ -330,8 +330,13 @@ mod transaction {
         if let Some(r) = admit_refusal(&state) {
             return slide::refuse(r.code, &r.message);
         }
-        if state.slide.find(id).is_none() {
+        let Some(found) = state.slide.find(id) else {
             return slide::refuse(404, &format!("no fact {id} in the graph"));
+        };
+        if nothing(&found).is_none() {
+            if let Err((code, why)) = crate::slide::keep_originals(&state) {
+                return slide::refuse(code, &why);
+            }
         }
         slide::sse_response(state, move |state, out| {
             let guard = match admit(&state) {
