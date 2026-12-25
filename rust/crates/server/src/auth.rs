@@ -362,6 +362,47 @@ impl Auth {
         label.map(str::to_string)
     }
 
+
+    /// The presented key's SHA-256 digest when authentication stands and the
+    /// credential matched, else None: the video store's owner key
+    /// (upstream's `conn.key_digest`, video_jobs.zig's owner).
+    pub fn key_digest(&self, headers: &HeaderMap) -> Option<[u8; 32]> {
+        if !self.enabled() {
+            return None;
+        }
+        self.refresh();
+        let mut candidates = [empty_digest(), empty_digest()];
+        if let Some(value) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
+            if let Some(space) = value.find(' ') {
+                if value[..space].eq_ignore_ascii_case("bearer") {
+                    let rest = value[space + 1..].trim_matches(|c: char| {
+                        matches!(
+                            c,
+                            ' ' | '\t' | '\r' | '\n' | '\u{b}' | '\u{c}'
+                                | '\u{1c}'..='\u{1f}' | '\u{85}' | '\u{a0}'
+                        )
+                    });
+                    candidates[0] = header_digest(rest.as_bytes());
+                }
+            }
+        }
+        if let Some(value) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
+            candidates[1] = header_digest(value.as_bytes());
+        }
+        let file = self.file.lock().unwrap();
+        if !file.valid {
+            return None;
+        }
+        for keys in [&self.static_keys, &file.keys] {
+            for (digest, _) in keys {
+                if candidates.iter().any(|c| timing_safe_eq(digest, c)) {
+                    return Some(*digest);
+                }
+            }
+        }
+        None
+    }
+
     /// The header reads through the middleware's request. Upstream: the
     /// conn's `Authorization` and `x-api-key` singles.
     pub fn match_headers(&self, headers: &HeaderMap) -> Option<String> {
@@ -397,6 +438,9 @@ pub fn gated(raw_path: &str, metrics_open: bool) -> bool {
         "/completions",
         "/decisions",
         "/responses",
+        "/rerank",
+        "/score",
+        "/v2/rerank",
     ] {
         if path == p {
             return true;
