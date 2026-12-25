@@ -28,7 +28,7 @@ pub const TPOT_BUCKETS: [f64; 17] = [
 /// The fallback body's counts when the engine is parked or its stub answered.
 ///
 /// Upstream: `Metrics.Parked` (metrics.zig).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Parked {
     pub parked: bool,
     pub running: u32,
@@ -108,6 +108,7 @@ struct MetricsInner {
     prefill: Option<Histogram>,
     tpot: Option<Histogram>,
     requests: Vec<(String, u16, u64)>,
+    cache: crate::cache_why::Counts,
 }
 
 impl Metrics {
@@ -177,6 +178,19 @@ impl Metrics {
         m.requests.push((key.to_string(), status, 1));
     }
 
+    /// One finished request's prompt-cache reason, from an engine whose store says one.
+    ///
+    /// Upstream: `metrics.zig:109  pub fn noteCache`.
+    pub fn note_cache(&self, w: &tensorfold_engine::event::PromptCacheWhy) {
+        self.state.lock().unwrap().cache.note(w);
+    }
+
+    /// The prompt-cache reason counters (for tests and diagnostics).
+    #[must_use]
+    pub fn cache_counts(&self) -> crate::cache_why::Counts {
+        self.state.lock().unwrap().cache.clone()
+    }
+
     /// Upstream: `disconnected` (metrics.zig:75).
     pub fn disconnected(&self) {
         self.state.lock().unwrap().disconnects += 1;
@@ -188,6 +202,63 @@ impl Metrics {
         let latency = m.latency.as_ref().and_then(Histogram::median_ms);
         let ttft = m.ttft.as_ref().and_then(Histogram::median_ms);
         (m.cached, latency, ttft)
+    }
+
+    /// The scrape body without an engine read: the request and process families, and no engine value while parked.
+    ///
+    /// Upstream: `metrics.zig:133  pub fn renderParked`.
+    # [allow(clippy::too_many_lines)]
+    pub fn render_parked(&self, view: Parked) -> String {
+        let m = self.state.lock().unwrap();
+        let mut out = String::with_capacity(4096);
+        let mut requests = m.requests.clone();
+        requests.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        if !requests.is_empty() {
+            family(&mut out, "requests_total", "counter", "HTTP replies by API key label and status.");
+            for (key, status, count) in &requests {
+                let _ = writeln!(out, "{}requests_total{{key=\"{}\",status=\"{}\"}} {}", PREFIX, key, status, count);
+            }
+        }
+        if !view.parked {
+            gauge(&mut out, "requests_running", "gauge", "Requests in prefill or decode.", u64::from(view.running));
+            gauge(&mut out, "requests_waiting", "gauge", "Requests queued or held until a lane is free.", u64::from(view.waiting));
+            gauge(&mut out, "generation_tokens_running", "gauge", "Generated tokens held by live streams.", view.generation);
+        }
+        gauge(&mut out, "prompt_tokens_total", "counter", "Prompt tokens of finished requests.", m.prompt);
+        gauge(&mut out, "generation_tokens_total", "counter", "Generated tokens of finished requests.", m.generation);
+        gauge(&mut out, "mtp_drafted_total", "counter", "Draft tokens verified on finished requests.", m.drafted);
+        gauge(&mut out, "mtp_accepted_total", "counter", "Draft tokens kept on finished requests.", m.accepted);
+        if let Some(h) = &m.latency {
+            histogram(&mut out, "request_latency_seconds", "Seconds from arrival to the reply leaving.", h);
+        }
+        if let Some(h) = &m.ttft {
+            histogram(&mut out, "time_to_first_token_seconds", "Seconds from arrival to the first generated token.", h);
+        }
+        if let Some(h) = &m.decode {
+            histogram(&mut out, "request_decode_seconds", "Seconds a finished request spent decoding. Its sum over generation_tokens_total is the decode rate.", h);
+        }
+        if let Some(h) = &m.tpot {
+            histogram(&mut out, "request_time_per_output_token_seconds", "Seconds from the first generated token to the last, divided by the tokens less one.", h);
+        }
+        gauge(&mut out, "decode_rounds_total", "counter", "Decode rounds used by finished requests.", m.rounds);
+        if let Some(h) = &m.prefill {
+            histogram(&mut out, "request_prefill_seconds", "Seconds a finished request's prompt pass took.", h);
+        }
+        if !view.parked {
+            gauge(&mut out, "num_requests_running", "gauge", "Requests in prefill or decode. A mirror of tensorfold:requests_running.", u64::from(view.running));
+            gauge(&mut out, "num_requests_waiting", "gauge", "Requests queued or held until a lane is free. A mirror of tensorfold:requests_waiting.", u64::from(view.waiting));
+        }
+        if let Some(h) = &m.latency {
+            histogram(&mut out, "e2e_request_latency_seconds", "Seconds from arrival to the reply leaving, under vLLM's name.", h);
+        }
+        if let Some(h) = &m.decode {
+            histogram(&mut out, "request_decode_time_seconds", "Seconds a finished request spent decoding, under vLLM's name.", h);
+        }
+        if let Some(h) = &m.prefill {
+            histogram(&mut out, "request_prefill_time_seconds", "Seconds a finished request's prompt pass took, under vLLM's name.", h);
+        }
+        gauge(&mut out, "client_disconnections_total", "counter", "Requests a client left before the reply left the server.", m.disconnects);
+        out
     }
 
     /// The scrape body, ending in a newline. Upstream: `render`
@@ -223,6 +294,7 @@ impl Metrics {
         gauge(&mut out, "prompt_tokens_total", "counter", "Prompt tokens of finished requests.", m.prompt);
         if keeps {
             gauge(&mut out, "prompt_tokens_cached_total", "counter", "Prompt tokens of finished requests restored from kept prompt states.", m.cached);
+            m.cache.render(&mut out, PREFIX);
         }
         gauge(&mut out, "generation_tokens_total", "counter", "Generated tokens of finished requests.", m.generation);
         family(&mut out, "kv_cache_usage_ratio", "gauge", "Tokens in a stream cache divided by that stream's context window.");

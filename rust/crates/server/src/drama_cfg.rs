@@ -10,6 +10,45 @@ use crate::drama_prompt;
 use crate::errors::Refused;
 use crate::Text;
 
+/// Upstream: `drama_cfg.zig:7  pub const flags`.
+pub const FLAGS: [crate::cli_flag::Flag<'static>; 4] = [
+    crate::cli_flag::Flag { name: "--cfg-gamma", kind: crate::cli_flag::Kind::Value, choices: &[], native: true, advertised: true, native_values: None, path: false },
+    crate::cli_flag::Flag { name: "--cfg-allow-request-gamma", kind: crate::cli_flag::Kind::StoreTrue, choices: &[], native: true, advertised: true, native_values: None, path: false },
+    crate::cli_flag::Flag { name: "--cfg-force-guided", kind: crate::cli_flag::Kind::StoreTrue, choices: &[], native: true, advertised: true, native_values: None, path: false },
+    crate::cli_flag::Flag { name: "--cfg-batched", kind: crate::cli_flag::Kind::StoreTrue, choices: &[], native: true, advertised: true, native_values: None, path: false },
+];
+
+/// Why guidance was refused: CFG options need the Drama speech model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuidanceRequiresDrama;
+
+impl std::fmt::Display for GuidanceRequiresDrama {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GuidanceRequiresDrama")
+    }
+}
+
+impl std::error::Error for GuidanceRequiresDrama {}
+
+/// Applies the CFG flags to an engine open request.
+///
+/// Upstream: `drama_cfg.zig:43  pub fn withGuidance`.
+///
+/// # Errors
+/// [`GuidanceRequiresDrama`] when guidance is enabled for another model.
+pub fn with_guidance<'a>(
+    f: Flags,
+    request: tensorfold_engine::Open<'a>,
+) -> Result<tensorfold_engine::Open<'a>, GuidanceRequiresDrama> {
+    if f.options().is_some() && request.model_type != "fish_omni" {
+        return Err(GuidanceRequiresDrama);
+    }
+    let mut out = request;
+    out.cfg_enabled = f.options().is_some();
+    out.cfg_batched = f.batched;
+    Ok(out)
+}
+
 /// Upstream: `Options` (drama_cfg.zig:13).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
