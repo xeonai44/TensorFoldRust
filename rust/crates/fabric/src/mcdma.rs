@@ -717,6 +717,31 @@ impl Endpoint {
         self.memory = std::ptr::null_mut();
     }
 
+    /// MCDMA's first reason the link to `peer` went down, into `buf`;
+    /// None while it is up or the library cannot say (upstream
+    /// mcdma.zig:273  peerStatus — an atomic load in MCDMA: a waiting rank
+    /// may poll it).
+    pub fn peer_status<'a>(&self, peer: u32, buf: &'a mut [u8]) -> Option<&'a [u8]> {
+        if buf.is_empty() {
+            return None;
+        }
+        let idx = self.port_index(peer).ok()?;
+        let port = &self.ports[idx];
+        let status = self.library.peer_status?;
+        let p = port.peer;
+        if p.is_null() {
+            return None;
+        }
+        buf[0] = 0;
+        let rc = unsafe { status(p, buf.as_mut_ptr().cast::<std::ffi::c_char>(), buf.len()) };
+        if rc != 5 {
+            return None;
+        }
+        buf[buf.len() - 1] = 0;
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        Some(&buf[..end])
+    }
+
     fn port_index(&self, peer: u32) -> Result<usize, RdmaError> {
         if peer >= self.config.ranks {
             return Err(RdmaError::NoSuchRank);

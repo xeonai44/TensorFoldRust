@@ -118,6 +118,11 @@ pub type ConnectLinks = unsafe extern "C" fn(
 /// MaxLinks).
 pub type MaxLinks = unsafe extern "C" fn() -> c_uint;
 
+/// MCDMA's first reason a peer went down into a buffer (additive ABI 1
+/// `mcdma_fabric_peer_status`; upstream mcdma.zig:21 PeerStatus).
+pub type PeerStatus =
+    unsafe extern "C" fn(peer: *const Peer, buf: *mut c_char, buf_len: usize) -> c_int;
+
 /// The room the library takes just before a write-and-signal's local
 /// bytes for its head (upstream mcdma_abi.zig:27 ws_room).
 pub const WS_ROOM: usize = 64;
@@ -131,6 +136,7 @@ pub struct Library {
     pub write_signal: Option<WriteSignal>,
     pub connect_links: Option<ConnectLinks>,
     pub max_links: Option<MaxLinks>,
+    pub peer_status: Option<PeerStatus>,
 }
 
 unsafe extern "C" {
@@ -245,6 +251,10 @@ unsafe fn resolve(handle: *mut c_void) -> Result<Library, AbiError> {
             .map(|p| unsafe { std::mem::transmute::<*mut c_void, ConnectLinks>(p) }),
         max_links: named("max_links")
             .map(|p| unsafe { std::mem::transmute::<*mut c_void, MaxLinks>(p) }),
+        // upstream mcdma.zig:159 looks `mcdma_fabric_peer_status` up beside
+        // the optional symbols; absent, the endpoint reports no reason.
+        peer_status: named("peer_status")
+            .map(|p| unsafe { std::mem::transmute::<*mut c_void, PeerStatus>(p) }),
     })
 }
 
