@@ -10,12 +10,14 @@ pub mod chunker;
 pub mod cluster_index;
 pub mod compress;
 pub mod compose;
+pub mod cuda_bridge;
 pub mod gate;
 pub mod journal;
 pub mod quant;
 pub mod store;
 pub mod teach;
 pub mod types;
+pub mod unit_store;
 pub mod whitener;
 
 /// Errors shared by the living-memory bank modules.

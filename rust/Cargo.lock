@@ -2000,6 +2000,8 @@ name = "tensorfold-hip"
 version = "0.1.0-phase0"
 dependencies = [
  "libc",
+ "serde_json",
+ "sha2",
  "tensorfold-core",
 ]
 

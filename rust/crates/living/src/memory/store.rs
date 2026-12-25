@@ -74,6 +74,8 @@ pub enum Error {
     PathAlreadyExists,
     DeltaNotRegular,
     DirectorySyncFailed,
+    BadLivingWeights,
+    MissingMetadata,
 }
 
 impl std::fmt::Display for Error {
@@ -93,6 +95,8 @@ impl std::fmt::Display for Error {
             Error::PathAlreadyExists => f.write_str("PathAlreadyExists"),
             Error::DeltaNotRegular => f.write_str("DeltaNotRegular"),
             Error::DirectorySyncFailed => f.write_str("DirectorySyncFailed"),
+            Error::BadLivingWeights => f.write_str("BadLivingWeights"),
+            Error::MissingMetadata => f.write_str("MissingMetadata"),
         }
     }
 }
