@@ -10284,3 +10284,35 @@ Hip `tuning`/`registry`/`matrix_item`/`matrix_rows`/`affine`/`moe`/`mlx_entries`
 T1499–T1506 were merged together on the integration branch and gated as one combined tree.
 
 Gate: lanes 967 / 0, core 1736 / 0 (1 ignored), engine 70 / 0, server 1461 / 0, CLI/native 494 / 0, workspace 8473 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-ninety-seventh tranche of the synced census -- server tool_args_close, keepalive_delta, tool_think, tool_id_key, tool_minimax, tool_union_witness and root-aware union schema parsing/streaming)
+
+Server tool modules + `tool_params` root-aware Tool/Schema/union decode + parse/stream/glm/LFM2 migration and 8 union witness tests; server 1487 (+26) (ADR-247).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-ninety-eighth tranche of the synced census -- family batch sixteen: Qwen3.5 cuda_spares/reuse/disk/native, GLM cuda_latent launches/DSA/capture/mla/mm/b16/glue/proj/sparse, FlashNext cuda_seq_parts/carve/pages/prompt)
+
+Qwen3.5 121 (+9), GLM 237 (+17), FlashNext 291 (+22) (ADR-248).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-ninety-ninth tranche of the synced census -- family batch seventeen: DeepSeek V4.1 env_validate/partition/names/widths/rowmode and Ling names/cpu_gguf CPU reference)
+
+DeepSeek V4.1 156/14 ignored (+21), Ling 83 (+28) (ADR-249).
+
+## Ported (Phase 3, three-thousand-two-hundredth tranche of the synced census -- CLI host follow-up: CUDA kernel/shared/train checks, Qwen3.5 learn, TFQ3 inspect, cuda-main preflight, pull cache/guard/path helpers)
+
+CLI lib 355, bin 170 (ADR-250).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-first tranche of the synced census -- family batch eighteen: DFlash weights/selector/operators/session/known/fixtures, H3 block/modulation/prompt/prompt_weights, Inkling2 vision/ops/dspark/loop_round/cuda_native)
+
+DFlash 37 (+14), H3 205 (+12), Inkling2 410 (+21) (ADR-251).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-second tranche of the synced census -- server hf_text/hf_text_files checkpoint tokenizer/template loading and clear_thinking fields)
+
+Server `hf_text_files`, `hf_text`, fields clear_thinking; server 1470 on base (+9) (ADR-252).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-third tranche of the synced census -- family batch nineteen: Gemma4 weights/assistant/dflash_weights/vision/xpu_dev, Llama drafter, Nemotron train_check/kv_pages/learn/living/job/memory/xpu_host)
+
+Gemma4 61 (+12), Llama 23 (+5), Nemotron 125 (+8) (ADR-253).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fourth tranche of the synced census -- server grammar_real_budget_host and stream_scan_text/stages/bench host helpers)
+
+Server grammar real-budget export and stream-scan corpus/stage/bench helpers; server 1474 on base (+13) (ADR-254).

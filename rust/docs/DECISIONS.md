@@ -2445,3 +2445,67 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add/extend hip and qwen35 host modules with safe owned Rust, internal deps only, no unsafe; clippy clean.
 
 **Consequences:** HIP MLX tuning/registry/tiles and MoE host prerequisites, Qwen3.5 MTP memory/native-plan host slices are gated; device launches and remaining family host gaps tracked.
+
+## ADR-247: Server tool modules tool_args_close, keepalive_delta, tool_think, tool_id_key, tool_minimax and tool_union_witness plus root-aware union schema parsing/streaming are ported
+
+**Context:** T1507 added server `tool_args_close` (max_tokens-cut argument closer with 8-point mark ring; 1 test), `keepalive_delta` (`Beat` SSE wrapper emitting empty-content-delta keepalive chunks; 1 test + 1 port-added assertion), `tool_think` (early think-block close for required/named calls; 2 port-added tests), `tool_id_key` (owner-only `TENSORFOLD_TOOL_ID_KEY_FILE` loader: no-follow open, regular-file/mode 0600/size 32..4096/link/CRLF checks and key derivation; 2 upstream tests, log-capture assertion noted absent because `log.rs` has no Test.sink), `tool_minimax` (MiniMax `<]minimax[>[` XML rewritten as schema-typed DSML plus `close_after_rewrite`; 2 tests + 1 port-added), `tool_union_witness` (union-type schema witness constants/helpers/cases; 1 port-added construction test). Upgraded `tool_params` with root-aware `Tool`/`Schema`, `schema_takes_json`, `json_only` and union-aware `decode`; migrated `tool_parse`/`tool_stream`/`tool_glm_stream`/`tool_grammar_lfm2` and mirrored the 8 upstream union witness cases in parse and stream tests. Server 1461→1487 (+26); clippy clean. Gaps: tool_id_key log capture seam; non-Unix fallback lacks no-follow.
+
+**Decision:** Add/extend server tool modules and schema APIs with safe owned Rust; existing deps only; mirror/adapt tests; clippy clean.
+
+**Consequences:** Argument closing, keepalive delta, early think close, owner-only tool id key loading, MiniMax XML→DSML rewriting and union schema witness parity are gated.
+
+## ADR-248: Family batch sixteen adds Qwen3.5 cuda_spares/cuda reuse/disk/native, GLM cuda_latent launches/DSA block/capture/mla/mm/b16/glue/proj/sparse, FlashNext cuda_seq_parts/carve/heads/seq-bytes/pages/host/prompt
+
+**Context:** T1508 (including the T1506 continuation) added qwen35 `cuda_host`/`cuda_spares`/`cuda_reuse`/`cuda_disk`/`cuda_native`/`cuda_native_moe` mirroring all 9 `cuda_spares_test.zig` tests (spare reuse, quarantine on stuck restore/failed save, size matching/newest-two retention, largest-first trim/teardown, byte-exact bf16/fp8 contiguous/paged save-restore over a safe Device trait, disk image gather/scatter with blank reuse, `prompt_cache::Store` eviction reuse, entry points exposing snap hooks); glm `cuda_capture` (safe launch recorder seam), `cuda_mla`/`cuda_mm`/`cuda_b16`/`cuda_glue`/`cuda_proj`/`cuda_sparse`/`cuda_dsa_block` plus cuda_latent launch wrappers/DSA tests, config rope/latent_row, snapshot Shape::of; flashnext `cuda_prompt_wt`/`cuda_pages`/`cuda_host`/`cuda_prompt`/`cuda_heads`/`cuda_seq_bytes`/`cuda_carve`/`cuda_seq_parts` (seq-parts 9 tests plus heads/seq-bytes/pages/carve over safe Device trait and virtual host buffers). Tests: qwen35 112→121 (+9), glm 220→237 (+17), flashnext 269→291 (+22), hip 77; clippy clean. Gaps: real CUDA/HIP/Metal launches and device memory remain mock/seam only; integrated-GPU Qwen saves return Invalid; lazy-save/zero-copy keep and disk-tier I/O; device launch walks/allocators.
+
+**Decision:** Add/extend qwen35/glm/flashnext host modules with safe owned Rust and mockable traits; internal deps only; no unsafe; clippy clean.
+
+**Consequences:** Qwen3.5 spare reuse/quarantine/disk-cache hooks, GLM latent/DSA launch planning and capture seam, FlashNext seq-parts/carve/pages/prompt host are gated.
+
+## ADR-249: DeepSeek V4.1 env_validate/partition/names/widths_listing/rowmode and Ling names/cpu_gguf CPU-reference modules are ported
+
+**Context:** T1509 added deepseekv41 `env_validate` (all 13 upstream test blocks), `partition`, `names` (both upstream tests + 1 port-added), `widths_listing` (port-added tests), `rowmode` (upstream predicate test + port-added transform test); switched `draft_lookup` lookup_enabled/check_copy_drafter to core environment parsing to match upstream word forms. Ling added `names` (14 tests incl. names_test/tiny_test), `cpu_gguf_rows` (4 tests), `cpu_gguf_q4k`/`cpu_gguf_q6k_q50`, `cpu_gguf_views` (2 tests), `cpu_gguf_values` (1), `cpu_gguf_config`, `cpu_gguf_pool` (3 tests; sequential safe implementation without OS affinity pinning), `cpu_gguf` validation/refusal tests, `cpu_rows::project_range`; fixtures `names.txt`/`tiny_names.txt` cmp-verified; ling adds internal core dep. Tests: deepseekv41 135/14 ignored→156/14 ignored (+21), ling 55→83 (+28); combined 239; clippy clean. Gaps: deepseek request_admission/sched_verdict/sched_host/catalog/catalog_geometry/target/named/serve_knobs_apply/serve_lanes depend on unported runtime/GPU/OS layers; Ling checkpoint/Metal/device paths, pool affinity/persistent workers, GGUF File as forward Source, env-gated real-index tests.
+
+**Decision:** Add/extend deepseekv41/ling host modules with safe owned Rust, internal deps only, fixtures cmp-verified, no unsafe; clippy clean.
+
+**Consequences:** DeepSeek environment validation/partition/names/width/rowmode and Ling names/GGUF CPU reference/validation/pool host are gated; runtime/device gaps tracked.
+
+## ADR-250: CLI host follow-up adds CUDA kernel/shared/train checks, Qwen3.5 learn host, TFQ3 inspect, CUDA main preflight and pull helpers/guards
+
+**Context:** T1510 added CLI `cuda_kernel_checks` (capability gate, wording, projection order, bf16/group-sum input math, report lines/exit code), `cuda_shared_checks` (stream ceiling/validation, check_rows split, round planner, wrong-draft bump, width/summary reports), `cuda_train_check` (checked layers/targets, sample ids, candidate layout, gradient-norm reading, acceptance threshold, timing/layer/target/summary lines), `qwen35_learn` (example/arg validation, ids JSON, sequence/schedule/nudge plan, fp64 serving loss, slope fit, gradient norm, relative error/Richardson, result lines, host preflight), `tfq3_cli_inspect` (native inspection report/validation; `tfq3::inspect_native` delegates); `cuda_main` usage/preflight for check-kernels/shared-widths/train-check; main wires `cuda-main` and `qwen35-learn`. `pull.rs` gains blob_name/partial_path/file_stat/cached_matches/write_guarded/ATTEMPTS/MAX_RESUMES, cached blob size+digest verification and poisoned-blob removal, updated tests + port-added naming/cache/poison/write-guard tests; `pull_auth` adds upstream all-byte-split artifact-containment test; `pull_tfq5` reuses `pull::snapshot_path_ok` fixing hidden-file over-rejection (`.gitattributes`) + parity test. CLI lib 328→355, bin 163→170, integration 3; clippy clean. Gaps: live CUDA/qwen35 host execution loops, pull.rs auth/proxy/stall-resume wiring, fake-hub/loopback network and Windows AFD tests.
+
+**Decision:** Extend CLI modules with safe owned Rust; existing deps only; mirror/adapt tests; clippy clean.
+
+**Consequences:** CLI CUDA check reports/preflight, Qwen3.5 learn host planning/math, TFQ3 inspect and pull cache/guard/path fixes are gated.
+
+## ADR-251: Family batch eighteen adds DFlash weights/selector/operators/session/known/fixtures, H3 block/modulation/prompt/prompt_weights and Inkling2 vision/ops/dspark/loop_round/cuda_native host
+
+**Context:** T1511 added dflash `weights` (2 tests), `selector` (1+1), `operators` (2), `session` (3), `known` (1), `runtime_head` (1+1), `fixtures` (2); h3 `block` (3 port-added), `modulation` (1 mirrored+2), `prompt` (1), `prompt_weights` (5); inkling2 `vision` (7), `ops` (2+1), `dspark_ops` (4), `dspark` (1+1), `loop_round` (2), `cuda_native` (2+1). dflash/inkling2 add internal core path deps. Tests: dflash 23→37 (+14), h3 193→205 (+12), inkling2 389→410 (+21); total +47; clippy clean. Gaps: DFlash execution/round_gpu/runtime_frame/runtime_lattice/caches/device Ops; H3 block run/encoder/modulation Metal/prompt runner/Metal shard loading; Inkling2 CUDA kernels/launches/device copies/engine hooks/rowdot dispatch.
+
+**Decision:** Add/extend dflash/h3/inkling2 host modules with safe owned Rust, internal deps only, no unsafe; clippy clean.
+
+**Consequences:** DFlash weights/selector/operators/session/known, H3 block/modulation/prompt/weights host and Inkling2 vision/ops/dspark/loop/cuda-native host are gated.
+
+## ADR-252: Server hf_text/hf_text_files checkpoint tokenizer/template loading/rendering and clear_thinking field parsing are ported
+
+**Context:** T1512 added `hf_text_files` (read_json, read_eos_json, open_tokenizer, open_text_tokenizer, specials_of; uses existing qwen2_slow and qwen4_release_assets; 4 upstream tests) and `hf_text` (`glm_clear_thinking`, `HfText::load`, templates compile, post-processor prefix/suffix, eos_ids, specials, renderer names, full render with tools/add_generation_prompt/enable_thinking/reasoning_effort/clear_thinking/hidden_tools; 4 named upstream tests + 1 port-added render-options/specials test; the 5th upstream test is a companion-file import block documented). `fields::Thinking`/`thinking_fields` gained `clear` parsing with upstream error string. Server 1461→1470 on its base (+9); clippy clean. Gaps: Kimi native renderer and DeepSeek-V4.x native encoder return explicit Load errors; Clef pretokenize_regex malformed refusal kept, valid regex override returns Load (core Tokenizer lacks split override); Qwen4 release bundle tokenizer JSON bytes cannot be parsed into core Tokenizer; Qwen2 slow converted JSON parse unavailable; tokenizer memo omitted.
+
+**Decision:** Add/extend server HF text modules and fields parsing with safe owned Rust; existing workspace deps; mirror/adapt tests; clippy clean.
+
+**Consequences:** Checkpoint tokenizer/template discovery, loading, EOS resolution, rendering and clear_thinking field parsing are gated; native Kimi/DeepSeek/Clef-regex release/slow-tokenizer parsing gaps tracked.
+
+## ADR-253: Family batch nineteen adds Gemma4 weights/assistant/dflash_weights/vision/xpu_dev, Llama drafter and Nemotron train_check/kv_pages/learn_shape/living/job/memory/xpu_host
+
+**Context:** T1513 added gemma4 `weights` (split-K/Linear::reg/fused_layout/Stack/later/interleaves; 1 mirrored+1 port-added test), `assistant` (Lane/attention metas/chunks/sources/useful; 1+1), `dflash_weights` (Config read/parse, 4-bit group quantizer, bf16; 3 tests, SplitMix64 stands in for Zig PRNG tail), `vision` (tower constants/projection_fits/bf16/rope; 1+1), `xpu_dev` (safetensors shard parse; 1); llama `drafter` (Options/Held/growth/common_prefix/fixed_bytes/Warm/Drafter accounting; 3 upstream + port-added tests); nemotron `train_check` (1), `kv_pages` (1), `learn_shape` (port-added), `living` (1), `train_job` (port-added), `memory_adapter` (port-added), `xpu_host` (port-added). Tests: gemma4 49→61 (+12), llama 18→23 (+5), nemotron 117→125 (+8, +2 integration); clippy clean. Gaps: Gemma4 Metal load/staging/pack/encode/absorb/vision tower/XPU mmap; Llama drafter GPU/model/weights/memory/residency; Nemotron Metal train/kv/living probe/job/memory and XPU runtime/kernels.
+
+**Decision:** Add/extend gemma4/llama/nemotron host modules with safe owned Rust, internal deps only if needed, no unsafe; clippy clean.
+
+**Consequences:** Gemma4 weights/assistant/dflash-weights/vision/xpu-dev host, Llama drafter and Nemotron train-check/kv-pages/learn/living/job/memory/xpu-host are gated.
+
+## ADR-254: Server grammar_real_budget_host and stream_scan_text/stages/bench host helpers are ported
+
+**Context:** T1514 added `grammar_real_budget_host` (OFFERED constant and mirrored test 1 building structural_tag JSON for parallel true/false; tests 2–5 documented gaps needing libtfgrammar FFI + external Qwen3.8 tokenizer; test 6 referenced to existing grammar_budget.rs), `stream_scan_text` (synthetic byte/Kimi tokenizer, word vocabulary, family markup, SplitMix64 deterministic PRNG documented standing in for Zig DefaultPrng(0x7f3a); mirrored decoding test + all-family port-added test), `stream_scan_stages` (stage helpers and median timing; mirrored benchmark test; unported MiniMax/Kimi parser paths return explicit errors), `stream_scan_bench` (pure helpers body/pieces/token_at/earlier/one_chunk/per_chunk/per/Case/CASES + 8 port-added tests; live route/HTTP/engine Script/Capture harness documented gap); `logprob_parts` Split fields/split_thinking_at and `reply_text` hide_into widened to pub(crate). Server 1461→1474 on its base (+13); clippy clean.
+
+**Decision:** Add/extend server grammar/stream-scan host modules with safe owned Rust; existing workspace deps; mirror/adapt tests; clippy clean.
+
+**Consequences:** Real-budget grammar input export, synthetic stream-scan reply corpus, stream-scan stage timing and pure bench helpers are gated; libtfgrammar external tokenizer and live route benchmark harness gaps tracked.
