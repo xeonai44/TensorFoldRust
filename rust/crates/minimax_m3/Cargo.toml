@@ -8,5 +8,6 @@ rust-version.workspace = true
 
 [dependencies]
 tensorfold-lanes = { path = "../lanes" }
+tensorfold-core = { path = "../core" }
 serde_json.workspace = true
 sha2.workspace = true
