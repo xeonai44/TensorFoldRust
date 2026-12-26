@@ -29,6 +29,7 @@ pub mod draft_prior;
 pub mod forward;
 pub mod host;
 pub mod cuda_sm110;
+pub mod cuda_spares;
 pub mod cuda_geometry;
 pub mod cuda_rope;
 pub mod cuda_drafter;

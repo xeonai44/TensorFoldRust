@@ -10,6 +10,7 @@ pub mod cuda_env;
 pub mod cuda_pages;
 pub mod cuda_snapshot_layout;
 pub mod cuda_latent;
+pub mod cuda_dsa_block;
 pub mod cuda_share;
 pub mod cuda_start;
 pub mod prompt_images;
