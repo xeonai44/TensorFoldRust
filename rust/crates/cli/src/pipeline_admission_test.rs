@@ -249,7 +249,7 @@ fn models_a_cached_pipeline_is_listed_with_its_kind_and_backend_a_broken_index_i
         models::run_with(
             &mut out,
             Some(root),
-            models::Options { json: true }
+            models::Options { json: true, ..models::Options::default() }
         ),
         0
     );
