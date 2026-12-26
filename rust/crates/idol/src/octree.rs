@@ -12,7 +12,7 @@ const P: usize = dc::CHILDREN;
 
 /// IEEE binary16 bit pattern of `x` (round to nearest even, matching Zig's
 /// `@floatCast(f16, f32)`), kept as bits since stable Rust has no `f16` type.
-fn f32_to_f16_bits(x: f32) -> u16 {
+pub(crate) fn f32_to_f16_bits(x: f32) -> u16 {
     let bits = x.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
     let exp = ((bits >> 23) & 0xff) as i32;
@@ -54,7 +54,7 @@ fn f32_to_f16_bits(x: f32) -> u16 {
     sign | m
 }
 
-fn f16_bits_to_f32(h: u16) -> f32 {
+pub(crate) fn f16_bits_to_f32(h: u16) -> f32 {
     let sign = u32::from(h & 0x8000) << 16;
     let exp = u32::from((h >> 10) & 0x1f);
     let mant = u32::from(h & 0x3ff);
@@ -71,7 +71,7 @@ fn f16_bits_to_f32(h: u16) -> f32 {
     f32::from_bits(sign | ((exp + 112) << 23) | (mant << 13))
 }
 
-fn half(x: f32) -> f32 {
+pub(crate) fn half(x: f32) -> f32 {
     f16_bits_to_f32(f32_to_f16_bits(x))
 }
 

@@ -731,34 +731,40 @@ fn idle_deadline_a_parked_startup_engine_is_never_halted() {
     assert_eq!(h.shared.unsafe_halts.load(Ordering::Acquire), 0);
 }
 
-/// Mirrors `idle_unload_deadline_test.zig:4  test "idle deadline: a parked startup engine is never halted"` plus the loading drain wait.
+/// Mirrors `idle_unload_deadline_test.zig:53  test "idle deadline: a
+/// parked startup engine is never halted"`'s `loadingDrain` (called from
+/// `serve.zig:558  test "idle deadline: a counted request waits for reload
+/// before its drain halt on every cycle"`): a counted request waits for
+/// reload before its drain halt on every cycle.
 #[test]
 fn idle_deadline_halt_waits_for_loading_to_publish_and_then_halts_once() {
     let mut h = Harness::new();
     h.setup(3600);
-    h.expire();
-    h.wait_unloaded(2000).expect("parked");
-    h.shared.gate_open.store(true, Ordering::Release);
-    h.shared.reset_open_gate();
-    let m = Arc::clone(h.manager.as_ref().unwrap());
-    let reloader = std::thread::spawn(move || m.reload(&mut String::new()));
-    assert!(h.shared.open_entered.wait_for(Duration::from_secs(2)));
-    assert_eq!(h.manager().state(), State::Loading);
-    let m2 = Arc::clone(h.manager.as_ref().unwrap());
-    let (tx, rx) = mpsc::channel();
-    let halter = std::thread::spawn(move || {
-        m2.halt_held("restarting");
-        let _ = tx.send(());
-    });
-    h.sleep_ms(50);
-    assert!(rx.try_recv().is_err(), "the halt waits while loading");
-    assert_eq!(h.shared.halts.load(Ordering::Acquire), 0);
-    h.shared.open_release.set();
-    assert_eq!(reloader.join().unwrap(), Ok(()));
-    halter.join().unwrap();
-    let _ = rx.recv_timeout(Duration::from_secs(1));
-    assert_eq!(h.shared.halts.load(Ordering::Acquire), 1);
-    assert_eq!(h.shared.unsafe_halts.load(Ordering::Acquire), 0);
+    for cycle in 0..2u32 {
+        h.expire();
+        h.wait_unloaded(2000).expect("parked");
+        h.shared.gate_open.store(true, Ordering::Release);
+        h.shared.reset_open_gate();
+        let m = Arc::clone(h.manager.as_ref().unwrap());
+        let reloader = std::thread::spawn(move || m.reload(&mut String::new()));
+        assert!(h.shared.open_entered.wait_for(Duration::from_secs(2)));
+        assert_eq!(h.manager().state(), State::Loading);
+        let m2 = Arc::clone(h.manager.as_ref().unwrap());
+        let (tx, rx) = mpsc::channel();
+        let halter = std::thread::spawn(move || {
+            m2.halt_held("restarting");
+            let _ = tx.send(());
+        });
+        h.sleep_ms(50);
+        assert!(rx.try_recv().is_err(), "the halt waits while loading");
+        assert_eq!(h.shared.halts.load(Ordering::Acquire), cycle);
+        h.shared.open_release.set();
+        assert_eq!(reloader.join().unwrap(), Ok(()));
+        halter.join().unwrap();
+        let _ = rx.recv_timeout(Duration::from_secs(1));
+        assert_eq!(h.shared.halts.load(Ordering::Acquire), cycle + 1);
+        assert_eq!(h.shared.unsafe_halts.load(Ordering::Acquire), 0);
+    }
 }
 
 /// Mirrors `idle_unload_carry_test.zig:211  test "idle carry: the merged wake helper keeps its failure reason in the caller arena"`.

@@ -3,3 +3,4 @@
 pub mod config;
 pub mod hip_text;
 pub mod image;
+pub mod weights;

@@ -1,10 +1,14 @@
 //! MOSS image: the host side (port of `zig/src/families/moss_image`).
 
 pub mod config;
+pub mod decoder;
+pub mod encoder;
 pub mod encoder_config;
 pub mod generate;
 pub mod host;
 pub mod lora;
+pub mod lora_file;
+pub mod model;
 pub mod noise;
 pub mod png;
 pub mod reference;
@@ -13,6 +17,23 @@ pub mod serving;
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::*;
+    /// Mirrors `moss_image.zig:22`'s root import block (`port-added`: the
+    /// host modules compile and the root's constants stay linked; the device
+    /// `weights`/`kernels`/`generate` launches remain gaps).
+    #[test]
+    fn moss_image_root_imports_and_geometry_stay_linked() {
+        assert_eq!(config::HIDDEN, 3072);
+        assert_eq!(encoder_config::HIDDEN, 4096);
+        assert_eq!(decoder::LATENT_CHANNELS, 32);
+        assert_eq!(model::Scratch::of(1, 1).unwrap().parts.len(), 17);
+        assert_eq!(
+            lora_file::split("x.lora_down.weight").unwrap().0,
+            "x"
+        );
+        let _ = encoder::format("x");
+    }
+
     /// The port's SplitMix64 generator (Zig's DefaultPrng stream is not
     /// reproduced; the walks are properties, not frozen vectors).
     pub struct Rng(u64);
