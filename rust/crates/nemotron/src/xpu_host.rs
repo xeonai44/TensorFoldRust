@@ -293,6 +293,476 @@ pub fn snap_bytes(
 /// (xpu_engine.zig:49 `Seq.win` default).
 pub const SEQ_WIN_DEFAULT: [u32; 4] = [0, 1, 0, 0];
 
+/// Whether the matrix-engine decode-attention kernels cover this geometry
+/// (`head_dim == 128`, 32 heads over 2 KV heads) (xpu_model.zig:148
+/// `dec_shape`).
+///
+/// Upstream: `xpu_model.zig:148` (`dec_shape`).
+#[must_use]
+pub fn dec_shape(c: &crate::xpu_config::Config) -> bool {
+    c.head_dim == 128 && c.num_attention_heads == 32 && c.num_key_value_heads == 2
+}
+
+/// Why a decode capacity refused (xpu_model.zig:140-142).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapacityError {
+    ContextTooLarge,
+}
+
+impl std::fmt::Display for CapacityError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            CapacityError::ContextTooLarge => "ContextTooLarge",
+        })
+    }
+}
+
+impl std::error::Error for CapacityError {}
+
+/// Admit `cap` and return the split-K chunk scratch count (xpu_model.zig:141-142):
+/// `cap > max_ctx` refuses, else max(64, ceil(cap / 512)).
+///
+/// # Errors
+/// [`CapacityError::ContextTooLarge`] past [`MAX_CTX`].
+pub fn admit_capacity(cap: u32) -> Result<u32, CapacityError> {
+    if cap > MAX_CTX {
+        return Err(CapacityError::ContextTooLarge);
+    }
+    Ok(max_chunks(cap))
+}
+
+/// Whether the embedding table buffers match `[vocab, hidden]` with 4-bit
+/// words and bf16 scales/biases (xpu_model.zig:225 `UnexpectedShape`).
+///
+/// Upstream: `xpu_model.zig:225`.
+#[must_use]
+pub fn embedding_shapes_ok(
+    words_len: usize,
+    scales_len: usize,
+    biases_len: usize,
+    vocab: usize,
+    hidden: usize,
+) -> bool {
+    words_len == vocab * (hidden / 8) * 4
+        && scales_len == vocab * (hidden / 64) * 2
+        && biases_len == scales_len
+}
+
+/// Per-mamba-layer state bytes: conv tail and SSM state
+/// (xpu_model.zig:268-269 `loadMamba`, xpu_engine.zig:145-146).
+///
+/// Upstream: `xpu_model.zig:268-269`.
+#[must_use]
+pub fn mamba_state_bytes(c: &crate::xpu_config::Config) -> (usize, usize) {
+    let conv = (c.conv_kernel.saturating_sub(1)) as usize * c.conv_dim() as usize * 2;
+    let ssm = c.mamba_num_heads as usize
+        * c.mamba_head_dim as usize
+        * c.ssm_state_size as usize
+        * 4;
+    (conv, ssm)
+}
+
+/// One attention layer's KV buffer bytes for a context of `cap`
+/// (xpu_model.zig:284-292 `loadAttn`).
+///
+/// Upstream: `xpu_model.zig:285`.
+#[must_use]
+pub fn kv_cache_bytes(c: &crate::xpu_config::Config, cap: u32) -> usize {
+    cap as usize * c.num_key_value_heads as usize * c.head_dim as usize * 2
+}
+
+/// Snapshot KV bytes for `at` tokens (xpu_engine.zig:318, 357).
+///
+/// Upstream: `xpu_engine.zig:318`.
+#[must_use]
+pub fn kv_snapshot_bytes(c: &crate::xpu_config::Config, at: u32) -> usize {
+    at as usize * c.num_key_value_heads as usize * c.head_dim as usize * 2
+}
+
+/// Per-mamba window scratch bytes for `rows` rows (xpu_win.zig:194-201
+/// `MState`, xpu_engine.zig:149-152 `newSeq`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MambaScratchBytes {
+    pub proj: usize,
+    pub xc: usize,
+    pub cstate: usize,
+    pub sstate: usize,
+}
+
+/// The window's per-mamba-layer scratch sizes (xpu_win.zig:192 `MState`).
+///
+/// Upstream: `xpu_win.zig:196-201`.
+#[must_use]
+pub fn mamba_scratch_bytes(c: &crate::xpu_config::Config, rows: u32) -> MambaScratchBytes {
+    let (conv, ssm) = mamba_state_bytes(c);
+    MambaScratchBytes {
+        proj: rows as usize * c.proj_dim() as usize * 2,
+        xc: rows as usize * c.conv_dim() as usize * 2,
+        cstate: conv,
+        sstate: ssm,
+    }
+}
+
+/// Counts of layers by mixer (xpu_model.zig:205-208 `nm`, xpu_engine.zig:108
+/// `ownSeq`): mamba layers and attention layers (MoE layers own neither).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayerCounts {
+    pub mamba: usize,
+    pub attention: usize,
+}
+
+/// Count each mixer kind over the configured layers.
+///
+/// Upstream: `xpu_model.zig:205-208`, `xpu_engine.zig:109-118`.
+#[must_use]
+pub fn layer_counts(c: &crate::xpu_config::Config) -> LayerCounts {
+    let mut out = LayerCounts {
+        mamba: 0,
+        attention: 0,
+    };
+    for i in 0..c.num_hidden_layers as usize {
+        match c.kind(i) {
+            crate::xpu_config::Kind::Mamba => out.mamba += 1,
+            crate::xpu_config::Kind::Attention => out.attention += 1,
+            crate::xpu_config::Kind::Moe => {}
+        }
+    }
+    out
+}
+
+/// Layer-trace statistics of a residual and block-output pair
+/// (xpu_model.zig:369-382 `traceLayer`): the bf16 bit patterns widened to
+/// f32, counting non-finite rows and taking max abs and RMS over the finite
+/// ones (the divisor stays the model width 2688 as upstream).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TraceStats {
+    pub bad: u32,
+    pub xmax: f32,
+    pub dmax: f32,
+    pub rms: f64,
+}
+
+/// The host arithmetic of `traceLayer` (xpu_model.zig:369-382).
+///
+/// Upstream: `xpu_model.zig:369-382`.
+#[must_use]
+pub fn trace_stats(x: &[u16], d: &[u16]) -> TraceStats {
+    let mut out = TraceStats::default();
+    let mut ss: f64 = 0.0;
+    for (&xv, &dv) in x.iter().zip(d.iter()) {
+        let xf = f32::from_bits((u32::from(xv)) << 16);
+        let df = f32::from_bits((u32::from(dv)) << 16);
+        if !xf.is_finite() || !df.is_finite() {
+            out.bad += 1;
+        } else {
+            out.xmax = out.xmax.max(xf.abs());
+            out.dmax = out.dmax.max(df.abs());
+            ss += f64::from(xf) * f64::from(xf);
+        }
+    }
+    out.rms = (ss / 2688.0).sqrt();
+    out
+}
+
+/// The named window record `Seq.win` stores: rows, inplace, pos0, head_rows
+/// (xpu_engine.zig:47, 219-225).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WinRecord {
+    pub rows: u32,
+    pub inplace: bool,
+    pub pos0: u32,
+    pub head_rows: u32,
+}
+
+/// Encode the window record a sequence holds (xpu_engine.zig:219).
+///
+/// Upstream: `xpu_engine.zig:219`.
+#[must_use]
+pub fn encode_win_record(w: WinRecord) -> [u32; 4] {
+    [w.rows, u32::from(w.inplace), w.pos0, w.head_rows]
+}
+
+/// Decode a sequence's window record (xpu_engine.zig:222-225).
+///
+/// Upstream: `xpu_engine.zig:222-225`.
+#[must_use]
+pub fn decode_win_record(r: [u32; 4]) -> WinRecord {
+    WinRecord {
+        rows: r[0],
+        inplace: r[1] != 0,
+        pos0: r[2],
+        head_rows: r[3],
+    }
+}
+
+/// What `commit(c)` does after a non-inplace window (xpu_win.zig:446-471):
+/// no-op, swap the pending states in (all rows kept), or replay the first `c`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitAction {
+    Noop,
+    Swap,
+    Replay(u32),
+}
+
+/// The commit's action and position advance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommitPlan {
+    pub action: CommitAction,
+    pub advance: u32,
+}
+
+/// Admit and plan `commit(c)` (xpu_win.zig:446-471): an inplace window or
+/// `c > rows` refuses as Invalid; `c == 0` is a no-op.
+///
+/// # Errors
+/// [`WindowError::Invalid`] for an inplace window or too many rows.
+pub fn plan_commit(inplace: bool, rows: u32, c: u32) -> Result<CommitPlan, WindowError> {
+    if inplace || c > rows {
+        return Err(WindowError::Invalid);
+    }
+    let plan = if c == 0 {
+        CommitPlan {
+            action: CommitAction::Noop,
+            advance: 0,
+        }
+    } else if c == rows {
+        CommitPlan {
+            action: CommitAction::Swap,
+            advance: c,
+        }
+    } else {
+        CommitPlan {
+            action: CommitAction::Replay(c),
+            advance: c,
+        }
+    };
+    Ok(plan)
+}
+
+/// The byte offset of `row0` in a hidden buffer of bf16 rows
+/// (xpu_win.zig:341 `normRowsAt`).
+///
+/// Upstream: `xpu_win.zig:341`.
+#[must_use]
+pub fn norm_rows_offset(row0: u32, hidden: usize) -> usize {
+    row0 as usize * hidden * 2
+}
+
+/// The `pdense` launch groups for `rows` output rows over `n` input rows
+/// (xpu_win.zig:349 `lin`): (ceil(rows/16), ceil(n/8)).
+///
+/// Upstream: `xpu_win.zig:349`.
+#[must_use]
+pub fn pdense_groups(rows: u32, n: u32) -> [u32; 2] {
+    [
+        rows.saturating_add(15) / 16,
+        n.saturating_add(P_ROWS - 1) / P_ROWS,
+    ]
+}
+
+/// One top-level MTP prefill window (xpu_mtp.zig:119-139 `prefill`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrefillWindow {
+    pub at: usize,
+    pub rows: u32,
+    pub last: bool,
+    pub head_rows: u32,
+    /// Whether the head steps with `draft` (the last window when `k > 0`).
+    pub drafts_first: bool,
+}
+
+/// The top-level MTP prefill windows: 16-row chunks in place, the last
+/// window's head row set to 1 and first-drafting when `k > 0`
+/// (xpu_mtp.zig:119-139).
+///
+/// Upstream: `xpu_mtp.zig:121-133`.
+#[must_use]
+pub fn mtp_prefill_windows(prompt_len: usize, k: usize) -> Vec<PrefillWindow> {
+    let mut out = Vec::new();
+    let mut t = 0usize;
+    while t < prompt_len {
+        let rows = MAX_ROWS.min((prompt_len - t) as u32);
+        let last = t + rows as usize == prompt_len;
+        out.push(PrefillWindow {
+            at: t,
+            rows,
+            last,
+            head_rows: u32::from(last),
+            drafts_first: last && k > 0,
+        });
+        t += rows as usize;
+    }
+    out
+}
+
+/// The tokens staged into one top-level MTP prefill step (xpu_mtp.zig:131):
+/// the prompt's next row after each row, the first generated token after the
+/// last prompt row.
+///
+/// Upstream: `xpu_mtp.zig:131`.
+#[must_use]
+pub fn mtp_prefill_stage(prompt: &[u32], at: usize, rows: usize, first: u32) -> Vec<u32> {
+    (0..rows)
+        .map(|j| {
+            if at + j + 1 < prompt.len() {
+                prompt[at + j + 1]
+            } else {
+                first
+            }
+        })
+        .collect()
+}
+
+/// The draft chain length after the top-level prefill: 1 when `k > 0`, 0
+/// otherwise (xpu_mtp.zig:140), then each chained draft extends it to `k`.
+///
+/// Upstream: `xpu_mtp.zig:140-148`.
+#[must_use]
+pub fn mtp_prefill_chain(k: usize) -> usize {
+    if k > 0 {
+        1
+    } else {
+        0
+    }
+}
+
+/// Initial draft count before a speculative run: min(drafts_in.len(), 15)
+/// (xpu_mtp.zig:157).
+///
+/// Upstream: `xpu_mtp.zig:157`.
+#[must_use]
+pub fn initial_drafts(drafts_in_len: usize) -> usize {
+    drafts_in_len.min(15)
+}
+
+/// How many drafted tokens the verify window accepted: while
+/// `win[1 + a] == g[a]` and `a < kd` (xpu_mtp.zig:172-173).
+///
+/// Upstream: `xpu_mtp.zig:173`.
+#[must_use]
+pub fn accepted_prefix(win: &[u32], g: &[i32], kd: usize) -> usize {
+    let mut a = 0usize;
+    while a < kd && 1 + a < win.len() && a < g.len() && win[1 + a] == g[a] as u32 {
+        a += 1;
+    }
+    a
+}
+
+/// Whether the next round needs drafts: `produced + a + 1 < n_new`
+/// (xpu_mtp.zig:182).
+///
+/// Upstream: `xpu_mtp.zig:182`.
+#[must_use]
+pub fn round_wants_more(produced: usize, accepted: usize, n_new: usize) -> bool {
+    produced + accepted + 1 < n_new
+}
+
+/// Drafts chained after the first in a speculative round: `nd = 1`, then
+/// while `nd < k && nd < 15`, ending at `min(k, 15)` steps total, so
+/// `min(k, 15) - 1` extra steps (xpu_mtp.zig:188-197).
+///
+/// Upstream: `xpu_mtp.zig:193`.
+#[must_use]
+pub fn drafts_after_first(k: usize) -> usize {
+    k.min(15).saturating_sub(1)
+}
+
+/// One prompt-span window with its head-absorb schedule (xpu_engine.zig:285-298
+/// `prefillSpan`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpanWindow {
+    pub at: usize,
+    pub rows: u32,
+    pub last: bool,
+    pub head_rows: u32,
+    /// Rows the head absorbs (all but the last on the prompt's final window).
+    pub absorb: u32,
+    /// (row offset, rows) chunks of `MAX_ROWS` the head steps over.
+    pub chunks: Vec<(u32, u32)>,
+    /// Whether the final row is saved to `last_h` (only on the last window).
+    pub save_last_h: bool,
+}
+
+/// Prompt-span windows of `rows` from `from` to `to` with prompt length
+/// `prompt_len` (xpu_engine.zig:284-299).
+///
+/// Upstream: `xpu_engine.zig:285-298`.
+#[must_use]
+pub fn prefill_span_windows(
+    from: usize,
+    to: usize,
+    prompt_len: usize,
+    rows: u32,
+) -> Vec<SpanWindow> {
+    let mut out = Vec::new();
+    let mut t = from;
+    while t < to {
+        let n = rows.min((to - t) as u32);
+        let last = t + n as usize == prompt_len;
+        let absorb = absorb_rows(n, last);
+        let mut chunks = Vec::new();
+        let mut j = 0u32;
+        while j < absorb {
+            let k = MAX_ROWS.min(absorb - j);
+            chunks.push((j, k));
+            j += MAX_ROWS;
+        }
+        out.push(SpanWindow {
+            at: t,
+            rows: n,
+            last,
+            head_rows: u32::from(last),
+            absorb,
+            chunks,
+            save_last_h: last,
+        });
+        t += n as usize;
+    }
+    out
+}
+
+/// The prompt-head window chunks of `prefillWindows` (xpu_engine.zig:490-497):
+/// `(at, rows, head_rows=0)` for chunks of `rows`.
+///
+/// Upstream: `xpu_engine.zig:492-496`.
+#[must_use]
+pub fn prefill_head_windows(len: usize, rows: u32) -> Vec<(usize, u32)> {
+    let mut out = Vec::new();
+    let mut t = 0usize;
+    while t < len {
+        let n = rows.min((len - t) as u32);
+        out.push((t, n));
+        t += n as usize;
+    }
+    out
+}
+
+/// Train-forward host arithmetic: the routed-expert gather path chosen when
+/// `n >= 16 && n / E >= 4` (train_forward.zig:188 `moe`).
+///
+/// Upstream: `train_forward.zig:188`.
+#[must_use]
+pub fn train_take_gather(n: usize, experts: usize) -> bool {
+    experts > 0 && n >= 16 && n / experts >= 4
+}
+
+/// Train-forward Mamba SSD step chunks of 256 rows over each span
+/// (train_forward.zig:73-76 `mamba`).
+///
+/// Upstream: `train_forward.zig:75-76`.
+#[must_use]
+pub fn train_ssd_steps(span_at: usize, span_rows: u32, ssd_step: u32) -> Vec<(usize, u32)> {
+    let mut out = Vec::new();
+    let mut at = span_at;
+    let end = span_at + span_rows as usize;
+    while at < end {
+        let r = ssd_step.min((end - at) as u32);
+        out.push((at, r));
+        at += r as usize;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,5 +869,126 @@ mod tests {
         assert_eq!([0, 1, 0, 0], SEQ_WIN_DEFAULT);
         let st = MtpStats::default();
         assert_eq!(0, st.windows + st.plain + st.steps);
+    }
+
+    /// Port-added: the remaining xpu_model/xpu_win/xpu_engine host formulas,
+    /// cited at each helper.
+    #[test]
+    fn port_added_remaining_xpu_model_win_engine_formulas() {
+        let c = crate::xpu_config::parse(
+            br#"{"hidden_size":2688,"vocab_size":131072,"num_hidden_layers":3,"layers_block_type":["mamba","moe","attention"],
+            "mamba_num_heads":64,"mamba_head_dim":64,"ssm_state_size":128,"n_groups":8,"conv_kernel":4,
+            "num_attention_heads":32,"num_key_value_heads":2,"head_dim":128,"n_routed_experts":128,
+            "num_experts_per_tok":6,"moe_intermediate_size":1,"moe_shared_expert_intermediate_size":1,
+            "routed_scaling_factor":1,"norm_eps":1e-5,"layer_norm_epsilon":1e-5,"eos_token_id":[]}"#,
+        )
+        .unwrap();
+        assert!(dec_shape(&c));
+        let mut bad = c.clone();
+        bad.head_dim = 64;
+        assert!(!dec_shape(&bad));
+        assert_eq!(Ok(64), admit_capacity(0));
+        assert_eq!(Ok(64), admit_capacity(32_768));
+        assert_eq!(Ok(65), admit_capacity(32_769));
+        assert_eq!(Err(CapacityError::ContextTooLarge), admit_capacity(MAX_CTX + 1));
+        assert!(embedding_shapes_ok(
+            131072 * (2688 / 8) * 4,
+            131072 * (2688 / 64) * 2,
+            131072 * (2688 / 64) * 2,
+            131072,
+            2688
+        ));
+        assert!(!embedding_shapes_ok(1, 2, 2, 131072, 2688));
+        let (conv, ssm) = mamba_state_bytes(&c);
+        assert_eq!(3 * c.conv_dim() as usize * 2, conv);
+        assert_eq!(64 * 64 * 128 * 4, ssm);
+        assert_eq!(10 * 2 * 128 * 2, kv_cache_bytes(&c, 10));
+        assert_eq!(10 * 2 * 128 * 2, kv_snapshot_bytes(&c, 10));
+        let sb = mamba_scratch_bytes(&c, 16);
+        assert_eq!(16 * c.proj_dim() as usize * 2, sb.proj);
+        assert_eq!(16 * c.conv_dim() as usize * 2, sb.xc);
+        assert_eq!(conv, sb.cstate);
+        assert_eq!(ssm, sb.sstate);
+        assert_eq!(LayerCounts { mamba: 1, attention: 1 }, layer_counts(&c));
+        // trace: 1.0 (0x3f80) and 2.0 (0x4000) are finite; 0x7f81 is nonfinite
+        let x = [0x3f80u16, 0x7f81, 0x4000];
+        let d = [0x3f80u16, 0x3f80, 0x4000];
+        let st = trace_stats(&x, &d);
+        assert_eq!(1, st.bad);
+        assert_eq!(2.0, st.xmax);
+        assert_eq!(2.0, st.dmax);
+        assert!((st.rms - ((1.0f64 + 4.0) / 2688.0).sqrt()).abs() < 1e-15);
+        let rec = WinRecord { rows: 5, inplace: false, pos0: 12, head_rows: 1 };
+        assert_eq!([5, 0, 12, 1], encode_win_record(rec));
+        assert_eq!(rec, decode_win_record(encode_win_record(rec)));
+        assert_eq!(SEQ_WIN_DEFAULT, encode_win_record(WinRecord { rows: 0, inplace: true, pos0: 0, head_rows: 0 }));
+        assert_eq!(
+            Ok(CommitPlan { action: CommitAction::Noop, advance: 0 }),
+            plan_commit(false, 4, 0)
+        );
+        assert_eq!(
+            Ok(CommitPlan { action: CommitAction::Swap, advance: 4 }),
+            plan_commit(false, 4, 4)
+        );
+        assert_eq!(
+            Ok(CommitPlan { action: CommitAction::Replay(2), advance: 2 }),
+            plan_commit(false, 4, 2)
+        );
+        assert_eq!(Err(WindowError::Invalid), plan_commit(true, 4, 2));
+        assert_eq!(Err(WindowError::Invalid), plan_commit(false, 4, 5));
+        assert_eq!(5 * 2688 * 2, norm_rows_offset(5, 2688));
+        assert_eq!([2, 3], pdense_groups(17, 17));
+        assert_eq!([1, 1], pdense_groups(16, 8));
+    }
+
+    /// Port-added: xpu_mtp/xpu_engine prefill, acceptance and span helpers.
+    #[test]
+    fn port_added_mtp_prefill_and_span_planning() {
+        let ws = mtp_prefill_windows(37, 3);
+        assert_eq!(3, ws.len());
+        assert_eq!(
+            PrefillWindow { at: 0, rows: 16, last: false, head_rows: 0, drafts_first: false },
+            ws[0]
+        );
+        assert_eq!(
+            PrefillWindow { at: 32, rows: 5, last: true, head_rows: 1, drafts_first: true },
+            ws[2]
+        );
+        assert!(!mtp_prefill_windows(37, 0)[2].drafts_first);
+        let prompt = [10u32, 11, 12, 13];
+        assert_eq!(vec![11, 12, 13], mtp_prefill_stage(&prompt, 0, 3, 99));
+        assert_eq!(vec![13, 99], mtp_prefill_stage(&prompt, 2, 2, 99));
+        assert_eq!(1, mtp_prefill_chain(4));
+        assert_eq!(0, mtp_prefill_chain(0));
+        assert_eq!(15, initial_drafts(20));
+        assert_eq!(2, initial_drafts(2));
+        let win = [5u32, 6, 7, 8, 9];
+        assert_eq!(3, accepted_prefix(&win, &[6, 7, 8, 1], 4));
+        assert_eq!(0, accepted_prefix(&win, &[9, 7], 2));
+        assert_eq!(2, accepted_prefix(&win, &[6, 7], 2));
+        assert!(round_wants_more(0, 2, 4));
+        assert!(!round_wants_more(0, 3, 4));
+        assert_eq!(3, drafts_after_first(4));
+        assert_eq!(14, drafts_after_first(20));
+        assert_eq!(0, drafts_after_first(1));
+        let sw = prefill_span_windows(0, 37, 37, 16);
+        assert_eq!(3, sw.len());
+        assert_eq!(16, sw[0].absorb);
+        assert_eq!(vec![(0, 16)], sw[0].chunks);
+        assert!(!sw[0].last);
+        assert_eq!(4, sw[2].absorb);
+        assert_eq!(1, sw[2].head_rows);
+        assert!(sw[2].save_last_h);
+        let big = prefill_span_windows(0, 40, 40, 64);
+        assert_eq!(1, big.len());
+        assert_eq!(39, big[0].absorb);
+        assert_eq!(vec![(0, 16), (16, 16), (32, 7)], big[0].chunks);
+        assert_eq!(vec![(0, 16), (16, 16), (32, 5)], prefill_head_windows(37, 16));
+        assert!(train_take_gather(512, 128));
+        assert!(!train_take_gather(256, 128));
+        assert!(!train_take_gather(16, 128));
+        assert!(!train_take_gather(100, 0));
+        assert_eq!(vec![(0, 256), (256, 256), (512, 44)], train_ssd_steps(0, 556, 256));
+        assert_eq!(vec![(100, 10)], train_ssd_steps(100, 10, 256));
     }
 }

@@ -42,6 +42,18 @@ pub struct ExpertsWidth {
     pub group: u16,
 }
 
+/// `flashnext_qmmw`'s body (upstream `sources.flashnext_qmmw`).
+pub const QMMW_NAX: &str = include_str!("../../../kernels/metal/prefill/qmmw_nax.metal");
+
+/// The host half of `compile` (prefill_w.zig:12): the width-general prompt
+/// source with `WB`/`WG` defined first by `core.qmmw_source`.
+///
+/// Upstream: `prefill_w.zig:12  pub fn compile` (source half).
+#[must_use]
+pub fn prepared_body(bits: u8, group: u16) -> Vec<u8> {
+    tensorfold_core::qmmw_source::source(QMMW_NAX.as_bytes(), bits, group)
+}
+
 /// Every width the routed experts take but 4/64, each compiled once (`have`
 /// lists those already built).
 ///
@@ -87,5 +99,20 @@ mod tests {
         assert_eq!(None, of(&have, ExpertsWidth { bits: 8, group: 32 }));
         assert!(missing(&have, ExpertsWidth { bits: 8, group: 32 }));
         assert!(missing(&have, ExpertsWidth { bits: 6, group: 32 }));
+    }
+
+    /// Adapted from prefill_w.zig:48: the upstream test compiles the source on
+    /// a Metal device; the host half pins the prepared source at the oQ
+    /// width (defines first, three gather entry points present).
+    #[test]
+    fn adapted_qmmw_nax_source_is_prepared_at_a_routed_width() {
+        let body = prepared_body(6, 64);
+        assert!(body.starts_with(b"#define WB 6\n#define WG 64\n"));
+        let text = std::str::from_utf8(&body).unwrap();
+        assert!(text.contains("tf_gather_qmmw_nax_##BM"));
+        for tile in TILE_ROWS {
+            assert!(text.contains(&format!("TF_GATHERW({tile})")));
+        }
+        assert!(TILE_NAMES.iter().all(|n| n.starts_with("tf_gather_qmmw_nax_")));
     }
 }

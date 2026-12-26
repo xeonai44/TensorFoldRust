@@ -28,6 +28,15 @@ pub mod landing;
 pub mod affine;
 pub mod widths;
 pub mod gguf_names;
+pub mod gguf_config;
+pub mod gguf;
+#[cfg(test)]
+pub mod gguf_fixture;
+pub mod image_rows;
+pub mod kv_slots;
+pub mod partial_tap;
+pub mod loop_host;
+pub mod sn_mtp;
 pub mod attention;
 #[cfg(target_os = "macos")]
 pub mod attention_plan;

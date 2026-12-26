@@ -51,7 +51,7 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// The text config (upstream config.zig:9  Config).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub hidden: usize,
     pub intermediate: usize,
