@@ -6,6 +6,7 @@
 //! Port of `kernels/metal/flashnext/sources_gen.zig` — the 49 texts are
 //! the same files, byte-for-byte, embedded from `kernels/metal/flashnext/`.
 
+#[derive(Clone, Copy)]
 pub struct Source {
     pub name: &'static str,
     pub text: &'static str,

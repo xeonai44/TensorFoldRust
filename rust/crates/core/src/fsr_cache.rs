@@ -361,7 +361,9 @@ impl<'m> Cache<'m> {
     pub fn abort(&mut self, t: Ticket) -> Result<(), CacheError> {
         let at = self.ticket(t)?;
         self.inflight[t.key] = ABSENT;
-        self.slots[at] = Slot::default();
+        // preserve the slot's generation so a stale ticket never aliases a reused slot
+        let generation = self.slots[at].generation;
+        self.slots[at] = Slot { generation, ..Slot::default() };
         self.map.as_slice_mut()[t.key] = ABSENT;
         Ok(())
     }
@@ -422,4 +424,218 @@ mod tests {
         assert_eq!(c.pending(1), None);
         c.deinit();
     }
+    fn fill(c: &mut Cache<'_>, keys: &[usize]) -> Result<(), CacheError> {
+        c.protect(keys)?;
+        for &k in keys {
+            if let Some(t) = c.reserve(k, false)? {
+                if let Err(e) = c.publish(t) {
+                    c.release();
+                    return Err(e);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Mirrors cache_test.zig:12 "FSR CLOCK protects the whole incoming union before evicting early misses".
+    #[test]
+    fn fsr_clock_protects_the_whole_incoming_union_before_evicting_early_misses() {
+        let mut c = Cache::new(8, 3).unwrap();
+        fill(&mut c, &[0, 1, 2]).unwrap();
+        c.release();
+        let stable = c.resident(2).unwrap().unwrap();
+        fill(&mut c, &[3, 2, 3]).unwrap();
+        assert_eq!(stable, c.resident(2).unwrap().unwrap());
+        assert!(c.resident(3).unwrap().is_some());
+        assert_eq!(3, c.slots.len());
+        c.release();
+        assert_eq!(c.protect(&[0, 1, 2, 3]), Err(CacheError::ActiveUnionExceedsPool));
+        assert_eq!(c.protect(&[0, 8]), Err(CacheError::InvalidExpert));
+        for x in &c.demand {
+            assert!(!x);
+        }
+        c.deinit();
+    }
+
+    /// Mirrors cache_test.zig:28 "FSR an expert used once leaves before one used again, and counts wear off".
+    #[test]
+    fn fsr_an_expert_used_once_leaves_before_one_used_again_and_counts_wear_off() {
+        let mut c = Cache::new(8, 2).unwrap();
+        fill(&mut c, &[0]).unwrap(); // read, used once
+        c.release();
+        fill(&mut c, &[1]).unwrap();
+        c.release();
+        fill(&mut c, &[1]).unwrap(); // used again
+        c.release();
+        fill(&mut c, &[2]).unwrap(); // needs a slot: 0 leaves, 1 stays
+        c.release();
+        assert_eq!(c.peek(0).unwrap(), None);
+        assert!(c.peek(1).unwrap().is_some());
+        for _ in 0..4 {
+            // every miss wears 1 down: a burst of new experts displaces it however often it was used before
+            fill(&mut c, &[2]).unwrap();
+            c.release();
+        }
+        for k in [3usize, 4, 5] {
+            fill(&mut c, &[k]).unwrap();
+            c.release();
+        }
+        assert_eq!(c.peek(1).unwrap(), None);
+        c.deinit();
+    }
+
+    /// Mirrors cache_test.zig:55 "FSR reads publish all components atomically and cannot replace leased consumers".
+    #[test]
+    fn fsr_reads_publish_all_components_atomically_and_cannot_replace_leased_consumers() {
+        let mut c = Cache::new(4, 1).unwrap();
+        c.protect(&[0]).unwrap();
+        let t = c.reserve(0, false).unwrap().unwrap();
+        assert_eq!(ABSENT, c.map.as_slice()[0]);
+        assert_eq!(c.reserve(1, true), Err(CacheError::NoEvictableSlot));
+        c.abort(t).unwrap();
+        assert_eq!(ABSENT, c.map.as_slice()[0]);
+        let retry = c.reserve(0, false).unwrap().unwrap();
+        assert_eq!(c.publish(t), Err(CacheError::StaleRead));
+        c.publish(retry).unwrap();
+        assert_eq!(c.reserve(1, true), Err(CacheError::NoEvictableSlot));
+        assert_eq!(c.protect(&[1]), Err(CacheError::DemandStillLeased));
+        c.release();
+        c.protect(&[1]).unwrap();
+        let next = c.reserve(1, false).unwrap().unwrap();
+        assert_eq!(ABSENT, c.map.as_slice()[0]);
+        c.abort(next).unwrap();
+        c.release();
+        c.deinit();
+    }
+
+    /// Mirrors cache_test.zig:77 "FSR correct and wrong forecasts use safe capacity and demand joins its own read".
+    #[test]
+    fn fsr_correct_and_wrong_forecasts_use_safe_capacity_and_demand_joins_its_own_read() {
+        let mut c = Cache::new(6, 3).unwrap();
+        fill(&mut c, &[0]).unwrap();
+        let hit = c.reserve(1, true).unwrap().unwrap();
+        let wrong = c.reserve(2, true).unwrap().unwrap();
+        assert_eq!(c.reserve(1, true).unwrap(), None);
+        c.publish(wrong).unwrap();
+        c.release();
+        c.protect(&[1]).unwrap();
+        assert_eq!(c.reserve(1, false).unwrap(), None);
+        assert_eq!(hit.generation, c.pending(1).unwrap().generation);
+        c.publish(hit).unwrap();
+        assert!(c.resident(1).unwrap().is_some());
+        c.release();
+        fill(&mut c, &[3, 4, 5]).unwrap();
+        for key in [3usize, 4, 5] {
+            assert!(c.map.as_slice()[key] >= 0);
+        }
+        c.release();
+        c.deinit();
+    }
+
+    /// Mirrors cache_test.zig:97 "FSR publishes into the borrowed GPU map and never frees its owner".
+    #[test]
+    fn fsr_publishes_into_the_borrowed_gpu_map_and_never_frees_its_owner() {
+        let mut map = [0i32; 8];
+        let mut c = Cache::init_map(Map::Borrowed(&mut map), 2).unwrap();
+        c.protect(&[5]).unwrap();
+        let ticket = c.reserve(5, false).unwrap().unwrap();
+        assert_eq!(ABSENT, c.map.as_slice()[5]);
+        c.publish(ticket).unwrap();
+        assert_eq!(ticket.slot as i32, c.map.as_slice()[5]);
+        c.release();
+        c.deinit();
+        map[0] = 17;
+        assert_eq!(17, map[0]);
+    }
+
+    /// Mirrors cache_test.zig:111 "FSR forecast cannot spend demand's counts or promote unused predictions".
+    #[test]
+    fn fsr_forecast_cannot_spend_demands_counts_or_promote_unused_predictions() {
+        let mut c = Cache::new(8, 3).unwrap();
+        fill(&mut c, &[0, 1, 2]).unwrap();
+        c.release();
+        fill(&mut c, &[0, 1, 2]).unwrap(); // used again: each holds a count
+        c.release();
+        match c.reserve(3, true) {
+            Ok(Some(t)) => {
+                c.abort(t).unwrap();
+                panic!("ForecastEvictedRecentDemand");
+            }
+            Ok(None) => {}
+            Err(e) => assert_eq!(CacheError::NoEvictableSlot, e),
+        }
+        for s in &c.slots {
+            assert_eq!(1, s.uses);
+        }
+        fill(&mut c, &[3]).unwrap(); // demand's hand takes them off
+        c.release();
+        let predicted = c.reserve(4, true).unwrap().unwrap();
+        c.publish(predicted).unwrap();
+        assert_eq!(0, c.slots[predicted.slot].uses);
+        assert!(c.peek(4).unwrap().is_some());
+        assert_eq!(0, c.slots[predicted.slot].uses);
+        let _ = c.resident(4).unwrap();
+        assert_eq!(1, c.slots[predicted.slot].uses);
+        c.deinit();
+    }
+
+    /// Mirrors cache_test.zig:135 "FSR a forecast gives back the expert it displaced, unless that expert moved".
+    #[test]
+    fn fsr_a_forecast_gives_back_the_expert_it_displaced_unless_that_expert_moved() {
+        let mut c = Cache::new(8, 2).unwrap();
+        c.protect(&[0, 1]).unwrap();
+        for k in [0usize, 1] {
+            let t = c.reserve(k, false).unwrap().unwrap();
+            c.publish(t).unwrap();
+        }
+        c.release();
+        for s in &mut c.slots {
+            s.uses = 0;
+        }
+        let slot = c.map.as_slice()[0];
+        let unread = c.reserve(2, true).unwrap().unwrap();
+        assert_eq!(ABSENT, c.map.as_slice()[0]);
+        c.give_back(unread).unwrap();
+        assert_eq!(slot, c.map.as_slice()[0]);
+        assert_eq!(ABSENT, c.map.as_slice()[2]);
+        assert!(c.pending(2).is_none() && c.peek(0).unwrap().is_some());
+        c.hand = 0;
+        let first = c.reserve(2, true).unwrap().unwrap(); // displaces 0
+        let moved = c.reserve(0, true).unwrap().unwrap(); // 0 is being read into the other slot
+        c.give_back(first).unwrap();
+        assert_eq!(ABSENT, c.map.as_slice()[0]);
+        assert_eq!(ABSENT, c.map.as_slice()[2]);
+        c.publish(moved).unwrap();
+        assert!(c.map.as_slice()[0] >= 0);
+        let empty = c.reserve(3, true).unwrap().unwrap(); // the empty slot: nothing to give back
+        c.give_back(empty).unwrap();
+        assert_eq!(ABSENT, c.map.as_slice()[3]);
+        c.deinit();
+    }
+
+    /// Mirrors cache_test.zig:162 "FSR occupancy, hits and evictions at a glance".
+    #[test]
+    fn fsr_occupancy_hits_and_evictions_at_a_glance() {
+        let mut c = Cache::new(8, 2).unwrap();
+        fill(&mut c, &[0]).unwrap();
+        c.release();
+        fill(&mut c, &[1]).unwrap();
+        c.release();
+        let mut o = c.occupancy();
+        assert_eq!(2, o.0);
+        assert_eq!(2, o.1);
+        assert_eq!(0, o.2);
+        assert_eq!(0, o.3);
+        // a resident hit, and one eviction when the third expert takes the last used-once slot
+        let _ = c.resident(0).unwrap();
+        fill(&mut c, &[2]).unwrap();
+        c.release();
+        o = c.occupancy();
+        assert_eq!(2, o.0);
+        assert_eq!(1, o.3);
+        assert_eq!(1, o.2);
+        assert!(c.peek(2).unwrap().is_some());
+        c.deinit();
+    }
+
 }

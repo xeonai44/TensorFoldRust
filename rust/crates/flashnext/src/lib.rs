@@ -106,6 +106,8 @@ pub mod scale_index;
 pub mod scale_pairs;
 pub mod shape;
 pub mod shape_edit;
+pub mod shape_sources;
+pub mod shape_roles;
 #[cfg(target_os = "macos")]
 pub mod snapshot;
 pub mod sources;

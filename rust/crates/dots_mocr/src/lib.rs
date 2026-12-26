@@ -8,6 +8,7 @@
 //! checkpoint directory walks are not part of this slice.
 
 pub mod config;
+pub mod cuda_tower;
 pub mod error;
 pub mod hip_plan;
 pub mod image;
