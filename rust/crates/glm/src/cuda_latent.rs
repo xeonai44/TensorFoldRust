@@ -3,10 +3,14 @@
 //!
 //! Port of the host planning/tiling half of
 //! `zig/src/families/glm/cuda_latent.zig` (179 lines): tiling rules, roped-row
-//! validation, latent cache bytes, the attention launch plan and the pure
-//! launch specifications (kernel class, grid, block, shared bytes and argument
-//! words) the upstream mock-driver tests assert. Device launches remain CUDA
-//! gaps (ADR-239).
+//! validation, latent cache bytes and the attention launch plan. Device
+//! launches remain CUDA gaps (ADR-239).
+
+use crate::cuda_capture::{Args, Function, Seen};
+use crate::cuda_glue::{self, Set};
+
+pub use crate::cuda_mla::RopeRows;
+pub use crate::cuda_mla::Partials;
 
 /// `latent.CHUNK`, `KT`, `HB`, `HB_WIDE`, `PROMPT_ROWS`, `PROMPT_RB`.
 pub const CHUNK: usize = 512;
@@ -110,14 +114,6 @@ pub fn chunks_smem(hb: u32) -> u32 {
     (hb * 512 + 2 * 32 * 512 + hb * 32) * 2 + (hb * 4 + 2 * hb) * 4
 }
 
-/// `cuda.mla.chunksSmem`: the roped chunk tile's shared bytes.
-///
-/// Upstream: `cuda/mla.zig:45  pub fn chunksSmem`.
-#[must_use]
-pub fn chunks_smem_roped(hb: u32) -> u32 {
-    (hb * 576 + 2 * 32 * 576 + hb * 32) * 2 + (hb * 4 + 2 * hb) * 4
-}
-
 /// Which absorb path a call takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AbsorbPath {
@@ -151,8 +147,7 @@ pub fn absorb_shape(d: usize, rd: usize, lw: usize) -> Result<AbsorbPath, Latent
 /// Upstream: `cuda_latent.zig:113  pub fn cacheBytes`.
 ///
 /// # Errors
-/// [`LatentError::LatentShape`] for an E4M3 cache wider than 512 or a size
-/// overflow.
+/// [`LatentError::LatentShape`] for an E4M3 cache wider than 512.
 pub fn cache_bytes(capacity: usize, lw: usize, kv8: bool) -> Result<usize, LatentError> {
     if kv8 && lw != LATENT_WIDTH {
         return Err(LatentError::LatentShape);
@@ -216,7 +211,7 @@ pub fn attention_plan(
         if hb != HEADS_TILE {
             return Err(LatentError::HeadBlock);
         }
-        let shared = chunks_smem_roped(HEADS_TILE as u32);
+        let shared = chunks_smem(HEADS_TILE as u32);
         return Ok(AttentionPlan {
             grid: [rows as u32, cdiv(heads, hb), nch as u32],
             block: 256,
@@ -239,137 +234,55 @@ pub fn attention_plan(
     })
 }
 
-/// The host kernel classes the latent and DSA launch planners name.
+fn cdiv_usize(a: usize, b: usize) -> u32 {
+    a.div_ceil(b) as u32
+}
+
+/// The absorb and expand launches: rows in one block in decode windows,
+/// `PROMPT_RB` a block in prompt chunks.
 ///
-/// Upstream: `cuda_glue.Kernels`, `cuda.mla.Mla` and `glm_ops`'s functions;
-/// the port names each by its role instead of a device handle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kernel {
-    AbsorbQ,
-    ExpandV,
-    LatWrite,
-    LatWriteFp8,
-    Chunks16,
-    Chunks32,
-    Chunks16Fp8,
-    Chunks32Fp8,
-    Merge,
-    MlaChunks,
-    MlaAbsorbQ128,
-    MlaAbsorbQ192,
-    MlaRope,
-    RmsNorm512,
-    RmsNorm1536,
-    RmsNorm4096,
-    BmmTile,
-    BmmTile1,
-    BmmRows,
-    BmmDecode,
-    MmPrompt,
-    MmRows,
-    MmReduce,
-    IndexWrite,
-    PoolKeys,
-    OpsDsaTokens,
-    OpsAddI32,
-}
-
-/// One planned launch as the upstream mock driver records it: kernel class,
-/// grid, block, dynamic shared bytes and argument words. Pointer and 64-bit
-/// arguments are zero-extended u64; 32-bit arguments (f32 bit patterns and
-/// c_int values) occupy the low 32 bits.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Launch {
-    pub kernel: Kernel,
-    pub grid: [u32; 3],
-    pub block: u32,
-    pub shared: u32,
-    pub args: Vec<u64>,
-}
-
-impl Launch {
-    fn new(kernel: Kernel, grid: [u32; 3], block: u32, shared: u32, args: Vec<u64>) -> Launch {
-        Launch {
-            kernel,
-            grid,
-            block,
-            shared,
-            args,
-        }
-    }
-}
-
-/// `f32` as its argument word (bit pattern in a 32-bit slot).
-#[must_use]
-pub fn f32_arg(v: f32) -> u64 {
-    u64::from(v.to_bits())
-}
-
-/// Where rope turns a row's 64 columns: from `x + r x_row + h x_head` into
-/// `out + r o_row + h o_head` (bf16 elements).
-///
-/// Upstream: `cuda/mla.zig:33  pub const RopeRows`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RopeRows {
-    pub x: u64,
-    pub x_row: usize,
-    pub x_head: usize,
-    pub out: u64,
-    pub o_row: usize,
-    pub o_head: usize,
-}
-
-/// The chunk partials of one attention call: po fp32 [nch][rows][heads][512],
-/// pm and pl fp32 [nch][rows][heads].
-///
-/// Upstream: `cuda_latent.zig:115  pub const Partials`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Partials {
-    pub po: u64,
-    pub pm: u64,
-    pub pl: u64,
-}
-
+/// Upstream: `cuda_latent.zig:70  fn rowBlocks`.
+#[allow(clippy::too_many_arguments)]
 fn row_blocks(
-    kernel: Kernel,
-    q: u64,
-    wk: u64,
+    set: &Set<'_>,
+    f: Function,
+    input: u64,
+    w: u64,
     out: u64,
     rows: usize,
     heads: usize,
     cols: usize,
-) -> Vec<Launch> {
-    if rows == 0 {
-        return Vec::new();
-    }
+    extra: &[u64],
+) {
     let rb = if rows >= PROMPT_ROWS { PROMPT_RB } else { rows };
-    vec![Launch::new(
-        kernel,
-        [heads as u32, cols as u32, cdiv(rows, rb)],
+    let mut a = Args::new();
+    a.add64(input)
+        .add64(w)
+        .add64(out)
+        .add_i64(rows as i64)
+        .add_i64(heads as i64)
+        .add_i64(rb as i64);
+    for v in extra {
+        a.add64(*v);
+    }
+    set.launch(
+        f,
+        [heads as u32, cols as u32, cdiv_usize(rows, rb)],
         128,
         0,
-        vec![
-            q,
-            wk,
-            out,
-            rows as u64,
-            heads as u64,
-            rb as u64,
-        ],
-    )]
+        &a,
+    );
 }
 
-/// The absorb launch: plain 256-wide q (glue's `absorb_q`), or the roped
-/// 192-wide q (cuda.mla's `absorb_q_192`).
+/// `latent.absorb_q` (BF16 kv_b): out [rows][heads][lw + rd] = q [rows][heads][d + rd] . wk, fp32; rd roped columns.
 ///
-/// Upstream: `cuda_latent.zig:55  pub fn absorbQ` and `cuda/mla.zig:83  absorbQ`.
+/// Upstream: `cuda_latent.zig:55  pub fn absorbQ`.
 ///
 /// # Errors
-/// [`LatentError::LatentShape`], or [`LatentError::NoRopedKernels`] for a
-/// roped call without the mla kernels.
+/// [`LatentError::LatentShape`] / [`LatentError::NoRopedKernels`].
 #[allow(clippy::too_many_arguments)]
-pub fn absorb_q_launches(
-    mla: bool,
+pub fn absorb_q(
+    set: &Set<'_>,
     q: u64,
     wk: u64,
     out: u64,
@@ -378,54 +291,74 @@ pub fn absorb_q_launches(
     d: usize,
     rd: usize,
     lw: usize,
-) -> Result<Vec<Launch>, LatentError> {
+) -> Result<(), LatentError> {
     if rd != 0 {
         if rd != ROPE_WIDTH || d != GLM_NOPE {
             return Err(LatentError::LatentShape);
         }
-        if !mla {
-            return Err(LatentError::NoRopedKernels);
-        }
-        let q_stride = d + rd;
-        let out_stride = lw + rd;
-        if lw != LATENT_WIDTH || q_stride < d || out_stride < lw {
-            return Err(LatentError::LatentShape);
-        }
-        if rows == 0 {
-            return Ok(Vec::new());
-        }
-        let rb = if rows >= PROMPT_ROWS { PROMPT_RB } else { rows };
-        return Ok(vec![Launch::new(
-            Kernel::MlaAbsorbQ192,
-            [heads as u32, (lw / 32) as u32, cdiv(rows, rb)],
-            128,
-            0,
-            vec![
-                q,
-                wk,
-                out,
-                rows as u64,
-                heads as u64,
-                rb as u64,
-                q_stride as u64,
-                out_stride as u64,
-            ],
-        )]);
+        let mla = set.mla.ok_or(LatentError::NoRopedKernels)?;
+        return mla.absorb_q(
+            &set.rec,
+            q,
+            d + rd,
+            wk,
+            out,
+            lw + rd,
+            rows,
+            heads,
+            d,
+            lw,
+        );
     }
-    if d != 256 || lw != LATENT_WIDTH {
+    if d != 256 || lw != 512 {
         return Err(LatentError::LatentShape);
     }
-    Ok(row_blocks(Kernel::AbsorbQ, q, wk, out, rows, heads, lw / 32))
+    row_blocks(
+        set,
+        set.glue.absorb_q,
+        q,
+        wk,
+        out,
+        rows,
+        heads,
+        lw / 32,
+        &[],
+    );
+    Ok(())
 }
 
-/// `latent.expand_v`: out [rows][heads][dv] bf16 = o_lat [rows][heads][lw] .
-/// wv [heads][dv][lw].
+/// The GPT-J pairs of `heads` heads a row at device i32 pos + r, fp32
+/// frequencies `inv` [32] (no YaRN factor).
 ///
-/// Upstream: `cuda_latent.zig:82  pub fn expandV` and `cuda/mla.zig:98  expandV`.
+/// Upstream: `cuda_latent.zig:68  pub fn rope`.
 ///
 /// # Errors
-/// [`LatentError::LatentShape`] for a width other than 256/512.
-pub fn expand_v_launches(
+/// [`LatentError::NoRopeFreqs`] / [`LatentError::NoRopedKernels`].
+#[allow(clippy::too_many_arguments)]
+pub fn rope(
+    set: &Set<'_>,
+    v: RopeRows,
+    rows: usize,
+    heads: usize,
+    pos: u64,
+    inv: u64,
+) -> Result<(), LatentError> {
+    if inv == 0 {
+        return Err(LatentError::NoRopeFreqs);
+    }
+    let mla = set.mla.ok_or(LatentError::NoRopedKernels)?;
+    mla.rope(&set.rec, v, rows, heads, pos, inv, 1.0)
+}
+
+/// `latent.expand_v` (BF16 kv_b): out [rows][heads][dv] bf16 = o_lat [rows][heads][lw] . wv.
+///
+/// Upstream: `cuda_latent.zig:89  pub fn expandV`.
+///
+/// # Errors
+/// [`LatentError::LatentShape`] for another width.
+#[allow(clippy::too_many_arguments)]
+pub fn expand_v(
+    set: &Set<'_>,
     ol: u64,
     wv: u64,
     out: u64,
@@ -433,61 +366,34 @@ pub fn expand_v_launches(
     heads: usize,
     dv: usize,
     lw: usize,
-) -> Result<Vec<Launch>, LatentError> {
-    if dv != 256 || lw != LATENT_WIDTH {
+) -> Result<(), LatentError> {
+    if dv != 256 || lw != 512 {
         return Err(LatentError::LatentShape);
     }
-    Ok(row_blocks(
-        Kernel::ExpandV,
+    row_blocks(
+        set,
+        set.glue.expand_v,
         ol,
         wv,
         out,
         rows,
         heads,
         dv / 16,
-    ))
-}
-
-/// `latent.latent_write` launch.
-///
-/// Upstream: `cuda_latent.zig:108  pub fn latentWrite`.
-#[must_use]
-pub fn latent_write_launches(
-    lat: u64,
-    lat_stride: usize,
-    cache: u64,
-    t: Table,
-    pos: u64,
-    rows: usize,
-    lw: usize,
-) -> Vec<Launch> {
-    vec![Launch::new(
-        Kernel::LatWrite,
-        [rows as u32, 1, 1],
-        128,
-        0,
-        vec![
-            lat,
-            lat_stride as u64,
-            cache,
-            pos,
-            lw as u64,
-            t.pt,
-            t.ps,
-        ],
-    )]
+        &[],
+    );
+    Ok(())
 }
 
 /// BF16 rows through `t`, or E4M3 rows and their scales (scales nonzero),
 /// which take no pages.
 ///
-/// Upstream: `cuda_latent.zig:98  pub fn latentWriteFormat`.
+/// Upstream: `cuda_latent.zig:124  pub fn latentWriteFormat`.
 ///
 /// # Errors
-/// [`LatentError::LatentShape`] for an E4M3 cache not 512 wide;
-/// [`LatentError::Fp8OnPages`] for an E4M3 cache on pages.
+/// [`LatentError::LatentShape`] / [`LatentError::Fp8OnPages`].
 #[allow(clippy::too_many_arguments)]
-pub fn latent_write_format_launches(
+pub fn latent_write_format(
+    set: &Set<'_>,
     lat: u64,
     lat_stride: usize,
     cache: u64,
@@ -496,80 +402,135 @@ pub fn latent_write_format_launches(
     pos: u64,
     rows: usize,
     lw: usize,
-) -> Result<Vec<Launch>, LatentError> {
+) -> Result<(), LatentError> {
     if scales == 0 {
-        return Ok(latent_write_launches(
-            lat, lat_stride, cache, t, pos, rows, lw,
-        ));
+        return latent_write(set, lat, lat_stride, cache, t, pos, rows, lw);
     }
-    if lw != LATENT_WIDTH {
+    if lw != 512 {
         return Err(LatentError::LatentShape);
     }
     if t.pt != 0 {
         return Err(LatentError::Fp8OnPages);
     }
-    Ok(vec![Launch::new(
-        Kernel::LatWriteFp8,
+    let mut a = Args::new();
+    a.add64(lat)
+        .add_i64(lat_stride as i64)
+        .add64(cache)
+        .add64(scales)
+        .add64(pos);
+    set.launch(
+        set.glue.lat_write_fp8,
         [rows as u32, 1, 1],
         512,
         0,
-        vec![
-            lat,
-            lat_stride as u64,
-            cache,
-            scales,
-            pos,
-        ],
-    )])
+        &a,
+    );
+    Ok(())
 }
 
-/// The rope launch of `heads` heads at device i32 pos + r with fp32
-/// frequencies `inv` (no YaRN factor: scale 1).
+/// `latent.latent_write`: rows of `lat` (stride `lat_stride`) into slots
+/// pos .. pos + rows - 1 (pos an i32 on device).
 ///
-/// Upstream: `cuda_latent.zig:68  pub fn rope` and `cuda/mla.zig:112  rope`.
+/// Upstream: `cuda_latent.zig:134  pub fn latentWrite`.
 ///
 /// # Errors
-/// [`LatentError::NoRopeFreqs`] when `inv` is zero, and
-/// [`LatentError::NoRopedKernels`] without the mla kernels.
-pub fn rope_launches(
-    mla: bool,
-    v: RopeRows,
-    rows: usize,
-    heads: usize,
+/// None for the host slice.
+#[allow(clippy::too_many_arguments)]
+pub fn latent_write(
+    set: &Set<'_>,
+    lat: u64,
+    lat_stride: usize,
+    cache: u64,
+    t: Table,
     pos: u64,
-    inv: u64,
-) -> Result<Vec<Launch>, LatentError> {
-    if inv == 0 {
-        return Err(LatentError::NoRopeFreqs);
-    }
-    if !mla {
-        return Err(LatentError::NoRopedKernels);
-    }
-    if rows == 0 || heads == 0 {
-        return Ok(Vec::new());
-    }
-    Ok(vec![Launch::new(
-        Kernel::MlaRope,
-        [rows as u32, heads as u32, 1],
-        32,
+    rows: usize,
+    lw: usize,
+) -> Result<(), LatentError> {
+    let mut a = Args::new();
+    a.add64(lat)
+        .add_i64(lat_stride as i64)
+        .add64(cache)
+        .add64(pos)
+        .add_i64(lw as i64)
+        .add64(t.pt)
+        .add_i64(t.ps as i64);
+    set.launch(
+        set.glue.lat_write,
+        [rows as u32, 1, 1],
+        128,
         0,
-        vec![
-            v.x,
-            v.x_row as u64,
-            v.x_head as u64,
-            v.out,
-            v.o_row as u64,
-            v.o_head as u64,
-            pos,
-            inv,
-            f32_arg(1.0),
-        ],
-    )])
+        &a,
+    );
+    Ok(())
 }
 
+/// `latent.attention`: causal qa over the cache in `nch` 512-key chunks into
+/// out bf16; `dummy`: the merge's count i32.
+///
+/// Upstream: `cuda_latent.zig:154  pub fn attention`.
+///
+/// # Errors
+/// The chunks/merge shape refusals.
 #[allow(clippy::too_many_arguments)]
-fn chunks_launch(
-    mla: bool,
+pub fn attention(
+    set: &Set<'_>,
+    qa: u64,
+    cache: u64,
+    t: Table,
+    pos: u64,
+    p: Partials,
+    out: u64,
+    dummy: u64,
+    rows: usize,
+    heads: usize,
+    lw: usize,
+    nch: usize,
+    scale: f32,
+    hb: usize,
+) -> Result<(), LatentError> {
+    attention_format(
+        set, qa, cache, 0, t, pos, p, out, dummy, rows, heads, lw, nch, scale, hb,
+    )
+}
+
+/// Upstream: `cuda_latent.zig:158  pub fn attentionFormat`.
+///
+/// # Errors
+/// The chunks/merge shape refusals.
+#[allow(clippy::too_many_arguments)]
+pub fn attention_format(
+    set: &Set<'_>,
+    qa: u64,
+    cache: u64,
+    scales: u64,
+    t: Table,
+    pos: u64,
+    p: Partials,
+    out: u64,
+    dummy: u64,
+    rows: usize,
+    heads: usize,
+    lw: usize,
+    nch: usize,
+    scale: f32,
+    hb: usize,
+) -> Result<(), LatentError> {
+    chunks(
+        set, qa, cache, scales, t, pos, 0, 0, p, rows, heads, lw, nch, 0, scale, hb, false,
+    )?;
+    merge(set, p, out, dummy, rows, heads, lw, nch, false)
+}
+
+/// `latent._dense_chunks` (keys through pos + r) and `_sparse_chunks`
+/// (row r's `counts` of `tokens`); `lw` 512 or 576.
+///
+/// Upstream: `cuda_latent.zig:164  fn chunks`.
+///
+/// # Errors
+/// [`LatentError`]'s shape/roped refusals.
+#[allow(clippy::too_many_arguments)]
+fn chunks(
+    set: &Set<'_>,
     qa: u64,
     cache: u64,
     scales: u64,
@@ -586,7 +547,7 @@ fn chunks_launch(
     scale: f32,
     hb: usize,
     sparse: bool,
-) -> Result<Option<Launch>, LatentError> {
+) -> Result<(), LatentError> {
     let rope_cols = rope_of(lw)?;
     if scales != 0 && t.pt != 0 {
         return Err(LatentError::Fp8OnPages);
@@ -598,199 +559,114 @@ fn chunks_launch(
         if hb != HEADS_TILE {
             return Err(LatentError::HeadBlock);
         }
-        if !mla {
-            return Err(LatentError::NoRopedKernels);
-        }
-        if rows == 0 || nch == 0 {
-            return Ok(None);
-        }
-        return Ok(Some(Launch::new(
-            Kernel::MlaChunks,
-            [rows as u32, cdiv(heads, HEADS_TILE), nch as u32],
-            256,
-            chunks_smem_roped(HEADS_TILE as u32),
-            vec![
-                qa,
-                cache,
-                pos,
-                tokens,
-                counts,
-                p.po,
-                p.pm,
-                p.pl,
-                rows as u64,
-                heads as u64,
-                w as u64,
-                f32_arg(scale),
-                u64::from(sparse),
-                t.pt,
-                t.ps,
-            ],
-        )));
+        let mla = set.mla.ok_or(LatentError::NoRopedKernels)?;
+        let on = crate::cuda_mla::On {
+            pt: t.pt,
+            ps: t.ps as usize,
+            tokens,
+            counts,
+            w,
+            sparse,
+        };
+        return mla.chunks_on(
+            &set.rec,
+            qa,
+            cache,
+            pos,
+            on,
+            p,
+            rows,
+            heads,
+            nch,
+            scale,
+        );
     }
-    let kernel = match hb {
+    let f = match hb {
         HEADS_TILE => {
             if scales == 0 {
-                Kernel::Chunks16
+                set.glue.chunks_16
             } else {
-                Kernel::Chunks16Fp8
+                set.glue.chunks_16_fp8
             }
         }
         HEADS_TILE_WIDE => {
             if scales == 0 {
-                Kernel::Chunks32
+                set.glue.chunks_32
             } else {
-                Kernel::Chunks32Fp8
+                set.glue.chunks_32_fp8
             }
         }
         _ => return Err(LatentError::HeadBlock),
     };
-    let mut args = vec![qa, cache];
+    let mut a = Args::new();
+    a.add64(qa).add64(cache);
     if scales != 0 {
-        args.push(scales);
+        a.add64(scales);
     }
-    args.extend([
-        pos,
-        tokens,
-        counts,
-        p.po,
-        p.pm,
-        p.pl,
-        rows as u64,
-        heads as u64,
-        w as u64,
-        f32_arg(scale),
-        u64::from(sparse),
-    ]);
+    a.add64(pos)
+        .add64(tokens)
+        .add64(counts)
+        .add64(p.po)
+        .add64(p.pm)
+        .add64(p.pl)
+        .add_i64(rows as i64)
+        .add_i64(heads as i64)
+        .add_i64(w as i64)
+        .add_f32(scale)
+        .add_i32(i32::from(sparse));
     if scales == 0 {
-        args.push(t.pt);
-        args.push(t.ps);
+        a.add64(t.pt).add_i64(t.ps as i64);
     }
     let shared = if hb == HEADS_TILE_WIDE {
-        chunks_smem(HEADS_TILE_WIDE as u32)
+        cuda_glue::chunks_smem(HEADS_TILE_WIDE as u32)
     } else {
-        chunks_smem(HEADS_TILE as u32)
+        cuda_glue::chunks_smem(HEADS_TILE as u32)
     };
-    Ok(Some(Launch::new(
-        kernel,
-        [rows as u32, cdiv(heads, hb), nch as u32],
+    set.launch(
+        f,
+        [rows as u32, cdiv_usize(heads, hb), nch as u32],
         256,
         shared,
-        args,
-    )))
+        &a,
+    );
+    Ok(())
 }
 
-/// The partials and out hold the latent alone (the roped columns score, the
-/// values are the latent's).
+/// `latent.sparse_attention`: rows with counts > 0 over their selected tokens
+/// (i32 [rows][w]); others left alone.
 ///
-/// Upstream: `cuda_latent.zig:167  fn merge`.
+/// Upstream: `cuda_latent.zig:197  pub fn sparseAttention`.
 ///
 /// # Errors
-/// [`LatentError::LatentShape`] for a row that is neither 512 nor 576.
+/// The chunks/merge shape refusals.
 #[allow(clippy::too_many_arguments)]
-pub fn merge_launch(
-    p: Partials,
-    out: u64,
+pub fn sparse_attention(
+    set: &Set<'_>,
+    qa: u64,
+    cache: u64,
+    t: Table,
+    tokens: u64,
     counts: u64,
-    rows: usize,
-    heads: usize,
-    lw: usize,
-    nch: usize,
-    sparse: bool,
-) -> Result<Launch, LatentError> {
-    let _ = rope_of(lw)?;
-    Ok(Launch::new(
-        Kernel::Merge,
-        [rows as u32, heads as u32, 1],
-        128,
-        0,
-        vec![
-            p.po,
-            p.pm,
-            p.pl,
-            out,
-            counts,
-            rows as u64,
-            heads as u64,
-            nch as u64,
-            u64::from(sparse),
-        ],
-    ))
-}
-
-/// `latent.attentionFormat`: the chunks launch then the merge launch.
-///
-/// Upstream: `cuda_latent.zig:122  pub fn attentionFormat`.
-///
-/// # Errors
-/// The chunks and merge refusals.
-#[allow(clippy::too_many_arguments)]
-pub fn attention_format_launches(
-    mla: bool,
-    qa: u64,
-    cache: u64,
-    scales: u64,
-    t: Table,
-    pos: u64,
+    w: usize,
     p: Partials,
     out: u64,
-    dummy: u64,
     rows: usize,
     heads: usize,
     lw: usize,
-    nch: usize,
     scale: f32,
-    hb: usize,
-) -> Result<Vec<Launch>, LatentError> {
-    let mut out_launches = Vec::new();
-    if let Some(l) = chunks_launch(
-        mla, qa, cache, scales, t, pos, 0, 0, p, rows, heads, lw, nch, 0, scale, hb, false,
-    )? {
-        out_launches.push(l);
-    }
-    out_launches.push(merge_launch(
-        p, out, dummy, rows, heads, lw, nch, false,
-    )?);
-    Ok(out_launches)
-}
-
-/// `latent.attention`: causal qa over the cache into out bf16.
-///
-/// Upstream: `cuda_latent.zig:118  pub fn attention`.
-///
-/// # Errors
-/// The attention refusals.
-#[allow(clippy::too_many_arguments)]
-pub fn attention_launches(
-    mla: bool,
-    qa: u64,
-    cache: u64,
-    t: Table,
-    pos: u64,
-    p: Partials,
-    out: u64,
-    dummy: u64,
-    rows: usize,
-    heads: usize,
-    lw: usize,
-    nch: usize,
-    scale: f32,
-    hb: usize,
-) -> Result<Vec<Launch>, LatentError> {
-    attention_format_launches(
-        mla, qa, cache, 0, t, pos, p, out, dummy, rows, heads, lw, nch, scale, hb,
+) -> Result<(), LatentError> {
+    sparse_attention_format(
+        set, qa, cache, 0, t, tokens, counts, w, p, out, rows, heads, lw, scale,
     )
 }
 
-/// `latent.sparseAttentionFormat`: rows attend their selected tokens.
-///
-/// Upstream: `cuda_latent.zig:160  pub fn sparseAttentionFormat`.
+/// Upstream: `cuda_latent.zig:201  pub fn sparseAttentionFormat`.
 ///
 /// # Errors
-/// The chunks and merge refusals.
+/// The chunks/merge shape refusals.
 #[allow(clippy::too_many_arguments)]
-pub fn sparse_attention_format_launches(
-    mla: bool,
+pub fn sparse_attention_format(
+    set: &Set<'_>,
     qa: u64,
     cache: u64,
     scales: u64,
@@ -804,11 +680,10 @@ pub fn sparse_attention_format_launches(
     heads: usize,
     lw: usize,
     scale: f32,
-) -> Result<Vec<Launch>, LatentError> {
+) -> Result<(), LatentError> {
     let nch = chunks_for(w);
-    let mut out_launches = Vec::new();
-    if let Some(l) = chunks_launch(
-        mla,
+    chunks(
+        set,
         qa,
         cache,
         scales,
@@ -825,49 +700,57 @@ pub fn sparse_attention_format_launches(
         scale,
         head_block_for(rows, lw),
         true,
-    )? {
-        out_launches.push(l);
-    }
-    out_launches.push(merge_launch(
-        p, out, counts, rows, heads, lw, nch, true,
-    )?);
-    Ok(out_launches)
+    )?;
+    merge(set, p, out, counts, rows, heads, lw, nch, true)
 }
 
-/// `latent.sparseAttention` (BF16 rows).
+/// The partials and out hold the latent alone (the roped columns score, the
+/// values are the latent's).
 ///
-/// Upstream: `cuda_latent.zig:156  pub fn sparseAttention`.
+/// Upstream: `cuda_latent.zig:207  fn merge`.
 ///
 /// # Errors
-/// The chunks and merge refusals.
+/// [`LatentError::LatentShape`] for a bad `lw`.
 #[allow(clippy::too_many_arguments)]
-pub fn sparse_attention_launches(
-    mla: bool,
-    qa: u64,
-    cache: u64,
-    t: Table,
-    tokens: u64,
-    counts: u64,
-    w: usize,
+fn merge(
+    set: &Set<'_>,
     p: Partials,
     out: u64,
+    counts: u64,
     rows: usize,
     heads: usize,
     lw: usize,
-    scale: f32,
-) -> Result<Vec<Launch>, LatentError> {
-    sparse_attention_format_launches(
-        mla, qa, cache, 0, t, tokens, counts, w, p, out, rows, heads, lw, scale,
-    )
+    nch: usize,
+    sparse: bool,
+) -> Result<(), LatentError> {
+    let _ = rope_of(lw)?;
+    let mut a = Args::new();
+    a.add64(p.po)
+        .add64(p.pm)
+        .add64(p.pl)
+        .add64(out)
+        .add64(counts)
+        .add_i64(rows as i64)
+        .add_i64(heads as i64)
+        .add_i32(nch as i32)
+        .add_i32(i32::from(sparse));
+    let seen: Seen = set.launch(
+        set.glue.merge,
+        [rows as u32, heads as u32, 1],
+        128,
+        0,
+        &a,
+    );
+    let mut rec = set.rec.borrow_mut();
+    if rec.simulate_merges {
+        rec.merge_writes(&seen);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn of(launches: &[Launch], kernel: Kernel) -> Vec<&Launch> {
-        launches.iter().filter(|l| l.kernel == kernel).collect()
-    }
 
     /// Mirrors `cuda_latent.zig:174  test "latent.py's tiling rules"`.
     #[test]
@@ -887,8 +770,6 @@ mod tests {
         let wide32: u32 = (32 * 576 + 2 * 32 * 576 + 32 * 32) * 2 + (32 * 4 + 2 * 32) * 4;
         assert_eq!(113_408, wide32);
         assert!(wide32 > 101_376 && chunks_smem(16) <= 101_376);
-        assert_eq!(93_568, chunks_smem_roped(16));
-        assert!(chunks_smem_roped(16) <= 101_376);
     }
 
     /// Port-added: covers `cacheBytes`, `ropeOf` and the absorb/chunks validation
@@ -905,11 +786,7 @@ mod tests {
         assert_eq!(Ok(AbsorbPath::Roped), absorb_shape(192, 64, 512));
         assert_eq!(Err(LatentError::LatentShape), absorb_shape(192, 0, 512));
         assert_eq!(Err(LatentError::LatentShape), absorb_shape(256, 64, 512));
-        let t = Table {
-            pt: 0x60,
-            ps: 13056 * 512,
-            page_rows: 512,
-        };
+        let t = Table { pt: 0x60, ps: 13056 * 512, page_rows: 512 };
         let plan = attention_plan(3, 32, 512, 2, false, t, 16).unwrap();
         assert_eq!([3, 2, 2], plan.grid);
         assert_eq!(chunks_smem(16), plan.shared);
@@ -918,7 +795,6 @@ mod tests {
         let plan = attention_plan(3, 22, ROPED_ROW, 2, false, t, 16).unwrap();
         assert_eq!([3, 2, 2], plan.grid);
         assert_eq!(256, plan.block);
-        assert_eq!(chunks_smem_roped(16), plan.shared);
         assert!(plan.roped);
         assert_eq!(
             Err(LatentError::HeadBlock),
@@ -938,43 +814,173 @@ mod tests {
             attention_plan(3, 22, 512, 1, true, t, 16)
         );
     }
+    use crate::cuda_capture::{shared_recorder, MergeSim, Ops, Seen, SharedRecorder};
+    use crate::cuda_dsa_block::{self as dsa, Caches, DsaError, Kernels as DsaKernels, Layer, Scratch};
+    use crate::cuda_glue::{self, Kernels as GlueKernels};
+    use crate::cuda_mla::{self, Mla, Partials as MlaPartials};
+    use crate::cuda_proj::{bf16_ptr, Proj};
+    use crate::cuda_snapshot_layout::Shape as CacheShape;
+    use crate::cuda_sparse::Geometry as SparseGeometry;
+    use crate::{config, cuda_mm};
+
+    const FLASH_PS: u64 = 13_056 * 512;
+    const FULL_PS: u64 = 79 * 1408 * 512 + 4096;
+
+    struct Fake {
+        rec: SharedRecorder,
+        ks: GlueKernels,
+        m: Mla,
+    }
+
+    impl Fake {
+        fn new() -> Fake {
+            Fake {
+                rec: shared_recorder(),
+                ks: GlueKernels::fake(),
+                m: Mla::fake(),
+            }
+        }
+        fn reset(&self) {
+            self.rec.borrow_mut().reset();
+        }
+        fn set(&self, full: bool) -> Set<'_> {
+            let mut set = Set::new(&self.ks, self.rec.clone());
+            if full {
+                set = set.with_mla(&self.m);
+            }
+            set
+        }
+        fn seen(&self) -> Vec<Seen> {
+            self.rec.borrow().seen.clone()
+        }
+    }
+
+    fn args16(vals: &[u64]) -> [u64; 16] {
+        let mut a = [0u64; 16];
+        a[..vals.len()].copy_from_slice(vals);
+        a
+    }
+
+    fn layer(full: bool) -> Layer {
+        Layer {
+            proj: Proj::Bf16(0),
+            q_norm: 0,
+            kv_norm: 0,
+            q_b: Proj::Bf16(0),
+            wk: 0x11_0000,
+            wv: 0x12_0000,
+            o: Proj::Bf16(0),
+            index: dsa::Index {
+                kw: Proj::Bf16(0),
+                gate: 0,
+                ln_w: 0,
+                ln_b: 0,
+                ape: 0,
+                qb: Proj::Bf16(0),
+                heads: 32,
+                d: 128,
+                geom: if full {
+                    SparseGeometry {
+                        pool: 1,
+                        topk: 2048,
+                        ..SparseGeometry::default()
+                    }
+                } else {
+                    SparseGeometry::default()
+                },
+                own: true,
+                apart: false,
+            },
+            heads: if full { 22 } else { 32 },
+            qk: if full { 192 } else { 256 },
+            dv: 256,
+            lw: 512,
+            q_lora: if full { 2048 } else { 1536 },
+            dims: 6144,
+            eps: 1e-5,
+            dense_limit: 1 << 20,
+            rope: if full { 64 } else { 0 },
+            rope_inv: if full { 0x13_0000 } else { 0 },
+        }
+    }
+
+    fn scratch() -> Scratch {
+        Scratch {
+            dp: 0x100_0000,
+            lat: 0x200_0000,
+            q: 0x300_0000,
+            qa: 0x400_0000,
+            ol: 0x500_0000,
+            tokens: 0x600_0000,
+            counts: 0x610_0000,
+            partials: MlaPartials {
+                po: 0x700_0000,
+                pm: 0x710_0000,
+                pl: 0x720_0000,
+            },
+            dummy: 0x730_0000,
+            ..Scratch::default()
+        }
+    }
+
+    fn expect_no_query_reads(f: &Fake, s: &Scratch) {
+        for seen in &f.rec.borrow().seen {
+            for &arg in &seen.args {
+                assert!(
+                    arg != s.qr && arg != s.q && arg != s.qa && arg != s.qi,
+                    "poisoned query read in launch {}",
+                    seen.id
+                );
+            }
+        }
+    }
 
     /// Mirrors `cuda_latent_test.zig:144  test "GLM latent: GLM-5.3-Flash's absorb, chunks and merge keep their kernels, grids, smem and arguments"`.
     #[test]
-    fn glm_latent_flash_absorb_chunks_and_merge_keep_their_kernels_grids_smem_and_arguments() {
+    fn glm_latent_glm53_flashs_absorb_chunks_and_merge_keep_their_kernels_grids_smem_and_arguments() {
+        let f = Fake::new();
+        let set = f.set(false);
         let p = Partials {
             po: 0x1000,
             pm: 0x2000,
             pl: 0x3000,
         };
-        let flash_ps: u64 = 13056 * 512;
-        let launches = absorb_q_launches(false, 0x10, 0x20, 0x30, 100, 32, 256, 0, 512).unwrap();
+        absorb_q(&set, 0x10, 0x20, 0x30, 100, 32, 256, 0, 512).unwrap();
         assert_eq!(
-            Launch {
-                kernel: Kernel::AbsorbQ,
+            Seen {
+                id: cuda_glue::field_id("absorb_q"),
                 grid: [32, 16, 2],
                 block: 128,
                 shared: 0,
-                args: vec![0x10, 0x20, 0x30, 100, 32, 64],
+                args: args16(&[0x10, 0x20, 0x30, 100, 32, 64]),
             },
-            launches[0]
+            f.seen()[0]
         );
         assert_eq!(
             Err(LatentError::LatentShape),
-            absorb_q_launches(false, 0x10, 0x20, 0x30, 3, 32, 192, 0, 512)
+            absorb_q(&set, 0x10, 0x20, 0x30, 3, 32, 192, 0, 512)
         );
-        for (hb, kernel, smem) in [
-            (16usize, Kernel::Chunks16, chunks_smem(16)),
-            (32, Kernel::Chunks32, chunks_smem(32)),
+        for (hb, id, smem) in [
+            (
+                16usize,
+                cuda_glue::field_id("chunks_16"),
+                cuda_glue::chunks_smem(16),
+            ),
+            (
+                32,
+                cuda_glue::field_id("chunks_32"),
+                cuda_glue::chunks_smem(32),
+            ),
         ] {
-            let launches = attention_format_launches(
-                false,
+            f.reset();
+            attention_format(
+                &set,
                 0x40,
                 0x50,
                 0,
                 Table {
                     pt: 0x60,
-                    ps: flash_ps,
+                    ps: FLASH_PS,
                     page_rows: 0,
                 },
                 0x70,
@@ -989,14 +995,15 @@ mod tests {
                 hb,
             )
             .unwrap();
-            assert_eq!(2, launches.len());
-            let c = &launches[0];
-            assert_eq!(kernel, c.kernel);
-            assert_eq!([3, 32 / hb as u32, 2], c.grid);
+            let seen = f.seen();
+            assert_eq!(2, seen.len());
+            let c = seen[0];
+            assert_eq!(id, c.id);
+            assert_eq!([3, (32 / hb) as u32, 2], c.grid);
             assert_eq!(smem, c.shared);
             assert_eq!(
                 &[
-                    0x40,
+                    0x40u64,
                     0x50,
                     0x70,
                     0,
@@ -1007,64 +1014,79 @@ mod tests {
                     3,
                     32,
                     0,
-                    f32_arg(0.0625),
+                    u64::from(0.0625f32.to_bits()),
                     0,
                     0x60,
-                    flash_ps
+                    FLASH_PS,
                 ],
-                &c.args[..15]
+                &c.args[0..15]
             );
             assert_eq!(
-                Launch {
-                    kernel: Kernel::Merge,
+                Seen {
+                    id: cuda_glue::field_id("merge"),
                     grid: [3, 32, 1],
                     block: 128,
                     shared: 0,
-                    args: vec![0x1000, 0x2000, 0x3000, 0x80, 0x90, 3, 32, 2, 0],
+                    args: args16(&[0x1000, 0x2000, 0x3000, 0x80, 0x90, 3, 32, 2, 0]),
                 },
-                launches[1]
+                seen[1]
             );
         }
-        let launches = sparse_attention_launches(
-            false, 0x40, 0x50, Table::default(), 0xa0, 0xb0, 2051, p, 0x80, 64, 32, 512,
+        f.reset();
+        sparse_attention(
+            &set,
+            0x40,
+            0x50,
+            Table::default(),
+            0xa0,
+            0xb0,
+            2051,
+            p,
+            0x80,
+            64,
+            32,
+            512,
             0.0625,
         )
         .unwrap();
-        assert_eq!(Kernel::Chunks32, launches[0].kernel);
-        assert_eq!([64, 1, 5], launches[0].grid);
-        assert_eq!(1, launches[0].args[12]);
+        let seen = f.seen();
+        assert_eq!(cuda_glue::field_id("chunks_32"), seen[0].id);
+        assert_eq!([64, 1, 5], seen[0].grid);
+        assert_eq!(1, seen[0].args[12]);
     }
 
     /// Mirrors `cuda_latent_test.zig:169  test "GLM latent: full GLM-5.3's 576-wide rows take cuda.mla's absorb_q_192 and 16-head roped tiles, the same merge"`.
     #[test]
-    fn glm_latent_full_roped_rows_take_mla_absorb_192_and_16_head_tiles_the_same_merge() {
+    fn glm_latent_full_glm53s_576_wide_rows_take_mlas_absorb_q_192_and_16_head_roped_tiles() {
+        let f = Fake::new();
+        let set = f.set(true);
         let p = Partials {
             po: 0x1000,
             pm: 0x2000,
             pl: 0x3000,
         };
-        let full_ps: u64 = 79 * 1408 * 512 + 4096;
-        let launches = absorb_q_launches(true, 0x10, 0x20, 0x30, 3, 22, 192, 64, 512).unwrap();
+        absorb_q(&set, 0x10, 0x20, 0x30, 3, 22, 192, 64, 512).unwrap();
         assert_eq!(
-            Launch {
-                kernel: Kernel::MlaAbsorbQ192,
+            Seen {
+                id: 205,
                 grid: [22, 16, 1],
                 block: 128,
                 shared: 0,
-                args: vec![0x10, 0x20, 0x30, 3, 22, 3, 256, 576],
+                args: args16(&[0x10, 0x20, 0x30, 3, 22, 3, 256, 576]),
             },
-            launches[0]
+            f.seen()[0]
         );
-        assert_eq!(1, launches.len());
-        let launches = attention_format_launches(
-            true,
+        assert_eq!(1, f.seen().len());
+        f.reset();
+        attention_format(
+            &set,
             0x40,
             0x50,
             0,
             Table {
                 pt: 0x60,
-                ps: full_ps,
-                page_rows: full_ps / 1152,
+                ps: FULL_PS,
+                page_rows: 0,
             },
             0x70,
             p,
@@ -1078,15 +1100,16 @@ mod tests {
             16,
         )
         .unwrap();
-        assert_eq!(2, launches.len());
-        let c = &launches[0];
-        assert_eq!(Kernel::MlaChunks, c.kernel);
+        let seen = f.seen();
+        assert_eq!(2, seen.len());
+        let c = seen[0];
+        assert_eq!(201, c.id);
         assert_eq!([3, 2, 2], c.grid);
         assert_eq!(256, c.block);
-        assert_eq!(chunks_smem_roped(16), c.shared);
+        assert_eq!(cuda_mla::chunks_smem(16), c.shared);
         assert_eq!(
             &[
-                0x40,
+                0x40u64,
                 0x50,
                 0x70,
                 0,
@@ -1097,31 +1120,32 @@ mod tests {
                 3,
                 22,
                 0,
-                f32_arg(0.0625),
+                u64::from(0.0625f32.to_bits()),
                 0,
                 0x60,
-                full_ps
+                FULL_PS,
             ],
-            &c.args[..15]
+            &c.args[0..15]
         );
         assert_eq!(
-            Launch {
-                kernel: Kernel::Merge,
+            Seen {
+                id: cuda_glue::field_id("merge"),
                 grid: [3, 22, 1],
                 block: 128,
                 shared: 0,
-                args: vec![0x1000, 0x2000, 0x3000, 0x80, 0x90, 3, 22, 2, 0],
+                args: args16(&[0x1000, 0x2000, 0x3000, 0x80, 0x90, 3, 22, 2, 0]),
             },
-            launches[1]
+            seen[1]
         );
-        let launches = sparse_attention_launches(
-            true,
+        f.reset();
+        sparse_attention(
+            &set,
             0x40,
             0x50,
             Table {
                 pt: 0x60,
-                ps: full_ps,
-                page_rows: full_ps / 1152,
+                ps: FULL_PS,
+                page_rows: FULL_PS / 1152,
             },
             0xa0,
             0xb0,
@@ -1134,12 +1158,13 @@ mod tests {
             0.0625,
         )
         .unwrap();
-        let s = &launches[0];
-        assert_eq!(Kernel::MlaChunks, s.kernel);
+        let seen = f.seen();
+        let s = seen[0];
+        assert_eq!(201, s.id);
         assert_eq!([64, 2, 4], s.grid);
         assert_eq!(
             &[
-                0,
+                0u64,
                 0xa0,
                 0xb0,
                 0x1000,
@@ -1148,18 +1173,19 @@ mod tests {
                 64,
                 22,
                 2048,
-                f32_arg(0.0625),
+                u64::from(0.0625f32.to_bits()),
                 1,
                 0x60,
-                full_ps
+                FULL_PS,
             ],
             &s.args[2..15]
         );
-        assert_eq!(1, launches[1].args[8]);
+        assert_eq!(1, seen[1].args[8]);
+        f.reset();
         assert_eq!(
             Err(LatentError::HeadBlock),
-            attention_format_launches(
-                true,
+            attention_format(
+                &set,
                 0x40,
                 0x50,
                 0,
@@ -1173,13 +1199,13 @@ mod tests {
                 ROPED_ROW,
                 1,
                 0.0625,
-                32
+                32,
             )
         );
         assert_eq!(
             Err(LatentError::LatentShape),
-            attention_format_launches(
-                true,
+            attention_format(
+                &set,
                 0x40,
                 0x50,
                 0x55,
@@ -1193,13 +1219,13 @@ mod tests {
                 ROPED_ROW,
                 1,
                 0.0625,
-                16
+                16,
             )
         );
         assert_eq!(
             Err(LatentError::LatentShape),
-            attention_format_launches(
-                true,
+            attention_format(
+                &set,
                 0x40,
                 0x50,
                 0,
@@ -1213,24 +1239,484 @@ mod tests {
                 544,
                 1,
                 0.0625,
-                16
+                16,
             )
         );
+        let flash = f.set(false);
         assert_eq!(
             Err(LatentError::NoRopedKernels),
-            absorb_q_launches(false, 0x10, 0x20, 0x30, 3, 22, 192, 64, 512)
+            absorb_q(&flash, 0x10, 0x20, 0x30, 3, 22, 192, 64, 512)
         );
         assert_eq!(
             Err(LatentError::NoRopedKernels),
-            sparse_attention_launches(
-                false, 0x40, 0x50, Table::default(), 0xa0, 0xb0, 2048, p, 0x80, 3, 22, ROPED_ROW,
-                0.0625
+            sparse_attention(
+                &flash,
+                0x40,
+                0x50,
+                Table::default(),
+                0xa0,
+                0xb0,
+                2048,
+                p,
+                0x80,
+                3,
+                22,
+                ROPED_ROW,
+                0.0625,
             )
         );
         assert_eq!(
             Err(LatentError::LatentShape),
-            absorb_q_launches(true, 0x10, 0x20, 0x30, 3, 22, 256, 64, 512)
+            absorb_q(&set, 0x10, 0x20, 0x30, 3, 22, 256, 64, 512)
         );
-        let _ = of(&launches, Kernel::MlaChunks);
+        assert_eq!(0, f.seen().len());
     }
+
+    /// Mirrors `cuda_latent_test.zig:232  test "GLM DSA block: a window's rows from r0 rope full GLM-5.3's keys and queries at 576 wide, GLM-5.3-Flash's none"`.
+    #[test]
+    fn glm_dsa_block_a_windows_rows_from_r0_rope_full_glm53s_keys_and_queries_at_576_wide() {
+        let f = Fake::new();
+        let r0 = 2usize;
+        let s = scratch();
+        for full in [false, true] {
+            f.reset();
+            let set = f.set(full);
+            let k = DsaKernels {
+                set,
+                ops: Ops::default(),
+            };
+            let l = layer(full);
+            let c = Caches {
+                lc: 0x800_0000,
+                ls: 0,
+                ik: 0x810_0000,
+                ig: 0x820_0000,
+                pk: 0x830_0000,
+                pk_rows: 4098,
+                pt: 0x840_0000,
+                ps: if full { FULL_PS } else { FLASH_PS },
+                pks: 0,
+            };
+            dsa::attend(&k, &l, &c, &s, r0, 3, 0x850_0000, 5, 1, 3).unwrap();
+            let seen = f.seen();
+            let row: u64 = if full { 576 } else { 512 };
+            let heads = l.heads as u64;
+            let lat = seen
+                .iter()
+                .find(|x| x.id == cuda_glue::field_id("lat_write"))
+                .unwrap();
+            assert_eq!(
+                &[
+                    s.lat + (r0 as u64) * row * 2,
+                    row,
+                    c.lc,
+                    0x850_0000,
+                    row,
+                    c.pt,
+                    c.ps
+                ],
+                &lat.args[0..7]
+            );
+            let ropes: Vec<Seen> = seen.iter().copied().filter(|x| x.id == 207).collect();
+            assert_eq!(if full { 2 } else { 0 }, ropes.len());
+            if full {
+                let one = u64::from(1.0f32.to_bits());
+                let width: u64 = 2048 + 576;
+                assert_eq!([3, 1, 1], ropes[0].grid);
+                assert_eq!(
+                    &[
+                        s.dp + (r0 as u64) * width * 2 + (2048 + 512) * 2,
+                        width,
+                        0,
+                        s.lat + (r0 as u64) * 576 * 2 + 512 * 2,
+                        576,
+                        0,
+                        0x850_0000,
+                        0x13_0000,
+                        one,
+                    ],
+                    &ropes[0].args[0..9]
+                );
+                assert_eq!([3, 22, 1], ropes[1].grid);
+                assert_eq!(32, ropes[1].block);
+                assert_eq!(
+                    &[
+                        s.q + (r0 as u64) * 22 * 256 * 2 + 192 * 2,
+                        22 * 256,
+                        256,
+                        s.qa + (r0 as u64) * 22 * 576 * 2 + 512 * 2,
+                        22 * 576,
+                        576,
+                        0x850_0000,
+                        0x13_0000,
+                        one,
+                    ],
+                    &ropes[1].args[0..9]
+                );
+                assert_eq!(207, seen[0].id);
+            }
+            let chunk_id = if full {
+                201
+            } else {
+                cuda_glue::field_id("chunks_16")
+            };
+            let chunk = seen.iter().find(|x| x.id == chunk_id).unwrap();
+            assert_eq!([3, heads.div_ceil(16) as u32, 1], chunk.grid);
+            assert_eq!(
+                &[
+                    s.qa + (r0 as u64) * heads * row * 2,
+                    c.lc
+                ],
+                &chunk.args[0..2]
+            );
+            assert_eq!(
+                u64::from(0.0625f32.to_bits()),
+                chunk.args[11]
+            );
+            let merge = seen
+                .iter()
+                .find(|x| x.id == cuda_glue::field_id("merge"))
+                .unwrap();
+            assert_eq!(
+                s.ol + (r0 as u64) * heads * 512 * 2,
+                merge.args[3]
+            );
+        }
+        let l = Layer {
+            rope_inv: 0,
+            ..layer(true)
+        };
+        f.reset();
+        let set = f.set(true);
+        let k = DsaKernels {
+            set,
+            ops: Ops::default(),
+        };
+        let c = Caches::default();
+        assert_eq!(
+            Err(DsaError::Latent(LatentError::NoRopeFreqs)),
+            dsa::attend(&k, &l, &c, &s, 0, 3, 0x850_0000, 5, 1, 3)
+        );
+    }
+
+    /// Mirrors `cuda_latent_test.zig:271  test "prefill exact: E3 boundary dense prefix keeps the full chunk's head block"`.
+    #[test]
+    fn prefill_exact_e3_boundary_dense_prefix_keeps_the_full_chunks_head_block() {
+        let f = Fake::new();
+        let set = f.set(false);
+        let k = DsaKernels {
+            set,
+            ops: Ops::default(),
+        };
+        let mut l = layer(false);
+        l.dense_limit = 2051;
+        l.heads = 1;
+        let rows = 2048usize;
+        let stride = l.heads * LATENT_WIDTH * 2;
+        let c = Caches {
+            lc: 0x800_0000,
+            ls: 0,
+            ik: 0x810_0000,
+            ig: 0x820_0000,
+            pk: 0x830_0000,
+            pk_rows: 4098,
+            pt: 0x840_0000,
+            ps: FLASH_PS,
+            pks: 0,
+        };
+        let mut s = scratch();
+        let out_addr = 0x900_0000u64;
+        let counts_addr = 0xa00_0000u64;
+        let mut counts = vec![1u32; rows];
+        counts[0..3].fill(0);
+        let mut want = vec![0xd3u8; rows * stride];
+        want[3 * stride..].fill(0x5a);
+        {
+            let mut rec = f.rec.borrow_mut();
+            rec.simulate_merges = true;
+            rec.merge = Some(MergeSim {
+                out: out_addr,
+                bytes: vec![0xa5; rows * stride],
+                counts: Some((counts_addr, counts)),
+            });
+        }
+        s.counts = counts_addr;
+        s.ol = out_addr;
+        dsa::attend(&k, &l, &c, &s, 0, rows, 0x850_0000, 2048, 8, 512).unwrap();
+        let seen = f.seen();
+        let chunks: Vec<Seen> = seen
+            .iter()
+            .copied()
+            .filter(|x| x.id == cuda_glue::field_id("chunks_32"))
+            .collect();
+        assert_eq!(2, chunks.len());
+        assert_eq!([3, 1, 8], chunks[0].grid);
+        assert_eq!(
+            &[
+                s.qa,
+                c.lc,
+                0x850_0000,
+                0,
+                0,
+                s.partials.po,
+                s.partials.pm,
+                s.partials.pl,
+                3,
+                1,
+                0,
+                u64::from(0.0625f32.to_bits()),
+                0,
+                c.pt,
+                c.ps,
+            ],
+            &chunks[0].args[0..15]
+        );
+        assert_eq!([2048, 1, 5], chunks[1].grid);
+        assert_eq!(2048, chunks[1].args[8]);
+        assert_eq!(s.counts, chunks[1].args[4]);
+        assert_eq!(1, chunks[1].args[12]);
+        let merges: Vec<Seen> = seen
+            .iter()
+            .copied()
+            .filter(|x| x.id == cuda_glue::field_id("merge"))
+            .collect();
+        assert_eq!(2, merges.len());
+        assert_eq!([3, 1, 1], merges[0].grid);
+        assert_eq!(
+            &[
+                s.partials.po,
+                s.partials.pm,
+                s.partials.pl,
+                s.ol,
+                s.dummy,
+                3,
+                1,
+                8,
+                0,
+            ],
+            &merges[0].args[0..9]
+        );
+        assert_eq!([2048, 1, 1], merges[1].grid);
+        assert_eq!(
+            &[
+                s.partials.po,
+                s.partials.pm,
+                s.partials.pl,
+                s.ol,
+                s.counts,
+                2048,
+                1,
+                5,
+                1,
+            ],
+            &merges[1].args[0..9]
+        );
+        let got = f.rec.borrow().merge.as_ref().unwrap().bytes.clone();
+        assert_eq!(want, got);
+    }
+
+    /// Mirrors `cuda_latent_test.zig:316  test "GLM DSA block: token lists resolve pages to 576-wide rows on full GLM-5.3's padded page, Flash's 6,528 rows"`.
+    #[test]
+    fn glm_dsa_block_token_lists_resolve_pages_to_576_wide_rows() {
+        for full in [false, true] {
+            let f = Fake::new();
+            let set = f.set(full);
+            let k = DsaKernels {
+                set,
+                ops: Ops::default(),
+            };
+            let mut l = layer(full);
+            l.dense_limit = 1;
+            let c = Caches {
+                lc: 0x800_0000,
+                ls: 0,
+                ik: 0x810_0000,
+                ig: 0x820_0000,
+                pk: 0x830_0000,
+                pk_rows: 4098,
+                pt: 0x840_0000,
+                ps: if full { FULL_PS } else { FLASH_PS },
+                pks: 0,
+            };
+            dsa::attend(&k, &l, &c, &scratch(), 0, 3, 0x850_0000, 4096, 1, 3).unwrap();
+            let seen = f.seen();
+            let tok = seen.iter().find(|x| x.id == 301).unwrap();
+            assert_eq!(if full { 49_440 } else { 6_528 }, tok.args[6]);
+            let chunk_id = if full {
+                201
+            } else {
+                cuda_glue::field_id("chunks_16")
+            };
+            let chunk = seen.iter().find(|x| x.id == chunk_id).unwrap();
+            assert_eq!(if full { 4 } else { 5 }, chunk.grid[2]);
+            assert_eq!(1, chunk.args[12]);
+        }
+        let flash = CacheShape::of(&config::Config::default(), 12);
+        let full = CacheShape::of(
+            &config::Config {
+                rope: 64,
+                kpool: 1,
+                ..config::Config::default()
+            },
+            79,
+        );
+        assert_eq!(FLASH_PS, flash.page_bytes());
+        assert_eq!(FULL_PS, full.page_bytes());
+    }
+
+    fn poison_queries(s: &mut Scratch) {
+        s.qr = 0xdead_1000;
+        s.q = 0xdead_2000;
+        s.qa = 0xdead_3000;
+        s.qi = 0xdead_4000;
+    }
+
+    /// Mirrors `cuda_latent_test.zig:350  test "prefill exact: E4 keys-only commit slices only safe KV and never reads poisoned queries"`.
+    #[test]
+    fn prefill_exact_e4_keys_only_commit_slices_only_safe_kv_and_never_reads_poisoned_queries() {
+        let f = Fake::new();
+        let mut mk = cuda_mm::Kernels::fake();
+        mk.prompt_fixed_k = false;
+        mk.pdl = false;
+        let mut l = layer(false);
+        l.dense_limit = 1;
+        l.proj = Proj::Bf16(0x900_0000);
+        l.q_b = Proj::Bf16(0x910_0000);
+        l.index.kw = Proj::Bf16(0x920_0000);
+        l.index.qb = Proj::Bf16(0x930_0000);
+        let c = Caches {
+            lc: 0x800_0000,
+            ls: 0,
+            ik: 0x810_0000,
+            ig: 0x820_0000,
+            pk: 0x830_0000,
+            pk_rows: 4098,
+            pt: 0x840_0000,
+            ps: FLASH_PS,
+            pks: 0,
+        };
+        let x = 0xa00_0000u64;
+        let rows = 128usize;
+        let mut s = scratch();
+        poison_queries(&mut s);
+
+        {
+            let set = f.set(false).with_prompt(true).with_mm(&mk);
+            let kt = DsaKernels {
+                set,
+                ops: Ops::default(),
+            };
+            dsa::commit(&kt, &l, &c, &s, x, l.dims, rows, 0x850_0000, 4096).unwrap();
+        }
+        expect_no_query_reads(&f, &s);
+        let seen = f.seen();
+        let compact: Vec<Seen> = seen.iter().copied().filter(|x| x.id == 401).collect();
+        assert_eq!(2, compact.len());
+        assert_eq!([1, 8, 1], compact[0].grid);
+        assert_eq!(
+            &[
+                x,
+                l.dims as u64,
+                bf16_ptr(l.proj).unwrap() + (l.q_lora * l.dims * 2) as u64,
+                0,
+                s.dp,
+                s.mm_part,
+                0,
+                rows as u64,
+                l.row() as u64,
+                l.dims as u64,
+                1,
+            ],
+            &compact[0].args[0..11]
+        );
+        assert_eq!(bf16_ptr(l.index.kw).unwrap(), compact[1].args[2]);
+        let kv_norm: Vec<Seen> = seen
+            .iter()
+            .copied()
+            .filter(|x| x.id == cuda_glue::field_id("rmsnorm_512"))
+            .collect();
+        assert_eq!(1, kv_norm.len());
+        assert_eq!(
+            &[
+                s.dp,
+                l.row() as u64,
+                l.kv_norm,
+                s.lat,
+                l.row() as u64,
+                s.xs_lat,
+            ],
+            &kv_norm[0].args[0..6]
+        );
+        assert_eq!(
+            0,
+            seen.iter()
+                .filter(|x| x.id == cuda_glue::field_id("rmsnorm_1536"))
+                .count()
+        );
+        assert_eq!(
+            0,
+            seen.iter()
+                .filter(|x| x.id == cuda_glue::field_id("absorb_q"))
+                .count()
+        );
+
+        f.reset();
+        {
+            let set = f.set(false).with_prompt(true);
+            let ku = DsaKernels {
+                set,
+                ops: Ops::default(),
+            };
+            dsa::commit(&ku, &l, &c, &s, x, l.dims, rows, 0x850_0000, 4096).unwrap();
+        }
+        expect_no_query_reads(&f, &s);
+        let seen = f.seen();
+        let full: Vec<Seen> = seen
+            .iter()
+            .copied()
+            .filter(|x| x.id == cuda_glue::field_id("bmm_tile"))
+            .collect();
+        assert_eq!(2, full.len());
+        assert_eq!(bf16_ptr(l.proj).unwrap(), full[0].args[1]);
+        assert_eq!(
+            &[
+                s.dp,
+                rows as u64,
+                l.dims as u64,
+                (l.q_lora + l.row()) as u64,
+                l.dims as u64,
+            ],
+            &full[0].args[2..7]
+        );
+        let wide_norm: Vec<Seen> = seen
+            .iter()
+            .copied()
+            .filter(|x| x.id == cuda_glue::field_id("rmsnorm_512"))
+            .collect();
+        assert_eq!(1, wide_norm.len());
+        assert_eq!(
+            &[
+                s.dp + (l.q_lora * 2) as u64,
+                (l.q_lora + l.row()) as u64,
+                l.kv_norm,
+                s.lat,
+                l.row() as u64,
+                s.xs_lat,
+            ],
+            &wide_norm[0].args[0..6]
+        );
+        assert_eq!(
+            0,
+            seen.iter()
+                .filter(|x| x.id == cuda_glue::field_id("rmsnorm_1536"))
+                .count()
+        );
+        assert_eq!(
+            0,
+            seen.iter()
+                .filter(|x| x.id == cuda_glue::field_id("absorb_q"))
+                .count()
+        );
+    }
+
 }

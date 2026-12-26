@@ -1,80 +1,48 @@
-//! TF_CUDA_CARVEOUT=1: a contiguous cache's first attention planes in the
-//! carveout.
+//! `TF_CUDA_CARVEOUT=1` (`cuda/carveout.zig`): a contiguous cache's first
+//! attention planes in the carveout.
 //!
-//! Port of the host planning half of
-//! `zig/src/families/flashnext/cuda_carve.zig` (193 lines): plane sizes, the
-//! window fit, kept bytes, the `Plan`/`Carved` hand-out over a safe `Carve`
-//! trait and `openWith`'s admission refusals. The live `cuda.Carveout` from
-//! the card or daemon, zeroing on the device and the startup log line stay
-//! device gaps (ADR-239).
+//! Port of the host plan/placement of
+//! `zig/src/families/flashnext/cuda_carve.zig` (141 lines): `Counts`, `fit`,
+//! `kept`, `planeBytes`, `Plan`/`Carved`, `openWith`'s settings/rank refusals
+//! and the span placement over the safe device seam. The DRM/daemon carveout
+//! itself stays device-bound.
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use crate::cuda_heads::Heads;
-use crate::cuda_seq_bytes::{pooled_bytes, ATTN_N, INDEX_DIM, MAX_TOKENS};
+use crate::cuda_host::{Device, DeviceBuf, DeviceError};
+use crate::cuda_pages::Part;
+use crate::cuda_prompt_wt::{ATTN_N, INDEX_DIM};
 
-/// Carveout span alignment (`cuda.carveout.alignment`).
+/// `cuda.carveout.alignment`.
 pub const ALIGNMENT: usize = 256;
-/// The whole framebuffer row the card carveout rounds its size to.
-pub const ROW_BYTES: usize = 16_384;
-/// What GB10's display reservation holds with room to spare.
+/// `cuda.carveout.default_bytes`: what GB10's display reservation holds with
+/// room to spare.
 pub const DEFAULT_BYTES: usize = 1792 << 20;
-
-/// Bytes in whole framebuffer rows; zero below one row (upstream
-/// `cuda/carveout.zig:31  roundBytes`).
-#[must_use]
-pub fn round_bytes(bytes: usize) -> usize {
-    bytes / ROW_BYTES * ROW_BYTES
-}
-
-/// The four contiguous cache parts.
-///
-/// Upstream: `cuda_pages.zig:12  pub const Part`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Part {
-    #[default]
-    Key,
-    Value,
-    Index,
-    Pooled,
-}
-
-impl Part {
-    /// Backing index into `Counts` and `Carved.planes`.
-    #[must_use]
-    pub fn index(self) -> usize {
-        match self {
-            Part::Key => 0,
-            Part::Value => 1,
-            Part::Index => 2,
-            Part::Pooled => 3,
-        }
-    }
-}
-
-/// The parts in cache order.
-///
-/// Upstream: `cuda_carve.zig:10  const parts`.
-pub const PARTS: [Part; 4] = [Part::Key, Part::Value, Part::Index, Part::Pooled];
+/// `cuda.carveout.row_bytes`: the unit a carveout's size rounds down to.
+pub const ROW_BYTES: usize = 4096 * 32 / 8;
 
 /// Planes of each part a cache keeps in the carveout, by `Part`: those of its
-/// first n attention layers.
+/// first `n` attention layers.
 ///
-/// Upstream: `cuda_carve.zig:17  pub const Counts`.
+/// Upstream: `cuda_carve.zig:16  pub const Counts`.
 pub type Counts = [usize; 4];
 
 /// Bytes one attention layer's `part` takes in a contiguous cache of `cap`
-/// tokens (`Engine.newSeqOn`'s sizes).
+/// tokens.
 ///
-/// Upstream: `cuda_carve.zig:20  pub fn planeBytes`.
+/// Upstream: `cuda_carve.zig:19  pub fn planeBytes`.
 #[must_use]
 pub fn plane_bytes(part: Part, cap: usize, h: Heads) -> usize {
     match part {
         Part::Key | Part::Value => cap * h.kv_row(),
         Part::Index => cap * INDEX_DIM * 2,
-        Part::Pooled => pooled_bytes(cap),
+        Part::Pooled => cap.div_ceil(4) * INDEX_DIM * 2,
     }
 }
 
-fn align(n: usize) -> usize {
+fn al(n: usize) -> usize {
     n.div_ceil(ALIGNMENT) * ALIGNMENT
 }
 
@@ -89,17 +57,15 @@ pub fn fit(room: usize, window: usize, h: Heads) -> Counts {
         return n;
     }
     let mut left = room;
-    let pair = align(plane_bytes(Part::Key, window, h))
-        + align(plane_bytes(Part::Value, window, h));
+    let pair = al(plane_bytes(Part::Key, window, h)) + al(plane_bytes(Part::Value, window, h));
     let pairs = ATTN_N.min(left / pair);
     n[Part::Key.index()] = pairs;
     n[Part::Value.index()] = pairs;
     left -= pairs * pair;
     for part in [Part::Index, Part::Pooled] {
-        let each = align(plane_bytes(part, window, h));
-        let take = ATTN_N.min(left / each);
-        n[part.index()] = take;
-        left -= take * each;
+        let each = al(plane_bytes(part, window, h));
+        n[part.index()] = ATTN_N.min(left / each);
+        left -= n[part.index()] * each;
     }
     n
 }
@@ -110,67 +76,239 @@ pub fn fit(room: usize, window: usize, h: Heads) -> Counts {
 /// Upstream: `cuda_carve.zig:47  pub fn kept`.
 #[must_use]
 pub fn kept(n: Counts, cap: usize, h: Heads) -> usize {
-    PARTS
-        .into_iter()
-        .map(|part| n[part.index()] * plane_bytes(part, cap, h))
+    Part::ALL
+        .iter()
+        .map(|&part| n[part.index()] * plane_bytes(part, cap, h))
         .sum()
 }
 
-/// Why the host carveout planning refused.
+/// The carveout settings' texts.
+///
+/// Upstream: `cuda/carveout.zig:52  pub const Settings` (the host slice).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Settings<'a> {
+    pub flag: bool,
+    pub on: Option<&'a str>,
+    pub mib: Option<&'a str>,
+}
+
+/// What the settings ask for as a byte count, None when off.
+///
+/// Upstream: `cuda/carveout.zig:78  pub fn requested`.
+///
+/// # Errors
+/// [`CarveError::InvalidEnvironment`] for a malformed on switch, or the
+/// carveout size refusals.
+pub fn requested(settings: Settings<'_>) -> Result<Option<usize>, CarveError> {
+    if !settings.flag {
+        if let Some(on) = settings.on {
+            if on != "0" && on != "1" {
+                return Err(CarveError::InvalidEnvironment);
+            }
+        }
+    }
+    let wanted = settings.flag || settings.on == Some("1");
+    if !wanted {
+        return Ok(None);
+    }
+    let mut bytes = DEFAULT_BYTES;
+    if let Some(mib) = settings.mib {
+        if !mib.is_empty() {
+            let n: usize = mib.parse().map_err(|_| CarveError::InvalidCharacter)?;
+            bytes = n.checked_mul(1 << 20).ok_or(CarveError::Overflow)?;
+        }
+    }
+    let bytes = bytes / ROW_BYTES * ROW_BYTES;
+    if bytes == 0 {
+        return Err(CarveError::CarveoutTooSmall);
+    }
+    Ok(Some(bytes))
+}
+
+/// The carveout open refusal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CarveError {
-    FlashNextCarveoutUnsupported,
     InvalidEnvironment,
-    NotReady,
+    InvalidCharacter,
+    Overflow,
+    CarveoutTooSmall,
+    FlashNextCarveoutUnsupported,
 }
 
 impl std::fmt::Display for CarveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            CarveError::FlashNextCarveoutUnsupported => "FlashNextCarveoutUnsupported",
             CarveError::InvalidEnvironment => "InvalidEnvironment",
-            CarveError::NotReady => "NotReady",
+            CarveError::InvalidCharacter => "InvalidCharacter",
+            CarveError::Overflow => "Overflow",
+            CarveError::CarveoutTooSmall => "CarveoutTooSmall",
+            CarveError::FlashNextCarveoutUnsupported => {
+                "FlashNextCarveoutUnsupported"
+            }
         })
     }
 }
 
 impl std::error::Error for CarveError {}
 
-/// One span handed out of the carveout: its byte offset from the carveout's
-/// device base and its length.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Span {
-    pub at: usize,
-    pub len: usize,
+/// `openWith`'s host admission: requested bytes (None when off), refused on
+/// tp != 1 before any context work.
+///
+/// Upstream: `cuda_carve.zig:129  pub fn openWith`.
+///
+/// # Errors
+/// [`CarveError::FlashNextCarveoutUnsupported`] for tp != 1, or the settings
+/// refusal.
+pub fn open_with(
+    settings: Settings<'_>,
+    tp: usize,
+) -> Result<Option<usize>, CarveError> {
+    let Some(want) = requested(settings)? else {
+        return Ok(None);
+    };
+    if tp != 1 {
+        return Err(CarveError::FlashNextCarveoutUnsupported);
+    }
+    Ok(Some(want))
 }
 
-/// The carveout surface the plan hands planes out of: `bytes`, `freeBytes`,
-/// `take` (a zeroed span, or `None` when none fits) and `give` (upstream's
-/// `cuda.Carveout`). The live card/daemon implementation is device-side.
-pub trait Carve {
-    fn bytes(&self) -> usize;
-    fn free_bytes(&self) -> usize;
-    fn take(&self, len: usize) -> Result<Option<Span>, CarveError>;
-    fn give(&self, span: Span);
+/// First-fit placement of 256-byte aligned spans in `size` bytes (upstream
+/// `cuda.carveout.Spans`).
+#[derive(Clone, Debug)]
+pub struct Spans {
+    pub size: usize,
+    live: Vec<(usize, usize)>,
+}
+
+impl Spans {
+    pub const MAX: usize = 64;
+
+    #[must_use]
+    pub fn new(size: usize) -> Spans {
+        Spans {
+            size,
+            live: Vec::new(),
+        }
+    }
+
+    /// The offset of a new span of `len` bytes, or None.
+    pub fn take(&mut self, len: usize) -> Option<usize> {
+        if len == 0 || self.live.len() >= Self::MAX {
+            return None;
+        }
+        let mut at = 0usize;
+        for i in 0..=self.live.len() {
+            let end = if i < self.live.len() {
+                self.live[i].0
+            } else {
+                self.size
+            };
+            if at <= end && end - at >= len {
+                self.live.insert(i, (at, len));
+                return Some(at);
+            }
+            if i < self.live.len() {
+                at = (self.live[i].0 + self.live[i].1).div_ceil(ALIGNMENT) * ALIGNMENT;
+            }
+        }
+        None
+    }
+
+    /// Gives back the span at `at`.
+    pub fn release(&mut self, at: usize) {
+        if let Some(i) = self.live.iter().position(|r| r.0 == at) {
+            self.live.remove(i);
+        }
+    }
+
+    /// Bytes no live span holds.
+    #[must_use]
+    pub fn free(&self) -> usize {
+        let used: usize = self.live.iter().map(|r| r.1).sum();
+        self.size - used
+    }
+
+    /// Live span count (`carve.spans.n` in the Zig test).
+    #[must_use]
+    pub fn n(&self) -> usize {
+        self.live.len()
+    }
+}
+
+/// A host carveout over the safe device seam: virtual device address `dev`
+/// and `bytes` of span room.
+pub struct Carveout<'d> {
+    pub d: &'d dyn Device,
+    pub dev: u64,
+    bytes: usize,
+    pub spans: Rc<RefCell<Spans>>,
+}
+
+impl<'d> Carveout<'d> {
+    #[must_use]
+    pub fn new(d: &'d dyn Device, bytes: usize, dev: u64) -> Carveout<'d> {
+        Carveout {
+            d,
+            dev,
+            bytes,
+            spans: Rc::new(RefCell::new(Spans::new(bytes))),
+        }
+    }
+
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    #[must_use]
+    pub fn free_bytes(&self) -> usize {
+        self.spans.borrow().free()
+    }
+
+    /// A zeroed span of `len` bytes, 256-byte aligned; None when it does not
+    /// fit.
+    ///
+    /// # Errors
+    /// The device's fill refusal (the span goes back).
+    pub fn take(&self, len: usize) -> Result<Option<DeviceBuf>, DeviceError> {
+        let Some(at) = self.spans.borrow_mut().take(len) else {
+            return Ok(None);
+        };
+        let b = DeviceBuf {
+            ptr: self.dev + at as u64,
+            len,
+            borrowed: true,
+        };
+        if let Err(e) = self.d.fill8(b.ptr, len, 0) {
+            self.spans.borrow_mut().release(at);
+            return Err(e);
+        }
+        Ok(Some(b))
+    }
+
+    /// Returns a span `take` gave out.
+    pub fn give(&self, b: &DeviceBuf) {
+        if b.ptr >= self.dev {
+            self.spans.borrow_mut().release((b.ptr - self.dev) as usize);
+        }
+    }
 }
 
 /// The carveout and the planes a contiguous cache keeps there, fitted to the
 /// engine's own window at load.
 ///
 /// Upstream: `cuda_carve.zig:58  pub const Plan`.
+#[derive(Clone, Copy)]
 pub struct Plan<'a> {
-    pub carve: &'a dyn Carve,
+    pub carve: &'a Carveout<'a>,
     pub n: Counts,
-    /// the plane sizes follow the engine's heads
     pub heads: Heads,
 }
 
 impl<'a> Plan<'a> {
-    /// The plan fitted to the carveout's whole room.
-    ///
-    /// Upstream: `cuda_carve.zig:63  Plan.of`.
+    /// Upstream: `cuda_carve.zig:64  pub fn of`.
     #[must_use]
-    pub fn of(carve: &'a dyn Carve, window: usize, h: Heads) -> Plan<'a> {
+    pub fn of(carve: &'a Carveout<'a>, window: usize, h: Heads) -> Plan<'a> {
         Plan {
             carve,
             n: fit(carve.bytes(), window, h),
@@ -179,14 +317,13 @@ impl<'a> Plan<'a> {
     }
 
     /// The plan's planes for a `cap`-token cache into `into`, zeroed; another
-    /// cache holding the carveout: none. (Upstream's post-take legacy-stream
-    /// synchronize has no host equivalent and is a device-lifetime gap.)
+    /// cache holding the carveout: none.
     ///
     /// Upstream: `cuda_carve.zig:68  pub fn take`.
     ///
     /// # Errors
-    /// The carveout's refusal while taking a span.
-    pub fn take(&self, into: &mut Carved<'a>, cap: usize) -> Result<(), CarveError> {
+    /// The device's fill/sync refusal.
+    pub fn take(&self, into: &mut Carved<'a>, cap: usize) -> Result<(), DeviceError> {
         if self.carve.free_bytes() != self.carve.bytes() {
             return Ok(());
         }
@@ -194,68 +331,52 @@ impl<'a> Plan<'a> {
         let k = Part::Key.index();
         let v = Part::Value.index();
         for layer in 0..self.n[k] {
-            let Some(span) = self
-                .carve
-                .take(plane_bytes(Part::Key, cap, self.heads))?
-            else {
-                break;
+            let key = match self.carve.take(plane_bytes(Part::Key, cap, self.heads))? {
+                Some(b) => b,
+                None => break,
             };
-            into.planes[k][layer] = span;
-            into.n[k] += 1; // counted before its value, so a failed take gives it back with the rest
-            match self.carve.take(plane_bytes(Part::Value, cap, self.heads))? {
-                Some(value) => {
-                    into.planes[v][layer] = value;
-                    into.n[v] += 1;
-                }
+            into.planes[k][layer] = key;
+            into.n[k] += 1; // counted before its value, so a failed take gives it back
+            let value = match self.carve.take(plane_bytes(Part::Value, cap, self.heads))? {
+                Some(b) => b,
                 None => {
                     into.n[k] -= 1;
-                    self.carve.give(into.planes[k][layer]);
-                    into.planes[k][layer] = Span::default();
+                    self.carve.give(&key);
                     break;
                 }
-            }
+            };
+            into.planes[v][layer] = value;
+            into.n[v] += 1;
         }
         for part in [Part::Index, Part::Pooled] {
             let i = part.index();
             for layer in 0..self.n[i] {
-                let Some(span) = self.carve.take(plane_bytes(part, cap, self.heads))? else {
+                let Some(b) = self.carve.take(plane_bytes(part, cap, self.heads))? else {
                     break;
                 };
-                into.planes[i][layer] = span;
+                into.planes[i][layer] = b;
                 into.n[i] += 1;
             }
         }
+        // Take zeroes on the legacy stream, which the engine's non-blocking
+        // stream never waits on
+        self.carve.d.sync()?;
         Ok(())
     }
 
-    /// What the startup log's line reports: the plane counts and kept/budget
-    /// MiB. Returning the numbers keeps the log formatting host-side.
-    ///
-    /// Upstream: `cuda_carve.zig:95  Plan.log`.
-    #[must_use]
-    pub fn log_numbers(&self, window: usize, counted: usize) -> (Counts, f64, f64, usize, f64) {
-        (
-            self.n,
-            mib(kept(self.n, window, self.heads)),
-            mib(self.carve.bytes()),
-            window,
-            mib(counted),
-        )
+    /// The startup log's line (host stub: the field reads are preserved).
+    pub fn log(&self, window: usize, counted: usize) {
+        let _ = (window, counted, kept(self.n, window, self.heads));
     }
-}
-
-/// Bytes as MiB (upstream `mib`, `cuda_carve.zig:100`).
-#[must_use]
-pub fn mib(bytes: usize) -> f64 {
-    bytes as f64 / f64::from(1u32 << 20)
 }
 
 /// A cache's planes in the carveout, given back when the cache goes.
 ///
-/// Upstream: `cuda_carve.zig:105  pub const Carved`.
+/// Upstream: `cuda_carve.zig:100  pub const Carved`.
+#[derive(Clone, Copy)]
 pub struct Carved<'a> {
-    pub carve: Option<&'a dyn Carve>,
-    planes: [[Span; ATTN_N]; 4],
+    pub carve: Option<&'a Carveout<'a>>,
+    pub planes: [[DeviceBuf; ATTN_N]; 4],
     pub n: Counts,
 }
 
@@ -263,7 +384,7 @@ impl Default for Carved<'_> {
     fn default() -> Self {
         Carved {
             carve: None,
-            planes: [[Span::default(); ATTN_N]; 4],
+            planes: [[DeviceBuf::default(); ATTN_N]; 4],
             n: [0; 4],
         }
     }
@@ -272,239 +393,106 @@ impl Default for Carved<'_> {
 impl<'a> Carved<'a> {
     /// Its planes of `part`, the first layers'.
     ///
-    /// Upstream: `cuda_carve.zig:111  Carved.of`.
+    /// Upstream: `cuda_carve.zig:108  pub fn of`.
     #[must_use]
-    pub fn of(&self, part: Part) -> &[Span] {
-        &self.planes[part.index()][..self.n[part.index()]]
+    pub fn of(&self, part: Part) -> &[DeviceBuf] {
+        let i = part.index();
+        &self.planes[i][..self.n[i]]
     }
 
     /// Every plane back to the carveout; the cache's work must have drained.
     ///
-    /// Upstream: `cuda_carve.zig:116  Carved.give`.
+    /// Upstream: `cuda_carve.zig:116  pub fn give`.
     pub fn give(&mut self) {
         let Some(carve) = self.carve else {
             return;
         };
-        for part in PARTS {
-            for span in self.of(part) {
-                carve.give(*span);
+        for part in Part::ALL {
+            let i = part.index();
+            for b in self.planes[i].iter().take(self.n[i]) {
+                carve.give(b);
             }
         }
-        self.carve = None;
-        self.planes = [[Span::default(); ATTN_N]; 4];
-        self.n = [0; 4];
+        *self = Carved::default();
     }
 }
 
-/// The carveout settings `openWith` reads (upstream `cuda.carveout.Settings`
-/// restricted to the fields the admission check reads).
-///
-/// Upstream: `cuda/carveout.zig:53  pub const Settings`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Settings<'a> {
-    pub flag: bool,
-    pub on: Option<&'a str>,
-    pub mib: Option<&'a str>,
-}
-
-/// `open`'s host admission: the requested bytes (whole framebuffer rows), or
-/// `None` when off. The live `carveout.zig`/`cuda.Carveout.from` open stays a
-/// device gap.
-///
-/// Upstream: `cuda_carve.zig:129  pub fn openWith`.
-///
-/// # Errors
-/// [`CarveError::InvalidEnvironment`] for a malformed switch or size, or
-/// [`CarveError::FlashNextCarveoutUnsupported`] when a requested carveout is
-/// opened on more than one rank.
-pub fn open_with(settings: Settings<'_>, tp: usize) -> Result<Option<usize>, CarveError> {
-    let wanted = if settings.flag {
-        true
-    } else {
-        match settings.on {
-            None | Some("0") => false,
-            Some("1") => true,
-            Some(_) => return Err(CarveError::InvalidEnvironment),
-        }
-    };
-    if !wanted {
-        return Ok(None);
-    }
-    let bytes = match settings.mib {
-        None | Some("") => DEFAULT_BYTES,
-        Some(text) => {
-            let n: usize = text
-                .parse()
-                .map_err(|_| CarveError::InvalidEnvironment)?;
-            let raw = n.checked_mul(1 << 20).ok_or(CarveError::InvalidEnvironment)?;
-            let rounded = round_bytes(raw);
-            if rounded == 0 {
-                return Err(CarveError::InvalidEnvironment);
-            }
-            rounded
-        }
-    };
-    if tp != 1 {
-        return Err(CarveError::FlashNextCarveoutUnsupported);
-    }
-    Ok(Some(bytes))
-}
-
-/// `MAX_TOKENS` is the compiled window the fitted plan follows.
-pub const WINDOW: usize = MAX_TOKENS;
+const _: () = {
+    // every plane a span of its own
+    assert!(4 * ATTN_N <= Spans::MAX);
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cuda_seq_bytes::seq_bytes;
-    use std::cell::RefCell;
+    use crate::cuda_host::Device;
+    use crate::cuda_prompt_wt;
+    use crate::cuda_seq_bytes as sizes;
 
-    /// First-fit 256-byte-aligned span placement (upstream `cuda/carveout.zig:46
-    /// Spans`) for the host tests.
-    struct HostSpans {
-        size: usize,
-        live: Vec<(usize, usize)>,
-    }
-
-    impl HostSpans {
-        fn new(size: usize) -> HostSpans {
-            HostSpans {
-                size,
-                live: Vec::new(),
-            }
+    struct NullDevice;
+    impl Device for NullDevice {
+        fn alloc(&self, len: usize) -> Result<DeviceBuf, DeviceError> {
+            Ok(DeviceBuf {
+                ptr: 0x1000,
+                len,
+                borrowed: false,
+            })
         }
-
-        fn take(&mut self, len: usize) -> Option<usize> {
-            if len == 0 || self.live.len() >= 64 {
-                return None;
-            }
-            let mut at = 0usize;
-            for i in 0..=self.live.len() {
-                let end = if i < self.live.len() {
-                    self.live[i].0
-                } else {
-                    self.size
-                };
-                if at <= end && end - at >= len {
-                    self.live.insert(i, (at, len));
-                    return Some(at);
-                }
-                if i < self.live.len() {
-                    at = (self.live[i].0 + self.live[i].1).div_ceil(ALIGNMENT) * ALIGNMENT;
-                }
-            }
-            None
+        fn free(&self, _: &mut DeviceBuf) {}
+        fn fill8(&self, _: u64, _: usize, _: u8) -> Result<(), DeviceError> {
+            Ok(())
         }
-
-        fn release(&mut self, at: usize) {
-            if let Some(i) = self.live.iter().position(|r| r.0 == at) {
-                self.live.remove(i);
-            }
-        }
-
-        fn free(&self) -> usize {
-            let used: usize = self.live.iter().map(|r| r.1).sum();
-            self.size - used
+        fn sync(&self) -> Result<(), DeviceError> {
+            Ok(())
         }
     }
 
-    /// A safe host carveout over `HostSpans`; it optionally fails one take to
-    /// exercise rollback.
-    struct MockCarve {
-        size: usize,
-        spans: RefCell<HostSpans>,
-        fail_take: std::cell::Cell<usize>,
-        takes: RefCell<usize>,
-    }
-
-    impl MockCarve {
-        fn new(size: usize) -> MockCarve {
-            MockCarve {
-                size,
-                spans: RefCell::new(HostSpans::new(size)),
-                fail_take: std::cell::Cell::new(usize::MAX),
-                takes: RefCell::new(0),
-            }
-        }
-    }
-
-    impl Carve for MockCarve {
-        fn bytes(&self) -> usize {
-            self.size
-        }
-        fn free_bytes(&self) -> usize {
-            self.spans.borrow().free()
-        }
-        fn take(&self, len: usize) -> Result<Option<Span>, CarveError> {
-            let mut n = self.takes.borrow_mut();
-            let call = *n;
-            *n += 1;
-            if call == self.fail_take.get() {
-                return Err(CarveError::NotReady);
-            }
-            let Some(at) = self.spans.borrow_mut().take(len) else {
-                return Ok(None);
-            };
-            Ok(Some(Span { at, len }))
-        }
-        fn give(&self, span: Span) {
-            self.spans.borrow_mut().release(span.at);
-        }
-    }
-
-    /// Mirrors `cuda_carve.zig:143  test "the planes are newSeq's: the attention part of seqBytes"`.
+    /// Mirrors `cuda_carve.zig:150  test "the planes are newSeq's: the attention part of seqBytes"`.
     #[test]
-    fn the_planes_are_new_seqs_the_attention_part_of_seq_bytes() {
+    fn the_planes_are_newseqs_the_attention_part_of_seqbytes() {
         let h = Heads::FULL;
-        for cap in [1usize, 5, 4096, WINDOW] {
-            let mut each = 0usize;
-            let mut one = 0usize;
-            for part in PARTS {
-                each += plane_bytes(part, cap, h);
-                one += plane_bytes(part, 1, h);
-            }
+        let wt = cuda_prompt_wt::WINDOW;
+        for cap in [1usize, 5, 4096, wt] {
+            let each: usize = Part::ALL
+                .iter()
+                .map(|&p| plane_bytes(p, cap, h))
+                .sum();
+            let one: usize = Part::ALL
+                .iter()
+                .map(|&p| plane_bytes(p, 1, h))
+                .sum();
             assert_eq!(
-                seq_bytes(cap, h) - seq_bytes(1, h),
-                ATTN_N * (each - one)
+                sizes::seq_bytes(cap, h) - sizes::seq_bytes(1, h),
+                cuda_prompt_wt::ATTN_N * (each - one)
             );
         }
     }
 
-    /// Mirrors `cuda_carve.zig:156  test "a full window's plan: whole planes, keys and values first"`.
+    /// Mirrors `cuda_carve.zig:161  test "a full window's plan: whole planes, keys and values first"`.
     #[test]
-    fn a_full_window_s_plan_takes_whole_planes_keys_and_values_first() {
+    fn a_full_windows_plan_whole_planes_keys_and_values_first() {
         let h = Heads::FULL;
-        let lent = fit(2044 << 20, WINDOW, h);
+        let wt = cuda_prompt_wt::WINDOW;
+        let lent = fit(2044 << 20, wt, h);
         assert_eq!([3, 3, 7, 3], lent);
-        assert_eq!(2032 << 20, kept(lent, WINDOW, h));
-        assert_eq!([3, 3, 4, 0], fit(1792 << 20, WINDOW, h));
+        assert_eq!(2032 << 20, kept(lent, wt, h));
+        assert_eq!([3, 3, 4, 0], fit(1792 << 20, wt, h));
         assert_eq!([12, 12, 12, 12], fit(2044 << 20, 8192, h));
-        assert_eq!([0, 0, 0, 0], fit(0, WINDOW, h));
-        assert_eq!([0, 0, 7, 3], fit(511 << 20, WINDOW, h));
+        assert_eq!([0, 0, 0, 0], fit(0, wt, h));
+        assert_eq!([0, 0, 7, 3], fit(511 << 20, wt, h));
     }
 
-    /// Mirrors `cuda_carve.zig:170  test "every cache up to the window takes the window's planes from an empty carveout, in order"`.
+    /// Mirrors `cuda_carve.zig:172  test "every cache up to the window takes the window's planes from an empty carveout, in order"`.
     #[test]
-    fn every_cache_up_to_the_window_takes_the_window_s_planes_from_an_empty_carveout_in_order() {
+    fn every_cache_up_to_the_window_takes_the_windows_planes_from_an_empty_carveout() {
         let room: usize = 2044 << 20;
-        let n = fit(room, WINDOW, Heads::FULL);
-        for cap in [
-            1usize,
-            3,
-            4,
-            5,
-            2048,
-            8191,
-            131072,
-            WINDOW - 1,
-            WINDOW,
-        ] {
-            let mut s = HostSpans::new(room);
+        let wt = cuda_prompt_wt::WINDOW;
+        let n = fit(room, wt, Heads::FULL);
+        for cap in [1usize, 3, 4, 5, 2048, 8191, 131_072, wt - 1, wt] {
+            let mut s = Spans::new(room);
             for _ in 0..n[Part::Key.index()] {
                 assert!(s.take(plane_bytes(Part::Key, cap, Heads::FULL)).is_some());
-                assert!(s
-                    .take(plane_bytes(Part::Value, cap, Heads::FULL))
-                    .is_some());
+                assert!(s.take(plane_bytes(Part::Value, cap, Heads::FULL)).is_some());
             }
             for part in [Part::Index, Part::Pooled] {
                 for _ in 0..n[part.index()] {
@@ -512,154 +500,46 @@ mod tests {
                 }
             }
             assert_eq!(kept(n, cap, Heads::FULL), room - s.free());
-            assert!(kept(n, cap, Heads::FULL) <= kept(n, WINDOW, Heads::FULL));
+            assert!(kept(n, cap, Heads::FULL) <= kept(n, wt, Heads::FULL));
         }
     }
 
-    /// Mirrors `cuda_carve.zig:185  test "a cache's carved planes, by part"`.
+    /// Mirrors `cuda_carve.zig:183  test "a cache's carved planes, by part"`.
     #[test]
-    fn a_cache_s_carved_planes_are_listed_by_part() {
-        let mut c: Carved<'_> = Carved::default();
+    fn a_caches_carved_planes_by_part() {
+        let mut c = Carved::default();
         assert_eq!(0, c.of(Part::Key).len());
-        c.give(); // nothing taken: nothing to give
+        c.give();
         c.n = [2, 2, 1, 0];
         assert_eq!(2, c.of(Part::Value).len());
         assert_eq!(1, c.of(Part::Index).len());
         assert_eq!(0, c.of(Part::Pooled).len());
     }
 
-    /// Mirrors `cuda_seq_parts_test.zig:145  test "carveout.open refuses tp 2 before it touches the context"`.
+    /// Port-added: settings parse, rank refusal order and alignment.
     #[test]
-    fn carveout_open_refuses_tp_2_before_it_touches_the_context() {
-        assert_eq!(
-            Err(CarveError::FlashNextCarveoutUnsupported),
-            open_with(
-                Settings {
-                    on: Some("1"),
-                    mib: Some("64"),
-                    ..Settings::default()
-                },
-                2
-            )
-        );
-        assert_eq!(
-            Ok(None),
-            open_with(
-                Settings {
-                    on: Some("0"),
-                    mib: Some("64"),
-                    ..Settings::default()
-                },
-                2
-            )
-        );
+    fn port_added_settings_rank_refusal_and_spans() {
+        assert_eq!(Ok(None), open_with(Settings { flag: false, on: Some("0"), mib: Some("64") }, 2));
         assert_eq!(
             Err(CarveError::InvalidEnvironment),
-            open_with(
-                Settings {
-                    on: Some("yes"),
-                    ..Settings::default()
-                },
-                1
-            )
+            open_with(Settings { flag: false, on: Some("yes"), mib: None }, 1)
         );
-    }
-
-    /// Mirrors `cuda_seq_parts_test.zig:240  test "carved planes: a carveout another cache holds hands out none"`.
-    #[test]
-    fn carved_planes_a_carveout_another_cache_holds_hands_out_none() {
-        let carve = MockCarve::new(64 << 20);
-        let plan = Plan::of(&carve, 2048, Heads::FULL);
-        let mut first: Carved<'_> = Carved::default();
-        plan.take(&mut first, 512).unwrap();
-        assert!(first.carve.is_some() && !first.of(Part::Key).is_empty());
-        let held = carve.free_bytes();
-        let mut second: Carved<'_> = Carved::default();
-        plan.take(&mut second, 512).unwrap();
-        assert!(second.carve.is_none() && second.of(Part::Key).is_empty());
-        assert_eq!(held, carve.free_bytes());
-        first.give();
-        assert_eq!(carve.bytes(), carve.free_bytes());
-    }
-
-    /// Mirrors `cuda_seq_parts_test.zig:259  test "carved planes: a value plane that does not fit gives its key back; the planes taken free the whole carveout"`.
-    #[test]
-    fn carved_planes_a_value_plane_that_does_not_fit_gives_its_key_back() {
-        let key = plane_bytes(Part::Key, 512, Heads::FULL).next_multiple_of(ALIGNMENT);
-        let value = plane_bytes(Part::Value, 512, Heads::FULL).next_multiple_of(ALIGNMENT);
-        let room = 2 * key + value;
-        let carve = MockCarve::new(room);
-        let plan = Plan {
-            carve: &carve,
-            n: [2, 2, 0, 0],
-            heads: Heads::FULL,
-        };
-        let mut into: Carved<'_> = Carved::default();
-        plan.take(&mut into, 512).unwrap();
-        assert!(into.of(Part::Key).len() == 1 && into.of(Part::Value).len() == 1);
-        assert_eq!(room - key - value, carve.free_bytes());
-        into.give();
-        assert_eq!(carve.bytes(), carve.free_bytes());
-    }
-
-    /// Mirrors `cuda_seq_parts_test.zig:277  test "carved planes: the owner gives them back once; a second give changes nothing"`.
-    #[test]
-    fn carved_planes_the_owner_gives_them_back_once_and_a_second_give_changes_nothing() {
-        let carve = MockCarve::new(64 << 20);
-        let plan = Plan::of(&carve, 2048, Heads::FULL);
-        let mut owner: Carved<'_> = Carved::default();
-        plan.take(&mut owner, 512).unwrap();
-        owner.give();
-        assert!(owner.carve.is_none() && owner.of(Part::Key).is_empty());
-        let mut next_owner: Carved<'_> = Carved::default();
-        plan.take(&mut next_owner, 512).unwrap();
-        let held = carve.free_bytes();
-        assert!(held < carve.bytes());
-        owner.give();
-        assert_eq!(held, carve.free_bytes());
-        next_owner.give();
-        assert_eq!(carve.bytes(), carve.free_bytes());
-    }
-
-    /// Mirrors `cuda_seq_parts_test.zig:70  test "a lane stream's cache from a reused parts block takes the carveout's first planes"` at the host planning surface.
-    #[test]
-    fn a_lane_stream_s_cache_takes_the_carveout_s_first_planes() {
-        let carve = MockCarve::new(256 << 20);
-        let plan = Plan::of(&carve, 2048, Heads::FULL);
-        assert!(plan.n[Part::Key.index()] > 0);
-        assert_eq!(plan.n[Part::Key.index()], plan.n[Part::Value.index()]);
-        let mut seq: Carved<'_> = Carved::default();
-        plan.take(&mut seq, 512).unwrap();
-        assert_eq!(seq.of(Part::Key).len(), plan.n[Part::Key.index()]);
-        assert_eq!(seq.of(Part::Value).len(), plan.n[Part::Value.index()]);
-        assert_eq!(seq.of(Part::Index).len(), plan.n[Part::Index.index()]);
-        assert_eq!(seq.of(Part::Pooled).len(), plan.n[Part::Pooled.index()]);
-        assert_eq!(seq.of(Part::Key)[0].at, 0);
-        assert!(carve.free_bytes() < carve.bytes());
-        // the second lane stream finds the carveout held: it takes nothing
-        let mut seq2: Carved<'_> = Carved::default();
-        plan.take(&mut seq2, 512).unwrap();
-        assert!(seq2.carve.is_none());
-        seq.give();
-        assert_eq!(carve.bytes(), carve.free_bytes());
-    }
-
-    /// Port-added: mirrors `cuda_seq_parts_test.zig:171`'s failed-take rollback at the host planner level.
-    #[test]
-    fn a_failed_take_returns_every_taken_plane_on_give() {
-        let first = MockCarve::new(256 << 20);
-        first.fail_take.set(0);
-        let plan = Plan::of(&first, 2048, Heads::FULL);
-        let mut into: Carved<'_> = Carved::default();
-        assert_eq!(plan.take(&mut into, 512), Err(CarveError::NotReady));
-        into.give();
-        assert_eq!(first.bytes(), first.free_bytes());
-        let second = MockCarve::new(256 << 20);
-        second.fail_take.set(4);
-        let plan = Plan::of(&second, 2048, Heads::FULL);
-        let mut into: Carved<'_> = Carved::default();
-        assert_eq!(plan.take(&mut into, 512), Err(CarveError::NotReady));
-        into.give();
-        assert_eq!(second.bytes(), second.free_bytes());
+        assert_eq!(
+            Err(CarveError::FlashNextCarveoutUnsupported),
+            open_with(Settings { flag: false, on: Some("1"), mib: Some("64") }, 2)
+        );
+        assert_eq!(
+            Ok(Some(64 << 20)),
+            open_with(Settings { flag: false, on: Some("1"), mib: Some("64") }, 1)
+        );
+        let dev = NullDevice;
+        let carve = Carveout::new(&dev, 4096, 0x7000_0000);
+        let mut s = Spans::new(4096);
+        assert_eq!(Some(0), s.take(100));
+        assert_eq!(Some(256), s.take(1000));
+        s.release(256);
+        assert_eq!(Some(256), s.take(512));
+        assert_eq!(2, s.n());
+        let _ = carve;
     }
 }

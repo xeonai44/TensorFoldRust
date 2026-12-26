@@ -71,6 +71,22 @@ impl Shape {
         s
     }
 
+    /// `caches` caches: the loaded layers', then the MTP layer's.
+    ///
+    /// Upstream: `cuda_cache_shape.zig:18  Shape.of` (with the Config's
+    /// latent width, index dim and pool).
+    #[must_use]
+    pub fn of(c: &crate::config::Config, caches: usize) -> Shape {
+        Shape::of_parts(
+            caches,
+            c.latent_row(),
+            c.i_dim as usize,
+            c.kpool as usize,
+            false,
+            &[],
+        )
+    }
+
     /// Cache `j` keeps index keys: its ring rows and pooled keys (the MTP
     /// layer's always does).
     #[must_use]
