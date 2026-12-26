@@ -32,6 +32,8 @@ pub mod loop_config;
 pub mod looped_adapter;
 pub mod looped_config;
 pub mod looped_dims;
+pub mod looped_memory;
+pub mod hip_costs;
 pub mod round_shape;
 pub mod model;
 pub mod qualify;

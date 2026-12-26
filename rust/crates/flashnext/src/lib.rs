@@ -25,8 +25,10 @@ pub mod cuda_modelopt_threads;
 pub mod cuda_projection_load;
 pub mod cuda_widths;
 pub mod cuda_gradient_gate;
+pub mod cuda_hc;
 pub mod cuda_mtp_plan;
 pub mod cuda_norms;
+pub mod cuda_ple_fp8;
 #[cfg(target_os = "macos")]
 pub mod dense;
 pub mod drafts;
