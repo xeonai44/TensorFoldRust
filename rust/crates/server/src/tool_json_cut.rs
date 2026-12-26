@@ -15,7 +15,7 @@ const ARGUMENT_KEYS: [&str; 3] = ["arguments", "args", "parameters"];
 pub fn cut_calls(text: &str, tools: &[Value]) -> Option<Vec<Value>> {
     let start = crate::tool_parse::open_call(text)?;
     let cut = cut_call(&text[start + crate::tool_parse::OPENER.len()..], tools)?;
-    let before = crate::tool_parse::parse(&text[..start], tools, None)
+    let before = crate::tool_parse::parse_envelopes(&text[..start], tools, None)
         .calls
         .unwrap_or_default();
     let mut out = before;

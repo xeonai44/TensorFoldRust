@@ -293,6 +293,44 @@ impl AppState {
             + 2
     }
 
+    /// Counts one finished request for /metrics.
+    ///
+    /// Upstream: `Server.noteRequest` (server.zig:406).
+    #[allow(clippy::too_many_arguments)]
+    pub fn note_request(
+        &self,
+        prompt_len: usize,
+        cached: usize,
+        generated: usize,
+        drafted: u64,
+        accepted: u64,
+        rounds: u64,
+        received: i128,
+        first: Option<i128>,
+        last: Option<i128>,
+        prefill: Option<f64>,
+        queued: Option<f64>,
+    ) {
+        let now = crate::clock::now_ns();
+        let tpot = crate::metrics::Metrics::tpot_value(first, last, generated);
+        self.metrics.note(
+            prompt_len,
+            cached,
+            generated,
+            drafted,
+            accepted,
+            rounds,
+            crate::clock::seconds(now - received).max(0.0),
+            first.map(|f| crate::clock::seconds(f - received)),
+            first.map(|f| crate::clock::seconds(now - f).max(0.0)),
+            prefill,
+            tpot,
+        );
+        if let Some(q) = queued {
+            self.metrics.note_queue(q);
+        }
+    }
+
     pub fn new(config: Config) -> AppState {
         // The none-backend message, the engine-less build's refusal (none.zig:14).
         let engineless_problem = "the native engine has no backend for this checkpoint yet; the Python engine 0.6.6 may serve them: python -m pip install git+https://github.com/ashhart/TensorFold.git@v0.6.6".to_string();
@@ -314,6 +352,7 @@ impl AppState {
         };
         // A crash's temporaries beside the note and the graph (server.zig:143).
         crate::stale_temps::discard(&config);
+        let metrics = crate::metrics::Metrics::with_phases(config.phase_metrics);
         AppState {
             config,
             engine_info: None,
@@ -323,7 +362,7 @@ impl AppState {
             idle_unload: None,
             idle_startup: crate::idle_unload::Startup::Disabled,
             text: None,
-            metrics: crate::metrics::Metrics::new(),
+            metrics,
             load: crate::load_ledger::Ledger::new(),
             chunk_plan: crate::chunk_plan::Plan::default(),
             responses: crate::responses::Store::default(),
@@ -616,5 +655,52 @@ mod tests {
         assert_eq!(state.start_speech_voices(), Ok(()));
         assert!(state.zonos.is_none());
         assert_eq!(state.voices.count(), 0);
+    }
+
+    /// Upstream: `server_queue_phase_test.zig:5  test "queue phase: server notes measured waits only when explicitly enabled"`.
+    #[test]
+    fn queue_phase_server_notes_measured_waits_only_when_explicitly_enabled() {
+        assert!(!Config::new("test".into()).phase_metrics);
+        for enabled in [false, true] {
+            let mut config = Config::new("test".into());
+            config.phase_metrics = enabled;
+            let state = AppState::new(config);
+            state.note_request(
+                10,
+                0,
+                3,
+                0,
+                0,
+                2,
+                crate::clock::now_ns(),
+                None,
+                None,
+                Some(0.25),
+                Some(0.3),
+            );
+            assert_eq!(state.metrics.queue_count(), u64::from(enabled));
+            state.note_request(
+                10,
+                0,
+                3,
+                0,
+                0,
+                2,
+                crate::clock::now_ns(),
+                None,
+                None,
+                None,
+                None,
+            );
+            assert_eq!(state.metrics.queue_count(), u64::from(enabled));
+            assert_eq!(state.metrics.totals().1, 6);
+        }
+        // the rendered families appear only when phase metrics are on
+        let off = crate::metrics::Metrics::new();
+        off.note_queue(0.3);
+        assert!(!off.render_parked(Default::default()).contains("request_queue"));
+        let on = crate::metrics::Metrics::with_phases(true);
+        on.note_queue(0.3);
+        assert!(on.render_parked(Default::default()).contains("request_queue_seconds_count 1"));
     }
 }

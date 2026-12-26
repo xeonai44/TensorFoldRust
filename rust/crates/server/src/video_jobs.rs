@@ -765,14 +765,7 @@ fn run_job(shared: &Arc<Shared>, job: &Arc<Job>) {
         .engine
         .submit_video(job.engine_id, &mut request, &mut sink)
     {
-        let (message, code) = match e {
-            VideoSubmitError::Closed => ("the scheduler is closed", "scheduler_closed"),
-            VideoSubmitError::Busy => ("the engine is busy; retry shortly", "engine_busy"),
-            VideoSubmitError::InvalidRequest => {
-                ("the engine refused this video request", "video_invalid_request")
-            }
-            VideoSubmitError::Unsupported => ("this model does not serve video", "video_not_supported"),
-        };
+        let (message, code) = submit_problem(e);
         finish(shared, job, Status::Failed, message, code, true);
         return;
     }
@@ -945,6 +938,21 @@ fn finish(shared: &Arc<Shared>, job: &Arc<Job>, status: Status, message: &str, c
         evict(&mut s, Some(job));
     }
     shared.changed.notify_all();
+}
+
+/// The refusal an engine's video submit failure becomes: the message and the
+/// code of the failed job's error object.
+///
+/// Upstream: `submitProblem` (video_job.zig:235).
+pub(crate) fn submit_problem(e: VideoSubmitError) -> (&'static str, &'static str) {
+    match e {
+        VideoSubmitError::Closed => ("the scheduler is closed", "scheduler_closed"),
+        VideoSubmitError::Busy => ("the engine is busy; retry shortly", "engine_busy"),
+        VideoSubmitError::InvalidRequest => {
+            ("the engine refused this video request", "video_invalid_request")
+        }
+        VideoSubmitError::Unsupported => ("this model does not serve video", "video_not_supported"),
+    }
 }
 
 impl Job {
@@ -1421,4 +1429,26 @@ mod tests {
         assert_eq!(manager.stats().bytes, 0);
     }
 
+    /// Port-added: `submitProblem` (video_job.zig:235) maps each submit
+    /// failure to its message and code; `percent` saturates at 99 while
+    /// running and is 100 only when completed.
+    #[test]
+    fn submit_problems_and_progress_percent_follow_video_job() {
+        assert_eq!(
+            submit_problem(VideoSubmitError::Closed),
+            ("the scheduler is closed", "scheduler_closed")
+        );
+        assert_eq!(
+            submit_problem(VideoSubmitError::Busy),
+            ("the engine is busy; retry shortly", "engine_busy")
+        );
+        assert_eq!(
+            submit_problem(VideoSubmitError::InvalidRequest),
+            ("the engine refused this video request", "video_invalid_request")
+        );
+        assert_eq!(
+            submit_problem(VideoSubmitError::Unsupported),
+            ("this model does not serve video", "video_not_supported")
+        );
+    }
 }

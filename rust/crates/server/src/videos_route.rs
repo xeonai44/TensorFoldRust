@@ -250,6 +250,67 @@ fn refused_response(refused: &Refused) -> Response {
     (status, body).into_response()
 }
 
+/// A host-test HTTP reply split at its head/body boundary (the pure half of
+/// `videos_generations_harness.zig:169 Reply`).
+///
+/// Upstream: `Reply` (videos_generations_harness.zig:169).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reply<'a> {
+    pub head: &'a str,
+    pub body: &'a str,
+}
+
+impl<'a> Reply<'a> {
+    /// The status code from the reply line.
+    ///
+    /// Upstream: `Reply.code` (videos_generations_harness.zig:173).
+    #[must_use]
+    pub fn code(&self) -> u16 {
+        let Some(space) = self.head.find(' ') else {
+            return 0;
+        };
+        let rest = &self.head[space + 1..];
+        if rest.len() < 3 {
+            return 0;
+        }
+        rest[..3].parse().unwrap_or(0)
+    }
+
+    /// One header value, case-insensitively, trimmed of spaces.
+    ///
+    /// Upstream: `Reply.header` (videos_generations_harness.zig:177).
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&'a str> {
+        let mut lines = self.head.split("\r\n");
+        let _ = lines.next();
+        for line in lines {
+            let Some(colon) = line.find(':') else {
+                continue;
+            };
+            if line[..colon].eq_ignore_ascii_case(name) {
+                return Some(line[colon + 1..].trim_matches(' '));
+            }
+        }
+        None
+    }
+
+    /// The body parsed as JSON; None on a parse error.
+    ///
+    /// Upstream: `Reply.value` (videos_generations_harness.zig:186).
+    #[must_use]
+    pub fn value(&self) -> Option<Value> {
+        crate::json_parse::parse(self.body.as_bytes()).ok()
+    }
+}
+
+/// A `/v1/videos/{id}{tail}` request line.
+///
+/// Upstream: `routeLine` (videos_generations_harness.zig:241).
+#[must_use]
+pub fn route_line(method: &str, id: &str, tail: &str) -> String {
+    format!("{method} /v1/videos/{id}{tail}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,6 +596,58 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
         let json: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(json["error"]["code"], "video_not_supported");
+    }
+
+    /// Port-added: the video harness's pure `Reply` parsing and `routeLine`
+    /// helper (videos_generations_harness.zig:169-189,241).
+    #[test]
+    fn video_harness_reply_parses_status_headers_body_and_route_lines() {
+        let reply = Reply {
+            head: "HTTP/1.1 202 Accepted\r\nLocation: /v1/videos/video_0123456789abcdef0123456789abcdef\r\nRetry-After: 1",
+            body: "{\"id\": \"video_0123456789abcdef0123456789abcdef\", \"status\": \"queued\"}",
+        };
+        assert_eq!(reply.code(), 202);
+        assert_eq!(
+            reply.header("location"),
+            Some("/v1/videos/video_0123456789abcdef0123456789abcdef")
+        );
+        assert_eq!(reply.header("retry-after"), Some("1"));
+        assert_eq!(reply.header("missing"), None);
+        let value = reply.value().unwrap();
+        assert_eq!(value["status"], "queued");
+        assert_eq!(Reply { head: "garbled", body: "not json" }.code(), 0);
+        assert!(Reply { head: "HTTP/1.1 404 Not Found\r\n", body: "not json" }.value().is_none());
+        assert_eq!(
+            route_line("GET", "video_0123456789abcdef0123456789abcdef", "/content"),
+            "GET /v1/videos/video_0123456789abcdef0123456789abcdef/content"
+        );
+        assert_eq!(route_line("POST", "video_0123456789abcdef0123456789abcdef", "/cancel"), "POST /v1/videos/video_0123456789abcdef0123456789abcdef/cancel");
+    }
+
+    /// Upstream: `videos_route.zig:1` route shapes: the id and kind behind
+    /// each exact video path, query stripped, trailing slash rejected.
+    #[test]
+    fn video_route_node_and_raw_path_shapes() {
+        let id = "video_0123456789abcdef0123456789abcdef";
+        assert!(route::creates("/v1/videos?x=1"));
+        assert!(!route::creates("/v1/videos/"));
+        assert_eq!(route::raw_path("/v1/videos/x?y=1"), "/v1/videos/x");
+        assert_eq!(
+            route::node(&format!("/v1/videos/{id}?q=1")),
+            Some(route::Node { id, kind: route::Kind::Status })
+        );
+        assert_eq!(
+            route::node(&format!("/v1/videos/{id}/content")).map(|n| n.kind),
+            Some(route::Kind::Content)
+        );
+        assert_eq!(
+            route::node(&format!("/v1/videos/{id}/cancel")).map(|n| n.kind),
+            Some(route::Kind::Cancel)
+        );
+        assert_eq!(route::node("/v1/videos/"), None);
+        assert_eq!(route::node(&format!("/v1/videos/{id}/")), None);
+        assert_eq!(route::node(&format!("/v1/videos/{id}/other")), None);
+        assert_eq!(route::node("/v1/videos/../cancel"), None);
     }
 
     /// Port-added: strict validation refusals return 400 before the store,

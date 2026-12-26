@@ -107,6 +107,8 @@ struct MetricsInner {
     decode: Option<Histogram>,
     prefill: Option<Histogram>,
     tpot: Option<Histogram>,
+    queue: Histogram,
+    phases: bool,
     requests: Vec<(String, u16, u64)>,
     kept_unoffered: u64,
     kept_malformed: u64,
@@ -115,6 +117,13 @@ struct MetricsInner {
 
 impl Metrics {
     pub fn new() -> Metrics {
+        Metrics::with_phases(false)
+    }
+
+    /// The metrics with phase families (`TENSORFOLD_PHASE_METRICS=1`) on or
+    /// off; the queue histogram is observed and rendered only when on.
+    /// Upstream: `Metrics.phases` (metrics.zig:58).
+    pub fn with_phases(phases: bool) -> Metrics {
         Metrics {
             state: Mutex::new(MetricsInner {
                 latency: Some(Histogram::new(&BUCKETS)),
@@ -122,9 +131,40 @@ impl Metrics {
                 decode: Some(Histogram::new(&BUCKETS)),
                 prefill: Some(Histogram::new(&BUCKETS)),
                 tpot: Some(Histogram::new(&TPOT_BUCKETS)),
+                queue: Histogram::new(&BUCKETS),
+                phases,
                 ..MetricsInner::default()
             }),
         }
+    }
+
+    /// One finished request's wait for admission; nothing is kept unless the
+    /// phase families are on.
+    /// Upstream: `noteQueue` (metrics.zig:84).
+    pub fn note_queue(&self, queued: f64) {
+        let mut m = self.state.lock().unwrap();
+        if !m.phases {
+            return;
+        }
+        m.queue.observe(queued);
+    }
+
+    /// The queue observations kept so far (0 when phase metrics are off).
+    #[must_use]
+    pub fn queue_count(&self) -> u64 {
+        self.state.lock().unwrap().queue.n
+    }
+
+    /// Upstream: `tpotValue` (metrics.zig:90).
+    #[must_use]
+    pub fn tpot_value(first: Option<i128>, last: Option<i128>, generated: usize) -> Option<f64> {
+        if generated < 2 {
+            return None;
+        }
+        let (Some(first), Some(last)) = (first, last) else {
+            return None;
+        };
+        Some(((last - first).max(0) as f64 / 1e9) / (generated - 1) as f64)
     }
 
     /// Upstream: `note` (metrics.zig:51).
@@ -256,6 +296,9 @@ impl Metrics {
         if let Some(h) = &m.prefill {
             histogram(&mut out, "request_prefill_seconds", "Seconds a finished request's prompt pass took.", h);
         }
+        if m.phases {
+            histogram(&mut out, "request_queue_seconds", "Seconds a finished request waited before admission.", &m.queue);
+        }
         if !view.parked {
             gauge(&mut out, "num_requests_running", "gauge", "Requests in prefill or decode. A mirror of tensorfold:requests_running.", u64::from(view.running));
             gauge(&mut out, "num_requests_waiting", "gauge", "Requests queued or held until a lane is free. A mirror of tensorfold:requests_waiting.", u64::from(view.waiting));
@@ -268,6 +311,9 @@ impl Metrics {
         }
         if let Some(h) = &m.prefill {
             histogram(&mut out, "request_prefill_time_seconds", "Seconds a finished request's prompt pass took, under vLLM's name.", h);
+        }
+        if m.phases {
+            histogram(&mut out, "request_queue_time_seconds", "Seconds a finished request waited before admission, under vLLM's name.", &m.queue);
         }
         gauge(&mut out, "client_disconnections_total", "counter", "Requests a client left before the reply left the server.", m.disconnects);
         out
@@ -331,6 +377,9 @@ impl Metrics {
         if let Some(h) = &m.prefill {
             histogram(&mut out, "request_prefill_seconds", "Seconds a finished request's prompt pass took.", h);
         }
+        if m.phases {
+            histogram(&mut out, "request_queue_seconds", "Seconds a finished request waited before admission.", &m.queue);
+        }
         if let Some(p) = crate::process_memory::read() {
             gauge(&mut out, "process_footprint_bytes", "gauge", "Current OS physical footprint including Metal buffers (macOS).", p.physical_footprint_bytes);
             gauge(&mut out, "process_footprint_peak_bytes", "gauge", "Kernel lifetime peak physical footprint including Metal buffers; never reset by health (macOS).", p.lifetime_peak_physical_footprint_bytes);
@@ -361,6 +410,9 @@ impl Metrics {
         }
         if let Some(h) = &m.prefill {
             histogram(&mut out, "request_prefill_time_seconds", "Seconds a finished request's prompt pass took, under vLLM's name.", h);
+        }
+        if m.phases {
+            histogram(&mut out, "request_queue_time_seconds", "Seconds a finished request waited before admission, under vLLM's name.", &m.queue);
         }
         gauge(&mut out, "client_disconnections_total", "counter", "Requests a client left before the reply left the server.", m.disconnects);
         if let Some(p) = status.preemptions {

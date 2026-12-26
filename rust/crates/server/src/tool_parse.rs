@@ -353,6 +353,13 @@ pub fn parse(text: &str, tools: &[Value], max_calls: Option<usize>) -> Parsed {
     parse_mode(text, tools, max_calls, true)
 }
 
+/// The envelopes-only parse (no bare JSON call), as the cut helpers use.
+/// Upstream: `parseEnvelopes` (tool_parse.zig:126), called by `tool_glm_cut.zig:21`
+/// and `tool_json_cut.zig:18`.
+pub(crate) fn parse_envelopes(text: &str, tools: &[Value], max_calls: Option<usize>) -> Parsed {
+    parse_mode(text, tools, max_calls, false)
+}
+
 fn parse_mode(
     text: &str,
     tools: &[Value],
