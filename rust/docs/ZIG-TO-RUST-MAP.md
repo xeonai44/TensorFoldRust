@@ -10368,3 +10368,9 @@ Gemma4 87/0, Llama 34/0 (ADR-263).
 ## Ported (Phase 3, three-thousand-two-hundred-and-fourteenth tranche of the synced census -- Nemotron xpu/prefill host, Qwen27 submission/prompt/attention/yarn/quant/loop/scratch/draw/geometry, Dory schedule/memory/ref/rope)
 
 Dory 22, Nemotron 140, Qwen27 252 +1 ignored, integration 21 (ADR-264).
+
+## Gate follow-up to the three-thousand-two-hundred-and-tenth through two-hundred-and-fourteenth tranches
+
+T1520–T1524 were merged together on the integration branch and gated as one combined tree.
+
+Gate: lanes 967 / 0, core 1736 / 0, engine 70 / 0, server 1571 / 0, CLI/native 528 / 0, workspace 9064 / 0 (16 ignored), strict all-target clippy clean, check clean, doc clean.
