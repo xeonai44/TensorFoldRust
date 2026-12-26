@@ -153,6 +153,8 @@ pub mod glp_startup;
 pub mod grammar;
 pub mod grammar_budget;
 pub mod handover;
+pub mod hf_text;
+pub mod hf_text_files;
 pub mod hf_text_parse;
 pub mod launch_cli;
 pub mod live;
