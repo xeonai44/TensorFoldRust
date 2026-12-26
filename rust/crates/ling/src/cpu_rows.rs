@@ -141,6 +141,36 @@ pub fn project(
     Ok(())
 }
 
+/// Project rows `lo..hi` of the output columns with the caller's validated
+/// shapes (upstream `cpu_rows.zig:41  pub fn projectRange`). The port keeps
+/// the same scalar multiply-add order as [`project`].
+///
+/// # Panics
+/// When the shapes were not checked by the caller.
+#[allow(clippy::too_many_arguments)]
+pub fn project_range(
+    t: &Tensor<'_>,
+    x: &[f32],
+    y: &mut [f32],
+    rows: usize,
+    width: usize,
+    outputs: usize,
+    rounded: bool,
+    lo: usize,
+    hi: usize,
+) {
+    for r in 0..rows {
+        let input = &x[r * width..][..width];
+        for n in lo..hi {
+            let mut acc = 0f32;
+            for (i, &v) in input.iter().enumerate() {
+                acc += v * t.value(n * width + i);
+            }
+            y[r * outputs + n] = if rounded { round(acc) } else { acc };
+        }
+    }
+}
+
 /// Split output columns only: each dot retains the same reduction order at
 /// every thread count.
 ///
