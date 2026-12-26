@@ -2669,3 +2669,43 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add/extend server host helpers and metrics/state plumbing with safe owned Rust; workspace deps only; no unsafe; clippy clean.
 
 **Consequences:** GLM cut fallback, required-tool witness sampler, vision marker walk, SSE framing, stream-live beat guard, queue/phase metrics, stop-hook window checks, video submit/route helpers and parse_envelopes are gated.
+
+## ADR-275: Idol host modules dino_host/host/dino_reference/birefnet_reference/config/case_file/weights/decoder/decode trace are ported
+
+**Context:** T1535 added idol `dino_host` (RoPE tables/bf16 ties-even/patch rows; 3 tests), `host` (schedule/fp16 ties-even/project/time_embedding/modulation/camera token+velocity/positions; 2), `birefnet_reference` (logits gate/alpha+picture gates; 2), `dino_reference` (2% row error/NaN gates; 2), `config` (released geometry; 1), `case_file` (missing/malformed/short/unreadable mirror + valid-file test; 2), `dino` wiring adaptation (port-added), `dino_model` scratch bounds (1), `dino_weights` bf16 layout/descriptor tables (1), `birefnet` fill_map (1), `birefnet_decoder` level widths (1), `birefnet_weights` geometry/widths + port-added relative-position index (2), `decode` parallel activation byte-equal to serial via scoped threads (1), `decode_trace` capture adaptation (port-added; FailingAllocator gap), `decoder` scratch at max anchors (1), `decoder_weights` later rule + port-added fp16 layout (2), `model` joint-row scratch (1), root wiring test; octree fp16 helpers shared pub(crate); adds internal safetensors dep. Idol 20→46 (+26); clippy clean. Gaps: Metal/GPU-only dino_model Encoder/passes, dino_weights loader/threaded reader, birefnet Net/Packer/passes, decoder/weights/model Metal, decode device drives; case_file mmap replaced by owned-byte parsing; decode_trace allocator-failure atomicity adapted.
+
+**Decision:** Add idol host modules with safe owned Rust; internal deps only; inline fixture sample byte-identical; clippy clean.
+
+**Consequences:** Idol DINO host/reference/config/case file/weights/decoder/decode trace/birefnet host surfaces are gated.
+
+## ADR-276: Moss-Image encoder/model/decoder/lora_file, Drama3 config/model/codec/weight_names, LightOnOCR weights and Qwen-Image/Zonos3 roots are ported
+
+**Context:** T1536 added moss_image `encoder` (chat format/rotary tables; 3 tests), `model` (Scratch::of/bytes/load-bound validation/Timing; 3), `decoder` (FLUX.2 VAE geometry check/wide/Winograd transform/chunks; 1), `lora_file` (key split/scalar alpha/full host read; 1), root test; drama3 `config` (constants/Ids/candidates/load/parse; 3 tests), `model` (Frame/reference/finish_frames/validate; 3), `codec_map` (PTH tensor mapping + fold over torch_pth; 1), `codec_net` (host weight structs/Decoder alloc/stages/rows_at; 1), `weight_names` (full names/layout API over Loader trait + DenseTarget; 2 tests) + fixture `weight_names.txt` cmp-verified, root test, adds serde_json; lighton_ocr `weights` (Layout/Entry/Checkpoint trait; all 3 weights_test mirrors, alloc-failure walk replaced by owned-Vec drop check), config fixture re-verified; qwen_image/zonos3 root tests (nemo_audio root already present). Tests: drama3 41, lighton_ocr 21, moss_image 60, nemo_audio 29, qwen_image 11, zonos3 26; clippy clean. Gaps: MOSS Metal Encoder/Model/Decoder load/pack/plan/pipelines/CUDA/tokenizer ids; Drama3 CUDA engine/weights/kernels/codec launch/r-bound schedules/Weights::load/replay/shard mmap; Qwen-Image/Zonos3/LightOnOCR device paths.
+
+**Decision:** Add/extend moss_image/drama3/lighton_ocr/qwen_image/zonos3 host modules with safe owned Rust; workspace deps only; fixture cmp-verified; clippy clean.
+
+**Consequences:** Moss-Image host encoder/model/decoder/LoRA, Drama3 config/model/codec map+net/weight names, LightOnOCR weight layout/check and Qwen-Image/Zonos3 roots are gated.
+
+## ADR-277: FlashNext host extras 3 add replay_buffers/sample/think/tree/tp/fsr_layout/rows_load/session_binding/think_check/tp_host_wait/vision_contract/xpu_engine/xpu_ple/xpu_weights
+
+**Context:** T1537 added 14 flashnext host modules with 33 new inline tests: `replay_buffers` (3), `sample` (host planning walks; 3), `think` (3), `tree` (3; reuses byte-identical recorded kernel sources), `tp` (6 host planning/stand-ins), `fsr_layout` (1), `rows_load` (1 host), `session_binding` (1 host view), `think_check` (1; Metal Rig replaced by host fz_force/fz_span/fz_accept ports), `tp_host_wait` (2), `vision_contract` (1 host), `xpu_engine` (6 host planning), `xpu_ple` (1), `xpu_weights` (1). FlashNext lib 349→382 (+33) + all integration suites; clippy clean. Gaps: GPU/Metal dispatches and buffer setup in replay_buffers/sample/think/tree/tp/rows_load/session_binding/think_check; Level Zero Engine/Runner/xpu_ple mmap/ngram/gather/xpu_weights upload/FP8 reads; vision_contract pipeline spec compile.
+
+**Decision:** Add flashnext host modules with safe owned Rust; existing kernel sources reused; no unsafe; clippy clean.
+
+**Consequences:** FlashNext replay buffer planning, sample/think/tree/tp host planning, FSR layout, row loads, session binding view, think rig host ports, TP host wait, vision contract host and XPU engine/PLE/weights host are gated.
+
+## ADR-278: DeepSeek V4.1 host extras 2 add image_opts/l2pf/phases/forward_follow/prefill_contract(_pages)/loop_adapter(_reference/_asset_tool)/pack/projection/plan/stage/named/load/prepared/format/host_test
+
+**Context:** T1538 added deepseekv41 host modules: `image_opts`, `l2pf` (37/70/89), `phases` (45/106), `forward_follow` (host constants/op constructors/recoverable; 10-65,373), `prefill_contract_pages` (14,33,79), `prefill_contract` (18-423 host registration/control/spec metadata + tests), `loop_adapter` (39-361), `loop_reference` (12,33,65), `loop_asset_tool` (26,80), `pack` (48-296 host index/refusals), `projection` (18-135), `plan` (14-379), `stage` (22,54), `named` (8-293 + port-added ownership checks), `load` (10 host), `prepared` (31-441; willNeed fadvise documented no-op; source hash via include_bytes; Vec alignment note), `format` projection/release-name mirrors, `host_test` synthetic pack/2.8 bpw/cold-header mirrors; block partial Options; prefill_contract_ref exposes PRNG/randomRow helpers; fixture `widths-exl3-2p8.txt` cmp-verified. Tests: deepseekv41 196→247 (+51), 17 ignored; clippy clean. Gaps: load_mock CUDA driver ABI/fault injection, aot_sweep needs block_prefill emitter, batch GPU Forward/SlotSet/graphs/CUDA buffers, forward_follow send/follow loops need GPU Forward, prefill_contract CUDA AOT launch harness, l2pf install/fill/locate GPU/side-stream, prepared fadvise no-op/alignment, named two Zig allocation-failure tests ignored mirrors, external TF_DSV41_HEADERS real-pack test ignored mirror.
+
+**Decision:** Add deepseekv41 host modules with safe owned Rust; internal helpers exposed as needed; fixture cmp-verified; no unsafe; clippy clean.
+
+**Consequences:** DeepSeek V4.1 image options/L2PF/phases/forward-follow host/prefill contract/pages/loop adapter+reference+asset tool/pack/projection/plan/stage/named/load/prepared/format/host-test are gated.
+
+## ADR-279: Server gap16 completes prompt_cache_line test, video limits/store flags, idle_unload_closer and two-cycle idle deadline harness
+
+**Context:** T1539 completed `prompt.rs` prompt_cache_line test with plain "cache" directory case; added `video_jobs::limits_for` (zero/overflow refusal) + mirrored `set_limits_refuses_zero_and_overflowing_budgets` test; added mirrored video_jobs store-flags test in `cli.rs` (defaults/explicit/zero/past-bound refusals); added `idle_unload_closer` (safe owned Closer adopt/close_once/deinit/close/halt with mirrored fallback-closer test + port-added scratch/close-once test) and registered it; extended `idle_unload_cases` deadline halt test to two reload cycles matching serve.zig loadingDrain (idle_unload_deadline_test). Audited and confirmed serve.zig host tests already in serve_setup, server queue-phase in state, responses_ws turn/read/events already mirrored in responses_ws, video_tests_root coverage across video modules. Server 1603→1607 (+4); clippy clean. Gaps: full serve.zig drain loop/EngineStop integration absent (no serve loop; two-cycle manager halt covered), live WS sockets/video harness socket dispatch/device tests remain non-host.
+
+**Decision:** Add/extend server host tests/helpers with safe owned Rust; workspace deps only; no unsafe; clippy clean.
+
+**Consequences:** prompt_cache_line coverage, video job limits/store flags, idle-unload closer ownership and two-cycle loadingDrain deadline harness are gated.

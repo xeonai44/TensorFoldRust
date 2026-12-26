@@ -10426,3 +10426,23 @@ Server 1588→1603 (+15) (ADR-274).
 T1530–T1534 were merged together on the integration branch and gated as one combined tree. During the gate, hy4flash's `serde_json/arbitrary_precision` feature was found to unify across the workspace and change core/server JSON behavior; it was removed and replaced by a local raw-number JSON parser in hy4flash config.
 
 Gate: lanes 970 / 0, core 1736 / 0, engine 70 / 0, server 1603 / 0, CLI/native 528 / 0, workspace 9353 / 0 (16 ignored), strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-twenty-fifth tranche of the synced census -- Idol host modules: dino host/reference, birefnet reference/weights, config/case file/decoder/decode trace/model)
+
+Idol 20→46 (+26) (ADR-275).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-twenty-sixth tranche of the synced census -- Moss-Image encoder/model/decoder/LoRA, Drama3 config/model/codec/weight names, LightOnOCR weights, Qwen-Image/Zonos3 roots)
+
+Drama3 41, LightOnOCR 21, Moss-Image 60, NemoAudio 29, Qwen-Image 11, Zonos3 26 (ADR-276).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-twenty-seventh tranche of the synced census -- FlashNext host extras 3: replay_buffers/sample/think/tree/tp/fsr_layout/rows_load/session_binding/think_check/tp_host_wait/vision_contract/xpu_engine/xpu_ple/xpu_weights)
+
+FlashNext lib 349→382 (+33) (ADR-277).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-twenty-eighth tranche of the synced census -- DeepSeek V4.1 host extras 2: image_opts/l2pf/phases/forward_follow/prefill_contract/pages/loop_adapter/reference/asset_tool/pack/projection/plan/stage/named/load/prepared/format/host_test)
+
+DeepSeek V4.1 196→247 (+51, 17 ignored) (ADR-278).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-twenty-ninth tranche of the synced census -- server gap16: prompt_cache_line, video limits/store flags, idle_unload_closer, two-cycle idle deadline)
+
+Server 1603→1607 (+4) (ADR-279).
