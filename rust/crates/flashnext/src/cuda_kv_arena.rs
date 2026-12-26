@@ -2,9 +2,10 @@
 //! each mapped when a page in it is first used.
 //!
 //! Port of the host-mappable half of `zig/src/families/flashnext/cuda_kv_arena.zig`
-//! (lines 1-190): the `Lazy` piece table and the `Ahead` background mapper
-//! with its reach/ensure/settle state machine. The `Arena` wrapper over
-//! `cuda.DeviceBuffer`/VMM hooks and its two device tests stay device gaps.
+//! (lines 1-330): the `Lazy` piece table, the `Ahead` background mapper with
+//! its reach/ensure/settle state machine, and the `Arena`/`Pieces` VMM hook
+//! over a safe device allocation trait (the driver/VMM calls are mocked
+//! host-side; live CUDA VMM stays a device gap).
 
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -395,6 +396,183 @@ fn run(inner: Arc<AheadInner>) {
     }
 }
 
+/// The safe device seam an `Arena` allocates through: one flat allocation and
+/// free (upstream `cuda.DeviceBuffer.alloc` / `cuMemAlloc` fallback).
+pub trait ArenaDevice {
+    /// Allocates `len` bytes at a device address.
+    ///
+    /// # Errors
+    /// The device's allocation failure.
+    fn mem_alloc(&self, len: usize) -> Result<u64, ArenaError>;
+    /// Frees a device address.
+    ///
+    /// # Errors
+    /// The device's free failure.
+    fn mem_free(&self, ptr: u64) -> Result<(), ArenaError>;
+}
+
+/// The VMM side of the arena hook: granularity and virtual base address, plus
+/// the piece table installed by a successful hook allocation.
+///
+/// Upstream: `cuda_kv_arena.zig:270  Arena.Pieces`'s VMM/lazy fields.
+#[derive(Clone)]
+pub struct Pieces {
+    pub granule: usize,
+    pub va: u64,
+    /// The installed piece table while the range is allocated.
+    pub lazy: Option<Arc<Lazy>>,
+    /// A hook whose flag allocation fails (upstream's failing allocator).
+    pub decline_flags: bool,
+    /// The mapper backing `Lazy.ensure`/`unmap_all` when supplied.
+    pub mapper: Option<Arc<dyn Mapper>>,
+}
+
+impl Pieces {
+    /// A free VMM space at `va` with `granule`-byte granularity.
+    #[must_use]
+    pub fn new(granule: usize, va: u64) -> Pieces {
+        Pieces {
+            granule,
+            va,
+            lazy: None,
+            decline_flags: false,
+            mapper: None,
+        }
+    }
+
+    /// The hook's allocation: a `len`-byte reserved range with one piece flag
+    /// per aligned piece; `None` when it declines (zero length, a failing
+    /// flag allocator, or a zero granularity).
+    fn hook_alloc(&mut self, len: usize) -> Option<u64> {
+        if len == 0 || self.granule == 0 || self.decline_flags || self.va == 0 {
+            return None;
+        }
+        let piece = PIECE_BYTES.div_ceil(self.granule) * self.granule;
+        let n = len.div_ceil(self.granule) * self.granule;
+        let flags = n.div_ceil(piece);
+        self.lazy = Some(Arc::new(Lazy::new(self.va, n, piece, flags)));
+        Some(self.va)
+    }
+
+    /// The hook's free: unmaps every mapped piece and clears the table.
+    fn hook_free(&mut self, ptr: u64) -> bool {
+        let Some(z) = self.lazy.as_ref() else {
+            return false;
+        };
+        if ptr != z.base {
+            return false;
+        }
+        if let Some(m) = &self.mapper {
+            z.unmap_all(&**m);
+        }
+        self.lazy = None;
+        true
+    }
+}
+
+/// A device buffer backed by the `Pieces` hook's reserved range when it took
+/// it, else one flat device allocation.
+///
+/// Upstream: `cuda_kv_arena.zig:255  pub const Arena` and
+/// `cuda.DeviceBuffer.allocVia`.
+pub struct Arena {
+    pub ptr: u64,
+    pub len: usize,
+    /// True when the `Pieces` hook owns the range (`buf.owner != null`).
+    pub owner: bool,
+    pub lazy: Option<Arc<Lazy>>,
+    pub mapper: Option<Arc<dyn Mapper>>,
+}
+
+impl Arena {
+    /// `len` bytes reserved as pieces on `pieces` when the device/hook takes
+    /// it; else one flat device allocation.
+    ///
+    /// Upstream: `cuda_kv_arena.zig:288  pub fn alloc` and `Pieces.hookAlloc`.
+    ///
+    /// # Errors
+    /// The flat allocation's refusal when the hook declines.
+    pub fn alloc(
+        device: &impl ArenaDevice,
+        len: usize,
+        pieces: Option<&mut Pieces>,
+    ) -> Result<Arena, ArenaError> {
+        if let Some(p) = pieces {
+            if len > PIECE_BYTES {
+                if let Some(ptr) = p.hook_alloc(len) {
+                    return Ok(Arena {
+                        ptr,
+                        len,
+                        owner: true,
+                        lazy: p.lazy.clone(),
+                        mapper: p.mapper.clone(),
+                    });
+                }
+            }
+        }
+        Ok(Arena {
+            ptr: device.mem_alloc(len)?,
+            len,
+            owner: false,
+            lazy: None,
+            mapper: None,
+        })
+    }
+
+    /// Whether the arena maps its pieces on first use (else every byte is
+    /// there from the start).
+    ///
+    /// Upstream: `cuda_kv_arena.zig:317  pub fn lazy`.
+    #[must_use]
+    pub fn lazy(&self) -> bool {
+        self.lazy.is_some()
+    }
+
+    /// Ensures bytes `[off, off + n)` are mapped; a flat arena is a no-op.
+    ///
+    /// Upstream: `cuda_kv_arena.zig:297  pub fn ensure`.
+    ///
+    /// # Errors
+    /// [`ArenaError::LaneMemory`] past the range, or the mapper/zero refusal.
+    pub fn ensure(
+        &self,
+        off: u64,
+        n: u64,
+        zero: &dyn Fn(u64, usize) -> Result<(), ArenaError>,
+    ) -> Result<(), ArenaError> {
+        let Some(z) = &self.lazy else {
+            return Ok(());
+        };
+        let Some(m) = &self.mapper else {
+            return Ok(());
+        };
+        z.ensure(&**m, off, n, zero)
+    }
+
+    /// Returns the range: hooked pieces go back through the hook, a flat
+    /// allocation through the device.
+    ///
+    /// Upstream: `cuda_kv_arena.zig:321  pub fn free` and `Pieces.hookFree`.
+    ///
+    /// # Errors
+    /// The device's free refusal for a flat allocation.
+    pub fn free(
+        mut self,
+        device: &impl ArenaDevice,
+        pieces: Option<&mut Pieces>,
+    ) -> Result<(), ArenaError> {
+        if self.owner {
+            if let Some(p) = pieces {
+                p.hook_free(self.ptr);
+            }
+            self.lazy = None;
+            Ok(())
+        } else {
+            device.mem_free(self.ptr)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -642,5 +820,67 @@ mod tests {
         );
         assert!(!z.is_mapped(0));
         assert_eq!(PIECE_BYTES as u64, f.released.load(Ordering::SeqCst));
+    }
+
+    struct FlatDevice {
+        next: AtomicU64,
+        frees: AtomicU32,
+    }
+
+    impl FlatDevice {
+        fn new() -> FlatDevice {
+            FlatDevice {
+                next: AtomicU64::new(0x200000),
+                frees: AtomicU32::new(0),
+            }
+        }
+    }
+
+    impl ArenaDevice for FlatDevice {
+        fn mem_alloc(&self, _len: usize) -> Result<u64, ArenaError> {
+            let p = self.next.fetch_add(1 << 20, Ordering::SeqCst);
+            Ok(p)
+        }
+
+        fn mem_free(&self, _ptr: u64) -> Result<(), ArenaError> {
+            self.frees.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// Mirrors `cuda_kv_arena.zig:499  test "the arena's range comes through its own hook: the installed hook is untouched, a declined one is cuMemAlloc"`.
+    #[test]
+    fn the_arenas_range_comes_through_its_own_hook_and_a_declined_one_is_flat_alloc() {
+        let device = FlatDevice::new();
+        let mut p = Pieces::new(2 << 20, 1 << 40);
+        let b = Arena::alloc(&device, 3 * PIECE_BYTES, Some(&mut p)).unwrap();
+        assert_eq!(1u64 << 40, b.ptr);
+        assert!(b.owner && p.lazy.is_some());
+        assert!(b.lazy());
+        assert!(b.ensure(0, (1 << 20) as u64, &|_, _| Ok(())).is_ok());
+        b.free(&device, Some(&mut p)).unwrap();
+        assert!(p.lazy.is_none());
+        let mut q = Pieces::new(2 << 20, 1 << 40);
+        q.decline_flags = true;
+        let c = Arena::alloc(&device, 3 * PIECE_BYTES, Some(&mut q)).unwrap();
+        assert!(!c.owner && q.lazy.is_none() && c.ptr != 1 << 40);
+        c.free(&device, Some(&mut q)).unwrap();
+        assert_eq!(1, device.frees.load(Ordering::SeqCst));
+    }
+
+    /// Mirrors `cuda_kv_arena.zig:520  test "without a device, or for one piece or less, the arena is one cuMemAlloc and every byte is there from the start"`.
+    #[test]
+    fn without_a_device_or_one_piece_or_less_the_arena_is_one_flat_alloc() {
+        let device = FlatDevice::new();
+        let a = Arena::alloc(&device, 3 * PIECE_BYTES, None).unwrap();
+        assert!(!a.lazy());
+        a.ensure(0, (3 * PIECE_BYTES) as u64, &|_, _| Ok(()))
+            .unwrap();
+        a.free(&device, None).unwrap();
+        let mut p = Pieces::new(2 << 20, 1 << 40);
+        let b = Arena::alloc(&device, PIECE_BYTES, Some(&mut p)).unwrap();
+        assert!(!b.lazy() && !b.owner && p.lazy.is_none());
+        b.free(&device, Some(&mut p)).unwrap();
+        assert_eq!(2, device.frees.load(Ordering::SeqCst));
     }
 }

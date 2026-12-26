@@ -18,6 +18,116 @@ pub type Header = BTreeMap<String, HeaderEntry>;
 /// A dimension the map does not derive from the config: any size is accepted there.
 pub const ANY: u64 = u64::MAX;
 
+/// A safetensors dtype's element width, for the dtypes the folded header
+/// fixtures hold. Upstream: `core.safetensors.DType.size`.
+#[must_use]
+pub fn dtype_size(dtype: DType) -> usize {
+    match dtype {
+        DType::U8 | DType::F8E4M3 => 1,
+        DType::BF16 | DType::F16 | DType::I16 => 2,
+        DType::F32 => 4,
+    }
+}
+
+fn dtype_tag(dtype: DType) -> &'static str {
+    match dtype {
+        DType::U8 => "U8",
+        DType::F8E4M3 => "F8_E4M3",
+        DType::BF16 => "BF16",
+        DType::F16 => "F16",
+        DType::I16 => "I16",
+        DType::F32 => "F32",
+    }
+}
+
+/// Expands a folded header fixture: `{L}` lines over their layer ranges; the
+/// header line holds the tag, tensor count and SHA-256 digest of the sorted
+/// lines.
+///
+/// Upstream: `names_test.zig:33  pub fn unfold`.
+///
+/// # Errors
+/// `BadFixture` for a wrong tag, malformed line, count mismatch or digest
+/// mismatch.
+pub fn unfold(text: &str, tag: &str) -> Result<Header, &'static str> {
+    use sha2::{Digest, Sha256};
+
+    let mut lines = text.lines();
+    let head = lines.next().ok_or("BadFixture")?;
+    let mut h = head.split(' ');
+    if h.next() != Some(tag) {
+        return Err("BadFixture");
+    }
+    let count: usize = h.next().ok_or("BadFixture")?.parse().map_err(|_| "BadFixture")?;
+    let digest = h.next().ok_or("BadFixture")?;
+    let mut out = Header::new();
+    for line in lines {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut f = line.split(' ');
+        let pat = f.next().ok_or("BadFixture")?;
+        let dtype = DType::parse(f.next().ok_or("BadFixture")?).ok_or("BadFixture")?;
+        let shape: Vec<usize> = f
+            .next()
+            .ok_or("BadFixture")?
+            .split('x')
+            .map(|d| d.parse().map_err(|_| "BadFixture"))
+            .collect::<Result<_, _>>()?;
+        let entry = HeaderEntry {
+            dtype,
+            rank: shape.len(),
+            shape,
+            begin: 0,
+            end: 0,
+        };
+        let Some(layers) = f.next() else {
+            out.insert(pat.to_owned(), entry);
+            continue;
+        };
+        for span in layers.split(',') {
+            let (lo, hi) = match span.split_once('-') {
+                Some((lo, hi)) => (
+                    lo.parse::<u32>().map_err(|_| "BadFixture")?,
+                    hi.parse::<u32>().map_err(|_| "BadFixture")?,
+                ),
+                None => {
+                    let l = span.parse::<u32>().map_err(|_| "BadFixture")?;
+                    (l, l)
+                }
+            };
+            for l in lo..=hi {
+                out.insert(pat.replace("{L}", &l.to_string()), entry.clone());
+            }
+        }
+    }
+    if out.len() != count {
+        return Err("BadFixture");
+    }
+    let mut hash = Sha256::new();
+    for (i, (name, entry)) in out.iter().enumerate() {
+        if i > 0 {
+            hash.update(b"\n");
+        }
+        let shape = entry
+            .shape
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join("x");
+        hash.update(format!("{name} {} {shape}", dtype_tag(entry.dtype)).as_bytes());
+    }
+    let got = hash.finalize();
+    let got_hex = got
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    if got_hex != digest {
+        return Err("BadFixture");
+    }
+    Ok(out)
+}
+
 /// Which file's tensors: full checkpoint (model), text-only dense pack (dense_text), or draft head (mtp).
 ///
 /// Upstream: `names.zig:12  pub const File`.
