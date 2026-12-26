@@ -9,4 +9,6 @@ rust-version.workspace = true
 [dependencies]
 tensorfold-core = { path = "../core" }
 tensorfold-cuda = { path = "../cuda" }
+tensorfold-fabric = { path = "../fabric" }
+tensorfold-lanes = { path = "../lanes" }
 serde_json.workspace = true

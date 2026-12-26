@@ -6,7 +6,9 @@
 //! loading, prompt masks, segment dispatch and the CUDA forward/backend need a
 //! device (or CUDA driver) and are not part of this slice.
 
+pub mod backend;
 pub mod config;
 pub mod prefill_steps;
 pub mod snapshot;
+pub mod segments;
 pub mod state;
