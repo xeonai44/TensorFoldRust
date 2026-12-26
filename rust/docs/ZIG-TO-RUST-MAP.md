@@ -10278,3 +10278,9 @@ Server `tool_grammar` + `tool_grammar_inkling`, `tool_parse`/`tool_stream`/`repl
 ## Ported (Phase 3, three-thousand-one-hundred-and-ninety-sixth tranche of the synced census -- HIP MLX tuning/registry/tiles/moe/affine/mlx_entries and Qwen3.5 MTP memory/native plan host)
 
 Hip `tuning`/`registry`/`matrix_item`/`matrix_rows`/`affine`/`moe`/`mlx_entries`, qwen35 `cuda_mtp_memory`/`cuda_native_plan` + `cuda_drafter_open`/`cuda_sm110` extensions; hip 77, qwen35 112 (ADR-246).
+
+## Gate follow-up to the three-thousand-one-hundred-and-eighty-eighth through ninety-sixth tranches
+
+T1499–T1506 were merged together on the integration branch and gated as one combined tree.
+
+Gate: lanes 967 / 0, core 1736 / 0 (1 ignored), engine 70 / 0, server 1461 / 0, CLI/native 494 / 0, workspace 8473 / 0, strict all-target clippy clean, check clean, doc clean.
