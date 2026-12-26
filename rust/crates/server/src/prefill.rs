@@ -279,3 +279,226 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request as HttpRequest, StatusCode};
+    use serde_json::Value;
+    use std::sync::{Arc, Mutex};
+    use tower::util::ServiceExt;
+
+    fn byte_tokenizer() -> tensorfold_core::Tokenizer {
+        let mut cs: Vec<char> = Vec::with_capacity(256);
+        let mut bs: Vec<u8> = Vec::with_capacity(256);
+        for b in b'!'..=b'~' {
+            bs.push(b);
+        }
+        for b in 0xA1..=0xACu8 {
+            bs.push(b);
+        }
+        for b in 0xAE..=0xFFu8 {
+            bs.push(b);
+        }
+        let mut n: u32 = 0;
+        for b in 0u8..=255 {
+            if bs.contains(&b) {
+                cs.push(b as char);
+            } else {
+                bs.push(b);
+                cs.push(char::from_u32(256 + n).unwrap());
+                n += 1;
+            }
+        }
+        let mut vocab = ahash::HashMap::<String, u32>::with_capacity_and_hasher(
+            256,
+            ahash::RandomState::default(),
+        );
+        for (b, c) in cs.iter().enumerate() {
+            vocab.insert(c.to_string(), b as u32);
+        }
+        let bpe = tokenizers::models::bpe::BPE::builder()
+            .vocab_and_merges(vocab, Vec::new())
+            .build()
+            .expect("the byte vocab builds");
+        let mut inner = tokenizers::Tokenizer::new(bpe);
+        inner.with_pre_tokenizer(Some(
+            tokenizers::pre_tokenizers::byte_level::ByteLevel::new(false, false, false),
+        ));
+        inner.with_decoder(Some(
+            tokenizers::pre_tokenizers::byte_level::ByteLevel::new(false, false, true),
+        ));
+        tensorfold_core::Tokenizer::for_tests(inner)
+    }
+
+    struct Capture {
+        prompt: Arc<Mutex<Vec<u32>>>,
+        reply: Vec<u32>,
+    }
+
+    impl tensorfold_engine::Engine for Capture {
+        fn info(&self) -> tensorfold_engine::engine::Info {
+            tensorfold_engine::engine::Info {
+                context_window: 4096,
+                reasoning: true,
+                ..tensorfold_engine::engine::Info::default()
+            }
+        }
+        fn submit(
+            &self,
+            id: tensorfold_engine::Id,
+            request: Box<tensorfold_engine::request::Request<'static>>,
+            mut sink: Box<dyn tensorfold_engine::engine::EventSink + Send>,
+        ) -> Result<(), tensorfold_engine::engine::SubmitError> {
+            *self.prompt.lock().unwrap() = request.prompt.to_vec();
+            sink.event(id, tensorfold_engine::event::Event::Prefilled(0));
+            if !self.reply.is_empty() {
+                sink.event(id, tensorfold_engine::event::Event::Tokens(&self.reply));
+            }
+            sink.event(
+                id,
+                tensorfold_engine::event::Event::Finished(tensorfold_engine::event::Finished {
+                    reason: tensorfold_engine::event::Reason::Stop,
+                    stats: tensorfold_engine::event::Stats::default(),
+                    message: String::new(),
+                    failure_code: None,
+                }),
+            );
+            Ok(())
+        }
+        fn cancel(&self, _id: tensorfold_engine::Id) {}
+        fn status(&self, _s: &mut [u32]) -> tensorfold_engine::engine::Status {
+            tensorfold_engine::engine::Status::default()
+        }
+        fn memory(&self, _r: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+
+    fn fixture(tag: &str, reply_text: &str) -> (Arc<crate::AppState>, Arc<Mutex<Vec<u32>>>, std::path::PathBuf, tensorfold_core::Tokenizer) {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-prefill-route-{tag}-{}-{}",
+            std::process::id(),
+            crate::clock::now_ns()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("chat_template.jinja"),
+            "{% for m in messages %}<{{ m.role }}>{{ m.content }}{% endfor %}{% if add_generation_prompt %}<assistant>{% endif %}",
+        )
+        .unwrap();
+        let tokenizer = byte_tokenizer();
+        let template = tensorfold_core::ChatTemplate::open(&dir).unwrap();
+        let text = Arc::new(crate::Text::read(byte_tokenizer(), template, vec![301]));
+        let prompt = Arc::new(Mutex::new(Vec::new()));
+        let engine: Arc<dyn tensorfold_engine::Engine> = Arc::new(Capture {
+            prompt: Arc::clone(&prompt),
+            reply: tokenizer.encode(reply_text),
+        });
+        let mut config = crate::Config::new("m".into());
+        config.model_ids = vec!["m".into()];
+        config.enable_thinking = false;
+        config.use_drafts = false;
+        let state = Arc::new(crate::AppState::new(config).with_engine(engine, text));
+        (state, prompt, dir, tokenizer)
+    }
+
+    async fn post(state: Arc<crate::AppState>, path: &str, body: &str) -> (StatusCode, Value) {
+        let app = crate::routes::router(state);
+        let response = app
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri(path)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// Upstream: `prefill_test.zig:149  test "assistant prefill: chat completions continue the final message only with continue_final_message"` (the continuation prompt and reply).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn assistant_prefill_chat_completions_continue_the_final_message_only_with_continue_final_message() {
+        let continuation = " \"a\": 1}";
+        let turns = r#"[{"role":"user","content":"Hi"},{"role":"assistant","content":"Sure: {"}]"#;
+        let (state, prompt, dir, tokenizer) = fixture("chat", continuation);
+        let prefill_ids = tokenizer.encode("<user>Hi<assistant>Sure: {");
+        let new_turn = tokenizer.encode("<user>Hi<assistant>Sure: {<assistant>");
+        let cases = [
+            ("", &new_turn),
+            (",\"add_generation_prompt\":false", &new_turn),
+            (",\"continue_final_message\":false", &new_turn),
+            (",\"continue_final_message\":true", &prefill_ids),
+            (",\"continue_final_message\":true,\"add_generation_prompt\":false", &prefill_ids),
+        ];
+        for (extra, want) in cases {
+            let body = format!(
+                "{{\"model\":\"m\",\"max_tokens\":16,\"messages\":{turns},\"chat_template_kwargs\":{{\"enable_thinking\":false}}{extra}}}"
+            );
+            let (status, reply) = post(Arc::clone(&state), "/v1/chat/completions", &body).await;
+            assert_eq!(status, StatusCode::OK, "{reply}");
+            assert_eq!(&*prompt.lock().unwrap(), want, "{extra}");
+            assert_eq!(reply["choices"][0]["message"]["content"], continuation);
+            assert_eq!(reply["usage"]["prompt_tokens"], want.len());
+        }
+        // Messages translates the continuing conversation and its count uses
+        // the same prompt (anthropic_translate.zig:223, anthropic.zig:52).
+        let messages = r#"{"model":"m","max_tokens":16,"messages":[{"role":"user","content":"Hi"},{"role":"assistant","content":"Sure: {"}]}"#;
+        let (status, reply) = post(Arc::clone(&state), "/v1/messages", messages).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        assert_eq!(&*prompt.lock().unwrap(), &prefill_ids);
+        assert_eq!(reply["content"][0]["text"], continuation);
+        let (status, counted) = post(Arc::clone(&state), "/v1/messages/count_tokens", messages).await;
+        assert_eq!(status, StatusCode::OK, "{counted}");
+        assert_eq!(counted["input_tokens"], prefill_ids.len());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Upstream: `prefill_test.zig:181  test "assistant prefill: refusals name why the final message cannot be continued, before the engine sees it"` (the chat refusals).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn assistant_prefill_refusals_name_why_before_the_engine_sees_it() {
+        let (state, prompt, dir, _tokenizer) = fixture("refuse", "x");
+        let flag = r#""continue_final_message":true"#;
+        let off = r#""chat_template_kwargs":{"enable_thinking":false}"#;
+        let cases = [
+            (
+                format!(r#"{{"model":"m","max_tokens":16,"messages":[{{"role":"user","content":"Hi"}}],{flag},{off}}}"#),
+                NOT_ASSISTANT,
+            ),
+            (
+                format!(r#"{{"model":"m","max_tokens":16,"messages":[{{"role":"user","content":"Hi"}},{{"role":"assistant","content":"Sure: {{"}}],{flag},"add_generation_prompt":true,{off}}}"#),
+                WITH_GENERATION,
+            ),
+            (
+                format!(r#"{{"model":"m","max_tokens":16,"messages":[{{"role":"user","content":"Hi"}},{{"role":"assistant","content":"Sure: {{"}}],"continue_final_message":"yes",{off}}}"#),
+                "continue_final_message must be a boolean",
+            ),
+            (
+                format!(r#"{{"model":"m","max_tokens":16,"messages":[{{"role":"user","content":"Hi"}},{{"role":"assistant","content":" "}}],{flag},{off}}}"#),
+                TRAILING,
+            ),
+            (
+                format!(r#"{{"model":"m","max_tokens":16,"messages":[{{"role":"user","content":"Hi"}},{{"role":"assistant","content":"","tool_calls":[{{"id":"c1","type":"function","function":{{"name":"look","arguments":"{{}}"}}}}]}}],{flag},{off}}}"#),
+                CALLS,
+            ),
+            (
+                format!(r#"{{"model":"m","max_tokens":16,"messages":[{{"role":"user","content":"Hi"}},{{"role":"assistant","content":"Sure: {{"}}],{flag},"chat_template_kwargs":{{"enable_thinking":true}}}}"#),
+                THINKING_ON,
+            ),
+        ];
+        for (body, message) in cases {
+            let (status, reply) = post(Arc::clone(&state), "/v1/chat/completions", &body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {reply}");
+            assert_eq!(reply["error"]["message"], message, "{body}");
+        }
+        assert!(prompt.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

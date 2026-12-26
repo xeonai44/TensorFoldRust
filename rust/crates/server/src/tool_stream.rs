@@ -500,6 +500,16 @@ impl Streamer {
             return;
         }
         self.finish(text, out);
+        if matches!(self.state, State::Call) {
+            let calls = crate::tool_json_cut::cut_calls(text, &self.tools);
+            if let Some(calls) = calls {
+                let sent = (self.index + 1).max(0) as usize;
+                if calls.len() > sent {
+                    self.emit_calls(&calls[sent..], out);
+                }
+            }
+            return;
+        }
         if self.state == State::Glm {
             tool_glm_stream::cut(self, text, out);
         }
