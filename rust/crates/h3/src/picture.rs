@@ -691,3 +691,417 @@ pub fn start_rows(
     patchify(&latent, g, &mut rows)?;
     Ok(rows)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry as g;
+
+    fn expect_canvas(w: usize, h: usize, area: u64, cw: usize, ch: usize) {
+        let c = canvas(w, h, area).unwrap();
+        assert_eq!(Size { width: cw, height: ch }, c);
+    }
+
+    /// Mirrors `picture_test.zig:16  test "picture canvas: small sizes grow to the area at their ratio, others snap to 32"`.
+    #[test]
+    fn picture_canvas_small_sizes_grow_to_the_area_at_their_ratio_others_snap_to_32() {
+        let area = DEFAULT_MIN_AREA;
+        expect_canvas(1024, 1024, area, 2048, 2048);
+        expect_canvas(1280, 720, area, 2720, 1536);
+        expect_canvas(720, 1280, area, 1536, 2720);
+        expect_canvas(1024, 768, area, 2368, 1760);
+        expect_canvas(1536, 1024, area, 2496, 1664);
+        expect_canvas(2100, 900, area, 3136, 1344);
+        expect_canvas(4736, 3552, area, 4736, 3552);
+        expect_canvas(4096, 4096, area, 4096, 4096);
+        expect_canvas(4000, 3000, area, 4000, 3008);
+        expect_canvas(1024, 1024, MIN_AREA_FLOOR, 1024, 1024);
+        expect_canvas(1000, 1000, MIN_AREA_FLOOR, 992, 992);
+        expect_canvas(1, 1, MIN_AREA_FLOOR, 32, 32);
+        assert_eq!(
+            Err(Error::H3BadMinArea),
+            canvas(1024, 1024, MIN_AREA_FLOOR - 1)
+        );
+        assert_eq!(
+            Err(Error::H3BadMinArea),
+            canvas(1024, 1024, MIN_AREA_CEILING + 1)
+        );
+        assert_eq!(Err(Error::H3BadPictureSize), canvas(0, 1024, area));
+    }
+
+    /// Mirrors `picture_test.zig:37  test "picture canvas: sides round half to even, as Python's round"`.
+    #[test]
+    fn picture_canvas_sides_round_half_to_even() {
+        assert_eq!(2.0, round_even(2.5));
+        assert_eq!(4.0, round_even(3.5));
+        assert_eq!(3.0, round_even(2.5000001));
+        assert_eq!(2.0, round_even(2.4999999));
+        expect_canvas(1040, 1072, MIN_AREA_FLOOR, 1024, 1088);
+    }
+
+    const PDD_JSON: &str =
+        r#"{"num_inference_steps": 4, "sigmas": [1.0, 0.9675236940383911, 0.3, 0.125, 0.0]}"#;
+
+    /// Mirrors `picture_test.zig:50  test "picture pdd: sigmas through float32 timesteps, t + sigma exactly 1, float32 deltas"`.
+    #[test]
+    fn picture_pdd_sigmas_through_float32_timesteps_and_deltas() {
+        let s = pdd(PDD_JSON).unwrap();
+        assert_eq!(4, s.steps());
+        assert_eq!(5, s.sigmas.len());
+        assert_eq!(1.0, s.sigmas[0]);
+        assert_eq!(0.0, s.timesteps[0]);
+        assert_eq!(0.0, s.sigmas[4]);
+        for (t, sg) in s.timesteps.iter().zip(&s.sigmas[..4]) {
+            assert_eq!(1.0, t + sg);
+        }
+        assert_eq!(1.0f32 - (0.7f64 as f32), s.sigmas[2]);
+        let u: f32 = (1.0 - 0.9675236940383911) as f32;
+        assert_eq!(1.0 - u, s.sigmas[1]);
+        assert_eq!(1.0 - s.sigmas[1], s.timesteps[1]);
+        for (k, d) in s.deltas.iter().enumerate() {
+            assert_eq!(s.sigmas[k] - s.sigmas[k + 1], *d);
+        }
+    }
+
+    /// Mirrors `picture_test.zig:69  test "picture pdd: a config other than steps + 1 sigmas falling strictly from 1 to 0 is refused"`.
+    #[test]
+    fn picture_pdd_refuses_configs_other_than_steps_plus_one_sigmas_falling_from_1_to_0() {
+        assert_eq!(
+            Err(Error::H3PddSigmaCount),
+            pdd(r#"{"num_inference_steps": 3, "sigmas": [1.0, 0.5, 0.0]}"#)
+        );
+        assert_eq!(
+            Err(Error::H3PddEnds),
+            pdd(r#"{"num_inference_steps": 2, "sigmas": [0.9, 0.5, 0.0]}"#)
+        );
+        assert_eq!(
+            Err(Error::H3PddEnds),
+            pdd(r#"{"num_inference_steps": 2, "sigmas": [1.0, 0.5, 0.1]}"#)
+        );
+        assert_eq!(
+            Err(Error::H3PddNotFalling),
+            pdd(r#"{"num_inference_steps": 3, "sigmas": [1.0, 0.5, 0.5, 0.0]}"#)
+        );
+        assert_eq!(
+            Err(Error::H3PddNotFalling),
+            pdd(r#"{"num_inference_steps": 3, "sigmas": [1.0, 0.4, 0.6, 0.0]}"#)
+        );
+        assert_eq!(
+            Err(Error::H3BadPdd),
+            pdd(r#"{"num_inference_steps": 0, "sigmas": [1.0]}"#)
+        );
+        assert_eq!(
+            Err(Error::H3BadPdd),
+            pdd(r#"{"num_inference_steps": 2.0, "sigmas": [1.0, 0.5, 0.0]}"#)
+        );
+        assert_eq!(
+            Err(Error::H3BadPdd),
+            pdd(r#"{"sigmas": [1.0, 0.5, 0.0]}"#)
+        );
+        assert_eq!(Err(Error::H3BadPdd), pdd("[1.0, 0.0]"));
+        assert_eq!(
+            Err(Error::H3BadPdd),
+            pdd(r#"{"num_inference_steps": 1, "sigmas": [1.0, "0"]}"#)
+        );
+    }
+
+    /// Mirrors `picture_test.zig:85  test "picture euler: the plain form, x + delta * v, not the clip tool's ratio form"`.
+    #[test]
+    fn picture_euler_is_the_plain_form() {
+        let mut x = [1f32, -2.0, 0.5];
+        euler(&mut x, &[2.0, 4.0, -1.0], 0.25);
+        assert_eq!([1.5f32, -1.0, 0.25], x);
+    }
+
+    /// Mirrors `picture_test.zig:91  test "picture positions: text on t, each block centred on 16 by its own area"`.
+    #[test]
+    fn picture_positions_text_on_t_each_block_centred_on_16_by_its_own_area() {
+        let refs = [Grid {
+            rows: 64,
+            columns: 64,
+        }];
+        let l = Layout {
+            text: 3,
+            references: &refs,
+            target: Grid {
+                rows: 128,
+                columns: 128,
+            },
+        };
+        assert_eq!(3 + 32 * 32 + 64 * 64, l.rows().unwrap());
+        let pos = positions(&l).unwrap();
+        for (i, p) in pos[..3].iter().enumerate() {
+            assert_eq!([i as f32, 0.0, 0.0], *p);
+        }
+        assert_eq!([3f32, 0.0, 0.0], pos[3]);
+        assert_eq!([3f32, 0.0, 1.0], pos[4]);
+        assert_eq!([3f32, 31.0, 31.0], pos[3 + 32 * 32 - 1]);
+        let t0 = 3 + 32 * 32;
+        assert_eq!([4f32, 0.0, 0.0], pos[t0]);
+        assert_eq!([4f32, 0.0, 0.5], pos[t0 + 1]);
+        assert_eq!([4f32, 0.5, 0.0], pos[t0 + 64]);
+        assert_eq!([4f32, 31.5, 31.5], pos[pos.len() - 1]);
+    }
+
+    /// Mirrors `picture_test.zig:112  test "picture positions: a wide block's long axis passes [0, 32), its short one stays inside"`.
+    #[test]
+    fn picture_positions_wide_block_long_axis_passes_0_32_short_axis_stays_inside() {
+        let l = Layout {
+            text: 0,
+            references: &[],
+            target: Grid {
+                rows: 222,
+                columns: 296,
+            },
+        };
+        let pos = positions(&l).unwrap();
+        assert_eq!(111 * 148, pos.len());
+        let area = (222.0f64 * 296.0).sqrt();
+        let h0 = ((1.0 - 222.0 / area) / 2.0 * 32.0) as f32;
+        let w0 = ((1.0 - 296.0 / area) / 2.0 * 32.0) as f32;
+        assert_eq!([0f32, h0, w0], pos[0]);
+        assert!(h0 > 2.14 && h0 < 2.15);
+        assert!(w0 < -2.47 && w0 > -2.48);
+        let last = pos[pos.len() - 1];
+        assert!(last[1] < 32.0 - h0 && last[1] > 29.0);
+        assert!(last[2] > 32.0 && last[2] < 32.0 - w0);
+    }
+
+    /// Mirrors `picture_test.zig:130  test "picture layout: odd or empty grids are refused"`.
+    #[test]
+    fn picture_layout_refuses_odd_or_empty_grids() {
+        assert_eq!(
+            Err(Error::H3BadPictureGrid),
+            grid_rows(Grid {
+                rows: 63,
+                columns: 64
+            })
+        );
+        assert_eq!(
+            Err(Error::H3BadPictureGrid),
+            grid_rows(Grid {
+                rows: 64,
+                columns: 0
+            })
+        );
+        assert_eq!(
+            Grid {
+                rows: 222,
+                columns: 296
+            },
+            grid_of(Size {
+                width: 4736,
+                height: 3552
+            })
+            .unwrap()
+        );
+        assert_eq!(
+            Err(Error::H3BadPictureSize),
+            grid_of(Size {
+                width: 4736,
+                height: 3550
+            })
+        );
+    }
+
+    /// Mirrors `picture_test.zig:137  test "picture rotary: 48 angles a row from rope.inv_freq, each laid twice over the 96 rotated dims"`.
+    #[test]
+    fn picture_rotary_48_angles_a_row_each_laid_twice_over_96_dims() {
+        let mut freq = [0f32; 16];
+        for (j, f) in freq.iter_mut().enumerate() {
+            *f = 1.0 / (j + 1) as f32;
+        }
+        let pos = [[7f32, 0.0, 0.0], [9.0, 2.5, -1.25]];
+        let r = rotary(&pos, &freq).unwrap();
+        assert_eq!(2 * 96, r.cos.len());
+        for (i, row) in pos.iter().enumerate() {
+            for (ax, value) in row.iter().enumerate() {
+                for (j, f) in freq.iter().enumerate() {
+                    let at = i * 96 + ax * 16 + j;
+                    let angle = *value * *f;
+                    assert_eq!(angle.cos(), r.cos[at]);
+                    assert_eq!(angle.sin(), r.sin[at]);
+                    assert_eq!(r.cos[at], r.cos[at + 48]);
+                    assert_eq!(r.sin[at], r.sin[at + 48]);
+                }
+            }
+        }
+        for c in 16..48 {
+            assert_eq!(1.0f32, r.cos[c]);
+            assert_eq!(0.0f32, r.sin[c]);
+        }
+        assert_eq!(Err(Error::H3BadRotary), rotary(&pos, &freq[..15]));
+    }
+
+    /// Mirrors `picture_test.zig:161  test "picture rows: channel-major 2 x 2 patches in row-major order, and back"`.
+    #[test]
+    fn picture_rows_patchify_and_unpatchify_round_trip() {
+        let grid = Grid {
+            rows: 4,
+            columns: 6,
+        };
+        let n = 24 * 4 * 6;
+        let latent: Vec<f32> = (0..n).map(|i| i as f32).collect();
+        let mut rows = vec![0f32; n];
+        patchify(&latent, grid, &mut rows).unwrap();
+        let plane = 4 * 6;
+        assert_eq!(latent[5 * plane + 3 * 6 + 2], rows[4 * 96 + 5 * 4 + 2]);
+        assert_eq!(latent[0], rows[0]);
+        assert_eq!(latent[1], rows[1]);
+        assert_eq!(latent[6], rows[2]);
+        assert_eq!(latent[plane], rows[4]);
+        let mut back = vec![0f32; n];
+        unpatchify(&rows, grid, &mut back).unwrap();
+        assert_eq!(latent, back);
+        assert_eq!(
+            Err(Error::H3BadLatentLength),
+            patchify(&latent[1..], grid, &mut rows[1..])
+        );
+    }
+
+    /// Mirrors `picture_test.zig:183  test "picture tiles: prefix then target in tiles of up to 64, admitted by the case reader's counts"`.
+    #[test]
+    fn picture_tiles_prefix_then_target_in_tiles_of_up_to_64() {
+        let t = tiles(65, 130).unwrap();
+        assert_eq!(2, t.prefix);
+        assert_eq!(3, t.target);
+        assert_eq!(&[64, 1, 64, 64, 2], t.sizes.as_slice());
+        assert_eq!(64, t.slot[64]);
+        assert_eq!(128, t.slot[65]);
+        assert_eq!(4 * 64 + 1, t.slot[194]);
+        let r = g::counts_for(&[2, 3, 3, 60, 0, 130, 5], false).unwrap();
+        assert_eq!(195, r.rows);
+        assert_eq!(Err(Error::H3EmptyMedia), tiles(0, 1));
+    }
+
+    /// Mirrors `picture_test.zig:199  test "picture model folder: the image pipeline and partition, its heads file, an audio-free transformer"`.
+    #[test]
+    fn picture_model_folder_image_pipeline_partition_heads_and_audio_free_transformer() {
+        let index = r#"{"_class_name": "MiniMaxH3ImagePipeline", "_minimax_h3": {"partition": "image", "pdd_fused_heads": "pdd_fused_heads.safetensors", "tasks": ["t2i", "edit"]}}"#;
+        assert_eq!("pdd_fused_heads.safetensors", check_index(index).unwrap());
+        assert_eq!(
+            Err(Error::H3NotPictureModel),
+            check_index(
+                r#"{"_class_name": "MiniMaxH3Pipeline", "_minimax_h3": {"partition": "image", "pdd_fused_heads": "h.safetensors"}}"#
+            )
+        );
+        assert_eq!(
+            Err(Error::H3NotPictureModel),
+            check_index(
+                r#"{"_class_name": "MiniMaxH3ImagePipeline", "_minimax_h3": {"partition": "video", "pdd_fused_heads": "h.safetensors"}}"#
+            )
+        );
+        assert_eq!(
+            Err(Error::H3NotPictureModel),
+            check_index(
+                r#"{"_class_name": "MiniMaxH3ImagePipeline", "_minimax_h3": {"partition": "image", "pdd_fused_heads": "../h.safetensors"}}"#
+            )
+        );
+        assert_eq!(
+            Err(Error::H3NotPictureModel),
+            check_index(
+                r#"{"_class_name": "MiniMaxH3ImagePipeline", "_minimax_h3": {"partition": "image"}}"#
+            )
+        );
+        let config = r#"{"latents_dim": 24, "patch_size": [1, 2, 2], "rope_inv_freq_len": 16, "attention_head_dim": 128, "audio_enabled": false}"#;
+        check_transformer(config).unwrap();
+        assert_eq!(
+            Err(Error::H3PictureHasAudio),
+            check_transformer(
+                r#"{"latents_dim": 24, "patch_size": [1, 2, 2], "rope_inv_freq_len": 16, "attention_head_dim": 128, "audio_enabled": true}"#
+            )
+        );
+        assert_eq!(
+            Err(Error::H3UnsupportedPictureModel),
+            check_transformer(
+                r#"{"latents_dim": 24, "patch_size": [1, 1, 2], "rope_inv_freq_len": 16, "attention_head_dim": 128, "audio_enabled": false}"#
+            )
+        );
+        assert_eq!(
+            Err(Error::H3UnsupportedPictureModel),
+            check_transformer(
+                r#"{"latents_dim": 32, "patch_size": [1, 2, 2], "rope_inv_freq_len": 16, "attention_head_dim": 128, "audio_enabled": false}"#
+            )
+        );
+    }
+
+    /// Mirrors `picture_test.zig:220  test "picture shard count from the transformer's index"`.
+    #[test]
+    fn picture_shard_count_from_the_transformers_index() {
+        assert_eq!(
+            12,
+            shard_count(
+                r#"{"weight_map": {"a": "model-00001-of-00012.safetensors", "b": "model-00012-of-00012.safetensors"}}"#
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            Err(Error::H3BadShardIndex),
+            shard_count(
+                r#"{"weight_map": {"a": "model-00001-of-00012.safetensors", "b": "model-00001-of-00011.safetensors"}}"#
+            )
+        );
+        assert_eq!(
+            Err(Error::H3BadShardIndex),
+            shard_count(r#"{"weight_map": {"a": "diffusion-00001-of-00002.safetensors"}}"#)
+        );
+        assert_eq!(
+            Err(Error::H3BadShardIndex),
+            shard_count(r#"{"weight_map": {}}"#)
+        );
+    }
+
+    /// Mirrors `picture_test.zig:230  test "picture distance and gates: cosine, relative error, worst row; bf16 ULPs across zero"`.
+    #[test]
+    fn picture_distance_and_gates_cosine_relative_error_worst_row_bf16_ulps() {
+        let d = distance(&[1.0, 0.0, 0.0, 2.0], &[1.0, 0.0, 0.0, 2.0], 2).unwrap();
+        assert_eq!(1.0, d.cosine);
+        assert_eq!(0.0, d.relative);
+        let e = distance(&[1.0, 0.0, 0.0, 3.0], &[1.0, 0.0, 0.0, 2.0], 2).unwrap();
+        assert_eq!(0.5, e.worst_row);
+        assert!(!step_passes(e));
+        assert!(step_passes(d));
+        assert_eq!(
+            Err(Error::H3BadLatentLength),
+            distance(&[1.0, 2.0, 3.0], &[1.0, 2.0, 3.0], 2)
+        );
+        assert_eq!(0, ulps(0x3f80, 0x3f80));
+        assert_eq!(1, ulps(0x3f80, 0x3f81));
+        assert_eq!(2, ulps(0x0001, 0x8001));
+        assert_eq!(0x3f80, bf16(1.0));
+    }
+
+    /// Mirrors `picture_test.zig:245  test "picture start rows: one draw of the whole channel-major latent, seeded, then patchified"`.
+    #[test]
+    fn picture_start_rows_one_seeded_draw_patchified() {
+        use std::cell::Cell;
+        let seen = Cell::new(0u64);
+        let len = Cell::new(0usize);
+        let mut draw = |seed: u64, out: &mut [f32]| {
+            seen.set(seed);
+            len.set(out.len());
+            for (i, v) in out.iter_mut().enumerate() {
+                *v = i as f32;
+            }
+        };
+        let grid = Grid {
+            rows: 4,
+            columns: 6,
+        };
+        let rows = start_rows(grid, 42, &mut draw).unwrap();
+        assert_eq!(42, seen.get());
+        assert_eq!(24 * 4 * 6, len.get());
+        assert_eq!(5.0 * 24.0 + 3.0 * 6.0 + 2.0, rows[4 * 96 + 5 * 4 + 2]);
+        assert_eq!(
+            Err(Error::H3BadPictureGrid),
+            start_rows(
+                Grid {
+                    rows: 3,
+                    columns: 6
+                },
+                0,
+                &mut draw
+            )
+        );
+    }
+}

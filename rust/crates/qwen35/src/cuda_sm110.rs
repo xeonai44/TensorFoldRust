@@ -387,6 +387,50 @@ pub struct Geometry {
     pub tfq3: bool,
     pub tfq5: bool,
     pub bf16: bool,
+    /// A pipeline stage's layers: `layers` of them from global layer `first`,
+    /// of a model of `whole` (0: this one).
+    pub first: usize,
+    pub whole: usize,
+    pub embeds: bool,
+    pub heads: bool,
+    pub loop_: Option<crate::loop_config::Config>,
+    pub exlr8: bool,
+}
+
+impl Default for Geometry {
+    fn default() -> Geometry {
+        Geometry {
+            pocket: 0,
+            hidden: 0,
+            intermediate: 0,
+            layers: 0,
+            vocab: 0,
+            k_heads: 0,
+            v_heads: 0,
+            q_heads: 0,
+            kv_heads: 0,
+            eps: 0.0,
+            tied: false,
+            context: 0,
+            rope_plain: true,
+            linear: [false; 128],
+            arith: Arith::Qwen,
+            bits: Widths::default(),
+            kinds: Kinds::default(),
+            experts: 0,
+            top_k: 0,
+            exl3: false,
+            tfq3: false,
+            tfq5: false,
+            bf16: false,
+            first: 0,
+            whole: 0,
+            embeds: true,
+            heads: true,
+            loop_: None,
+            exlr8: false,
+        }
+    }
 }
 
 /// The loop arithmetic mode (`loop_arith.zig  pub const Arith`).
@@ -397,10 +441,67 @@ pub enum Arith {
     SenseNova,
 }
 
+/// qwen35.cu's attention head width (`cuda_geometry.zig  pub const head_dim`).
+pub const HEAD_DIM: usize = 256;
+/// A linear-attention head's rows (`cuda_geometry.zig  pub const dk`).
+pub const DK: usize = 128;
+
 impl Geometry {
     #[must_use]
     pub fn moe(&self) -> bool {
         self.experts != 0
+    }
+
+    /// A row's expert slots: its picks, then the shared expert.
+    ///
+    /// Upstream: `cuda_geometry.zig:166  pub fn slots`.
+    #[must_use]
+    pub fn slots(&self) -> usize {
+        self.top_k + 1
+    }
+
+    /// Value-head width of the gated delta rule's rows (and of z and the out
+    /// projection's input).
+    ///
+    /// Upstream: `cuda_geometry.zig:181  pub fn valueWidth`.
+    #[must_use]
+    pub fn value_width(&self) -> usize {
+        self.v_heads * DK
+    }
+
+    /// Channels the causal convolution sees: q, k and v.
+    ///
+    /// Upstream: `cuda_geometry.zig:186  pub fn convWidth`.
+    #[must_use]
+    pub fn conv_width(&self) -> usize {
+        (2 * self.k_heads + self.v_heads) * DK
+    }
+
+    /// Attention output width (q_heads of head_dim), the o projection's input.
+    ///
+    /// Upstream: `cuda_geometry.zig:190  pub fn attnWidth`.
+    #[must_use]
+    pub fn attn_width(&self) -> usize {
+        self.q_heads * HEAD_DIM
+    }
+
+    /// The output and input widths of a layer projection, shared by loading
+    /// and memory planning.
+    ///
+    /// Upstream: `cuda_geometry.zig:168  pub fn projectionShape`.
+    #[must_use]
+    pub fn projection_shape(&self, slot: Slot) -> [usize; 2] {
+        match slot {
+            Slot::Gate | Slot::Up => [self.intermediate, self.hidden],
+            Slot::Down => [self.hidden, self.intermediate],
+            Slot::Qkv => [self.conv_width(), self.hidden],
+            Slot::Z => [self.value_width(), self.hidden],
+            Slot::A | Slot::B => [self.v_heads, self.hidden],
+            Slot::Out => [self.hidden, self.value_width()],
+            Slot::Q => [2 * self.attn_width(), self.hidden],
+            Slot::K | Slot::V => [self.kv_heads * HEAD_DIM, self.hidden],
+            Slot::O => [self.hidden, self.attn_width()],
+        }
     }
 
     /// The dense 27B geometry and weight recipes qualified for the Thor
@@ -605,6 +706,12 @@ mod tests {
             tfq3: false,
             tfq5: false,
             bf16: false,
+            first: 0,
+            whole: 0,
+            embeds: true,
+            heads: true,
+            loop_: None,
+            exlr8: false,
         };
         for i in 0..g.layers {
             g.linear[i] = i % 4 != 3;

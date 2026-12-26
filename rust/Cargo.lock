@@ -2368,6 +2368,7 @@ dependencies = [
  "memmap2",
  "serde_json",
  "tensorfold-core",
+ "tensorfold-cuda",
  "tensorfold-engine",
  "tensorfold-lanes",
  "tensorfold-metal",
