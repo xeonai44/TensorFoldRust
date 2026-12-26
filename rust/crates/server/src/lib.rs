@@ -244,6 +244,7 @@ pub mod idle_unload;
 pub mod idle_state;
 pub mod idle_unload_policy;
 pub mod serve_setup;
+pub mod root;
 pub mod cors;
 pub mod profile_line;
 pub mod routes;

@@ -56,10 +56,79 @@ pub fn parse(args: &[&str]) -> Option<Args> {
     Some(out)
 }
 
+/// The consent question written to stderr before reading stdin.
+/// Upstream: `start_cli.zig:155`.
+pub const CONSENT_PROMPT: &str = "Download these model weights? [y/N] ";
+/// One GiB in bytes (`sys.machine.gib`, `machine.zig:6`).
+pub const GIB: u64 = 1 << 30;
+
+/// Whether a consent line agrees to the download: `y` or `yes`, ignoring
+/// ASCII case, with spaces, tabs and carriage returns trimmed.
+///
+/// Upstream: `start_cli.zig:157-158` in `run`.
+#[must_use]
+pub fn consent_answer(line: Option<&str>) -> bool {
+    let answer = line.unwrap_or("").trim_matches([' ', '\t', '\r']);
+    answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes")
+}
+
+/// Model weight bytes as GiB.
+///
+/// Upstream: `start_cli.zig:261  fn gibs`.
+#[must_use]
+pub fn gibs(bytes: u64) -> f64 {
+    bytes as f64 / GIB as f64
+}
+
+/// Write the tail of a failed server's log: one line as `Last server log
+/// line: ...`, several under `Last server log lines:` indented by two
+/// spaces, then flush.
+///
+/// Upstream: `start_cli.zig:254  fn lastLines`.
+///
+/// # Errors
+/// The writer's I/O error.
+pub fn last_lines(err: &mut dyn std::io::Write, tail: &[&str]) -> std::io::Result<()> {
+    if tail.len() == 1 {
+        writeln!(err, "Last server log line: {}", tail[0])?;
+    }
+    if tail.len() > 1 {
+        writeln!(err, "Last server log lines:")?;
+        for line in tail {
+            writeln!(err, "  {line}")?;
+        }
+    }
+    err.flush()
+}
+
+/// One progress line to `w`, flushed.
+///
+/// Upstream: `start_cli.zig:265  fn say` (the format is applied by the
+/// caller; upstream appends `"\n"` and flushes).
+///
+/// # Errors
+/// The writer's I/O error.
+pub fn say(w: &mut dyn std::io::Write, line: &str) -> std::io::Result<()> {
+    writeln!(w, "{line}")?;
+    w.flush()
+}
+
+/// One `tensorfold start: ...` refusal to stderr, flushed, returning `code`.
+///
+/// Upstream: `start_cli.zig:270  fn fail`.
+///
+/// # Errors
+/// The writer's I/O error.
+pub fn fail(err: &mut dyn std::io::Write, code: u8, message: &str) -> std::io::Result<u8> {
+    writeln!(err, "tensorfold start: {message}")?;
+    err.flush()?;
+    Ok(code)
+}
+
 /// CUDA's low-level `tensorfold` routes start to its native serving sibling,
 /// never back to itself.
 ///
-/// Upstream: `start_cli.zig:70  pub fn nativeSibling`.
+/// Upstream: `start_cli.zig:81  pub fn nativeSibling`.
 #[must_use]
 pub fn native_sibling(current: &str) -> String {
     let base = current.rsplit('/').next().unwrap_or(current);
@@ -144,5 +213,68 @@ mod tests {
         assert_eq!(command_help(&mut out, &mut err, &["--help"]).unwrap(), Some(0));
         assert!(String::from_utf8(out).unwrap().contains("--check"));
         assert_eq!(command_help(&mut Vec::new(), &mut err, &["bad"]).unwrap(), Some(2));
+    }
+
+    /// Port-added: consent accepts only y/yes in ASCII case, trimming the
+    /// same blanks as `start_cli.zig:157`.
+    #[test]
+    fn consent_answer_accepts_only_y_or_yes_trimmed() {
+        for yes in ["y", "Y", "yes", "YeS", " y \r", "\tyes\t", "YES\r"] {
+            assert!(consent_answer(Some(yes)), "{yes:?}");
+        }
+        for no in [None, Some(""), Some("  "), Some("n"), Some("no"), Some("ye"), Some("yess"), Some("true")] {
+            assert!(!consent_answer(no), "{no:?}");
+        }
+        assert_eq!(CONSENT_PROMPT, "Download these model weights? [y/N] ");
+    }
+
+    /// Port-added: bytes convert to GiB with 2^30, so the download line's
+    /// `{d:.1} GiB` matches `start_cli.zig:151`.
+    #[test]
+    fn gibs_converts_bytes_with_one_gib_as_1073741824() {
+        assert_eq!(GIB, 1_073_741_824);
+        assert!((gibs(0) - 0.0).abs() < f64::EPSILON);
+        assert!((gibs(GIB) - 1.0).abs() < f64::EPSILON);
+        assert!((gibs(5 * GIB) - 5.0).abs() < f64::EPSILON);
+        assert!((gibs(1_610_612_736) - 1.5).abs() < f64::EPSILON);
+        assert_eq!(format!("{:.1}", gibs(1_610_612_736)), "1.5");
+    }
+
+    /// Port-added: `lastLines` prints one line inline, several under a
+    /// heading with two-space indents, and nothing for an empty tail.
+    #[test]
+    fn last_lines_prints_one_inline_and_many_indented() {
+        let mut err = Vec::new();
+        last_lines(&mut err, &[]).unwrap();
+        assert!(err.is_empty());
+        last_lines(&mut err, &["boom"]).unwrap();
+        assert_eq!(String::from_utf8(err.clone()).unwrap(), "Last server log line: boom\n");
+        err.clear();
+        last_lines(&mut err, &["first", "second"]).unwrap();
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "Last server log lines:\n  first\n  second\n"
+        );
+    }
+
+    /// Port-added: `say` appends a newline; `fail` prefixes
+    /// `tensorfold start: ` and returns the code unchanged.
+    #[test]
+    fn say_and_fail_write_exact_lines_and_return_the_code() {
+        let mut out = Vec::new();
+        say(&mut out, "Selected Model, 4-bit: Org/Model").unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "Selected Model, 4-bit: Org/Model\n"
+        );
+        let mut err = Vec::new();
+        assert_eq!(fail(&mut err, 2, "nothing was downloaded").unwrap(), 2);
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "tensorfold start: nothing was downloaded\n"
+        );
+        let mut err = Vec::new();
+        assert_eq!(fail(&mut err, 1, "pull m failed").unwrap(), 1);
+        assert_eq!(String::from_utf8(err).unwrap(), "tensorfold start: pull m failed\n");
     }
 }
