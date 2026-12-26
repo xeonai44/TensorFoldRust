@@ -2318,6 +2318,8 @@ mod tests {
             logprobs: None,
             runtime: Value::Null,
             speculative: Value::Null,
+            prompt_logprobs: None,
+            prompt_rows: None,
         };
         assert_eq!(ending(&done, &[1, 2, 3]), vec![1, 2, 3]);
         let mut cut = done;

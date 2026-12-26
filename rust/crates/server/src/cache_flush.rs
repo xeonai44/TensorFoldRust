@@ -173,36 +173,62 @@ pub async fn post(
         )
             .into_response();
     }
-    let retain = match retain_from_body(&body) {
-        Ok(retain) => retain,
-        Err(RetainError::InvalidRetain) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                crate::json_write::PythonJson(failure(
-                    "retain must be a nonnegative 32-bit integer",
-                    "invalid_request_error",
-                    "invalid_request_error",
-                )),
-            )
-                .into_response();
+    // --idle-unload: a resident engine is not parked under the flush; a
+    // parked one is not loaded for it.
+    let idle = state.idle_manager();
+    if let Some(m) = &idle {
+        m.begin();
+    }
+    let answer = (|| -> Response {
+        if let Some(m) = &idle {
+            if m.is_parked() {
+                let message = "the model is unloaded: no state is in RAM, and those on disk stay until a flush while it is loaded";
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    crate::json_write::PythonJson(failure(
+                        message,
+                        "server_error",
+                        "model_unloaded",
+                    )),
+                )
+                    .into_response();
+            }
         }
-    };
-    let reply = match state.engine.as_deref() {
-        Some(engine) => answer_retaining(engine, WAIT_MS, retain),
-        None => Reply {
-            status: 501,
-            body: failure(
-                "this engine keeps no prompt states it can drop",
-                "invalid_request_error",
-                "not_supported",
-            ),
-        },
-    };
-    (
-        StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        crate::json_write::PythonJson(reply.body),
-    )
-        .into_response()
+        let retain = match retain_from_body(&body) {
+            Ok(retain) => retain,
+            Err(RetainError::InvalidRetain) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    crate::json_write::PythonJson(failure(
+                        "retain must be a nonnegative 32-bit integer",
+                        "invalid_request_error",
+                        "invalid_request_error",
+                    )),
+                )
+                    .into_response();
+            }
+        };
+        let reply = match state.engine.as_deref() {
+            Some(engine) => answer_retaining(engine, WAIT_MS, retain),
+            None => Reply {
+                status: 501,
+                body: failure(
+                    "this engine keeps no prompt states it can drop",
+                    "invalid_request_error",
+                    "not_supported",
+                ),
+            },
+        };
+        (
+            StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            crate::json_write::PythonJson(reply.body),
+        )
+            .into_response()
+    })();
+    if let Some(m) = &idle {
+        m.end();
+    }
+    answer
 }
 
 #[cfg(test)]
@@ -539,4 +565,38 @@ mod tests {
             "the engine is still unloading; send the request again"
         );
     }
+
+    /// Port-added: a parked idle-unload engine answers the flush with 503
+    /// `model_unloaded` without waking or loading it (upstream
+    /// `cache_flush.zig:99-104`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_parked_engine_answers_the_flush_with_503_model_unloaded() {
+        use crate::idle_state::StateHost;
+        let engine = FakeEngine::new();
+        let engine_dyn: Arc<dyn Engine> = Arc::clone(&engine) as Arc<dyn Engine>;
+        let host = StateHost::new(engine_dyn, 0, |_| Ok(None), || {});
+        let manager = Arc::new(
+            crate::idle_unload::Manager::start(
+                Arc::clone(&host) as Arc<dyn crate::idle_unload::Host>,
+                1,
+            )
+            .unwrap(),
+        );
+        let mut st = AppState::new(crate::Config::new("m".into()));
+        st.engine = Some(host.proxy());
+        st.idle_unload = Some(Arc::clone(&manager));
+        let state = Arc::new(st);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+        while !manager.is_parked() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(manager.is_parked(), "the idle manager parked");
+        let addr: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let (status, body) = call(&state, Some(addr), None, &[], "{}").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(code(&body), "model_unloaded");
+        assert_eq!(engine.asks.load(Ordering::Acquire), 0);
+        manager.stop_timer();
+    }
+
 }

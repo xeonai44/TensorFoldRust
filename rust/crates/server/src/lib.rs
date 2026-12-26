@@ -200,6 +200,7 @@ pub mod witness;
 pub mod witness_reply;
 pub mod pyrepr;
 pub mod responses;
+pub mod responses_ws;
 pub mod responses_translate;
 pub mod tool_json_close;
 pub mod tool_parse;
@@ -225,7 +226,9 @@ pub mod request_admission;
 pub mod request_gate;
 pub mod request_guard;
 pub mod idle_unload;
+pub mod idle_state;
 pub mod idle_unload_policy;
+pub mod serve_setup;
 pub mod cors;
 pub mod profile_line;
 pub mod routes;
@@ -292,6 +295,8 @@ pub struct Config {
     pub loop_guard: bool,
     /// Seconds the idle keepalive runs after the last request ends (0: off).
     pub keep_warm_s: i64,
+    /// --idle-unload: seconds of idle before the engine closes (0: off).
+    pub idle_unload_s: i64,
     pub dashboard: bool,
     /// Sampling when a request names none (generation_config.json and the serve
     /// flags), or None for greedy. Kept as JSON, the way upstream keeps its `Value`.
@@ -405,6 +410,7 @@ impl Config {
             thinking_budget: 0,
             loop_guard: false,
             keep_warm_s: 900,
+            idle_unload_s: 0,
             dashboard: false,
             default_sampling: None,
             instruct_sampling: None,

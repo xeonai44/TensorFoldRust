@@ -15,7 +15,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{KeepAlive, Sse};
 use axum::response::IntoResponse;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::sync::{Arc, Condvar, Mutex};
 use axum::response::sse::Event as SseEvent;
 use tensorfold_engine::{Event, EventSink, Id, Reason, Request, Sampling, SubmitError};
@@ -132,6 +132,9 @@ struct MailboxInner {
     /// One row a token of `tokens`, for requests with logprobs
     /// (chat.zig:72).
     rows: Vec<tensorfold_engine::LogprobRow>,
+    /// The prompt's rows, one a prompt token after the first, for requests
+    /// with prompt_logprobs or echo (chat.zig:72).
+    prompt_rows: Vec<tensorfold_engine::LogprobRow>,
     /// The reply's rounds whole: the runtime and speculative objects read
     /// the widths and counters the fields above leave out (chat.zig:520).
     stats: tensorfold_engine::Stats,
@@ -159,6 +162,7 @@ impl Mailbox {
                 failure_code: None,
                 prompt_tokens: None,
                 rows: Vec::new(),
+                prompt_rows: Vec::new(),
                 stats: tensorfold_engine::Stats::default(),
                 prefilled: None,
                 first: None,
@@ -178,7 +182,8 @@ impl EventSink for Mailbox {
             Event::Logprobs(rows) => inner.rows.extend_from_slice(rows),
             // no SSE field carries a prompt progress report yet
             Event::Progress { .. } => {}
-            Event::PromptLogprobs(_) | Event::Audio(_) => {}
+            Event::PromptLogprobs(rows) => inner.prompt_rows.extend_from_slice(rows),
+            Event::Audio(_) => {}
             Event::Tokens(tokens) => inner.tokens.extend_from_slice(tokens),
             Event::Finished(f) => {
                 inner.finished = true;
@@ -252,6 +257,10 @@ pub struct Reply {
     /// The draft rounds' counters (chat.zig:542). The response extras carry
     /// it.
     pub speculative: Value,
+    /// ``choices[0].prompt_logprobs`` (vLLM's form) for a request that asked.
+    pub prompt_logprobs: Option<Value>,
+    /// The engine's prompt rows, for completion_echo's projection.
+    pub prompt_rows: Option<Vec<tensorfold_engine::LogprobRow>>,
 }
 
 /// One request through the engine: render, submit, wait, decode. Upstream: the
@@ -376,6 +385,7 @@ pub fn submit_prepared_streaming_cancel(
                 // The prompt length for the finished event's usage.
                 prompt_tokens: Some(prompt_len),
                 rows: Vec::new(),
+                prompt_rows: Vec::new(),
                 stats: tensorfold_engine::Stats::default(),
                 prefilled: None,
                 first: None,
@@ -1226,6 +1236,13 @@ pub struct Prepared {
     pub stops: Vec<String>,
     pub ignore_eos: bool,
     pub logprobs_count: Option<u8>,
+    /// ``/v1/completions``' ``prompt_logprobs`` count (echo's prompt rows ride
+    /// the request separately).
+    pub prompt_logprobs: Option<u8>,
+    /// ``echo: true`` on /v1/completions: the reply starts with the prompt.
+    pub echo: bool,
+    /// ``echo`` with a zero token limit: the reply is the prompt alone.
+    pub prompt_only: bool,
     pub received: std::time::Instant,
     /// Include the reply's token ids in `runtime.token_ids` (upstream
     /// return_token_ids request field, read by slide corrections).
@@ -1260,6 +1277,8 @@ pub(crate) fn failed_reply(refused: crate::errors::Refused) -> Reply {
         logprobs: None,
         runtime: Value::Null,
         speculative: Value::Null,
+        prompt_logprobs: None,
+        prompt_rows: None,
         failed: Some(refused),
     }
 }
@@ -1876,6 +1895,9 @@ pub(crate) fn prepare_messages(
         frames,
         true,
         Vec::new(),
+        None,
+        false,
+        false,
     )
 }
 
@@ -2136,20 +2158,28 @@ pub(crate) fn prepare_completion(
         }
     }
     let prompt = chosen;
-    // logprobs: the rows describe the plain reply text — completions carry
-    // none (openai.zig:124-158)
-    let exact_bytes = body.get("logprobs").is_some_and(crate::pyrepr::truthy)
+    // completions' logprobs: an integer count 0 through 20; the rows need
+    // each token's exact bytes (openai.zig:124-158)
+    let exact_bytes = body.get("logprobs").filter(|v| !v.is_null()).is_some()
         && state.engine_info.as_ref().is_some_and(|i| i.logprobs)
         && text.tokenizer.token_bytes(0).is_some();
-    let logprobs_count = match crate::fields::probability_options(&body, exact_bytes) {
+    let logprobs_count = match crate::fields::completion_logprobs(&body, exact_bytes) {
         Ok(count) => count,
         Err(m) => return Err(crate::errors::Refused::request(m)),
     };
-    if logprobs_count.is_some() {
-        return Err(crate::errors::Refused::request(
-            "logprobs are supported on /v1/chat/completions only",
-        ));
-    }
+    let streamed = body.get("stream").is_some_and(crate::pyrepr::truthy);
+    let prompt_rows = state
+        .engine_info
+        .as_ref()
+        .is_some_and(|i| i.prompt_logprobs);
+    let prompt_logprobs = match crate::fields::prompt_logprobs(&body, true, streamed, prompt_rows) {
+        Ok(count) => count,
+        Err(m) => return Err(crate::errors::Refused::request(m)),
+    };
+    let echo_plan = match crate::completion_echo::plan(&body, true, streamed, prompt_rows) {
+        Ok(plan) => plan,
+        Err(m) => return Err(crate::errors::Refused::request(m)),
+    };
     let (named_max, max_tokens) = max_tokens_of(state, &body);
     // A prompt turns the thinking off (chat.zig:161); the messages path
     // reads the request's own switch
@@ -2282,6 +2312,9 @@ pub(crate) fn prepare_completion(
         completion_images.4,
         false,
         extra_eos,
+        prompt_logprobs,
+        echo_plan.echo,
+        echo_plan.prompt_only,
     )
 }
 
@@ -2314,7 +2347,14 @@ fn finish_prepare(
     frames: Vec<Option<tensorfold_engine::vision::Size>>,
     is_chat: bool,
     extra_eos: Vec<u32>,
+    prompt_logprobs: Option<u8>,
+    echo: bool,
+    prompt_only: bool,
 ) -> Result<Prepared, crate::errors::Refused> {
+    if prompt_only {
+        // the engine still draws one token, which the reply drops
+        max_tokens = 1;
+    }
     let untaught = body.get("untaught").and_then(Value::as_bool).unwrap_or(false);
     let decide = body
         .get("decide")
@@ -2398,6 +2438,12 @@ fn finish_prepare(
         }
         Err(m) => return Err(crate::errors::Refused::request(m)),
     };
+    // grammar_budget: a boolean; true keeps a compiled grammar's reply
+    // completable within max_tokens (none without a grammar)
+    if crate::grammar_budget::plan(body, structure.is_some(), None)? {
+        // the port does not compile grammars in the server yet, so a
+        // compiled-grammar host cannot be true here
+    }
     // The sampling from the fields object (server.zig:135's
     // resolveSampling): the server's defaults under the request's, the
     // temperature gate, the seed by bits or keyed to the prompt
@@ -2472,6 +2518,16 @@ fn finish_prepare(
             Some(Err(m)) => return Err(crate::errors::Refused::request(m)),
             None => None,
         },
+        prompt_logprobs: {
+            // input.promptRows: prompt_logprobs' alternatives, or echo's
+            // logprobs when more
+            let echoed = if echo { logprobs_count } else { None };
+            match (prompt_logprobs, echoed) {
+                (None, e) => e,
+                (Some(a), None) => Some(a),
+                (Some(a), Some(e)) => Some(a.max(e)),
+            }
+        },
         stop: (!stop_strings.is_empty()).then(|| {
             Box::new(StopHook::new(stop_strings.clone(), Arc::clone(text)))
                 as Box<dyn tensorfold_engine::StopCheck>
@@ -2509,6 +2565,9 @@ fn finish_prepare(
         stops: stop_strings,
         ignore_eos,
         logprobs_count,
+        prompt_logprobs,
+        echo,
+        prompt_only,
         received,
         return_token_ids,
         learn_exchange,
@@ -2516,6 +2575,62 @@ fn finish_prepare(
         is_chat,
         token_stream,
     })
+}
+
+/// The prompt ahead of the reply: its text, and with `logprobs` its tokens'
+/// entries, the first with none. Upstream: `completion_echo.zig:42  fn echo`.
+fn echo_prompt(
+    text: &crate::Text,
+    reply_content: &str,
+    ids: &[u32],
+    prompt_rows: &[tensorfold_engine::LogprobRow],
+    logprobs: &mut Option<Value>,
+    count: Option<u8>,
+) -> Result<String, String> {
+    let prefix = text.tokenizer.decode(ids);
+    let content = format!("{prefix}{reply_content}");
+    let Some(n) = count else {
+        return Ok(content);
+    };
+    if prompt_rows.is_empty() {
+        return Err("the engine gave no rows for the echoed prompt".into());
+    }
+    let Some(shown) = logprobs.as_mut() else {
+        return Err("the reply has no logprob entries to echo the prompt before".into());
+    };
+    if ids.is_empty() || prompt_rows.len() != ids.len() - 1 {
+        return Err("the engine's prompt rows are out of step with the prompt".into());
+    }
+    let after = shown
+        .get("content")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut all = Vec::with_capacity(ids.len() + after.len());
+    let mut first = Map::new();
+    first.insert("token".into(), json!(text.tokenizer.decode(&ids[..1])));
+    first.insert("logprob".into(), Value::Null);
+    first.insert("top_logprobs".into(), Value::Null);
+    all.push(Value::Object(first));
+    for (id, row) in ids[1..].iter().zip(prompt_rows) {
+        let mut best = *row;
+        best.count = best.count.min(n);
+        let entry = crate::logprobs::row_value(
+            text,
+            *id,
+            &best,
+            &[],
+            false,
+            crate::kept_probs::Opts::new(),
+        )
+        .map_err(|_| "the engine's prompt rows are out of step with the prompt".to_string())?;
+        all.push(entry);
+    }
+    all.extend(after);
+    if let Some(obj) = shown.as_object_mut() {
+        obj.insert("content".into(), Value::Array(all));
+    }
+    Ok(content)
 }
 
 /// The reply to a body: prepared, then submitted and finished. Upstream:
@@ -2544,9 +2659,17 @@ pub(crate) fn generate_prepared_cancel(
     let ignore_eos = prepared.ignore_eos;
     let stop_strings = prepared.stops.clone();
     let logprobs_count = prepared.logprobs_count;
+    let prompt_logprobs_count = prepared.prompt_logprobs;
+    let echo = prepared.echo;
+    let prompt_only = prepared.prompt_only;
     let return_token_ids = prepared.return_token_ids;
     let learn_exchange = prepared.learn_exchange.clone();
     let is_chat = prepared.is_chat;
+    let prompt_ids = if echo || prompt_logprobs_count.is_some() {
+        prepared.request.prompt.to_vec()
+    } else {
+        Vec::new()
+    };
     let fail = failed_reply;
     let Some(text) = state.text.as_ref() else {
         return fail(crate::errors::Refused::request(state.engineless_problem.clone()));
@@ -2606,6 +2729,7 @@ pub(crate) fn generate_prepared_cancel(
     let (prefilled, first, last) = (inner.prefilled, inner.first, inner.last);
     let stats = std::mem::take(&mut inner.stats);
     let rows = std::mem::take(&mut inner.rows);
+    let prompt_rows = std::mem::take(&mut inner.prompt_rows);
     let message = std::mem::take(&mut inner.message);
     let failure_code = inner.failure_code;
     drop(inner);
@@ -2670,7 +2794,9 @@ pub(crate) fn generate_prepared_cancel(
     // The eos the model wrote ends the reply: the strip before the decode
     // (chat.zig:474), the stop strings hiding what they hit after it
     // (chat.zig:477).
-    let content_tokens: &[u32] = if ignore_eos {
+    let content_tokens: &[u32] = if prompt_only {
+        &[]
+    } else if ignore_eos {
         &tokens
     } else {
         crate::reply_text::strip_trailing(&tokens, &text.eos)
@@ -2689,6 +2815,36 @@ pub(crate) fn generate_prepared_cancel(
     } else {
         (String::new(), raw_visible)
     };
+    // ``choices[0].logprobs`` (``{"content": [...]}``) for a request that
+    // asked (chat.zig:552)
+    let mut logprobs_value = match logprobs_count {
+        Some(_) => match crate::logprobs::value(text, thinking, content_tokens, &rows) {
+            Ok(v) => Some(v),
+            Err(m) => return fail(crate::errors::Refused::other(m)),
+        },
+        None => None,
+    };
+    let mut prompt_logprobs_value = None;
+    if let Some(limit) = prompt_logprobs_count {
+        if !prompt_rows.is_empty() {
+            prompt_logprobs_value = Some(crate::logprobs::prompt_value(text, &prompt_rows, limit));
+        }
+    }
+    let content = if echo {
+        match echo_prompt(
+            text,
+            &content,
+            &prompt_ids,
+            &prompt_rows,
+            &mut logprobs_value,
+            logprobs_count,
+        ) {
+            Ok(v) => v,
+            Err(m) => return fail(crate::errors::Refused::other(m)),
+        }
+    } else {
+        content
+    };
     // The tool calls attach at the routes (attach_calls, openai.zig:309), the
     // policy in hand: the reply here is the engine's raw answer.
     let reply = Reply {
@@ -2699,7 +2855,9 @@ pub(crate) fn generate_prepared_cancel(
         tool_calls: None,
         // chat.zig:547: the think end only counts when the request opened the
         // block; thinking off is no reasoning tokens.
-        reasoning_tokens: if thinking {
+        reasoning_tokens: if prompt_only {
+            0
+        } else if thinking {
             crate::reply_text::reasoning_count(&tokens, text.think_end)
         } else {
             0
@@ -2714,18 +2872,16 @@ pub(crate) fn generate_prepared_cancel(
         },
         prompt_tokens: prompt_len,
         cached_tokens: cached,
-        completion_tokens: tokens.len(),
-        // ``choices[0].logprobs`` (``{"content": [...]}``) for a request
-        // that asked (chat.zig:552)
-        logprobs: match logprobs_count {
-            Some(_) => match crate::logprobs::value(text, thinking, content_tokens, &rows) {
-                Ok(v) => Some(v),
-                Err(m) => return fail(crate::errors::Refused::other(m)),
-            },
-            None => None,
-        },
+        completion_tokens: if prompt_only { 0 } else { tokens.len() },
+        logprobs: logprobs_value,
         runtime,
         speculative,
+        prompt_logprobs: prompt_logprobs_value,
+        prompt_rows: if prompt_rows.is_empty() {
+            None
+        } else {
+            Some(prompt_rows)
+        },
         failed: None,
     };
     #[cfg(target_os = "macos")]

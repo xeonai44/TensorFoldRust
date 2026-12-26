@@ -96,6 +96,9 @@ pub struct ServeFlags {
     /// Keep the GPU active while idle for this long after a request (seconds).
     #[arg(long, overrides_with = "keep_warm")]
     pub keep_warm: Option<i64>,
+    /// Close the engine after this many seconds idle; the next request reloads it.
+    #[arg(long = "idle-unload", default_value_t = 0, overrides_with = "idle_unload")]
+    pub idle_unload: i64,
     /// Auto-compact near the context window, or past this fraction of it in
     /// (0, 1].
     #[arg(long = "compact-at", overrides_with = "compact_at")]
@@ -360,6 +363,18 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     server_config.thinking_budget = flags.thinking_budget;
     server_config.loop_guard = flags.loop_guard;
     server_config.keep_warm_s = flags.keep_warm.unwrap_or(900);
+    let idle_max = i64::MAX / 1_000_000_000;
+    if flags.idle_unload < 0 || flags.idle_unload > idle_max {
+        eprintln!(
+            "tensorfold: argument --idle-unload: expected a seconds count from 0 (off) under {idle_max}: '{}'",
+            flags.idle_unload
+        );
+        std::process::exit(2);
+    }
+    server_config.idle_unload_s = flags.idle_unload;
+    if flags.idle_unload > 0 {
+        eprintln!("tensorfold: idle unload off: this server has no reopen path");
+    }
     server_config.use_drafts = !flags.no_drafts;
     server_config.seed_salt = seed_salt;
     server_config.dashboard = flags.dashboard;

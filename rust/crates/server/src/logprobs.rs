@@ -96,6 +96,101 @@ fn entry(text: &Text, id: u32, logprob: f32) -> Map<String, Value> {
 }
 
 
+/// ``/v1/completions``' legacy ``logprobs`` from the chat form's rows;
+/// ``text_offset`` counts on from `offset` chars. Upstream: `legacy`
+/// (logprobs.zig:13).
+pub fn legacy(rows: &Value, offset: &mut usize, kept: bool) -> Value {
+    let items = rows
+        .get("content")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut tokens = Vec::with_capacity(items.len());
+    let mut lps = Vec::with_capacity(items.len());
+    let mut tops = Vec::with_capacity(items.len());
+    let mut offsets = Vec::with_capacity(items.len());
+    for r in &items {
+        let text = r
+            .get("token")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        tokens.push(json!(text));
+        lps.push(r.get("logprob").cloned().unwrap_or(Value::Null));
+        let alts = r.get("top_logprobs").cloned().unwrap_or(Value::Null);
+        tops.push(if alts.is_array() {
+            by_text(&alts)
+        } else {
+            Value::Null
+        });
+        offsets.push(json!(*offset));
+        *offset += crate::reply_text::char_count(&text);
+    }
+    let mut out = Map::new();
+    out.insert("tokens".into(), Value::Array(tokens));
+    out.insert("token_logprobs".into(), Value::Array(lps));
+    out.insert("top_logprobs".into(), Value::Array(tops));
+    out.insert("text_offset".into(), Value::Array(offsets));
+    if let Some(k) = crate::kept_probs::legacy(&items, kept) {
+        out.insert("kept_probs".into(), k);
+    }
+    Value::Object(out)
+}
+
+/// Alternatives as the legacy form keys them, each text to its logprob; of
+/// two that decode alike, the first. Upstream: `byText` (logprobs.zig:39).
+fn by_text(alternatives: &Value) -> Value {
+    let mut alts = Map::new();
+    if let Some(list) = alternatives.as_array() {
+        for alt in list {
+            let Some(token) = alt.get("token").and_then(Value::as_str) else {
+                continue;
+            };
+            if !alts.contains_key(token) {
+                alts.insert(
+                    token.to_string(),
+                    alt.get("logprob").cloned().unwrap_or(Value::Null),
+                );
+            }
+        }
+    }
+    Value::Object(alts)
+}
+
+/// vLLM's ``prompt_logprobs``: null, then ``{id: {logprob, rank, decoded_token}}``
+/// a token, the prompt token first. Upstream: `promptValue` (logprobs.zig:49).
+pub fn prompt_value(
+    text: &Text,
+    rows: &[tensorfold_engine::LogprobRow],
+    limit: u8,
+) -> Value {
+    let mut out = Vec::with_capacity(rows.len() + 1);
+    out.push(Value::Null);
+    for r in rows {
+        let mut o = Map::new();
+        prompt_entry(text, &mut o, r.token, r.logprob, r.rank as usize);
+        let n = usize::from(r.count.min(limit)).min(r.ids.len()).min(r.logprobs.len());
+        for (rank, (id, lp)) in r.ids[..n].iter().zip(&r.logprobs[..n]).enumerate() {
+            if *id != r.token {
+                prompt_entry(text, &mut o, *id, *lp, rank + 1);
+            }
+        }
+        out.push(Value::Object(o));
+    }
+    Value::Array(out)
+}
+
+fn prompt_entry(text: &Text, o: &mut Map<String, Value>, id: u32, logprob: f32, rank: usize) {
+    o.insert(
+        id.to_string(),
+        json!({
+            "logprob": logprob,
+            "rank": rank,
+            "decoded_token": text.tokenizer.decode(&[id]),
+        }),
+    );
+}
+
 /// Why a row could not be rendered: rows out of step with tokens, or a forced token without a logprob.
 ///
 /// Upstream: `error.Failed` (logprobs.zig:75).

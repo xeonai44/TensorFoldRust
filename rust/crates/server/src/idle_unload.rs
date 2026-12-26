@@ -271,6 +271,11 @@ impl Manager {
         self.inner.lock().state
     }
 
+    /// Engine-using requests currently active (test/observability seam).
+    pub fn active(&self) -> u32 {
+        self.inner.lock().active
+    }
+
     /// A request's reload: the parked request drives the reopen; every
     /// fallible step runs before the engine publishes.
     ///

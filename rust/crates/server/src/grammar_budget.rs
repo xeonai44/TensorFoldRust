@@ -79,6 +79,39 @@ pub fn require(host: &dyn Host) -> Result<(), Refused> {
     }
 }
 
+/// Request-time grammar_budget planning: a boolean field that marks a
+/// compiled grammar's reply as budgeted; a non-boolean is refused, and true
+/// is a no-op without a grammar. Upstream: `server.zig:359  fn budgetStructure`.
+///
+/// # Errors
+/// The refusal for a malformed field, a grammar that was not compiled here,
+/// or a budget readiness that is not ready.
+pub fn plan(
+    body: &serde_json::Value,
+    has_structure: bool,
+    host: Option<&dyn Host>,
+) -> Result<bool, Refused> {
+    let Some(v) = body.get("grammar_budget") else {
+        return Ok(false);
+    };
+    let Some(on) = v.as_bool() else {
+        return Err(Refused::request("grammar_budget must be a boolean"));
+    };
+    if !on {
+        return Ok(false);
+    }
+    if !has_structure {
+        return Ok(false); // no grammar: nothing to keep
+    }
+    let Some(host) = host else {
+        return Err(Refused::request(
+            "grammar_budget: the grammar was not compiled here",
+        ));
+    };
+    require(host)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,4 +202,50 @@ mod tests {
             assert!(message(status).is_some());
         }
     }
+
+    /// Port-added: the budget planning field mirrors `server.zig:359`: a
+    /// boolean field, no-op without a grammar or when false, and the compiled
+    /// grammar host's readiness checked only when a grammar exists.
+    #[test]
+    fn budget_planning_checks_the_boolean_and_the_compiled_grammar_host() {
+        let ready = Fake {
+            hook: true,
+            status: 1,
+        };
+        let over = Fake {
+            hook: true,
+            status: 2,
+        };
+        use serde_json::json;
+        assert_eq!(plan(&json!({}), true, Some(&ready)), Ok(false));
+        assert_eq!(
+            plan(&json!({"grammar_budget": true}), false, None),
+            Ok(false)
+        );
+        assert_eq!(
+            plan(&json!({"grammar_budget": false}), true, None),
+            Ok(false)
+        );
+        assert_eq!(
+            plan(&json!({"grammar_budget": "yes"}), true, None)
+                .unwrap_err()
+                .message,
+            "grammar_budget must be a boolean"
+        );
+        assert_eq!(
+            plan(&json!({"grammar_budget": true}), true, None)
+                .unwrap_err()
+                .message,
+            "grammar_budget: the grammar was not compiled here"
+        );
+        assert_eq!(
+            plan(&json!({"grammar_budget": true}), true, Some(&ready)),
+            Ok(true)
+        );
+        assert!(plan(&json!({"grammar_budget": true}), true, Some(&over))
+            .unwrap_err()
+            .message
+            .contains("work limit"));
+    }
+
 }

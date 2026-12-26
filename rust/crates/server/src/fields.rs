@@ -345,7 +345,9 @@ pub fn parse_numbers(body: &Value) -> Result<Value, String> {
     crate::fields::stop_options(body)?;
     let mut parsed = object.clone();
     for name in INTEGER_FIELDS.iter().chain(["temperature", "top_p", "min_p"].iter()) {
-        let Some(value) = object.get(*name) else { continue };
+        let Some(value) = object.get(*name).filter(|v| !v.is_null()) else {
+            continue;
+        };
         let integer = INTEGER_FIELDS.contains(name);
         let number = if integer {
             to_int(value)
@@ -433,6 +435,47 @@ pub fn probability_options(body: &Value, supported: bool) -> Result<Option<u8>, 
         return Err("logprobs are not supported by this model or backend".into());
     }
     Ok(Some(count))
+}
+
+/// ``/v1/completions``' ``logprobs``: how many alternatives (0 through 20),
+/// or null when not asked. Upstream: `legacyLogprobs` (fields.zig:336).
+pub fn completion_logprobs(body: &Value, supported: bool) -> Result<Option<u8>, String> {
+    let Some(asked) = body.get("logprobs").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let n = asked.as_i64().filter(|n| (0..=20).contains(n));
+    if !asked.is_number() || n.is_none() {
+        return Err("logprobs must be an integer between 0 and 20, or null".into());
+    }
+    if !supported {
+        return Err("logprobs are not supported by this model or backend".into());
+    }
+    Ok(n.map(|v| v as u8))
+}
+
+/// vLLM's ``prompt_logprobs``: 0 through 20 alternatives on a whole
+/// ``/v1/completions`` reply, or null when not asked.
+/// Upstream: `promptLogprobs` (fields.zig:345).
+pub fn prompt_logprobs(
+    body: &Value,
+    completions: bool,
+    streamed: bool,
+    supported: bool,
+) -> Result<Option<u8>, String> {
+    let Some(asked) = body.get("prompt_logprobs").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let n = asked.as_i64().filter(|n| (0..=20).contains(n));
+    if !asked.is_number() || n.is_none() {
+        return Err("prompt_logprobs must be an integer between 0 and 20, or null".into());
+    }
+    if !completions || streamed {
+        return Err("prompt_logprobs are supported on /v1/completions without streaming only".into());
+    }
+    if !supported {
+        return Err("prompt_logprobs are not supported by this model or backend".into());
+    }
+    Ok(n.map(|v| v as u8))
 }
 
 #[cfg(test)]
@@ -706,4 +749,48 @@ mod tests {
             Err("ignore_eos must be a boolean".to_string())
         );
     }
+
+    /// Port-added: the completions logprobs and prompt_logprobs field checks
+    /// mirror `fields.zig:336` and `:345`.
+    #[test]
+    fn completion_logprob_fields_check_ranges_and_route_shapes() {
+        assert_eq!(completion_logprobs(&json!({}), true), Ok(None));
+        assert_eq!(completion_logprobs(&json!({"logprobs": null}), true), Ok(None));
+        assert_eq!(completion_logprobs(&json!({"logprobs": 0}), true), Ok(Some(0)));
+        assert_eq!(completion_logprobs(&json!({"logprobs": 20}), true), Ok(Some(20)));
+        assert_eq!(
+            completion_logprobs(&json!({"logprobs": 21}), true),
+            Err("logprobs must be an integer between 0 and 20, or null".into())
+        );
+        assert_eq!(
+            completion_logprobs(&json!({"logprobs": true}), true),
+            Err("logprobs must be an integer between 0 and 20, or null".into())
+        );
+        assert_eq!(
+            completion_logprobs(&json!({"logprobs": 1}), false),
+            Err("logprobs are not supported by this model or backend".into())
+        );
+        assert_eq!(prompt_logprobs(&json!({}), true, false, true), Ok(None));
+        assert_eq!(
+            prompt_logprobs(&json!({"prompt_logprobs": 2}), true, false, true),
+            Ok(Some(2))
+        );
+        assert_eq!(
+            prompt_logprobs(&json!({"prompt_logprobs": 2}), false, false, true),
+            Err("prompt_logprobs are supported on /v1/completions without streaming only".into())
+        );
+        assert_eq!(
+            prompt_logprobs(&json!({"prompt_logprobs": 2}), true, true, true),
+            Err("prompt_logprobs are supported on /v1/completions without streaming only".into())
+        );
+        assert_eq!(
+            prompt_logprobs(&json!({"prompt_logprobs": 2}), true, false, false),
+            Err("prompt_logprobs are not supported by this model or backend".into())
+        );
+        assert_eq!(
+            prompt_logprobs(&json!({"prompt_logprobs": -1}), true, false, true),
+            Err("prompt_logprobs must be an integer between 0 and 20, or null".into())
+        );
+    }
+
 }
