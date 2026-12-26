@@ -138,6 +138,63 @@ pub fn serve_refusal_with(
     ))
 }
 
+/// One checkpoint the report lists, from the CLI's checkpoint listing
+/// (`checkpoint_cli.onDisk` upstream, `models::onDisk` in the port).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub repo: String,
+    pub title: String,
+    pub model_type: String,
+    pub bytes: u64,
+    pub resident: u64,
+}
+
+/// The `device` command: scan (when the profile is missing, stale or quick) and
+/// write the report; the exit code. Upstream: `device_cli.zig:23  pub fn main`.
+///
+/// # Errors
+/// The writers' I/O error.
+#[allow(clippy::too_many_arguments)]
+pub fn run_with(
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+    options: Options,
+    file: Option<&Path>,
+    quick: Machine,
+    bin: &scan::Binary<'_>,
+    now: &str,
+    checkpoints: &[Checkpoint],
+) -> std::io::Result<u8> {
+    let got = scan::current(file, quick, bin, now, options.rescan, true);
+    let fits: Vec<Fit<'_>> = checkpoints
+        .iter()
+        .map(|c| Fit {
+            repo: &c.repo,
+            title: &c.title,
+            model_type: &c.model_type,
+            bytes: c.bytes,
+            resident: Some(c.resident),
+            verdict: support::fit(
+                &got.support,
+                bin.offer.families,
+                &c.model_type,
+                c.resident,
+            ),
+        })
+        .collect();
+    let text = format_output(options, &got.doc, &got.support, bin.version, &fits);
+    out.write_all(text.as_bytes())?;
+    if file.is_none() {
+        err.write_all(
+            b"tensorfold device: no HOME or USERPROFILE, so the profile was not saved\n",
+        )?;
+    }
+    if file.is_some() && got.scanned.is_some() && !got.saved {
+        err.write_all(b"tensorfold device: could not write ~/.tensorfold/device.json\n")?;
+    }
+    Ok(0)
+}
+
 /// `serve_refusal_with` reading the profile path from this process's
 /// environment.
 pub fn serve_refusal(
@@ -258,6 +315,87 @@ mod tests {
         let text = format_output(Options::default(), &doc, &support, "1.2.3", &fits);
         assert!(text.starts_with("This machine: "));
         assert!(text.contains("Org/Pack"));
+    }
+
+    /// Port-added: `run_with` scans and saves a missing profile, lists the
+    /// checkpoints with their verdicts, and returns 0.
+    #[test]
+    fn device_cli_run_with_scans_saves_lists_checkpoints_and_warns_without_a_home() {
+        let quick = quick_linux();
+        let version = "1.2.3";
+        let dir = std::env::temp_dir().join(format!(
+            "tf-device-run-{}-{}",
+            std::process::id(),
+            crate::clock::now_ns()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(".tensorfold").join("device.json");
+        let offer = Offer::default();
+        let bin = scan::Binary {
+            version,
+            offer,
+            driver: None,
+        };
+        let checkpoints = [Checkpoint {
+            repo: "Org/Pack".into(),
+            title: "Family".into(),
+            model_type: "qwen4".into(),
+            bytes: 17 << 30,
+            resident: 12 << 30,
+        }];
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_with(
+            &mut out,
+            &mut err,
+            Options { json: true, rescan: false },
+            Some(&file),
+            quick.clone(),
+            &bin,
+            "2026-11-13T01:00:00Z",
+            &checkpoints,
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+        assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+        let value: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(value["scan"], "quick");
+        assert_eq!(value["models"][0]["repo"], "Org/Pack");
+        assert_eq!(value["models"][0]["verdict"], "not_served");
+        assert!(file.is_file(), "the profile was saved");
+        // second call reads the saved profile without rescanning
+        let mut out2 = Vec::new();
+        let mut err2 = Vec::new();
+        run_with(
+            &mut out2,
+            &mut err2,
+            Options { json: true, rescan: false },
+            Some(&file),
+            quick.clone(),
+            &bin,
+            "2026-11-13T01:00:00Z",
+            &checkpoints,
+        )
+        .unwrap();
+        let value2: Value = serde_json::from_slice(&out2).unwrap();
+        assert_eq!(value2["scanned_at"], "2026-11-13T01:00:00Z");
+        // no profile path: the report still renders and the warning names HOME
+        let mut out3 = Vec::new();
+        let mut err3 = Vec::new();
+        run_with(
+            &mut out3,
+            &mut err3,
+            Options::default(),
+            None,
+            quick,
+            &bin,
+            "2026-11-13T01:00:00Z",
+            &[],
+        )
+        .unwrap();
+        assert!(String::from_utf8_lossy(&out3).contains("This machine:"));
+        assert!(String::from_utf8_lossy(&err3).contains("no HOME or USERPROFILE"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Port-added: serve refuses only a current profile's certain facts, with

@@ -1236,6 +1236,10 @@ pub struct Prepared {
     pub stops: Vec<String>,
     pub ignore_eos: bool,
     pub logprobs_count: Option<u8>,
+    /// ``kept_probs: true``: each logprob entry also carries its kept set.
+    pub kept_probs: bool,
+    /// The request's sampling for kept-set projection (None: greedy).
+    pub logprob_sampling: Option<Sampling>,
     /// ``/v1/completions``' ``prompt_logprobs`` count (echo's prompt rows ride
     /// the request separately).
     pub prompt_logprobs: Option<u8>,
@@ -2472,6 +2476,8 @@ fn finish_prepare(
                 .into_boxed_str(),
         )
     };
+    let kept_probs = crate::kept_probs::asked(body, logprobs_count)?;
+    let logprob_sampling = sampling;
     let mut request: Box<Request<'static>> = Box::new(Request {
         prompt: Box::leak(ids.into_boxed_slice()),
         return_progress: false,
@@ -2535,6 +2541,11 @@ fn finish_prepare(
         images: Box::leak(images.into_boxed_slice()),
         ..Request::default()
     });
+    if kept_probs && logprobs_count.is_some() {
+        // kept_probs asks the engine for all 20 alternatives; the client's
+        // own logprobs count still decides how many are shown.
+        request.logprobs = Some(crate::kept_probs::admit(&request)?);
+    }
     // The answer quota is separate only on engines that enforce it.
     if thinking && state.engine_info.as_ref().is_some_and(|i| i.answer_limit) {
         let room = if window > 0 {
@@ -2565,6 +2576,8 @@ fn finish_prepare(
         stops: stop_strings,
         ignore_eos,
         logprobs_count,
+        kept_probs,
+        logprob_sampling,
         prompt_logprobs,
         echo,
         prompt_only,
@@ -2659,6 +2672,8 @@ pub(crate) fn generate_prepared_cancel(
     let ignore_eos = prepared.ignore_eos;
     let stop_strings = prepared.stops.clone();
     let logprobs_count = prepared.logprobs_count;
+    let kept_probs = prepared.kept_probs;
+    let logprob_sampling = prepared.logprob_sampling;
     let prompt_logprobs_count = prepared.prompt_logprobs;
     let echo = prepared.echo;
     let prompt_only = prepared.prompt_only;
@@ -2818,10 +2833,17 @@ pub(crate) fn generate_prepared_cancel(
     // ``choices[0].logprobs`` (``{"content": [...]}``) for a request that
     // asked (chat.zig:552)
     let mut logprobs_value = match logprobs_count {
-        Some(_) => match crate::logprobs::value(text, thinking, content_tokens, &rows) {
-            Ok(v) => Some(v),
-            Err(m) => return fail(crate::errors::Refused::other(m)),
-        },
+        Some(count) => {
+            let opts = crate::kept_probs::Opts {
+                shown: count,
+                kept: kept_probs,
+                sampling: logprob_sampling,
+            };
+            match crate::logprobs::value_opts(text, thinking, content_tokens, &rows, opts) {
+                Ok(v) => Some(v),
+                Err(m) => return fail(crate::errors::Refused::other(m)),
+            }
+        }
         None => None,
     };
     let mut prompt_logprobs_value = None;

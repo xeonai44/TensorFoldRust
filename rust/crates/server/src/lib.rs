@@ -554,6 +554,7 @@ pub mod drafter;
 pub mod ollama;
 pub mod message_starts;
 pub mod prompt;
+pub mod prompt_progress;
 pub mod myelin;
 pub mod clef_systemone;
 pub mod systemone;

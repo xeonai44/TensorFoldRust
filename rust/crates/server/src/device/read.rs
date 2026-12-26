@@ -309,6 +309,110 @@ pub fn windows_readings(src: &dyn WindowsSource) -> WindowsReadingsOwned {
     }
 }
 
+
+/// This machine as its OS lists it, without opening a GPU driver (upstream
+/// `read.zig:10  pub fn quick`): macOS's sysctl readings, Linux's `/proc` and
+/// `/sys` text, the other platforms' minimal record.
+#[must_use]
+pub fn quick() -> super::machine::Machine {
+    live_quick()
+}
+
+#[cfg(target_os = "macos")]
+fn live_quick() -> super::machine::Machine {
+    super::parse::macos(ARCH, &macos_text(&LiveSysctl))
+}
+
+#[cfg(target_os = "linux")]
+fn live_quick() -> super::machine::Machine {
+    linux_texts(&LiveFs).machine(ARCH)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn live_quick() -> super::machine::Machine {
+    super::machine::Machine {
+        os: super::machine::Os::Other,
+        arch: ARCH.to_string(),
+        ..super::machine::Machine::default()
+    }
+}
+
+/// The live `sysctlbyname` reader behind [`quick`] on macOS.
+#[cfg(target_os = "macos")]
+struct LiveSysctl;
+
+#[cfg(target_os = "macos")]
+impl Sysctl for LiveSysctl {
+    fn read(&self, key: &str) -> Option<Vec<u8>> {
+        let Ok(name) = std::ffi::CString::new(key) else {
+            return None;
+        };
+        let mut size: usize = 0;
+        // SAFETY: the name is a live NUL-terminated string; a null buffer and
+        // zero size ask libc only for the value's length.
+        if unsafe {
+            libc::sysctlbyname(
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        } != 0
+            || size == 0
+            || size > 256
+        {
+            return None;
+        }
+        let mut buf = vec![0u8; size];
+        // SAFETY: `buf` has `size` writable bytes and `size` names its
+        // capacity; libc writes at most that many bytes back into it.
+        if unsafe {
+            libc::sysctlbyname(
+                name.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        } != 0
+            || size > buf.len()
+        {
+            return None;
+        }
+        buf.truncate(size);
+        Some(buf)
+    }
+}
+
+/// The live `/proc`, `/etc` and `/sys` reader behind [`quick`] on Linux.
+#[cfg(target_os = "linux")]
+struct LiveFs;
+
+#[cfg(target_os = "linux")]
+impl Fs for LiveFs {
+    fn read(&self, path: &str) -> String {
+        use std::io::Read as _;
+        let Ok(file) = std::fs::File::open(path) else {
+            return String::new();
+        };
+        let mut buf = Vec::new();
+        if file.take(1 << 20).read_to_end(&mut buf).is_err() {
+            return String::new();
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    fn pci_slots(&self) -> Vec<String> {
+        let Ok(dir) = std::fs::read_dir("/sys/bus/pci/devices") else {
+            return Vec::new();
+        };
+        dir.filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

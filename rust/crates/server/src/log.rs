@@ -112,6 +112,85 @@ pub fn ended(id: &str, why: Option<&str>, prompt: usize, tokens: usize, after: f
     format!("ended {id} reason={reason} prompt={prompt} tokens={tokens} after={after:.2}s")
 }
 
+/// One argument of a log line under `--confidential`: fixed words, a
+/// number/bool, a server-made id (`Safe`), or text the request supplied
+/// (`Text`, never shown).
+#[derive(Clone, Copy, Debug)]
+pub enum Withheld<'a> {
+    Safe(&'a str),
+    Text(&'a str),
+    Num(i64),
+    Float(f64),
+    Bool(bool),
+}
+
+/// A log line's fixed words under `--confidential`: `{:?}` markers of
+/// `Withheld` arguments are kept when safe and show `-` for request text.
+/// (Upstream `log.zig:103  pub fn withheld` formats with comptime type
+/// inspection; the port's call sites pass the typed arguments.)
+pub fn withheld(fmt: &str, args: &[Withheld<'_>]) -> String {
+    let mut out = String::new();
+    let mut rest = fmt;
+    let mut next = 0usize;
+    while let Some(at) = rest.find('{') {
+        if rest[at..].starts_with("{{") {
+            out.push_str(&rest[..at + 1]);
+            rest = &rest[at + 2..];
+            continue;
+        }
+        let Some(end) = rest[at..].find('}') else {
+            break;
+        };
+        out.push_str(&rest[..at]);
+        let Some(arg) = args.get(next) else {
+            out.push_str(&rest[at..]);
+            rest = "";
+            break;
+        };
+        next += 1;
+        match arg {
+            Withheld::Safe(t) => out.push_str(t),
+            Withheld::Text(_) => out.push('-'),
+            Withheld::Num(n) => out.push_str(&n.to_string()),
+            Withheld::Float(x) => out.push_str(&format!("{x}")),
+            Withheld::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        }
+        rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The access line under `--confidential`: request id, status, and an
+/// error's allowed type and code (`log.zig:128  pub fn confidentialAccess`).
+pub fn confidential_access(id: &str, status: u16, kind: Option<&str>, code: Option<&str>) -> String {
+    format!(
+        "{id} {status} {} {}",
+        kind.unwrap_or("-"),
+        code.unwrap_or("-")
+    )
+}
+
+/// `refused <id>: <message>`; under `--confidential` nothing (the access
+/// line names the request and its fixed code). Upstream `log.zig:133`.
+pub fn refused_line(id: &str, message: &str) -> Option<String> {
+    if crate::confidential_output::active() {
+        return None;
+    }
+    Some(refused(id, message))
+}
+
+/// `ended <id> ...`; under `--confidential` a failure's reason is `error`.
+/// Upstream `log.zig:140  pub fn endedLine`.
+pub fn ended_line(id: &str, why: Option<&str>, prompt: usize, tokens: usize, after: f64) -> String {
+    let reason = if why.is_some() && crate::confidential_output::active() {
+        Some("error")
+    } else {
+        why
+    };
+    ended(id, reason, prompt, tokens, after)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,5 +212,53 @@ mod tests {
             ended("chatcmpl-1", Some("OutOfMemory"), 12, 0, 1.25),
             "ended chatcmpl-1 reason=error (OutOfMemory) prompt=12 tokens=0 after=1.25s"
         );
+    }
+
+    /// Upstream: `confidential_output_test.zig:27` (the log-line half): the
+    /// refused, ended, and access lines never carry request text under
+    /// `--confidential`, and the control without it still does.
+    #[test]
+    fn confidential_log_lines_withhold_request_text_and_keep_fixed_parts() {
+        let marker = "MARKER-7f3a";
+        assert_eq!(
+            refused_line("chatcmpl-1", &format!("unknown role '{marker}'")).as_deref(),
+            Some(format!("refused chatcmpl-1: unknown role '{marker}'").as_str())
+        );
+        assert_eq!(
+            ended_line("chatcmpl-1", Some(&format!("tool text {marker}")), 3, 1, 0.5),
+            format!("ended chatcmpl-1 reason=error (tool text {marker}) prompt=3 tokens=1 after=0.50s")
+        );
+        let line = withheld(
+            "stream error: {s}",
+            &[Withheld::Text(marker)],
+        );
+        assert_eq!(line, "stream error: -");
+        assert_eq!(
+            withheld(
+                "a {s} b {d} c {} {f} {?d} end",
+                &[
+                    Withheld::Text(marker),
+                    Withheld::Num(5),
+                    Withheld::Bool(true),
+                    Withheld::Safe("chatcmpl-1"),
+                    Withheld::Num(9),
+                ]
+            ),
+            "a - b 5 c true chatcmpl-1 9 end"
+        );
+        let _lock = crate::confidential_output::test_lock();
+        crate::confidential_output::confine();
+        let restored = crate::confidential_output::TestGuard;
+        let _ = restored;
+        assert!(refused_line("chatcmpl-1", &format!("unknown role '{marker}'")).is_none());
+        assert_eq!(
+            ended_line("chatcmpl-1", Some(&format!("tool text {marker}")), 3, 1, 0.5),
+            "ended chatcmpl-1 reason=error (error) prompt=3 tokens=1 after=0.50s"
+        );
+        assert_eq!(
+            confidential_access("chatcmpl-1", 400, Some("invalid_request_error"), None),
+            "chatcmpl-1 400 invalid_request_error -"
+        );
+        drop(restored);
     }
 }

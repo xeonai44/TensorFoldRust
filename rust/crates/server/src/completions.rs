@@ -222,6 +222,7 @@ pub async fn completions(
     }
     // The whole reply (openai.zig:355's whole): the completion body from
     // the chat reply, its extras the same
+    let kept_probs = prepared.kept_probs;
     let reply = tokio::task::block_in_place(|| {
         crate::chat::generate_prepared_cancel(&state, prepared, Some(cancel_entry))
     });
@@ -241,7 +242,7 @@ pub async fn completions(
     let legacy_logprobs = reply
         .logprobs
         .as_ref()
-        .map(|rows| crate::logprobs::legacy(rows, &mut from, false))
+        .map(|rows| crate::logprobs::legacy(rows, &mut from, kept_probs))
         .unwrap_or(Value::Null);
     let mut choice = json!({
         "index": 0,
@@ -739,6 +740,74 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    /// Upstream: `completion_echo_test.zig:143  test "completions echo: kept sets cover only reply tokens and the wider engine row stays hidden"`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn completion_echo_kept_sets_cover_only_reply_tokens_and_the_wider_engine_row_stays_hidden() {
+        let reply = vec![b'H' as u32, b'i' as u32];
+        let engine = Script::new(&reply, true, true);
+        let (status, got) = post(
+            state_with(Arc::clone(&engine), "echo-kept"),
+            "/v1/completions",
+            r#"{"model":"test-model","prompt":"abc","max_tokens":2,"logprobs":2,"temperature":0,"echo":true,"kept_probs":true}"#,
+        )
+        .await;
+        assert_eq!(status, 200, "{got}");
+        assert_eq!(*engine.asked.lock().unwrap(), Some(20));
+        let choice = &got["choices"][0];
+        assert_eq!(choice["text"], "abcHi");
+        let lp = &choice["logprobs"];
+        let kept = lp["kept_probs"].as_array().unwrap();
+        let tops = lp["top_logprobs"].as_array().unwrap();
+        assert_eq!(kept.len(), 5);
+        assert_eq!(tops.len(), 5);
+        for i in 0..3 {
+            assert!(kept[i].is_null(), "prompt position {i}: {kept:?}");
+            if i > 0 {
+                assert_eq!(tops[i].as_object().unwrap().len(), 2);
+            }
+        }
+        for (set, token) in kept[3..].iter().zip(["H", "i"]) {
+            let arr = set.as_array().unwrap();
+            assert_eq!(arr.len(), 1);
+            assert_eq!(arr[0]["token"], token);
+            assert_eq!(arr[0]["prob"], 1.0);
+        }
+        for row in &tops[3..] {
+            assert_eq!(row.as_object().unwrap().len(), 2);
+        }
+    }
+
+    /// Port-added: kept_probs validation precedes submission on the route.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn kept_probs_refusals_happen_before_submission() {
+        let reply = vec![b'H' as u32];
+        let engine = Script::new(&reply, true, true);
+        let (status, got) = post(
+            state_with(Arc::clone(&engine), "kept-refuse"),
+            "/v1/completions",
+            r#"{"model":"test-model","prompt":"abc","max_tokens":2,"kept_probs":true}"#,
+        )
+        .await;
+        assert_eq!(status, 400, "{got}");
+        assert!(got["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("kept_probs requires logprobs"));
+        assert_eq!(*engine.submits.lock().unwrap(), 0);
+        let (status, got) = post(
+            state_with(Arc::clone(&engine), "kept-topk"),
+            "/v1/completions",
+            r#"{"model":"test-model","prompt":"abc","max_tokens":2,"logprobs":1,"kept_probs":true,"temperature":0.7,"top_k":25}"#,
+        )
+        .await;
+        assert_eq!(status, 400, "{got}");
+        assert!(got["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("top_k from 1 to 20"));
+        assert_eq!(*engine.submits.lock().unwrap(), 0);
     }
 
     /// Upstream: `completion_echo_test.zig:186  test "completions echo: refused by name before anything is submitted, while chat routes still ignore the field"`.

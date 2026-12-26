@@ -421,12 +421,53 @@ fn main() {
                 );
                 2
             }
-            tensorfold_server::device_cli::Parsed::Run(_) => {
-                let _ = writeln!(
-                    std::io::stderr(),
-                    "tensorfold device: the live machine scan is not available in this build"
-                );
-                1
+            tensorfold_server::device_cli::Parsed::Run(options) => {
+                let file = tensorfold_server::device::profile::path();
+                let quick = tensorfold_server::device::read::quick();
+                let version = env!("CARGO_PKG_VERSION");
+                let bin = tensorfold_server::device::scan::Binary {
+                    version,
+                    offer: tensorfold_server::device::support::Offer {
+                        version,
+                        ..Default::default()
+                    },
+                    driver: None,
+                };
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let now = tensorfold_server::device::profile::stamp(secs);
+                let checkpoints: Vec<tensorfold_server::device_cli::Checkpoint> =
+                    models::on_disk(None, None)
+                        .into_iter()
+                        .map(|d| tensorfold_server::device_cli::Checkpoint {
+                            repo: d.repo,
+                            title: d.family,
+                            model_type: d.model_type,
+                            bytes: d.bytes,
+                            resident: d.resident,
+                        })
+                        .collect();
+                let file_path = file.as_deref().map(std::path::Path::new);
+                let mut out = std::io::stdout();
+                let mut err = std::io::stderr();
+                match tensorfold_server::device_cli::run_with(
+                    &mut out,
+                    &mut err,
+                    options,
+                    file_path,
+                    quick,
+                    &bin,
+                    &now,
+                    &checkpoints,
+                ) {
+                    Ok(code) => code as i32,
+                    Err(e) => {
+                        let _ = writeln!(std::io::stderr(), "tensorfold device: {e}");
+                        1
+                    }
+                }
             }
         },
         Command::Start { args } => {

@@ -37,6 +37,27 @@ pub fn value(
     tokens: &[u32],
     rows: &[tensorfold_engine::LogprobRow],
 ) -> Result<Value, String> {
+    value_opts(
+        text,
+        thinking,
+        tokens,
+        rows,
+        crate::kept_probs::Opts {
+            shown: tensorfold_engine::MAX_TOP as u8,
+            kept: false,
+            sampling: None,
+        },
+    )
+}
+
+/// `value` with the print options (shown count, kept sets) the request asked for.
+pub fn value_opts(
+    text: &Text,
+    thinking: bool,
+    tokens: &[u32],
+    rows: &[tensorfold_engine::LogprobRow],
+    opts: crate::kept_probs::Opts,
+) -> Result<Value, String> {
     if rows.len() < tokens.len() {
         return Err("the engine gave fewer logprob rows than reply tokens".into());
     }
@@ -70,12 +91,18 @@ pub fn value(
             return Err("a forced reply token has no logprob".into());
         }
         let mut o = entry(text, *id, r.logprob);
-        let top: Vec<Value> = r.ids[..r.count as usize]
+        let shown = usize::from(r.count).min(usize::from(opts.shown));
+        let top: Vec<Value> = r.ids[..shown]
             .iter()
-            .zip(&r.logprobs[..r.count as usize])
+            .zip(&r.logprobs[..shown])
             .map(|(alt, lp)| Value::Object(entry(text, *alt, *lp)))
             .collect();
         o.insert("top_logprobs".into(), Value::Array(top));
+        if opts.kept {
+            let kept = crate::kept_probs::value(text, r, opts.sampling)
+                .map_err(|_| "the kept set could not be shown".to_string())?;
+            o.insert("kept_probs".into(), kept);
+        }
         content.push(Value::Object(o));
     }
     Ok(json!({"content": content}))
