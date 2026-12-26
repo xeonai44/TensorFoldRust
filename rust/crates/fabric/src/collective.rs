@@ -68,8 +68,8 @@ impl<'e, E: Rdma> Channel<'e, E> {
     /// Window bytes a channel of `n` ranks with `slot_bytes` slots takes
     /// (a page multiple) (upstream collective.zig:22 bytes).
     pub fn bytes(n: u32, slot_bytes: usize) -> usize {
-        (2 * n as usize * (8 + slot_bytes.div_ceil(64) * 64)).div_ceil(crate::rdma::PAGE)
-            * crate::rdma::PAGE
+        (2 * n as usize * (8 + slot_bytes.div_ceil(64) * 64)).div_ceil(crate::rdma::LAYOUT_ALIGN)
+            * crate::rdma::LAYOUT_ALIGN
     }
 
     pub fn init(ep: &'e mut E, base: usize, slot_bytes: usize) -> Channel<'e, E> {
@@ -353,7 +353,7 @@ impl<'e, E: Rdma> Pipe<'e, E> {
     /// The window bytes a pipe takes (a page multiple) (upstream
     /// collective.zig:163 bytes).
     pub fn bytes(slot_bytes: usize) -> usize {
-        (64 + 2 * slot_bytes.div_ceil(64) * 64).div_ceil(crate::rdma::PAGE) * crate::rdma::PAGE
+        (64 + 2 * slot_bytes.div_ceil(64) * 64).div_ceil(crate::rdma::LAYOUT_ALIGN) * crate::rdma::LAYOUT_ALIGN
     }
 
     /// Both ends pass the same `base`: the receiver's flags and slots

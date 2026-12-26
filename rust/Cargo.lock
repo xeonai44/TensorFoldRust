@@ -2097,6 +2097,8 @@ name = "tensorfold-hy4flash"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "tensorfold-core",
+ "tensorfold-safetensors",
 ]
 
 [[package]]
@@ -2243,6 +2245,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tensorfold-core",
+ "tensorfold-safetensors",
 ]
 
 [[package]]

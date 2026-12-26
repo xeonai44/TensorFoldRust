@@ -8,6 +8,7 @@ pub mod dfly_config;
 pub mod dfly2_inputs;
 pub mod engram;
 pub mod engram_trellis;
+pub mod exl3_weights;
 pub mod index_groups;
 pub mod route_window;
 pub mod serve_snapshot_layout;
